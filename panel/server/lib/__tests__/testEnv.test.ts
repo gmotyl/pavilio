@@ -85,8 +85,10 @@ describe("hermeticEnv", () => {
       HOME: "/h",
     };
     const before = { ...env };
+    const processBefore = { ...process.env };
     const frozen = Object.freeze(env);
     hermeticEnv(frozen, SANDBOX);
     expect(env).toEqual(before);
+    expect({ ...process.env }).toEqual(processBefore);
   });
 });

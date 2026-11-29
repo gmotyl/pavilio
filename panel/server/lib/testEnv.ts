@@ -32,7 +32,7 @@ export function hermeticEnv(
   };
   const unset = Object.keys(env).filter(
     (key) =>
-      !(key in set) &&
+      !Object.hasOwn(set, key) &&
       (STRIPPED_NAMES.includes(key) || STRIPPED_PREFIXES.some((p) => key.startsWith(p))),
   );
   return { unset, set };
