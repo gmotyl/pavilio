@@ -1804,37 +1804,6 @@ input[type="checkbox"] {
   color: var(--accent);
 }
 
-/* The pane's two switches, right-aligned, directly under the text and ABOVE the
-   composer — design.md's order. Outside the scroll container so the row stays
-   put while the text scrolls. It paints the pane's ground itself — the pane is
-   transparent behind a faded body — and draws no rule: the seam below it is
-   the chip row's `border-top` (the composer's first row), and a second
-   hairline here would box the switches in between two lines. */
-.answer-pane-meta {
-  flex: none;
-  background: #17171d;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  padding: 5px 14px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.answer-pane-meta-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.answer-pane-meta input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--accent, #7aa2f7);
-}
-
 /* The right padding is the corner's: Copy as Markdown sits over the body's
    top-right, and without it the first line runs under the icon. The left
    padding is Play from here's: its 22px ▶ sits 4px left of a block's text, so

@@ -56,9 +56,6 @@ afterEach(() => {
   __resetAnswerRetryForTests();
   resetActivityForTests();
   resetPlayPressesForTests();
-  // Global, not per project: a test that switches the composer off must not
-  // leave the next one without a field to focus.
-  writePreference(preferences.answerComposerEnabled, true);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -120,9 +117,8 @@ describe("AnswerPane answer opacity", () => {
     // The pane itself is transparent behind the body.
     expect(pane().style.background).toBe("");
     expect(cssRule(".answer-pane")).toMatch(/background:\s*transparent/);
-    // Meta row and composer rows keep the solid ground.
+    // The composer rows keep the solid ground.
     for (const selector of [
-      ".answer-pane-meta",
       ".answer-pane-composer",
       ".answer-pane-chip-row",
       ".answer-pane-grip",
@@ -179,17 +175,6 @@ describe("AnswerPane answer opacity", () => {
       _applyEventForTests({ sessionId: SESSION, state: "busy", at: 1 });
     });
     expect(document.activeElement).toBe(field());
-    expect(body().style.background).toBe(gradient(40));
-  });
-
-  it("switching the composer off while its field is focused restores the gradient", () => {
-    setOpacity(40);
-    mount();
-    act(() => field().focus());
-    expect(body().style.background).toBe(SOLID);
-    // The field unmounts with focus in it, which fires no blur.
-    act(() => writePreference(preferences.answerComposerEnabled, false));
-    expect(screen.queryByTestId(`answer-pane-composer-${SESSION}`)).toBeNull();
     expect(body().style.background).toBe(gradient(40));
   });
 

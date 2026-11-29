@@ -1174,14 +1174,6 @@ export const preferences = {
     codec: bool,
     portable: true,
   }),
-  /** Whether the answer pane carries a composer at all. On, as the pane ships. */
-  answerComposerEnabled: definePreference({
-    key: "speech.answerComposer.on", // was: nothing — the composer is new
-    scope: "global",
-    default: true,
-    codec: bool,
-    portable: true,
-  }),
   /**
    * The composer's quick-reply chips, one JSON value like the launcher row:
    * the list is ordered and its length is the user's. Global and portable —

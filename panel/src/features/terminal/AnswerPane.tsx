@@ -81,13 +81,12 @@ function offsetTopWithin(el: HTMLElement, container: HTMLElement): number {
 /**
  * How short the pane may be dragged, and how far one arrow key moves it.
  *
- * The floor leaves the meta row and a line or two of the answer above it: a
+ * The floor leaves room for a line or two of the answer above it: a
  * pane shorter than that has stopped being a pane and is merely in the way of
  * the terminal it was dragged out of. There is no matching CEILING constant —
  * see {@link AnswerPane} on why the ceiling is measured rather than declared.
  *
- * This is the floor with the composer OFF. With it on, see
- * {@link minPaneHeight}: the composer's rows are chrome the answer cannot
+ * This is the bare floor; see {@link minPaneHeight} for the real one: the composer's rows are chrome the answer cannot
  * shrink into, and a fixed 120 left the pane's own drag row pushed ~59px
  * below the pane at the default field height.
  */
@@ -110,7 +109,7 @@ function answerBodyGradient(opacity: number): string {
  * (whose stored height already includes its own 13px of padding), with the
  * composer on: the grip (7), the chip row (~35: 8px padding, 1px seam, the
  * chip and its 4px margin — always drawn, since the `/ skills` chip and the
- * shortcut chips sit in it with nothing attached), the meta row, the key hint
+ * shortcut chips sit in it with nothing attached), the key hint
  * and the pane's drag row (7). Measured in a browser at 97px — 159px of fixed chrome at the default
  * 62px field, 145px at the 48px floor.
  * Pinned against the stylesheet by `AnswerPane.resize.test.tsx`.
@@ -121,15 +120,13 @@ export const ANSWER_PANE_COMPOSER_CHROME = 97;
 export const ANSWER_PANE_BODY_FLOOR = 44;
 
 /**
- * The pane's floor for a composer that is `composerOn` with a field row
- * `composerHeight` tall: every fixed row plus the body's floor, never below
- * {@link MIN_PANE_HEIGHT}. It follows the field, so a taller reply box raises
+ * The pane's floor for a composer with a field row `composerHeight` tall:
+ * every fixed row plus the body's floor, never below {@link MIN_PANE_HEIGHT}. It follows the field, so a taller reply box raises
  * the floor rather than pushing the drag row out of the pane. A chip row that
  * wraps (many attachments) or the send-failed line is not counted: both are
  * transient, and a floor sized for them would waste the terminal all day.
  */
-export function minPaneHeight(composerOn: boolean, composerHeight: number): number {
-  if (!composerOn) return MIN_PANE_HEIGHT;
+export function minPaneHeight(composerHeight: number): number {
   const { min, max } = ANSWER_COMPOSER_BOUNDS;
   const field = Math.min(max, Math.max(min, composerHeight));
   return Math.max(MIN_PANE_HEIGHT, ANSWER_PANE_COMPOSER_CHROME + field + ANSWER_PANE_BODY_FLOOR);
@@ -263,10 +260,6 @@ export function AnswerPane({
   send,
   focusTerminal,
 }: AnswerPaneProps) {
-  // Global, and read here rather than passed in: whether a pane carries a
-  // composer at all is one answer for the whole panel, so the pane reads and
-  // writes it directly.
-  const [composerOn, setComposerOn] = usePreference(preferences.answerComposerEnabled);
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   /**
@@ -281,7 +274,7 @@ export function AnswerPane({
     preferences.answerComposerHeight,
     projectOfSession(sessionId),
   );
-  const floor = minPaneHeight(composerOn, composerHeight);
+  const floor = minPaneHeight(composerHeight);
   const bounds: RowBounds = useMemo(
     () => ({
       min: floor,
@@ -350,7 +343,7 @@ export function AnswerPane({
 
   // The body's bottom-edge opacity, one global portable value — see its
   // declaration. Below 100 the pane goes transparent behind the body and
-  // the body paints the fade; the meta row and the composer keep the ground.
+  // the body paints the fade; the composer's rows keep the ground.
   const [opacityBottom] = usePreference(preferences.answerOpacityBottom);
   /**
    * Whether the composer's field holds focus — kept on its own because it is
@@ -387,12 +380,6 @@ export function AnswerPane({
     if (waveShown) setSolidByGesture(false);
     else if (seen.waveShown) setSolidByGesture(composerFocused);
     else setSolidByGesture(true);
-  }
-  // A field removed while it holds focus fires no blur, so switching the
-  // composer off would leave the body solid over a composer that is gone.
-  if (!composerOn && composerFocused) {
-    setComposerFocused(false);
-    setSolidByGesture(false);
   }
   const isComposerField = (target: EventTarget | null): boolean =>
     target instanceof Element && target.classList.contains("answer-pane-composer-field");
@@ -664,49 +651,22 @@ export function AnswerPane({
           <CopyIconButton value={answer.text} label="Copy answer as Markdown" />
         </span>
       ) : null}
-      {/* The pane's switch, directly under the text and ABOVE the composer.
-          design.md's order, and the reason for it: the composer is the reply,
-          so the switch that decides what the pane does belongs with the pane
-          rather than under the box you type into. Whether a new answer opens
-          the pane is not here: that is one Settings preference, read by
-          `TerminalView` when an answer arrives. Outside the scroll container,
-          so the row stays put while the text scrolls. */}
-      <div className="answer-pane-meta">
-        <label className="answer-pane-meta-label" htmlFor={`answer-pane-composer-on-${sessionId}`}>
-          <input
-            id={`answer-pane-composer-on-${sessionId}`}
-            data-testid={`answer-pane-composer-on-${sessionId}`}
-            type="checkbox"
-            checked={composerOn}
-            onChange={() => setComposerOn(!composerOn)}
-          />
-          {/* Named for what it does, not for the component it mounts: the
-              switch decides whether a reply typed here goes to the terminal. */}
-          Send to terminal
-        </label>
-      </div>
-      {/* The reply itself — the grip, the field and its key hint. Absent
-          entirely when the switch above is off, not hidden, so the height it
-          held goes back to the body, which is what "returns its height to the
-          text" means. */}
-      {composerOn ? (
-        <AnswerComposer
-          sessionId={sessionId}
-          send={send}
-          onSubmitted={onSubmitted}
-          maxRowHeight={
-            appliedHeight === null
-              ? undefined
-              : appliedHeight - ANSWER_PANE_COMPOSER_CHROME - ANSWER_PANE_BODY_FLOOR
-          }
-        />
-      ) : null}
+      <AnswerComposer
+        sessionId={sessionId}
+        send={send}
+        onSubmitted={onSubmitted}
+        maxRowHeight={
+          appliedHeight === null
+            ? undefined
+            : appliedHeight - ANSWER_PANE_COMPOSER_CHROME - ANSWER_PANE_BODY_FLOOR
+        }
+      />
       {/* The pane's own bottom edge — dragged up to uncover the terminal
           without closing the pane. Its own row at the foot of the column,
           rather than a rail floating on the pane's bottom edge, for the reason
           the composer's grip is a row: an absolutely positioned rail there
           would sit on the last 8px of whatever row happened to end up beneath
-          it — the key hint, or the field itself when the composer is off.
+          it — the key hint.
 
           Gated here as well as inside the primitive, exactly as the grip is:
           the row has a height of its own, so a mobile pane that rendered it

@@ -32,7 +32,6 @@ import {
   ANSWER_PANE_BODY_FLOOR,
   ANSWER_PANE_COMPOSER_CHROME,
   AnswerPane,
-  MIN_PANE_HEIGHT,
   minPaneHeight,
 } from "../AnswerPane";
 import { __resetSessionStoreForTests, refreshSessions } from "../sessionStore";
@@ -408,7 +407,7 @@ describe("the answer pane's floor", () => {
     const floor = dragToFloor();
     // The reviewer's browser measurement: 159px of chrome at the default 62px.
     expect(floor).toBeGreaterThanOrEqual(159 + ANSWER_PANE_BODY_FLOOR);
-    expect(floor).toBe(minPaneHeight(true, preferences.answerComposerHeight.default));
+    expect(floor).toBe(minPaneHeight(preferences.answerComposerHeight.default));
     expect(handle()!.getAttribute("aria-valuemin")).toBe(String(floor));
   });
 
@@ -416,12 +415,6 @@ describe("the answer pane's floor", () => {
     act(() => writePreference(preferences.answerComposerHeight, 200, PROJECT));
     renderPane();
     expect(dragToFloor()).toBe(ANSWER_PANE_COMPOSER_CHROME + 200 + ANSWER_PANE_BODY_FLOOR);
-  });
-
-  it("is the bare floor with the composer off", () => {
-    act(() => writePreference(preferences.answerComposerEnabled, false));
-    renderPane();
-    expect(dragToFloor()).toBe(MIN_PANE_HEIGHT);
   });
 
   /**
@@ -448,10 +441,6 @@ describe("the answer pane's floor", () => {
       cssPx(".answer-pane-composer-chip", "font-size") +
       cssPx(".answer-pane-composer-chip", "margin-bottom");
     const chipRow = pad(".answer-pane-chip-row", "top") + 1 /* seam */ + chip;
-    const meta =
-      pad(".answer-pane-meta", "top") +
-      pad(".answer-pane-meta", "bottom") +
-      cssPx(".answer-pane-meta", "font-size");
     const hint =
       pad(".answer-pane-hint", "top") +
       pad(".answer-pane-hint", "bottom") +
@@ -459,7 +448,6 @@ describe("the answer pane's floor", () => {
     return (
       cssPx(".answer-pane-grip", "height") +
       chipRow +
-      meta +
       hint +
       cssPx(".answer-pane-drag", "height")
     );
@@ -492,7 +480,7 @@ describe("the answer pane's floor", () => {
       // At the floor, the drag row is still inside the pane: every fixed row
       // (chip row included) plus the field plus the body's one line fits.
       const floor = dragToFloor();
-      expect(floor).toBe(minPaneHeight(true, field));
+      expect(floor).toBe(minPaneHeight(field));
       expect(floor).toBe(ANSWER_PANE_COMPOSER_CHROME + field + ANSWER_PANE_BODY_FLOOR);
       expect(floor).toBeGreaterThanOrEqual(declaredChrome() + field + ANSWER_PANE_BODY_FLOOR);
       cleanup();

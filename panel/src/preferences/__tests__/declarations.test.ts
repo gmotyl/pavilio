@@ -49,7 +49,6 @@ const PORTABLE = [
   "shell.sidebarOrder",
   "shell.starredCollapsed",
   "shell.starredOrder",
-  "speech.answerComposer.on",
   "speech.answerPane.autoOpen",
   "speech.answerPane.opacityBottom",
   "speech.engine",
@@ -205,7 +204,6 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
   // Per project, both of them: how much of a cell you hand to the answer is a
   // fact about the work, not a habit the whole panel shares.
   ["speech.answerComposer.height", 62, "project"],
-  ["speech.answerComposer.on", true, "global"],
   ["speech.answerPane.autoOpen", true, "global"],
   // Not a height so much as the word "full": taller than any terminal area, so
   // the pane clamps to the area it is in and an unresized one covers it.
@@ -480,8 +478,13 @@ describe("the launcher list and the answer composer", () => {
     expect(readPreference(preferences.terminalLaunchers)).toEqual(launchers);
   });
 
-  it("answerComposerEnabled defaults to on", () => {
-    expect(readPreference(preferences.answerComposerEnabled)).toBe(true);
+  it("there is no answerComposerEnabled preference", () => {
+    // The switch is gone: the composer is always shown. The removed names are
+    // built from parts so no source line still spells the retired identifier.
+    const removedName = ["answer", "Composer", "Enabled"].join("");
+    const removedKey = ["speech", "answerComposer", "on"].join(".");
+    expect(Object.keys(preferences)).not.toContain(removedName);
+    expect(ALL_PREFERENCES.map((p) => p.key)).not.toContain(removedKey);
   });
 
   it("answerComposerHeight is the first pane measurement declared non-portable", () => {
