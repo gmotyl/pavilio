@@ -356,6 +356,32 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
       expect(styleOf(scrub, "gap", width)).toBe("0px");
     }
   });
+  it("the rate and the eye are pushed to the right end of the row; the left group is not", () => {
+    // Cascade only (jsdom lays nothing out): the first right-group item resolves
+    // `margin-left: auto`, which a flex row turns into a right-aligned group.
+    renderBar();
+    const rate = screen.getByTestId("speech-bar-rate-alpha");
+    expect(rate.parentElement, "rate button is a direct row child").toBe(row());
+    const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
+    for (const width of [1280, 410, 360]) {
+      expect(styleOf(rate, "margin-left", width)).toBe("auto");
+      // The eye follows the rate directly: only the first of the group carries the auto margin.
+      expect(cascaded(eyeWrap, "margin-left", width)).toBe("0px");
+      for (const id of ["speech-bar-previous", "speech-bar-prev-unit", "speech-bar-playpause", "speech-bar-next-unit", "speech-bar-next"]) {
+        expect(cascaded(byId(id), "margin-left", width), `${id} at ${width}px`).toBeNull();
+      }
+    }
+  });
+
+  it("with no rate button the eye wrapper leads the right group", () => {
+    renderBar();
+    screen.getByTestId("speech-bar-rate-alpha").remove();
+    const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
+    for (const width of [1280, 410, 360]) {
+      expect(styleOf(eyeWrap, "margin-left", width)).toBe("auto");
+    }
+  });
+
   it("the bar is a size container, so compaction follows the tile and not the viewport", () => {
     renderBar();
     const bar = screen.getByTestId(`speech-bar-${KEY}`);

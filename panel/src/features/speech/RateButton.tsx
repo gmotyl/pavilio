@@ -24,7 +24,7 @@ export function RateButton({ project, testId }: { project: string; testId?: stri
       title={name}
       aria-label={name}
       data-testid={testId ?? `speech-bar-rate-${project}`}
-      className="speech-bar-btn"
+      className="speech-bar-btn speech-bar-rate"
       style={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
       onClick={() => setProjectRate(project, nextRatePreset(rate))}
     >

@@ -1074,6 +1074,22 @@ input[type="checkbox"] {
   flex: 0 0 auto;
 }
 
+/* The row's right group — rate, then (anything in between,) then the eye — sits
+   at the row's right edge. The underline used to be the in-flow flex-grow item
+   that pushed it there; out of flow it pushes nothing, so the FIRST item of the
+   group takes the free space as an auto margin: the rate button when there is
+   one, otherwise the eye wrapper (which then keeps no margin once a rate
+   precedes it, or the free space would split between the two). Where the row
+   is full (compact tiles) there is no free space and this is a no-op. */
+.speech-bar-row > .speech-bar-rate,
+.speech-bar-row > .speech-bar-eye-wrap {
+  margin-left: auto;
+}
+
+.speech-bar-rate ~ .speech-bar-eye-wrap {
+  margin-left: 0;
+}
+
 /* From 768px: a pill beside the eye. */
 .speech-bar-pill {
   font-family: "JetBrains Mono", monospace;
