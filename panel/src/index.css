@@ -737,6 +737,12 @@ input[type="checkbox"] {
    the speak control and the activity LED already share. */
 .speech-bar {
   flex: 0 0 auto;
+  /* The row's compaction (below) keys off THIS box, not the viewport: a tile in
+     a many-column grid is far narrower than the screen and its cell clips
+     (`overflow-hidden`), so a viewport query would leave a 160-400px tile
+     wearing the 424px desktop row and cut the eye off. Inline-size only: the
+     width never depends on the row's content, which is what makes it safe. */
+  container-type: inline-size;
   background: #17171d;
   border-bottom: 1px solid var(--border-strong);
 }
@@ -804,6 +810,7 @@ input[type="checkbox"] {
 }
 
 .speech-bar-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -906,6 +913,16 @@ input[type="checkbox"] {
   box-shadow: 0 0 0 1px rgba(158, 206, 106, 0.55);
 }
 
+/* The two separators are 1px items that each add a gap: with them the row's
+   fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
+   clip the eye. Below 424px the buttons' own gaps do the separating (the
+   mockup draws none). */
+@container (max-width: 423px) {
+  .speech-bar-sep {
+    display: none;
+  }
+}
+
 .speech-bar-sep {
   width: 1px;
   height: 22px;
@@ -913,148 +930,65 @@ input[type="checkbox"] {
   background: var(--border-subtle);
 }
 
+/* The buffering underline: a 4px read-out of the units, no gaps, not a
+   control. Blocks are equal and sit flush so a fully buffered answer reads as
+   one continuous green line. */
 .speech-bar-scrub {
+  /* Out of flow, along the row's bottom edge: the underline sits BENEATH the
+     buttons, as in the mockup, and takes no width from them. Inline it was a
+     60px-minimum flex item, which put the row's fixed content at ~410px and
+     clipped the eye off a 360px phone. The row's own padding (6px+) is deeper
+     than the 4px line, so it never touches a button. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 26px;
-  flex: 1 1 auto;
-  min-width: 60px;
-  padding: 0 1px;
-}
-
-/* ...but not before the cell has spoken. The transport strip is on the row
-   from mount now — the eye has a pane to open from the first launcher press,
-   so hiding the strip left that pane with no way back — and the launcher pills
-   share the line with it until the first answer lands. Two `flex: 1` boxes in
-   one 56px row is one too many, and the scrubber is the one with nothing in
-   it: no units, so no segments, so its `min-width` would hold a blank gap open
-   in exactly the space the pills are for.
-
-   LONGHANDS, not the `flex` shorthand. `flex: 0 0 0` would be shorter and
-   would also reset `flex-shrink`, which is not this rule's business; spelling
-   out the two parts that change says that the strip keeps shrinking like any
-   other item and simply stops CLAIMING width. The padding goes with them
-   because a 2px box between the transport and the pills is a gap nobody asked
-   for. Nothing here touches height — the row is a fixed 56px spent at mount,
-   and this rule must never be a reason it moves. */
-.speech-bar-scrub[data-empty="1"] {
-  flex-grow: 0;
-  flex-basis: 0;
-  min-width: 0;
+  align-items: stretch;
+  gap: 0;
+  height: 4px;
   padding: 0;
-}
-
-/* One segment per speech unit. The axis is UNITS, not seconds: a response is
-   many synthesized files, so there is no single timeline to scrub. */
-.speech-bar-seg {
-  position: relative;
-  height: 100%;
-  border-radius: 3px;
   background: var(--bg-elevated);
-  overflow: hidden;
-  cursor: pointer;
 }
 
-.speech-bar-seg[data-segment="played"] {
-  background: color-mix(in srgb, var(--speech-seg) 32%, transparent);
+/* ...but not before the cell has spoken: no units, no segments, nothing to
+   draw — and the launcher pills share the line. Gone rather than a bare 4px
+   rail. The row is a fixed 56px either way. */
+.speech-bar-scrub[data-empty="1"] {
+  display: none;
 }
 
-/* Ready: the audio is in hand, so a click starts with no wait.
+/* One block per speech unit. The axis is UNITS, not seconds: a response is
+   many synthesized files. Colours: ready/played soft green, playing full green,
+   warming red (synthesis in flight), cold dark (nothing requested). No cursor,
+   no outline except the hint, no radius: the blocks are not clickable and must tile flush. */
+.speech-bar-seg {
+  height: 100%;
+  background: #0b0b0d;
+}
 
-   THE NEUTRAL PAIR GETS THE LUMINANCE, AND THAT IS A CHOICE, NOT AN EQUATION.
-   `ready` and `cold` are the one pair with no hue between them, so their whole
-   separation has to come from the FILL; `played` is green and `warming` is red,
-   so each keeps a second cue no matter where it sits on the luminance axis.
-   Measured over the bar's own ground, `rgba(26,27,38,.97)`, this 18%-white fill
-   buys cold ↔ ready 1.941 : 1 — up from 1.023 : 1, when `ready` was a 1px inset
-   outline on a 26px strip cut into six — and spends played ↔ ready down to
-   1.191 : 1 and warming ↔ ready to 1.490 : 1.
-
-   No arithmetic forced that. Lightening `ready` ABOVE `played` clears both
-   pairs at once: `rgba(255,255,255,0.45)` measures played ↔ ready 2.11 and
-   cold ↔ ready 4.88. (It is only below `played` that the two constraints have
-   no neutral solution.) It is rejected on HIERARCHY. `playing` is the one
-   segment the eye must land on first, and it says so with a bright green fill;
-   a near-white `ready` would out-shout it, and a strip where the warm-but-not-
-   playing units glare louder than the unit actually speaking is a worse strip
-   than one where played ↔ ready is thin. The trade is deliberate: hierarchy
-   first, and the neutral pair takes what luminance is left under it.
-
-   The green hairline stays: it is the existing "in hand" hint, and the fill now
-   does the work it was being asked to do alone.
-
-   KNOWN LIMIT — the played ↔ ready cue is hue-assisted, so it degrades by
-   deficiency rather than failing uniformly. Green → slate survives the common
-   dichromacies, because deuteranopes and protanopes read the green as a yellow
-   and keep the blue-yellow axis intact: ΔE2000 15.3 under deuteranopia and 16.9
-   under protanopia, both far above a just-noticeable difference. Under
-   achromatopsia it is gone — nothing is left but the 1.191 : 1 luminance, which
-   is effectively identical. Closing that needs a non-colour mark on `played`
-   (a hatch or a baseline rule, the way `cold` already carries one); not done
-   here. */
+.speech-bar-seg[data-segment="played"],
 .speech-bar-seg[data-segment="ready"] {
-  background: rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--speech-seg) 28%, transparent);
+  background: color-mix(in srgb, var(--speech-seg) 45%, transparent);
 }
 
-/* Warming: requested, socket open, audio not here yet.
-
-   Not a new colour — this is what `.terminal-speak[data-speech="preparing"]`
-   and `[data-speech="stalled"]` already mean, *the panel is waiting for the
-   voice*, at unit granularity rather than cell. Red is never terminal here
-   either: a failed synthesis evicts the cache entry and the segment returns to
-   `cold`, the honest state for a unit nothing is fetching. */
 .speech-bar-seg[data-segment="warming"] {
-  background: var(--red-dim);
-  box-shadow: inset 0 0 0 1px var(--red);
+  background: var(--red);
 }
 
-/* Cold: nothing has been requested. A well cut into the bar rather than a
-   hairline drawn around one. Clicking it is still allowed — the run then
-   reports the existing `stalled` red until the unit lands.
-
-   `background-color` and `background-image` as LONGHANDS, deliberately: the
-   `background` shorthand resets `background-color` to transparent, which is why
-   cold used to be 5%-white hatching over bare bar ground and only 1.023 : 1
-   from a solid `ready`. The hatch stays as texture; the fill is now the fill. */
 .speech-bar-seg[data-segment="cold"] {
-  background-color: rgba(0, 0, 0, 0.55);
-  background-image: repeating-linear-gradient(
-    115deg,
-    rgba(255, 255, 255, 0.05) 0 3px,
-    transparent 3px 7px
-  );
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  background: #0b0b0d;
 }
 
 .speech-bar-seg[data-segment="playing"] {
-  background: color-mix(in srgb, var(--speech-seg) 18%, transparent);
-  box-shadow: inset 0 0 0 1px var(--speech-seg);
+  background: var(--speech-seg);
 }
 
-/* The segment a hovered page block would start at (`PlayFromHere`): the
-   mockup's hint outline. Outline, not border, so the segment keeps its width
-   and stays clickable as any other. */
+/* The block a hovered page block would start at (`PlayFromHere`). Outline, not
+   border, so the block keeps its width. */
 .speech-bar-seg[data-hint] {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
-}
-
-.speech-bar-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: #9ece6a;
-  opacity: 0.75;
-}
-
-.speech-bar-head {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--text-primary);
 }
 
 /* The launchers, which fill the row until the cell has spoken — where the
@@ -1111,16 +1045,116 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
-/* How many answers are waiting behind this one. */
+/* ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one
+   dimming rule (opacity 0.6, see `.speech-bar-btn[disabled]`) and drops to the
+   neutral secondary ink: a button with no neighbour is "nothing there", never
+   an alarm, so it is neither green nor the warming red. The hover rule is
+   restated because `.speech-bar-btn:hover:not([disabled])` would turn the
+   green glyph white. */
+.speech-bar-btn.speech-bar-unit-step {
+  color: var(--speech-seg);
+}
+
+.speech-bar-btn.speech-bar-unit-step[disabled] {
+  color: var(--text-secondary);
+}
+
+.speech-bar-btn.speech-bar-unit-step:hover:not([disabled]) {
+  background: color-mix(in srgb, var(--speech-seg) 14%, transparent);
+  color: var(--speech-seg);
+}
+
+/* ▶ while the next unit is still synthesizing: the buffering underline's red,
+   so the user sees the jump is not available yet. Still clickable. Disabled
+   wins (the `:not([disabled])` guard): "nothing there" is never an alarm. The
+   hover rule repeats the colour or the green hover rule above would win. */
+.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:not([disabled]),
+.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:hover:not([disabled]) {
+  color: var(--red);
+}
+
+/* The eye and the answers waiting behind this one. The wrapper is the pill's
+   containing block on phones; on wider screens it is just a flex pair. */
+.speech-bar-eye-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* The row's right group — rate, then (anything in between,) then the eye — sits
+   at the row's right edge. The underline used to be the in-flow flex-grow item
+   that pushed it there; out of flow it pushes nothing, so the FIRST item of the
+   group takes the free space as an auto margin: the rate button when there is
+   one, otherwise the eye wrapper (which then keeps no margin once a rate
+   precedes it, or the free space would split between the two). Where the row
+   is full (compact tiles) there is no free space and this is a no-op. */
+.speech-bar-row > .speech-bar-rate,
+.speech-bar-row > .speech-bar-eye-wrap {
+  margin-left: auto;
+}
+
+.speech-bar-rate ~ .speech-bar-eye-wrap {
+  margin-left: 0;
+}
+
+/* From 768px: a pill beside the eye. */
 .speech-bar-pill {
   font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--accent-dim);
-  color: var(--accent);
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
   white-space: nowrap;
   flex: 0 0 auto;
+}
+
+/* Below 768px the SAME element is a badge on the eye's top-right corner —
+   CSS only, so the markup, the test id and the count never move. It is taken
+   out of flow, so the row loses nothing to it. */
+@container (max-width: 767px) {
+  .speech-bar-pill {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background-color: var(--speech-seg);
+    color: #10200a;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+  }
+}
+
+/* Compact row, 350-409px: 8 x 40 buttons + 7 gaps x 2 + 8 padding = 342px (the
+   separators are hidden below 424px and the underline is out of flow), so
+   everything stays.
+   Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on the answer pane
+   replaces them and the unit steps (◀ ▶) remain. */
+@container (max-width: 409px) {
+  .speech-bar-row {
+    gap: 2px;
+    padding: 6px 4px;
+  }
+
+  .speech-bar-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@container (max-width: 349px) {
+  .speech-bar-btn.speech-bar-answer-step {
+    display: none;
+  }
 }
 
 /* The answer pane: the utterance under the cursor, rendered as markdown over
@@ -1155,7 +1189,7 @@ input[type="checkbox"] {
    words ("blend all the way to bottom, form on bottom no terminal visible"),
    and the superseded `max-height: 100%` was exactly the ceiling that allowed
    the short pane. The body takes the slack (see its `flex: 1 1 auto`), so the
-   composer and the switch row sit on the bottom edge whatever the answer's
+   composer sits on the bottom edge whatever the answer's
    length.
 
    All four insets are what an UNRESIZED pane is, and that stays the whole of
@@ -1194,7 +1228,7 @@ input[type="checkbox"] {
      well — that is what made the text read as a card's inside, and it is also
      the xterm's own ground (`--bg-base`), which is the one thing the pane must
      not look like. The seam left is the hairline on the composer's chip row,
-     below the meta row, when the composer is on. */
+     above the field. */
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   /* The column's one claimant of free space. A short answer leaves empty
@@ -1370,14 +1404,14 @@ input[type="checkbox"] {
   }
 }
 
-/* The reply, at the foot of the pane and under the two switches.
+/* The reply, at the foot of the pane and under the answer body.
 
    The third ground of the three lives on the FIELD inside this row, not on the
    row itself: the bar and the pane share `#17171d`, the xterm keeps `#1a1b26`,
    and what YOU type is neither agent nor shell, so the well is darker than
    both. Putting it on the field rather than the row is what makes the send
    button beside it read as part of the surface instead of as part of the input.
-   The seam with the switches above is the chip row's `border-top` — that row
+   The seam with the body above is the chip row's `border-top` — that row
    sits between the two (see `.answer-pane-chip-row`).
 
    The row paints the SPEECH ground, not the well: the well is the field's, so
@@ -1398,7 +1432,7 @@ input[type="checkbox"] {
    inside the dragged height it was paid for out of the field — 16.5px of
    field at the default 62px, less than one line. Out here the field's row
    keeps the whole stored height and the chip row adds its own (wrapping, when
-   attachments pile up). It carries the composer's seam with the switches
+   attachments pile up). It carries the composer's seam with the body
    above, since it is now the composer's first row. The top padding is the
    composer's old one; the chip's own 4px margin plus the field row's 3px is
    the settled mockup's 7px between the chips and the field. */
@@ -1668,7 +1702,7 @@ input[type="checkbox"] {
   background: rgba(229, 168, 75, 0.24);
 }
 
-/* The composer's drag handle: its own 7px row between the switches and the
+/* The composer's drag handle: its own 7px row between the chip row and the
    field, rather than a rail floating on the composer's top edge. Positioned,
    because the `PaneResizer` inside it is `absolute top-0`. */
 .answer-pane-grip {
@@ -1693,8 +1727,7 @@ input[type="checkbox"] {
    the terminal the pane covers. Its own 7px row rather than a rail floating on
    the pane's bottom edge, for the reason the composer's grip is a row: an
    absolutely positioned rail there would sit on the last 8px of whatever row
-   ended up beneath it — the key hint, or the field itself when the composer is
-   switched off. It wears the grip's own bar, because it is the same gesture in
+   ended up beneath it — the key hint, or the field itself. It wears the grip's own bar, because it is the same gesture in
    the same place on a different box, and a second bar drawn differently would
    read as a different control.
 
@@ -1803,37 +1836,6 @@ input[type="checkbox"] {
    mockup gives it (`.hintline .new`): the one part of the line that is new. */
 .answer-pane-hint-new {
   color: var(--accent);
-}
-
-/* The pane's two switches, right-aligned, directly under the text and ABOVE the
-   composer — design.md's order. Outside the scroll container so the row stays
-   put while the text scrolls. It paints the pane's ground itself — the pane is
-   transparent behind a faded body — and draws no rule: the seam below it is
-   the chip row's `border-top` (the composer's first row), and a second
-   hairline here would box the switches in between two lines. */
-.answer-pane-meta {
-  flex: none;
-  background: #17171d;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  padding: 5px 14px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.answer-pane-meta-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.answer-pane-meta input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--accent, #7aa2f7);
 }
 
 /* The right padding is the corner's: Copy as Markdown sits over the body's

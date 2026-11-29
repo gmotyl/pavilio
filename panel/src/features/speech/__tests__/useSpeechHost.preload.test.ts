@@ -1204,10 +1204,10 @@ describe("the scrubber's durations belong to an utterance, not to a cell", () =>
     expect(segmentAt(0)).toBe("cold");
     expect(segmentAt(1)).toBe("cold");
     expect(segmentAt(2)).toBe("cold");
-    // …and every width comes from `chars`: 240/300/240 of 780.
-    expect(widthOf(0)).toBeCloseTo(30.8, 1);
-    expect(widthOf(1)).toBeCloseTo(38.5, 1);
-    expect(widthOf(2)).toBeCloseTo(30.8, 1);
+    // …and the blocks are equal: a third each, whatever the lengths.
+    expect(widthOf(0)).toBeCloseTo(33.3, 1);
+    expect(widthOf(1)).toBeCloseTo(33.3, 1);
+    expect(widthOf(2)).toBeCloseTo(33.3, 1);
   });
 
   it("coming back out of a previous replay does not carry its durations forward", async () => {
@@ -1235,9 +1235,9 @@ describe("the scrubber's durations belong to an utterance, not to a cell", () =>
     expect([...host.unitDurationsFor("cell-a")]).toEqual([]);
 
     expect(segmentAt(0)).toBe("cold");
-    expect(widthOf(0)).toBeCloseTo(30.8, 1);
-    expect(widthOf(1)).toBeCloseTo(38.5, 1);
-    expect(widthOf(2)).toBeCloseTo(30.8, 1);
+    expect(widthOf(0)).toBeCloseTo(33.3, 1);
+    expect(widthOf(1)).toBeCloseTo(33.3, 1);
+    expect(widthOf(2)).toBeCloseTo(33.3, 1);
   });
 
   it("a barge-in onto the queued answer does not hand it the live run's durations", async () => {
@@ -1298,10 +1298,10 @@ describe("the scrubber's durations belong to an utterance, not to a cell", () =>
     expect(segmentAt(0)).toBe("playing");
     expect(segmentAt(1)).toBe("cold");
     expect(segmentAt(2)).toBe("cold");
-    // And the widths are still the character estimate: 240/300/240 of 780.
-    expect(widthOf(0)).toBeCloseTo(30.8, 1);
-    expect(widthOf(1)).toBeCloseTo(38.5, 1);
-    expect(widthOf(2)).toBeCloseTo(30.8, 1);
+    // And the blocks are still equal.
+    expect(widthOf(0)).toBeCloseTo(33.3, 1);
+    expect(widthOf(1)).toBeCloseTo(33.3, 1);
+    expect(widthOf(2)).toBeCloseTo(33.3, 1);
   });
 
   it("an arrival superseding a paused run does not hand the new answer its durations", async () => {
@@ -1339,9 +1339,9 @@ describe("the scrubber's durations belong to an utterance, not to a cell", () =>
     expect(segmentAt(0)).toBe("playing");
     expect(segmentAt(1)).toBe("cold");
     expect(segmentAt(2)).toBe("cold");
-    expect(widthOf(0)).toBeCloseTo(30.8, 1);
-    expect(widthOf(1)).toBeCloseTo(38.5, 1);
-    expect(widthOf(2)).toBeCloseTo(30.8, 1);
+    expect(widthOf(0)).toBeCloseTo(33.3, 1);
+    expect(widthOf(1)).toBeCloseTo(33.3, 1);
+    expect(widthOf(2)).toBeCloseTo(33.3, 1);
   });
 
   it("a replay of the measured answer keeps its own measurements", async () => {
@@ -1356,15 +1356,15 @@ describe("the scrubber's durations belong to an utterance, not to a cell", () =>
     await endCurrentUnit();
     await loadDuration(20);
 
-    // The cursor is on the utterance being measured, so the widths it learned
-    // are exactly the ones it may keep: 2s and 20s of 22.
+    // The cursor is on the utterance being measured, so what it measured
+    // is exactly what it may keep — and the blocks stay equal, measured or not.
     expect(host.queueFor("cell-a").cursor).toBe(1);
     expect([...host.unitDurationsFor("cell-a")]).toEqual([
       [0, 2],
       [1, 20],
     ]);
-    expect(widthOf(0)).toBeCloseTo(9.1, 1);
-    expect(widthOf(1)).toBeCloseTo(90.9, 1);
+    expect(widthOf(0)).toBeCloseTo(50, 1);
+    expect(widthOf(1)).toBeCloseTo(50, 1);
   });
 });
 

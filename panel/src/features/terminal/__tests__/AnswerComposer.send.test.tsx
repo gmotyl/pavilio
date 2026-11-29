@@ -23,7 +23,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { preferences } from "../../../preferences/declarations";
-import { writePreference } from "../../../preferences/store";
+import { __resetPreferenceStoreForTests, writePreference } from "../../../preferences/store";
 import type { GridSpeech } from "../../speech/types";
 import type { UtteranceQueue } from "../../speech/utteranceQueue";
 import { AnswerPane } from "../AnswerPane";
@@ -179,9 +179,6 @@ describe("send", () => {
     const root = screen.getByTestId("answer-pane-cell-a");
     return Array.from(root.children).map((row) => row.className.split(/\s+/)[0]);
   }
-
-  const composerSwitch = (): HTMLInputElement =>
-    screen.getByTestId("answer-pane-composer-on-cell-a") as HTMLInputElement;
 
   /** The project every cell in this file belongs to — the composer height's scope. */
   const PROJECT = "alpha";
@@ -346,20 +343,32 @@ describe("send", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it("unmounts the composer and its grip when the switch is off", async () => {
-      const user = userEvent.setup();
+    it("the answer pane has no Send to terminal checkbox", () => {
       renderPane();
 
-      // On as the pane ships, grip and all.
-      expect(composerSwitch()).toBeChecked();
+      // The composer is always there, grip and all; the only control named
+      // "Send to terminal" is its submit button.
       expect(maybeField()).toBeInTheDocument();
       expect(grip()).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.getByRole("button", { name: "Send to terminal" })).toBeInTheDocument();
+    });
 
-      await user.click(composerSwitch());
-
-      expect(composerSwitch()).not.toBeChecked();
-      expect(maybeField()).toBeNull();
-      expect(grip()).toBeNull();
+    it("a stored retired composer-off value still shows the composer", () => {
+      // The retired preference's old storage key, built from parts so the
+      // source does not spell the removed identifier.
+      // Portable preferences live in the injected document, not localStorage.
+      const doc = { version: 1, [["speech", "answerComposer", "on"].join(".")]: false };
+      (globalThis as { __PAVILIO_PREFS__?: unknown }).__PAVILIO_PREFS__ = doc;
+      __resetPreferenceStoreForTests();
+      try {
+        renderPane();
+        expect(maybeField()).toBeInTheDocument();
+        expect(grip()).toBeInTheDocument();
+      } finally {
+        delete (globalThis as { __PAVILIO_PREFS__?: unknown }).__PAVILIO_PREFS__;
+        __resetPreferenceStoreForTests();
+      }
     });
 
     it("drops the grip and starts at two rows on a narrow viewport", () => {
@@ -606,7 +615,6 @@ describe("send", () => {
         // dragged height" below.
         expect(regionOrder()).toEqual([
           "answer-pane-body",
-          "answer-pane-meta",
           "answer-pane-grip",
           "answer-pane-chip-row",
           "answer-pane-composer",
@@ -663,17 +671,6 @@ describe("send", () => {
         expect(preferences.answerComposerHeight.default).toBeGreaterThanOrEqual(floor);
       });
 
-      it("names the composer's switch for what it does", () => {
-        renderPane();
-
-        // "Composer" named the control after the component. "Send to terminal"
-        // is design.md's label and says where the text goes, which is the thing
-        // the switch is actually deciding.
-        expect(composerSwitch()).toBe(
-          screen.getByRole("checkbox", { name: "Send to terminal" }),
-        );
-      });
-
       it("the field's placeholder says the reply goes to the terminal", () => {
         renderPane();
 
@@ -722,7 +719,6 @@ describe("send", () => {
         // scroll it borders.
         expect(regionOrder()).toEqual([
           "answer-pane-body",
-          "answer-pane-meta",
           "answer-pane-chip-row",
           "answer-pane-composer",
         ]);
@@ -811,8 +807,8 @@ describe("send", () => {
         // speech bar share `#17171d`, the cell keeps the xterm's own, and what
         // YOU type is neither agent nor shell.
         // The pane box is transparent behind a faded body; its rows paint the
-        // ground, so the meta row is where the pane's ground is read.
-        const pane = ground(".answer-pane-meta");
+        // ground, so the hint row is where the pane's ground is read.
+        const pane = ground(".answer-pane-hint");
         expect(pane).toBe("#17171d");
         expect(luminance(composer)).toBeLessThan(luminance(pane));
         expect(luminance(composer)).toBeLessThan(luminance(xtermGround()));

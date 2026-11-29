@@ -41,7 +41,6 @@ const SAMPLES: Record<string, readonly unknown[]> = {
   "terminal.drawer.open": [true, false],
   "terminal.maximized": [true, false],
   "speech.answerPane.autoOpen": [true, false],
-  "speech.answerComposer.on": [true, false],
   "speech.pageCacheEnabled": [true, false],
   "time.form.resetAutoOnSave": [true, false],
   "plans.runBanner.expanded": [true, false],
@@ -165,7 +164,7 @@ const SAMPLES: Record<string, readonly unknown[]> = {
 };
 
 /** How many declarations the samples above are known to cover. */
-const DECLARATION_COUNT = 71;
+const DECLARATION_COUNT = 70;
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
 const globals = globalThis as unknown as PrefGlobals;

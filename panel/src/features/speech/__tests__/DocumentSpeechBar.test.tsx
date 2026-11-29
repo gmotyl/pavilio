@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { makeSpeech, resetSpeechHarness, selectSynth, synth, synthMock } from "./speech.harness";
 import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
 import type { SpeechUnit } from "../types";
+import { getAnswerPaneState } from "../../terminal/answerPaneState";
 import { DEFAULT_SPEECH_VOICE, setProjectVoice, voiceForDocKey } from "../voices";
 import { engineVoiceKey } from "../engines";
 import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
@@ -137,6 +138,35 @@ const cacheToggle = () => screen.queryByTestId(`speech-bar-page-cache-${KEY}`);
 const clearDisabled = () => (clearButton() as HTMLButtonElement | null)?.disabled === true;
 
 describe("DocumentSpeechBar", () => {
+  it("play does not open any answer pane (a page has none)", () => {
+    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(2) });
+    fireEvent.click(screen.getByTestId(`speech-bar-playpause-${KEY}`));
+    expect(getAnswerPaneState(KEY).open).toBe(false);
+  });
+
+  it("document bar has unit steps and no answer steps", () => {
+    const progress = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
+    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(4), progressFor: () => progress });
+
+    const prev = screen.getByTestId(`document-speech-bar-prev-unit-${KEY}`);
+    const play = screen.getByTestId(`speech-bar-playpause-${KEY}`);
+    const next = screen.getByTestId(`document-speech-bar-next-unit-${KEY}`);
+    // ◀ play ▶, in that order.
+    expect(prev.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(play.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(prev).not.toBeDisabled();
+    expect(next).not.toBeDisabled();
+    // No ⏮ ⏭ on a page.
+    expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
+    expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();
+    expect(document.querySelector(".speech-bar-answer-step")).toBeNull();
+
+    fireEvent.click(next);
+    expect(stub.host!.onNextUnit).toHaveBeenCalledWith(KEY);
+    fireEvent.click(prev);
+    expect(stub.host!.onPrevUnit).toHaveBeenCalledWith(KEY);
+  });
+
   it("page row orders cache toggle, transport, share, clear icon", () => {
     cache.share = { cached: 4, bytes: 212 * 1024 };
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(6) });
@@ -172,9 +202,9 @@ describe("DocumentSpeechBar", () => {
     act(() => cache.changed());
     expect(cachedLabel()!.textContent).toBe("5 of 6 cached · 1.3 MB");
 
-    // Four buttons — cache toggle, play/pause, rate button, clear icon: no mode switch,
-    // previous/next, eye button, launchers or hide toggle.
-    expect(row.querySelectorAll("button")).toHaveLength(4);
+    // Six buttons — cache toggle, unit steps around play/pause, rate button, clear
+    // icon: no mode switch, answer steps, eye button, launchers or hide toggle.
+    expect(row.querySelectorAll("button")).toHaveLength(6);
     expect(screen.queryByTestId(`speech-bar-autoplay-${KEY}`)).toBeNull();
     expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
     expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();
@@ -239,15 +269,23 @@ describe("DocumentSpeechBar", () => {
     expect(stub.host?.onSpeak).toHaveBeenCalledWith(KEY);
   });
 
-  it("segment click jumps to that unit", () => {
+  it("document speech bar shows the same underline", () => {
     renderBar({
       stateFor: () => "speaking",
       unitsFor: () => unitList(3),
       progressFor: () => PLAYING_FIRST,
     });
 
-    fireEvent.click(screen.getByTestId(`speech-bar-segment-${KEY}-2`));
-    expect(stub.host?.onJumpToUnit).toHaveBeenCalledWith(KEY, 2);
+    // The cell bar's strip: equal blocks, one per unit, with the playing one marked.
+    const blocks = [0, 1, 2].map((index) => screen.getByTestId(`speech-bar-segment-${KEY}-${index}`));
+    expect(blocks.map((block) => block.getAttribute("data-segment"))[0]).toBe("playing");
+    for (const block of blocks) expect(Number.parseFloat(block.style.width)).toBeCloseTo(100 / 3, 1);
+    expect(screen.getByTestId(`speech-bar-scrubber-${KEY}`)).toHaveClass("speech-bar-scrub");
+
+    // Tapping a block does nothing: no jump, and the play control is not touched.
+    fireEvent.click(blocks[2]);
+    expect(stub.host?.onJumpToUnit).not.toHaveBeenCalled();
+    expect(stub.host?.onPause).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId(`speech-bar-playpause-${KEY}`));
     expect(stub.host?.onPause).toHaveBeenCalledWith(KEY);
@@ -571,7 +609,7 @@ describe("DocumentSpeechBar", () => {
     expect(cache.loadPageList).not.toHaveBeenCalled();
   });
 
-  it("scrubber segments still jump", () => {
+  it("underline blocks do not jump beside the cache controls", () => {
     cache.share = { cached: 3, bytes: 9000 };
     renderBar({
       stateFor: () => "speaking",
@@ -579,10 +617,9 @@ describe("DocumentSpeechBar", () => {
       progressFor: () => PLAYING_FIRST,
     });
 
-    // Mockup check — segments stay clickable beside the cache controls.
     expect(clearDisabled()).toBe(false);
     fireEvent.click(screen.getByTestId(`speech-bar-segment-${KEY}-1`));
-    expect(stub.host?.onJumpToUnit).toHaveBeenCalledWith(KEY, 1);
+    expect(stub.host?.onJumpToUnit).not.toHaveBeenCalled();
     expect(cache.clearPage).not.toHaveBeenCalled();
   });
 

@@ -1,15 +1,25 @@
-import { SkipBack, SkipForward } from "lucide-react";
+import { ChevronLeft, ChevronRight, SkipBack, SkipForward } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { RateButton } from "./RateButton";
 import { SpeechTransport } from "./SpeechTransport";
 import type { GridSpeech } from "./types";
 
-/** Previous/next around play/pause — the cell walks its answer queue; a page has none. */
+/**
+ * Steps around play/pause. The unit steps (◀ ▶) walk the units of the playing
+ * utterance and exist on a cell and on a page; the answer steps (⏮ ⏭) walk the
+ * cell's answer queue — a page has none, so it omits them.
+ */
 export interface SpeechRowStepControls {
-  onPrevious: () => void;
-  onNext: () => void;
-  canPrevious: boolean;
-  canNext: boolean;
+  onPrevious?: () => void;
+  onNext?: () => void; // answer steps — cell only
+  canPrevious?: boolean;
+  canNext?: boolean;
+  onPrevUnit: () => void;
+  onNextUnit: () => void; // unit steps — cell and page
+  canPrevUnit: boolean;
+  canNextUnit: boolean;
+  /** The next unit is still synthesizing: ▶ turns red (still clickable). */
+  nextUnitLoading?: boolean;
 }
 
 export interface SpeechRowProps {
@@ -43,8 +53,9 @@ export interface SpeechRowProps {
   /** The unit a hovered block would start at (`PlayFromHere`): its segment is outlined. */
   hintUnit?: number | null;
   /**
-   * Prefix of the row's own test ids — the root is `<prefix>-<key>`, the step
-   * controls `<prefix>-previous-<key>` / `<prefix>-next-<key>`. `"speech-bar"`
+   * Prefix of the row's own test ids — the root is `<prefix>-<key>`, the answer
+   * steps `<prefix>-previous-<key>` / `<prefix>-next-<key>` and the unit steps
+   * `<prefix>-prev-unit-<key>` / `<prefix>-next-unit-<key>`. `"speech-bar"`
    * keeps the cell's ids.
    */
   testIdPrefix: string;
@@ -66,8 +77,9 @@ export interface SpeechRowProps {
  * that keeps a press on the row from reaching a draggable/focusing container,
  * and the transport + scrubber read from the host by `speechKey`.
  *
- * Order inside the row: lead, separator, [previous], play/pause, [next,
- * separator], scrubber, [rate button], middleExtra, trail. The surfaces are slot-filling
+ * Order inside the row: lead, separator, [⏮ previous answer], [◀ previous
+ * unit], play/pause, [▶ next unit], [⏭ next answer, separator], scrubber,
+ * [rate button], middleExtra, trail. The surfaces are slot-filling
  * adapters — `SpeechControlBar` on a cell, `DocumentSpeechBar` on a page.
  */
 export function SpeechRow({
@@ -100,6 +112,9 @@ export function SpeechRow({
     speech.unitDurationsFor(speechKey),
   );
 
+  // Disabled wins: a button with no next unit is never the loading red.
+  const loadingNext = !!stepControls?.nextUnitLoading && !!stepControls.canNextUnit;
+
   return (
     <div
       className="speech-bar"
@@ -120,13 +135,13 @@ export function SpeechRow({
 
         <span className="speech-bar-sep" />
 
-        {stepControls ? (
+        {stepControls?.onPrevious ? (
           <button
             type="button"
             title="Previous answer"
             aria-label="Previous answer"
             data-testid={`${testIdPrefix}-previous-${speechKey}`}
-            className="speech-bar-btn"
+            className="speech-bar-btn speech-bar-answer-step"
             disabled={!stepControls.canPrevious}
             onClick={stepControls.onPrevious}
           >
@@ -144,28 +159,56 @@ export function SpeechRow({
           onPlay={() => speech.onSpeak(speechKey)}
           onPause={() => speech.onPause(speechKey)}
           onResume={() => speech.onResume(speechKey)}
-          onJumpToUnit={(index) => speech.onJumpToUnit(speechKey, index)}
-          onSeekWithinUnit={(seconds) => speech.onSeekWithinUnit(speechKey, seconds)}
           onPress={onPress}
           pulse={pulse}
           pending={pending}
           hintUnit={hintUnit}
-          // `next` sits between play/pause and the scrubber, so it rides in the
-          // transport's slot and the cell row's DOM order is what it was.
+          // ◀ sits before play/pause and ▶, ⏭ after it, so they ride in the
+          // transport's slots.
+          before={
+            stepControls ? (
+              <button
+                type="button"
+                title="Previous unit"
+                aria-label="Previous unit"
+                data-testid={`${testIdPrefix}-prev-unit-${speechKey}`}
+                className="speech-bar-btn speech-bar-unit-step"
+                disabled={!stepControls.canPrevUnit}
+                onClick={stepControls.onPrevUnit}
+              >
+                <ChevronLeft size={18} />
+              </button>
+            ) : undefined
+          }
           between={
             stepControls ? (
               <>
                 <button
                   type="button"
-                  title="Next answer"
-                  aria-label="Next answer"
-                  data-testid={`${testIdPrefix}-next-${speechKey}`}
-                  className="speech-bar-btn"
-                  disabled={!stepControls.canNext}
-                  onClick={stepControls.onNext}
+                  title={loadingNext ? "Next unit (still loading)" : "Next unit"}
+                  aria-label="Next unit"
+                  data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
+                  data-loading={loadingNext ? "true" : undefined}
+                  className="speech-bar-btn speech-bar-unit-step"
+                  disabled={!stepControls.canNextUnit}
+                  onClick={stepControls.onNextUnit}
                 >
-                  <SkipForward size={16} />
+                  <ChevronRight size={18} />
                 </button>
+
+                {stepControls.onNext ? (
+                  <button
+                    type="button"
+                    title="Next answer"
+                    aria-label="Next answer"
+                    data-testid={`${testIdPrefix}-next-${speechKey}`}
+                    className="speech-bar-btn speech-bar-answer-step"
+                    disabled={!stepControls.canNext}
+                    onClick={stepControls.onNext}
+                  >
+                    <SkipForward size={16} />
+                  </button>
+                ) : null}
 
                 <span className="speech-bar-sep" />
               </>

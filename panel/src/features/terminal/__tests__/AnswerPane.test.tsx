@@ -1060,11 +1060,11 @@ describe("rendering", () => {
         expect(body).toMatch(/position:\s*relative/);
         expect(body).toMatch(/display:\s*grid/);
 
-        // The switch row paints the same ground itself (the pane behind it is
-        // transparent). The composer's FIELD is the exception, deliberately: it
+        // The composer's rows paint the same ground themselves (the pane behind
+        // them is transparent). The composer's FIELD is the exception, deliberately: it
         // declares the third ground of design.md's three, darker than both, and
         // `AnswerComposer.send.test.tsx` ("send") reads that out of the stylesheet.
-        expect(background(".answer-pane-meta")).toBe(row);
+        expect(background(".answer-pane-hint")).toBe(row);
       });
 
       /**
@@ -1121,7 +1121,7 @@ describe("rendering", () => {
 
         // The rows below it take exactly their own height — neither grows into
         // the slack the body is claiming.
-        expect(cssRule(".answer-pane-meta")).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
+        expect(cssRule(".answer-pane-hint")).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
         expect(cssRule(".answer-pane-composer")).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
 
         // And the fade is gone with the reason for it. design.md masked the
@@ -1158,7 +1158,7 @@ describe("rendering", () => {
         const rows = Array.from(root.children);
         expect(rows.length).toBeGreaterThan(1);
         expect(rows.indexOf(body)).toBe(0);
-        expect(rows.some((row) => row.classList.contains("answer-pane-meta"))).toBe(true);
+        expect(rows.some((row) => row.classList.contains("answer-pane-hint"))).toBe(true);
       });
     });
   });
@@ -1205,7 +1205,6 @@ describe("copy as markdown", () => {
       expect(speech.onJumpToUnit).not.toHaveBeenCalled();
       expect(speech.onSpeak).not.toHaveBeenCalled();
       expect(speech.onResume).not.toHaveBeenCalled();
-      expect(speech.onSeekWithinUnit).not.toHaveBeenCalled();
     });
 
     it("no copy-all while waiting", () => {

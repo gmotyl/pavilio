@@ -635,7 +635,6 @@ export function useSpeechHost({
     // takes seconds and nothing else, because a seek has exactly one possible
     // subject — the run in the element — and no session to guard against.
     seekBackward: onSeekBackward,
-    seekWithinUnit: seekPlaybackWithinUnit,
     speakingSessionId,
     stop: stopPlayback,
     unitDurations,
@@ -1835,10 +1834,22 @@ export function useSpeechHost({
     };
   }, []);
 
+  /**
+   * The playhead of the key's speaking run — and only while that run is the
+   * utterance under the cursor. An answer-step moves the cursor without
+   * stopping the voice, so the cell can show B while A is still at unit 2;
+   * A's index means nothing for B's units, and every reader (the unit steps,
+   * the scrubber) draws B. Gated on the same measured utterance as
+   * `unitDurationsFor`.
+   */
   const progressFor = useCallback(
-    (sessionId: string): SpeechProgress | null =>
-      speakingRef.current === sessionId ? progressRef.current : null,
-    [],
+    (sessionId: string): SpeechProgress | null => {
+      if (speakingRef.current !== sessionId) return null;
+      const under = utteranceUnderCursor(queueFor(sessionId));
+      if (under && under.id !== measuredUtteranceRef.current) return null;
+      return progressRef.current;
+    },
+    [queueFor],
   );
 
   /**
@@ -1889,16 +1900,35 @@ export function useSpeechHost({
     [queueFor, speakUtterance, unlock],
   );
 
-  const onSeekWithinUnit = useCallback(
-    (sessionId: string, seconds: number): void => {
-      // The drag is only meaningful on the segment that is in the element, and
-      // only this cell's run has one. A stray call from any other bar must not
-      // move a run the user did not touch.
-      if (speakingSessionId !== sessionId) return;
-      seekPlaybackWithinUnit(seconds);
+  /**
+   * Step the key's utterance one unit forward or back, from the unit under the
+   * playhead (unit 0 for a key that is not running). Out of range does nothing
+   * — the index is clamped and nothing new starts.
+   *
+   * A cell goes through `onJumpToUnit`, so `unlock()` and the superseded stamp
+   * come with it. A page restarts through `speakDocument` with its own stored
+   * text (the utterance's text is the page source already stripped, and the
+   * same text keeps the same id, so the page is not re-landed).
+   */
+  const stepUnit = useCallback(
+    (key: string, delta: 1 | -1): void => {
+      const utterance = utteranceUnderCursor(queueFor(key));
+      if (!utterance) return;
+      const count = preparedFor(utterance, languageOf(utterance)).units.length;
+      const current = progressFor(key)?.unitIndex ?? 0;
+      const target = current + delta;
+      if (target < 0 || target >= count) return;
+      if (isDocSpeechKey(key)) {
+        speakDocument({ key, text: utterance.text, startUnit: target });
+        return;
+      }
+      onJumpToUnit(key, target);
     },
-    [seekPlaybackWithinUnit, speakingSessionId],
+    [languageOf, onJumpToUnit, preparedFor, progressFor, queueFor, speakDocument],
   );
+
+  const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
+  const onPrevUnit = useCallback((key: string): void => stepUnit(key, -1), [stepUnit]);
 
   const cycleSpeechMode = useCallback(
     (sessionId: string): void => {
@@ -2098,7 +2128,8 @@ export function useSpeechHost({
       progressFor,
       unitDurationsFor,
       onJumpToUnit,
-      onSeekWithinUnit,
+      onNextUnit,
+      onPrevUnit,
       preparingSessionIds,
       // The three the OS transport reads. They are run-level state, so they
       // move this object's identity when a run starts, is held or ends — which
@@ -2130,11 +2161,12 @@ export function useSpeechHost({
       onJumpToUnit,
       onNewestAnswer,
       onNext,
+      onNextUnit,
       onPause,
+      onPrevUnit,
       onPrevious,
       onResume,
       onSeekBackward,
-      onSeekWithinUnit,
       onSpeak,
       onStop,
       pausedSessionId,

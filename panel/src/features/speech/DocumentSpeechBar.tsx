@@ -7,6 +7,7 @@ import { formatBytes } from "./formatBytes";
 import { clearPage, loadPageList, pageCachedShare, subscribePageCache } from "./pageCache";
 import { SpeechRow } from "./SpeechRow";
 import { usePageSpeech, usePanelSpeech } from "./SpeechHostProvider";
+import { useUnitSteps } from "./useUnitSteps";
 import { usePocketVoicesSnapshot } from "./usePocketVoices";
 import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
 import { projectOfDocVoice, voiceForDocKey } from "./voices";
@@ -39,8 +40,8 @@ export interface DocumentSpeechBarProps {
  * page cache toggle (`speech.pageCacheEnabled`), then play/pause + scrubber,
  * then the page audio cache's share of the page — "N of M cached · size" — and
  * last the clear-cache icon. A page is not a terminal cell — it is never armed,
- * has no queue to step through and no answer pane to open — so the cell row's
- * mode switch, previous/next, eye button and launchers have no counterpart here.
+ * has no answer queue to step through (only ◀ ▶ over its units) and no answer pane to open — so the cell row's
+ * mode switch, answer steps, eye button and launchers have no counterpart here.
  *
  * Everything it shows is read from the panel's one host by the key, the same
  * way the cell bar reads a session: the page's run IS an utterance in the
@@ -75,6 +76,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
   useOpenaiVoicesSnapshot();
   usePocketVoicesSnapshot();
   const voice = voiceForDocKey(docKey);
+  const unitSteps = useUnitSteps(speech, docKey, voice);
 
   // One string snapshot, so `useSyncExternalStore` sees an unchanged share as
   // equal — `pageCachedShare` answers a fresh object on every call.
@@ -135,6 +137,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
       project={projectOfDocVoice(docKey)}
       testIdPrefix="document-speech-bar"
       hintUnit={hintUnit}
+      stepControls={unitSteps}
       lead={
         <button
           type="button"
