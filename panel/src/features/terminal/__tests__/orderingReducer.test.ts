@@ -523,4 +523,37 @@ describe("orderingReducer — filter", () => {
     expect(next.order).toEqual(five);
     expect(next.layout).toEqual(defaultLayout(["A", "B"]));
   });
+
+  // Tiling follows `order`, never the caller's keep order.
+  it("filter tiles kept sessions in order order, not keep order", () => {
+    const base = deepFreezeState({
+      order: ["A", "B", "C", "D"],
+      layout: defaultLayout(["A", "D"]),
+      minimised: ["B", "C"],
+    });
+
+    const next = orderingReducer(base, { type: "filter", keep: ["C", "A", "B"] });
+
+    expect(next.minimised).toEqual(["D"]);
+    expect(idsOf(next.layout)).toEqual(["A", "B", "C"]);
+    expect(next.layout).toEqual(defaultLayout(["A", "B", "C"]));
+  });
+
+  // A swap keeps the visible count, but the set changed, so custom seams still go.
+  it("filter re-tiles to the default preset on a same-count swap", () => {
+    const base = deepFreezeState({
+      order: ["A", "B", "C", "D"],
+      layout: [
+        { sessionId: "A", x: 0, y: 0, w: 30, h: 24 },
+        { sessionId: "B", x: 30, y: 0, w: 18, h: 24 },
+        { sessionId: "D", x: 0, y: 24, w: 48, h: 24 },
+      ],
+      minimised: ["C"],
+    });
+
+    const next = orderingReducer(base, { type: "filter", keep: ["A", "C", "D"] });
+
+    expect(next.minimised).toEqual(["B"]);
+    expect(next.layout).toEqual(expandPreset(["A", "C", "D"], getLayoutPresets(3)[0]));
+  });
 });
