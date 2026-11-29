@@ -1,12 +1,41 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+
+// The activity channel dials a WebSocket at import time; a socket that never
+// closes keeps its reconnect timer out of the timer table.
+vi.hoisted(() => {
+  class QuietSocket {
+    static OPEN = 1;
+    readyState = 0;
+    onopen: unknown = null;
+    onmessage: unknown = null;
+    onclose: unknown = null;
+    onerror: unknown = null;
+    close(): void {}
+    send(): void {}
+  }
+  (globalThis as unknown as { WebSocket: unknown }).WebSocket = QuietSocket;
+});
+
 import { TerminalsSurface } from "../TerminalsSurface";
+import { useTerminalOrdering } from "../useTerminalOrdering";
+import {
+  __resetAnswerWaitingForTests,
+  getAnswerWaiting,
+  noteSpeaking,
+  watchSessionActivity,
+} from "../answerWaiting";
+import {
+  _applyEventForTests,
+  _resetForTests as resetActivity,
+  type ActivityState,
+} from "../useTerminalActivityChannel";
 import type { LayoutPreset, TileLayout } from "../tileLayout";
 import type { TerminalHandle } from "../TerminalView";
 import type { SessionMeta } from "../useTerminalSessions";
 import { INERT_SPEECH } from "./speech.harness";
-import { forgetAnswerPane, setAnswerPaneOpen } from "../answerPaneState";
+import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
 import { installMatchMedia } from "../../../test-utils";
 
 const gridProps = vi.fn();
@@ -39,10 +68,28 @@ vi.mock("../terminalInstances", () => ({
   reconnectAllDisconnected: () => reconnectAllDisconnected(),
 }));
 vi.mock("../TerminalSpine", () => ({ TerminalSpine: () => <div /> }));
+// Off by default. When on, the grid mounts a stand-in for each visible cell's
+// speech bar, which pushes its voice state on mount and `false` on unmount.
+const cells = { mount: false, reading: new Set<string>() };
+function CellVoice({ id }: { id: string }) {
+  useEffect(() => {
+    noteSpeaking(id, cells.reading.has(id));
+    return () => noteSpeaking(id, false);
+  }, [id]);
+  return null;
+}
 vi.mock("../TerminalLayoutGrid", () => ({
   TerminalLayoutGrid: (props: Record<string, unknown>) => {
     gridProps(props);
-    return <div data-testid="grid" />;
+    const hidden = (props.minimisedIds as string[] | undefined) ?? [];
+    const visible = (props.sessions as SessionMeta[])
+      .map((s) => s.id)
+      .filter((id) => !hidden.includes(id));
+    return (
+      <div data-testid="grid">
+        {cells.mount && visible.map((id) => <CellVoice key={id} id={id} />)}
+      </div>
+    );
   },
 }));
 const shortcutBarProps = vi.fn();
@@ -69,8 +116,10 @@ function Harness({
   minimisedIds,
   onMinimise,
   onRestore,
+  onFilter,
   drawerOpen = false,
 }: {
+  onFilter?: (keep: string[]) => void;
   drawerOpen?: boolean;
   tiles?: TileLayout;
   onPlace?: (layout: TileLayout) => void;
@@ -109,6 +158,7 @@ function Harness({
       minimisedIds={minimisedIds}
       onMinimise={onMinimise}
       onRestore={onRestore}
+      onFilter={onFilter}
       speech={INERT_SPEECH}
     />
   );
@@ -624,5 +674,199 @@ describe("TerminalsSurface minimise", () => {
     );
     expect(onRestore).toHaveBeenCalledTimes(1);
     expect(onRestore).toHaveBeenCalledWith("c");
+  });
+});
+
+describe("TerminalsSurface Attention filter", () => {
+  // A focused idle, B busy, C attention, D idle.
+  const FOUR = [session("a"), session("b"), session("c"), session("d")];
+  const IDS = FOUR.map((s) => s.id);
+  let at = 0;
+  const activity = (id: string, state: ActivityState) => {
+    at += 1;
+    _applyEventForTests({ sessionId: id, state, at });
+  };
+  const onFilter = vi.fn();
+
+  /** The surface over the real ordering hook, as both hosts wire it. */
+  function OrderedHarness({ sessions = FOUR }: { sessions?: SessionMeta[] }) {
+    const ordering = useTerminalOrdering("vector", sessions);
+    const { syncIds } = ordering;
+    useEffect(() => syncIds(sessions.map((s) => s.id)), [syncIds, sessions]);
+    const ref = useRef<Map<string, TerminalHandle>>(new Map());
+    return (
+      <TerminalsSurface
+        currentProject="vector"
+        repos={[]}
+        sessions={ordering.orderedSessions}
+        focusedId="a"
+        onFocus={() => {}}
+        onDeleteSession={() => {}}
+        onUpdateSession={() => {}}
+        allSessions={[]}
+        maximized={false}
+        onToggleMaximize={() => {}}
+        drawerOpen={false}
+        onSetDrawerOpen={() => {}}
+        terminalHandlesRef={ref}
+        onCreateTerminal={() => {}}
+        onNavTo={() => {}}
+        tiles={ordering.tiles}
+        onPlace={ordering.placeTiles}
+        minimisedIds={ordering.minimisedIds}
+        onMinimise={ordering.minimise}
+        onRestore={ordering.restore}
+        onFilter={(keep) => {
+          onFilter(keep);
+          ordering.filter(keep);
+        }}
+        speech={INERT_SPEECH}
+      />
+    );
+  }
+
+  const lastGrid = () => gridProps.mock.calls.at(-1)![0] as Record<string, unknown>;
+  const pressToolbar = () =>
+    act(() => (toolbarProps.mock.calls.at(-1)![0].onAttentionFilter as () => void)());
+  const pressRail = () =>
+    act(() => (railProps.mock.calls.at(-1)![0].onAttentionFilter as () => void)());
+
+  beforeEach(() => {
+    // The busy spell's own debounce never elapses here: only the press hands over.
+    vi.useFakeTimers();
+    localStorage.clear();
+    resetActivity();
+    __resetAnswerWaitingForTests();
+    at = 0;
+    cells.mount = false;
+    cells.reading.clear();
+    onFilter.mockClear();
+    gridProps.mockClear();
+    toolbarProps.mockClear();
+    railProps.mockClear();
+    sendDismiss.mockClear();
+    reconnectOnActivate.mockClear();
+    reconnectSession.mockClear();
+    reconnectAllDisconnected.mockClear();
+    activity("b", "busy");
+    activity("c", "attention");
+    // Sessions are watched from creation, as `terminalInstances` does.
+    for (const id of IDS) watchSessionActivity(id);
+  });
+
+  afterEach(() => {
+    resetActivity();
+    __resetAnswerWaitingForTests();
+    cells.mount = false;
+    vi.useRealTimers();
+  });
+
+  it("Attention filter press keeps busy, attention and focused sessions", () => {
+    render(<OrderedHarness />);
+    expect(lastGrid().minimisedIds).toEqual([]);
+
+    pressToolbar();
+
+    expect(onFilter).toHaveBeenCalledWith(["a", "b", "c"]);
+    expect(lastGrid().minimisedIds).toEqual(["d"]);
+    // D sits in the tray/counter on both chromes.
+    expect(toolbarProps.mock.calls.at(-1)![0].minimisedIds).toEqual(["d"]);
+    expect(railProps.mock.calls.at(-1)![0].minimisedIds).toEqual(["d"]);
+  });
+
+  it("Attention filter restores a minimised busy session", () => {
+    render(<OrderedHarness />);
+    act(() => (lastGrid().onMinimise as (id: string) => void)("b"));
+    expect(lastGrid().minimisedIds).toEqual(["b"]);
+
+    pressRail();
+
+    expect(lastGrid().minimisedIds).toEqual(["d"]);
+  });
+
+  it("Attention filter puts busy kept cells on the wave and leaves attention cells on their answer", () => {
+    render(<OrderedHarness />);
+    expect(getAnswerWaiting("b").waiting).toBe(false);
+
+    pressToolbar();
+
+    expect(getAnswerWaiting("b").waiting).toBe(true);
+    expect(getAnswerWaiting("c").waiting).toBe(false);
+    expect(getAnswerWaiting("a").waiting).toBe(false);
+  });
+
+  // The wave is asked for after the commit: the restored cell's bar has pushed
+  // its real voice state by then, so the deferral is armed against it.
+  it("a restored busy cell whose voice reads hands over only when it falls silent", () => {
+    cells.mount = true;
+    cells.reading.add("b");
+    render(<OrderedHarness />);
+    act(() => (lastGrid().onMinimise as (id: string) => void)("b"));
+
+    pressToolbar();
+
+    expect(lastGrid().minimisedIds).toEqual(["d"]);
+    expect(getAnswerWaiting("b").waiting).toBe(false);
+
+    act(() => noteSpeaking("b", false));
+    expect(getAnswerWaiting("b").waiting).toBe(true);
+  });
+
+  it("Attention filter does not move focus, reconnect, dismiss attention or change Max", () => {
+    const onFocus = vi.fn();
+    const onToggleMaximize = vi.fn();
+    setAnswerPaneOpen("c", true);
+    const panes = () => IDS.map((id) => getAnswerPaneState(id).open);
+    const panesBefore = panes();
+    render(
+      <Harness
+        sessions={FOUR}
+        focusedId="a"
+        maximized
+        onFocus={onFocus}
+        onToggleMaximize={onToggleMaximize}
+        onFilter={onFilter}
+      />,
+    );
+
+    pressToolbar();
+    pressRail();
+
+    expect(onFilter).toHaveBeenCalledTimes(2);
+    expect(onFocus).not.toHaveBeenCalled();
+    expect(onToggleMaximize).not.toHaveBeenCalled();
+    expect(sendDismiss).not.toHaveBeenCalled();
+    expect(reconnectOnActivate).not.toHaveBeenCalled();
+    expect(reconnectSession).not.toHaveBeenCalled();
+    expect(reconnectAllDisconnected).not.toHaveBeenCalled();
+    expect(panes()).toEqual(panesBefore);
+    forgetAnswerPane("c");
+  });
+
+  it("later activity changes do not re-filter", () => {
+    render(<OrderedHarness />);
+    pressToolbar();
+    expect(lastGrid().minimisedIds).toEqual(["d"]);
+
+    act(() => {
+      activity("b", "idle");
+      activity("d", "busy");
+    });
+
+    expect(onFilter).toHaveBeenCalledTimes(1);
+    expect(lastGrid().minimisedIds).toEqual(["d"]);
+  });
+
+  it("a repeated press with nothing changed is a no-op", () => {
+    render(<OrderedHarness />);
+    pressToolbar();
+    const tiles = lastGrid().tiles;
+    const minimised = lastGrid().minimisedIds;
+
+    pressToolbar();
+
+    expect(onFilter).toHaveBeenCalledTimes(2);
+    expect(lastGrid().tiles).toBe(tiles);
+    expect(lastGrid().minimisedIds).toBe(minimised);
   });
 });

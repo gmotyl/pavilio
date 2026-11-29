@@ -3,6 +3,8 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const surfaceProps = vi.fn();
+const projectFilter = vi.fn();
+const allFilter = vi.fn();
 vi.mock("../TerminalsSurface", () => ({
   __esModule: true,
   default: (props: Record<string, unknown>) => {
@@ -27,10 +29,11 @@ vi.mock("../useTerminalSessions", async (orig) => ({
     tiles: [{ sessionId: "s1", x: 0, y: 0, w: 12, h: 12 }],
     placeTiles: () => {},
     applyPreset: () => {},
+    filter: projectFilter,
   }),
 }));
 vi.mock("../useAllTerminalSessions", () => ({
-  useAllTerminalSessions: () => ({ sessions: [], refresh: () => {} }),
+  useAllTerminalSessions: () => ({ sessions: [], refresh: () => {}, filter: allFilter }),
 }));
 vi.mock("../useTerminalMaximized", () => ({
   useTerminalMaximized: () => [false, () => {}, () => {}],
@@ -43,6 +46,7 @@ vi.mock("../../projects/useITermShortcuts", () => ({
 }));
 
 import ProjectTerminalsSurface from "../ProjectTerminalsSurface";
+import { TerminalsPage } from "../TerminalsPage";
 // The surface reads the panel's one speech host from context, so every mount
 // needs the provider above it — see SpeechHostProvider.
 import { TerminalSpeechHost } from "../TerminalSpeechHost";
@@ -87,5 +91,35 @@ describe("ProjectTerminalsSurface", () => {
     );
     const call = (useITermShortcuts as unknown as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0];
     expect(call.active).toBe(false);
+  });
+
+  // Each host hands the surface its own ordering's filter, so a press on a
+  // project tab never touches the global scope's minimised set, nor the reverse.
+  it("Attention filter acts on the surface's own scope", () => {
+    const pressed = () =>
+      surfaceProps.mock.calls.at(-1)![0].onFilter as (keep: string[]) => void;
+
+    render(
+      <MemoryRouter>
+        <TerminalSpeechHost>
+          <ProjectTerminalsSurface projectName="vector" active />
+        </TerminalSpeechHost>
+      </MemoryRouter>,
+    );
+    pressed()(["s1"]);
+    expect(projectFilter).toHaveBeenCalledWith(["s1"]);
+    expect(allFilter).not.toHaveBeenCalled();
+
+    projectFilter.mockClear();
+    render(
+      <MemoryRouter>
+        <TerminalSpeechHost>
+          <TerminalsPage />
+        </TerminalSpeechHost>
+      </MemoryRouter>,
+    );
+    pressed()(["s1"]);
+    expect(allFilter).toHaveBeenCalledWith(["s1"]);
+    expect(projectFilter).not.toHaveBeenCalled();
   });
 });

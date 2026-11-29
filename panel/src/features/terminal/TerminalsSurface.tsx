@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { TerminalToolbar } from "./TerminalToolbar";
 import { TerminalLayoutGrid } from "./TerminalLayoutGrid";
 import { TerminalShortcutBar } from "./TerminalShortcutBar";
@@ -24,6 +24,9 @@ import type { GridSpeech } from "../speech/types";
 import { TerminalFullscreenLayer } from "./TerminalFullscreenLayer";
 import type { TerminalFullscreen } from "./useTerminalFullscreen";
 import { useCloseFocusedShortcut } from "./useCloseFocusedShortcut";
+import { attentionFilterKeep, attentionFilterWaveIds } from "./attentionFilter";
+import { getActivityState } from "./useTerminalActivityChannel";
+import { showWave } from "./answerWaiting";
 
 export interface TerminalsSurfaceProps {
   // Current project context
@@ -74,6 +77,12 @@ export interface TerminalsSurfaceProps {
   onRestore?: (id: string) => void;
 
   /**
+   * Leave only `keep` visible on this surface's own scope (the Attention
+   * filter). Absent, the surface offers no filter control.
+   */
+  onFilter?: (keep: string[]) => void;
+
+  /**
    * The surface's speech host — one channel and one player for every cell it
    * renders. Required, so neither host can forget it; see {@link GridSpeech}.
    */
@@ -119,6 +128,7 @@ export function TerminalsSurface({
   minimisedIds = NONE,
   onMinimise,
   onRestore,
+  onFilter,
   speech,
   standalone = false,
   fill = false,
@@ -185,6 +195,26 @@ export function TerminalsSurface({
   useLayoutEffect(() => {
     if (focusedId && minimisedIds.includes(focusedId)) onRestore?.(focusedId);
   }, [focusedId, minimisedIds, onRestore]);
+
+  // One-shot: the keep set is read at the press and never re-evaluated. Not an
+  // activation, so no focus change, reconnect or dismiss; the focused session is
+  // always kept, so Max still shows it.
+  const [waveRequest, setWaveRequest] = useState<{ ids: string[] } | null>(null);
+  const handleAttentionFilter = () => {
+    if (!focusedId || !onFilter) return;
+    const keep = attentionFilterKeep(sessions, focusedId, getActivityState);
+    onFilter(keep);
+    // A new object per press, so a repeat press asks again.
+    setWaveRequest({ ids: attentionFilterWaveIds(keep, getActivityState) });
+  };
+  // After the commit, not in the handler: a restored cell's speech bar pushes
+  // its real voice state from its mount effect, which runs before this one, so
+  // the wave defers behind a sentence that cell is reading.
+  useEffect(() => {
+    if (!waveRequest) return;
+    for (const id of waveRequest.ids) showWave(id);
+  }, [waveRequest]);
+  const onAttentionFilter = onFilter ? handleAttentionFilter : undefined;
 
   // Sockets die in bursts, so the Reconnect control repairs all of them. With
   // nothing disconnected it keeps its second, deliberate use: repaint the pane
@@ -270,6 +300,7 @@ export function TerminalsSurface({
             onToggleMaximize={onToggleMaximize}
             onReorder={onReorder ?? (() => {})}
             onReconnect={handleReconnect}
+            onAttentionFilter={onAttentionFilter}
             onApplyPreset={onApplyPreset}
             minimisedIds={minimisedIds}
             onRestore={handleRestore}
@@ -289,6 +320,7 @@ export function TerminalsSurface({
               onCreateTerminal(opts || {});
             }}
             onReconnect={handleReconnect}
+            onAttentionFilter={onAttentionFilter}
             minimisedIds={minimisedIds}
             onRestore={handleRestore}
           />
