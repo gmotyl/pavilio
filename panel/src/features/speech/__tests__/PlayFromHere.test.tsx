@@ -368,9 +368,9 @@ describe("PlayFromHere", () => {
     fireEvent.mouseLeave(container.querySelector("[data-play-from-here]")!);
     await waitFor(() => expect(segment(unit)).not.toHaveAttribute("data-hint"));
 
-    // The segments stay clickable as today.
+    // The underline blocks are not clickable: no jump.
     fireEvent.click(segment(2));
-    expect(stub.host!.onJumpToUnit).toHaveBeenCalledWith(KEY, 2);
+    expect(stub.host!.onJumpToUnit).not.toHaveBeenCalled();
   });
 
   it("pressing play starts at the block's first unit and unfolds the bar", () => {

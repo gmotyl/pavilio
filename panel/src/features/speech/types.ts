@@ -247,12 +247,6 @@ export interface GridSpeech {
    */
   onNextUnit: (key: string) => void;
   onPrevUnit: (key: string) => void;
-  /**
-   * Move to `seconds` inside the unit this cell is speaking — a drag across the
-   * playing segment. Re-synthesizes nothing, and does nothing at all for a cell
-   * that is not the one running.
-   */
-  onSeekWithinUnit: (sessionId: string, seconds: number) => void;
 }
 
 /** One finished agent response, as the server hands it to the browser. */

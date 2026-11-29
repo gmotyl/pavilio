@@ -175,7 +175,6 @@ const speech: GridSpeech = {
   onNewestAnswer: vi.fn(),
   cycleSpeechMode: vi.fn(),
   onJumpToUnit: vi.fn(),
-  onSeekWithinUnit: vi.fn(),
   onNextUnit: vi.fn(),
   onPrevUnit: vi.fn(),
 };

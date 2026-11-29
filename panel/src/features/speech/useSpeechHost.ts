@@ -635,7 +635,6 @@ export function useSpeechHost({
     // takes seconds and nothing else, because a seek has exactly one possible
     // subject — the run in the element — and no session to guard against.
     seekBackward: onSeekBackward,
-    seekWithinUnit: seekPlaybackWithinUnit,
     speakingSessionId,
     stop: stopPlayback,
     unitDurations,
@@ -1919,17 +1918,6 @@ export function useSpeechHost({
   const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
   const onPrevUnit = useCallback((key: string): void => stepUnit(key, -1), [stepUnit]);
 
-  const onSeekWithinUnit = useCallback(
-    (sessionId: string, seconds: number): void => {
-      // The drag is only meaningful on the segment that is in the element, and
-      // only this cell's run has one. A stray call from any other bar must not
-      // move a run the user did not touch.
-      if (speakingSessionId !== sessionId) return;
-      seekPlaybackWithinUnit(seconds);
-    },
-    [seekPlaybackWithinUnit, speakingSessionId],
-  );
-
   const cycleSpeechMode = useCallback(
     (sessionId: string): void => {
       // Cycling is a click too, and it is the gesture the autoplay that follows
@@ -2130,7 +2118,6 @@ export function useSpeechHost({
       onJumpToUnit,
       onNextUnit,
       onPrevUnit,
-      onSeekWithinUnit,
       preparingSessionIds,
       // The three the OS transport reads. They are run-level state, so they
       // move this object's identity when a run starts, is held or ends — which
@@ -2168,7 +2155,6 @@ export function useSpeechHost({
       onPrevious,
       onResume,
       onSeekBackward,
-      onSeekWithinUnit,
       onSpeak,
       onStop,
       pausedSessionId,

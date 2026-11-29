@@ -1205,7 +1205,6 @@ describe("copy as markdown", () => {
       expect(speech.onJumpToUnit).not.toHaveBeenCalled();
       expect(speech.onSpeak).not.toHaveBeenCalled();
       expect(speech.onResume).not.toHaveBeenCalled();
-      expect(speech.onSeekWithinUnit).not.toHaveBeenCalled();
     });
 
     it("no copy-all while waiting", () => {

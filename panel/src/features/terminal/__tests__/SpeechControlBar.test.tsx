@@ -421,7 +421,7 @@ describe("SpeechControlBar", () => {
     expect(open.border).toBeUndefined();
   });
 
-  it("renders one segment per unit before anything is synthesized", () => {
+  it("underline has one equal-width block per unit", () => {
     const speech = speechWith({
       state: "ready",
       queue: queueWith({ current: utterance("u-1") }),
@@ -434,10 +434,10 @@ describe("SpeechControlBar", () => {
     render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
 
     expect(screen.getAllByTestId(/^speech-bar-segment-cell-a-/)).toHaveLength(3);
-    // Widths seeded from `SpeechUnit.chars`: 100/300/100 of 500.
-    expect(widthOf("cell-a", 0)).toBeCloseTo(20, 1);
-    expect(widthOf("cell-a", 1)).toBeCloseTo(60, 1);
-    expect(widthOf("cell-a", 2)).toBeCloseTo(20, 1);
+    // Equal blocks from arrival, whatever the units' lengths (100/300/100).
+    expect(widthOf("cell-a", 0)).toBeCloseTo(100 / 3, 1);
+    expect(widthOf("cell-a", 1)).toBeCloseTo(100 / 3, 1);
+    expect(widthOf("cell-a", 2)).toBeCloseTo(100 / 3, 1);
     // And none of them claims to be in hand.
     expect(screen.getByTestId("speech-bar-segment-cell-a-0")).toHaveAttribute(
       "data-segment",
@@ -445,11 +445,11 @@ describe("SpeechControlBar", () => {
     );
   });
 
-  it("a segment's width follows its real duration once known", () => {
+  it("underline blocks stay equal once durations are known", () => {
     const speech = speechWith({
       state: "speaking",
       queue: queueWith({ current: utterance("u-1") }),
-      // Equal character counts, so a chars-only bar would draw 50/50.
+      // Unequal measured durations; the blocks must not follow them.
       units: units(200, 200),
       progress: { unitIndex: 1, unitTime: 1, unitDuration: 3 },
       durations: new Map([
@@ -460,8 +460,8 @@ describe("SpeechControlBar", () => {
 
     render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
 
-    expect(widthOf("cell-a", 0)).toBeCloseTo(25, 1);
-    expect(widthOf("cell-a", 1)).toBeCloseTo(75, 1);
+    expect(widthOf("cell-a", 0)).toBeCloseTo(50, 1);
+    expect(widthOf("cell-a", 1)).toBeCloseTo(50, 1);
   });
 
   it("a unit in the synthesis cache is drawn ready, not cold", () => {
@@ -484,11 +484,6 @@ describe("SpeechControlBar", () => {
     expect(segmentAt("cell-a", 0)).toBe("cold");
     expect(segmentAt("cell-a", 1)).toBe("ready");
     expect(segmentAt("cell-a", 2)).toBe("cold");
-
-    // And a ready segment is still a jump: warm is about the wait, not about
-    // whether the click does anything.
-    fireEvent.click(screen.getByTestId("speech-bar-segment-cell-a-1"));
-    expect(speech.onJumpToUnit).toHaveBeenCalledWith("cell-a", 1);
   });
 
   it("a unit that has been heard stays played even while it is still warm", () => {
@@ -1014,42 +1009,94 @@ describe("SpeechControlBar", () => {
     });
   });
 
-  it("clicking a segment jumps to that unit", () => {
-    const speech = speechWith({
-      state: "ready",
-      queue: queueWith({ current: utterance("u-1") }),
-      units: units(200, 200, 200),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-    fireEvent.click(screen.getByTestId("speech-bar-segment-cell-a-2"));
-
-    expect(speech.onJumpToUnit).toHaveBeenCalledWith("cell-a", 2);
-  });
-
-  it("dragging the playing segment seeks within the unit", () => {
+  it("tapping an underline block does nothing", () => {
     const speech = speechWith({
       state: "speaking",
       queue: queueWith({ current: utterance("u-1") }),
-      units: units(200, 200),
+      units: units(200, 200, 200),
       progress: { unitIndex: 1, unitTime: 0.5, unitDuration: 4 },
       durations: new Map([[1, 4]]),
     });
 
     render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
 
-    const playing = screen.getByTestId("speech-bar-segment-cell-a-1");
-    boxFor(playing, 100, 200);
+    // Other blocks and the playing one alike: no jump, and no seek by press or drag.
+    for (const index of [0, 1, 2]) {
+      const block = screen.getByTestId(`speech-bar-segment-cell-a-${index}`);
+      boxFor(block, 100, 200);
+      fireEvent.click(block);
+      fireEvent.mouseDown(block, { clientX: 150 });
+      fireEvent.mouseMove(document, { clientX: 200 });
+      fireEvent.mouseUp(document, { clientX: 200 });
+    }
 
-    fireEvent.mouseDown(playing, { clientX: 150 });
-    fireEvent.mouseMove(document, { clientX: 200 });
-    fireEvent.mouseUp(document, { clientX: 200 });
-
-    // A quarter across a 4s unit, then half-way across it.
-    expect(speech.onSeekWithinUnit).toHaveBeenNthCalledWith(1, "cell-a", 1);
-    expect(speech.onSeekWithinUnit).toHaveBeenLastCalledWith("cell-a", 2);
-    // A drag is a seek, never a jump: the unit is already in the element.
     expect(speech.onJumpToUnit).not.toHaveBeenCalled();
+    expect(speech.onPause).not.toHaveBeenCalled();
+    expect(speech.onResume).not.toHaveBeenCalled();
+    expect(speech.onSpeak).not.toHaveBeenCalled();
+    // Not clickable to the eye either.
+    expect(declarationsOf(".speech-bar-seg").cursor).toBeUndefined();
+  });
+
+  it("underline blocks carry the five segment states", () => {
+    // Distinct lengths: the stub cache keys on the unit's text.
+    const all = units(100, 120, 140, 160, 180);
+    warm.add(all[1].text); // ready
+    warming.add(all[2].text); // warming
+    const speech = speechWith({
+      state: "speaking",
+      queue: queueWith({ current: utterance("u-1") }),
+      units: all,
+      progress: { unitIndex: 0, unitTime: 0, unitDuration: 4 },
+      // Unit 4 was in the element this run: played. Unit 3 is cold.
+      durations: new Map([[4, 2]]),
+    });
+
+    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
+
+    expect([0, 1, 2, 3, 4].map((index) => segmentAt("cell-a", index))).toEqual([
+      "playing",
+      "ready",
+      "warming",
+      "cold",
+      "played",
+    ]);
+    // Each state has its own colour rule in the stylesheet.
+    for (const state of ["played", "ready", "warming", "cold", "playing"]) {
+      const rule = declarationsOf(`.speech-bar-seg[data-segment="${state}"]`);
+      expect(rule.background ?? rule["background-color"]).toBeTruthy();
+    }
+  });
+
+  it("a fully buffered underline has no gaps between blocks", () => {
+    const all = units(200, 200, 200);
+    for (const unit of all) warm.add(unit.text);
+    const speech = speechWith({
+      state: "ready",
+      queue: queueWith({ current: utterance("u-1") }),
+      units: all,
+      progress: null,
+      durations: new Map<number, number>(),
+    });
+
+    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
+
+    // Blocks tile the strip exactly...
+    const total = [0, 1, 2].reduce((sum, index) => sum + widthOf("cell-a", index), 0);
+    expect(total).toBeCloseTo(100, 1);
+    // ...and the stylesheet puts nothing between them: no gap, no padding,
+    // no radius or outline that would cut the line into dashes. A 4px line.
+    const strip = declarationsOf(".speech-bar-scrub");
+    expect(strip.gap ?? "0").toMatch(/^0(px)?$/);
+    expect(strip.padding ?? "0").toMatch(/^0(px)?( 0(px)?)*$/);
+    expect(strip.height).toBe("4px");
+    const block = declarationsOf(".speech-bar-seg");
+    expect(block["border-radius"] ?? "0").toMatch(/^0(px)?$/);
+    expect(block["box-shadow"]).toBeUndefined();
+    expect(block.margin).toBeUndefined();
+    for (const state of ["ready", "played"]) {
+      expect(declarationsOf(`.speech-bar-seg[data-segment="${state}"]`)["box-shadow"]).toBeUndefined();
+    }
   });
 
   it("a cell with no utterance carries the transport, disabled", () => {

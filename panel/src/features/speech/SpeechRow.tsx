@@ -144,8 +144,6 @@ export function SpeechRow({
           onPlay={() => speech.onSpeak(speechKey)}
           onPause={() => speech.onPause(speechKey)}
           onResume={() => speech.onResume(speechKey)}
-          onJumpToUnit={(index) => speech.onJumpToUnit(speechKey, index)}
-          onSeekWithinUnit={(seconds) => speech.onSeekWithinUnit(speechKey, seconds)}
           onPress={onPress}
           pulse={pulse}
           pending={pending}

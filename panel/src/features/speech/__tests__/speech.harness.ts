@@ -458,7 +458,6 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     onJumpToUnit: vi.fn(),
     onNextUnit: vi.fn(),
     onPrevUnit: vi.fn(),
-    onSeekWithinUnit: vi.fn(),
     speakingSessionId: null,
     pausedSessionId: null,
     autoplaySessionIds: [],

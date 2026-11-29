@@ -239,15 +239,23 @@ describe("DocumentSpeechBar", () => {
     expect(stub.host?.onSpeak).toHaveBeenCalledWith(KEY);
   });
 
-  it("segment click jumps to that unit", () => {
+  it("document speech bar shows the same underline", () => {
     renderBar({
       stateFor: () => "speaking",
       unitsFor: () => unitList(3),
       progressFor: () => PLAYING_FIRST,
     });
 
-    fireEvent.click(screen.getByTestId(`speech-bar-segment-${KEY}-2`));
-    expect(stub.host?.onJumpToUnit).toHaveBeenCalledWith(KEY, 2);
+    // The cell bar's strip: equal blocks, one per unit, with the playing one marked.
+    const blocks = [0, 1, 2].map((index) => screen.getByTestId(`speech-bar-segment-${KEY}-${index}`));
+    expect(blocks.map((block) => block.getAttribute("data-segment"))[0]).toBe("playing");
+    for (const block of blocks) expect(Number.parseFloat(block.style.width)).toBeCloseTo(100 / 3, 1);
+    expect(screen.getByTestId(`speech-bar-scrubber-${KEY}`)).toHaveClass("speech-bar-scrub");
+
+    // Tapping a block does nothing: no jump, and the play control is not touched.
+    fireEvent.click(blocks[2]);
+    expect(stub.host?.onJumpToUnit).not.toHaveBeenCalled();
+    expect(stub.host?.onPause).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId(`speech-bar-playpause-${KEY}`));
     expect(stub.host?.onPause).toHaveBeenCalledWith(KEY);
@@ -571,7 +579,7 @@ describe("DocumentSpeechBar", () => {
     expect(cache.loadPageList).not.toHaveBeenCalled();
   });
 
-  it("scrubber segments still jump", () => {
+  it("underline blocks do not jump beside the cache controls", () => {
     cache.share = { cached: 3, bytes: 9000 };
     renderBar({
       stateFor: () => "speaking",
@@ -579,10 +587,9 @@ describe("DocumentSpeechBar", () => {
       progressFor: () => PLAYING_FIRST,
     });
 
-    // Mockup check — segments stay clickable beside the cache controls.
     expect(clearDisabled()).toBe(false);
     fireEvent.click(screen.getByTestId(`speech-bar-segment-${KEY}-1`));
-    expect(stub.host?.onJumpToUnit).toHaveBeenCalledWith(KEY, 1);
+    expect(stub.host?.onJumpToUnit).not.toHaveBeenCalled();
     expect(cache.clearPage).not.toHaveBeenCalled();
   });
 

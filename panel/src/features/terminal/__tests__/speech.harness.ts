@@ -39,7 +39,6 @@ export const INERT_SPEECH: GridSpeech = {
   progressFor: () => null,
   unitDurationsFor: () => NO_DURATIONS,
   onJumpToUnit: () => {},
-  onSeekWithinUnit: () => {},
   onNextUnit: () => {},
   onPrevUnit: () => {},
 };

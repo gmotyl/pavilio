@@ -1,12 +1,5 @@
 import { Pause, Play } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
 import type { CellSpeechState, SpeechUnit } from "./types";
 import type { SpeechProgress } from "./useSpeechPlayer";
@@ -20,7 +13,7 @@ export interface SpeechTransportProps {
   id: string;
   /** The run's state for this key, from the host's `stateFor`. */
   state: CellSpeechState;
-  /** The units of the utterance under the cursor — one scrubber segment each. */
+  /** The units of the utterance under the cursor — one underline block each. */
   units: readonly SpeechUnit[];
   /** Measured unit lengths in seconds, from the host's `unitDurationsFor`. */
   durations: ReadonlyMap<number, number>;
@@ -35,13 +28,6 @@ export interface SpeechTransportProps {
   onPlay: () => void;
   onPause: () => void;
   onResume: () => void;
-  /** A click on a segment other than the playing one. */
-  onJumpToUnit: (index: number) => void;
-  /**
-   * A press or drag inside the playing segment, in seconds into that unit.
-   * Omitted, the playing segment is inert to the pointer.
-   */
-  onSeekWithinUnit?: (seconds: number) => void;
   /**
    * Every press of play/pause, BEFORE the intent is resolved — including a
    * press that resolves to nothing. The cell bar hangs its send-wait and
@@ -53,27 +39,18 @@ export interface SpeechTransportProps {
   /** Whether a reply is on its way (`data-pending`). Defaults to off. */
   pending?: boolean;
   /**
-   * Rendered between the play/pause button and the scrubber. The cell bar puts
+   * Rendered between the play/pause button and the underline. The cell bar puts
    * its `next` control and a separator here, so the row's DOM order — and the
    * stylesheet and tests keyed on it — is unchanged by the extraction.
    */
   between?: ReactNode;
   /**
    * The unit a press elsewhere would land on — the page's hovered block
-   * (`PlayFromHere`). Its segment is outlined (`data-hint`); the segment stays
-   * clickable as any other. Omitted, nothing is outlined.
+   * (`PlayFromHere`). Its block is marked (`data-hint`). Omitted, nothing is
+   * marked.
    */
   hintUnit?: number | null;
 }
-
-/**
- * Characters per second to assume before anything has been measured. Only the
- * RATIOS between segments matter, so this is not a claim about the voice — it
- * is the scale that lets a measured unit (seconds) and an unmeasured one
- * (characters) share one axis. Once any unit has reported a real duration the
- * measured rate replaces it, so the bar sharpens rather than jumping.
- */
-const FALLBACK_CHARS_PER_SECOND = 15;
 
 /**
  * A monotonic counter, and the whole of the transport's cache snapshot.
@@ -111,34 +88,6 @@ function readCacheVersion(): number {
   return cacheVersion;
 }
 
-/** How long a unit is, in seconds — measured where it can be, estimated where not. */
-function segmentWeights(
-  units: readonly SpeechUnit[],
-  durations: ReadonlyMap<number, number>,
-): number[] {
-  let measuredChars = 0;
-  let measuredSeconds = 0;
-  units.forEach((unit, index) => {
-    const duration = durations.get(index);
-    if (duration !== undefined && duration > 0) {
-      measuredChars += unit.chars;
-      measuredSeconds += duration;
-    }
-  });
-
-  const rate = measuredSeconds > 0 ? measuredChars / measuredSeconds : FALLBACK_CHARS_PER_SECOND;
-
-  return units.map((unit, index) => {
-    const duration = durations.get(index);
-    if (duration !== undefined) return duration;
-    return Math.max(unit.chars, 1) / rate;
-  });
-}
-
-function clamp(value: number, low: number, high: number): number {
-  return Math.min(high, Math.max(low, value));
-}
-
 /** Per state, because two states raising the same intent still differ in why. */
 const PLAY_PAUSE_LABEL: Record<CellSpeechState, string> = {
   empty: "Nothing to speak yet",
@@ -159,7 +108,7 @@ function transportIntent(state: CellSpeechState): "speak" | "pause" | "resume" |
 }
 
 /**
- * The transport proper: the play/pause button and the segmented scrubber,
+ * The transport proper: the play/pause button and the buffering underline,
  * shared by the cell's {@link SpeechControlBar} and the document speech bar.
  * It knows nothing of arming, the queue, the answer pane or launchers — those
  * are the cell bar's, which passes what it needs in through the props and the
@@ -168,9 +117,9 @@ function transportIntent(state: CellSpeechState): "speak" | "pause" | "resume" |
  * Returns a fragment, not a wrapper: the two controls sit directly in the
  * host's flex row, which is what the `.speech-bar-*` stylesheet expects.
  *
- * Why the scrubber is segmented, and why it is pointer-only and hidden from
- * assistive tech, is told on `SpeechControlBar` in
- * `features/terminal/SpeechControlBar.tsx`.
+ * The underline is a read-out, not a control: N equal blocks, one per unit,
+ * coloured by `segmentStateFor` (what is buffered, what plays, what is being
+ * synthesized). It takes no pointer input and is hidden from assistive tech.
  */
 export function SpeechTransport({
   id,
@@ -182,8 +131,6 @@ export function SpeechTransport({
   onPlay,
   onPause,
   onResume,
-  onJumpToUnit,
-  onSeekWithinUnit,
   onPress,
   pulse = false,
   pending = false,
@@ -201,16 +148,9 @@ export function SpeechTransport({
   useSyncExternalStore(subscribeCacheVersion, readCacheVersion);
 
   const intent = transportIntent(state);
-  const weights = segmentWeights(units, durations);
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
 
   /** Nothing under the cursor yet — see the play button's `disabled`. */
   const silent = state === "empty";
-
-  /** The segment a drag is in, while a drag is in progress. */
-  const [dragging, setDragging] = useState<{ index: number; element: HTMLElement } | null>(null);
-  // Latest-ref so the document listeners below never close over a stale seek.
-  const seekRef = useRef<(clientX: number, index: number, element: HTMLElement) => void>(() => {});
 
   const segmentStateAt = (index: number): SegmentState => {
     // Read from the cache rather than tracked, because the warming cascade
@@ -229,45 +169,6 @@ export function SpeechTransport({
     if (state !== "playing" && durations.has(index)) return "played";
     return state;
   };
-
-  const seekAt = useCallback(
-    (clientX: number, index: number, element: HTMLElement): void => {
-      if (!onSeekWithinUnit) return;
-      const rect = element.getBoundingClientRect();
-      // jsdom — and a bar that has not been laid out yet — reports 0×0. A
-      // fraction of nothing is not a position.
-      if (!rect.width) return;
-
-      const duration = progress?.unitDuration ?? durations.get(index) ?? null;
-      // Nothing has said how long this unit is, so there is no second to seek
-      // to. The click still had an effect: it is a jump, handled by `onClick`.
-      if (duration === null) return;
-
-      const fraction = clamp((clientX - rect.left) / rect.width, 0, 1);
-      onSeekWithinUnit(fraction * duration);
-    },
-    [durations, progress, onSeekWithinUnit],
-  );
-  seekRef.current = seekAt;
-
-  useEffect(() => {
-    if (!dragging) return;
-
-    const move = (event: MouseEvent): void => {
-      seekRef.current(event.clientX, dragging.index, dragging.element);
-    };
-    const up = (event: MouseEvent): void => {
-      seekRef.current(event.clientX, dragging.index, dragging.element);
-      setDragging(null);
-    };
-
-    document.addEventListener("mousemove", move);
-    document.addEventListener("mouseup", up);
-    return () => {
-      document.removeEventListener("mousemove", move);
-      document.removeEventListener("mouseup", up);
-    };
-  }, [dragging]);
 
   return (
     <>
@@ -322,58 +223,29 @@ export function SpeechTransport({
         // `SpeechControlBar.alwaysTransport.test.tsx`, which measures what the
         // line can be squeezed to in both states.
         data-empty={silent ? "1" : undefined}
-        // A pointer affordance, hidden from assistive tech — see the note on
-        // `SpeechControlBar`. Announcing it would mean announcing one item per
-        // unit, and an answer runs to fifteen of them.
+        // A visual read-out, hidden from assistive tech: announcing it would
+        // mean one item per unit, and an answer runs to fifteen of them.
         aria-hidden="true"
       >
         {units.map((_unit, index) => {
           const segment = segmentStateAt(index);
-          const width = total > 0 ? (weights[index] / total) * 100 : 100 / units.length;
-          const fill =
-            segment === "playing" && progress?.unitDuration
-              ? clamp(progress.unitTime / progress.unitDuration, 0, 1) * 100
-              : 0;
 
           return (
             <div
-              // Index is the identity here: the segment IS unit n of this
+              // Index is the identity here: the block IS unit n of this
               // utterance, and a re-prepare rebuilds the array in place.
               key={index}
-              // No `role`, no `tabIndex`, no `aria-label`: this is a graphic a
-              // mouse can act on, not a control. `title` stays — it is a hover
-              // tooltip for the pointer user, and an `aria-hidden` subtree
-              // never announces it.
+              // No `role`, no `tabIndex`, no `aria-label`, no handlers: this is
+              // a graphic, not a control. `title` stays as a hover tooltip; an
+              // `aria-hidden` subtree never announces it.
               title={`Unit ${index + 1} of ${units.length}`}
               data-testid={`speech-bar-segment-${id}-${index}`}
               data-segment={segment}
               data-hint={index === hintUnit ? "1" : undefined}
               className="speech-bar-seg"
-              style={{ width: `${width}%` }}
-              onMouseDown={(e) => {
-                // A drag belongs to the unit already in the element: it moves
-                // `currentTime` and re-synthesizes nothing. Every other segment
-                // is a jump, which `onClick` raises.
-                if (segment !== "playing") return;
-                e.preventDefault();
-                const element = e.currentTarget;
-                setDragging({ index, element });
-                seekAt(e.clientX, index, element);
-              }}
-              onClick={() => {
-                if (segment === "playing") return;
-                // Cold included, deliberately: the run reports the existing
-                // `stalled` red until the unit lands, and then plays it.
-                onJumpToUnit(index);
-              }}
-            >
-              {segment === "playing" ? (
-                <>
-                  <span className="speech-bar-fill" style={{ width: `${fill}%` }} />
-                  <span className="speech-bar-head" style={{ left: `${fill}%` }} />
-                </>
-              ) : null}
-            </div>
+              // Equal blocks: the axis is units, whatever their lengths.
+              style={{ width: `${100 / units.length}%` }}
+            />
           );
         })}
       </div>
