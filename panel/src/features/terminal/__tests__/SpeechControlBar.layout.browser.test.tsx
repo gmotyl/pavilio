@@ -79,9 +79,23 @@ interface Won {
   order: number;
 }
 
+/**
+ * The width of `.speech-bar`, the size container, when it differs from the
+ * viewport (a narrow tile on a wide screen). Null: the bar fills the viewport,
+ * as it does on a phone.
+ */
+let containerOverride: number | null = null;
+
 function flatten(rules: CSSRuleList, width: number, out: CSSStyleRule[]): void {
   for (const rule of Array.from(rules)) {
-    if (rule.constructor.name === "CSSMediaRule" || (rule as CSSMediaRule).media !== undefined) {
+    if (rule.constructor.name === "CSSContainerRule") {
+      // Only `.speech-bar` is a container, so a `@container (…-width)` condition
+      // is evaluated against its width: the override, or the viewport.
+      const container = rule as unknown as CSSGroupingRule & { conditionText: string };
+      if (mediaMatches(container.conditionText, containerOverride ?? width)) {
+        flatten(container.cssRules, width, out);
+      }
+    } else if (rule.constructor.name === "CSSMediaRule" || (rule as CSSMediaRule).media !== undefined) {
       const media = rule as CSSMediaRule;
       if (mediaMatches(media.media.mediaText, width)) flatten(media.cssRules, width, out);
     } else if ((rule as CSSStyleRule).selectorText !== undefined) {
@@ -185,6 +199,10 @@ beforeEach(() => {
 afterEach(() => style.remove());
 
 describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
+  afterEach(() => {
+    containerOverride = null;
+  });
+
   it("unit step buttons are green and dim to 0.6 when disabled", () => {
     renderBar({ progress: { unitIndex: 0, unitTime: 0, unitDuration: 2 } });
     const prev = byId("speech-bar-prev-unit"); // first unit: no neighbour behind
@@ -337,5 +355,50 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
       expect(px(scrub, "bottom", width)).toBe(0);
       expect(styleOf(scrub, "gap", width)).toBe("0px");
     }
+  });
+  it("the bar is a size container, so compaction follows the tile and not the viewport", () => {
+    renderBar();
+    const bar = screen.getByTestId(`speech-bar-${KEY}`);
+    expect(styleOf(bar, "container-type", 1920)).toBe("inline-size");
+    // No compaction rule is left on the viewport.
+    for (const sel of [".speech-bar-sep", ".speech-bar-pill", ".speech-bar-answer-step"]) {
+      expect(css).not.toMatch(new RegExp(`@media[^{]*max-width[^{]*\\{\\s*(?:\\.speech-bar-btn)?${sel.replace(".", "\\.")}`));
+    }
+  });
+
+  it("a narrow tile on a wide viewport still fits the row and keeps the eye in flow", () => {
+    renderBar();
+    const SEPARATOR = 1;
+    const VIEWPORT = 1920;
+    const widthOf = (el: Element): number => {
+      const declared = px(el, "width", VIEWPORT);
+      if (declared !== null) return declared;
+      const kids = Array.from(el.children).filter(
+        (c) => cascaded(c, "display", VIEWPORT) !== "none" && cascaded(c, "position", VIEWPORT) !== "absolute",
+      );
+      return kids.reduce((n, c) => n + widthOf(c), 0) + (px(el, "gap", VIEWPORT) ?? 0) * (kids.length - 1);
+    };
+    // 424 full, 380 / 320 compact, 300 loses the answer steps; the 1920px
+    // viewport alone would have kept the full 44px row in every case.
+    for (const tile of [424, 409, 380, 350, 320, 300]) {
+      containerOverride = tile;
+      const items = Array.from(row().children).filter(
+        (c) => cascaded(c, "display", VIEWPORT) !== "none" && cascaded(c, "position", VIEWPORT) !== "absolute",
+      );
+      const padding = styleOf(row(), "padding", VIEWPORT).split(/\s+/).map(Number.parseFloat);
+      const content =
+        items.reduce((n, c) => n + (c.classList.contains("speech-bar-sep") ? SEPARATOR : widthOf(c)), 0) +
+        px(row(), "gap", VIEWPORT)! * (items.length - 1) +
+        (padding.length === 1 ? padding[0] * 2 : padding[1] * 2);
+      expect(content, `row content in a ${tile}px tile`).toBeLessThanOrEqual(tile);
+      expect(items).toContain(byId("speech-bar-eye").parentElement);
+    }
+    // And the viewport no longer matters: the same tile, any screen, same row.
+    containerOverride = 320;
+    expect(px(byId("speech-bar-playpause"), "width", 1920)).toBe(40);
+    expect(styleOf(byId("speech-bar-previous"), "display", 1920)).toBe("none");
+    expect(styleOf(byId("speech-bar-queue"), "position", 1920)).toBe("absolute");
+    containerOverride = 1000;
+    expect(px(byId("speech-bar-playpause"), "width", 360)).toBe(44);
   });
 });

@@ -737,6 +737,12 @@ input[type="checkbox"] {
    the speak control and the activity LED already share. */
 .speech-bar {
   flex: 0 0 auto;
+  /* The row's compaction (below) keys off THIS box, not the viewport: a tile in
+     a many-column grid is far narrower than the screen and its cell clips
+     (`overflow-hidden`), so a viewport query would leave a 160-400px tile
+     wearing the 424px desktop row and cut the eye off. Inline-size only: the
+     width never depends on the row's content, which is what makes it safe. */
+  container-type: inline-size;
   background: #17171d;
   border-bottom: 1px solid var(--border-strong);
 }
@@ -911,7 +917,7 @@ input[type="checkbox"] {
    fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
    clip the eye. Below 424px the buttons' own gaps do the separating (the
    mockup draws none). */
-@media (max-width: 423px) {
+@container (max-width: 423px) {
   .speech-bar-sep {
     display: none;
   }
@@ -1083,7 +1089,7 @@ input[type="checkbox"] {
 /* Below 768px the SAME element is a badge on the eye's top-right corner —
    CSS only, so the markup, the test id and the count never move. It is taken
    out of flow, so the row loses nothing to it. */
-@media (max-width: 767px) {
+@container (max-width: 767px) {
   .speech-bar-pill {
     position: absolute;
     top: 1px;
@@ -1108,7 +1114,7 @@ input[type="checkbox"] {
    everything stays.
    Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on the answer pane
    replaces them and the unit steps (◀ ▶) remain. */
-@media (max-width: 409px) {
+@container (max-width: 409px) {
   .speech-bar-row {
     gap: 2px;
     padding: 6px 4px;
@@ -1120,7 +1126,7 @@ input[type="checkbox"] {
   }
 }
 
-@media (max-width: 349px) {
+@container (max-width: 349px) {
   .speech-bar-btn.speech-bar-answer-step {
     display: none;
   }
