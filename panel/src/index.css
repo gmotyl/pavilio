@@ -1037,16 +1037,89 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
-/* How many answers are waiting behind this one. */
+/* ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one
+   dimming rule (opacity 0.6, see `.speech-bar-btn[disabled]`) and drops to the
+   neutral secondary ink: a button with no neighbour is "nothing there", never
+   an alarm, so it is neither green nor the warming red. The hover rule is
+   restated because `.speech-bar-btn:hover:not([disabled])` would turn the
+   green glyph white. */
+.speech-bar-btn.speech-bar-unit-step {
+  color: var(--speech-seg);
+}
+
+.speech-bar-btn.speech-bar-unit-step[disabled] {
+  color: var(--text-secondary);
+}
+
+.speech-bar-btn.speech-bar-unit-step:hover:not([disabled]) {
+  background: color-mix(in srgb, var(--speech-seg) 14%, transparent);
+  color: var(--speech-seg);
+}
+
+/* The eye and the answers waiting behind this one. The wrapper is the pill's
+   containing block on phones; on wider screens it is just a flex pair. */
+.speech-bar-eye-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* From 768px: a pill beside the eye. */
 .speech-bar-pill {
   font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--accent-dim);
-  color: var(--accent);
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
   white-space: nowrap;
   flex: 0 0 auto;
+}
+
+/* Below 768px the SAME element is a badge on the eye's top-right corner —
+   CSS only, so the markup, the test id and the count never move. It is taken
+   out of flow, so the row loses nothing to it. */
+@media (max-width: 767px) {
+  .speech-bar-pill {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background-color: var(--speech-seg);
+    color: #10200a;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+  }
+}
+
+/* Compact row, 350-409px: 8 x 40 + 7 x 2 + 8 = 342px, so everything stays.
+   Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on the answer pane
+   replaces them and the unit steps (◀ ▶) remain. */
+@media (max-width: 409px) {
+  .speech-bar-row {
+    gap: 2px;
+    padding: 6px 4px;
+  }
+
+  .speech-bar-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@media (max-width: 349px) {
+  .speech-bar-btn.speech-bar-answer-step {
+    display: none;
+  }
 }
 
 /* The answer pane: the utterance under the cursor, rendered as markdown over

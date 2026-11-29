@@ -168,12 +168,15 @@ describe("SpeechRow", () => {
     const ids = [
       `speech-bar-autoplay-${KEY}`,
       `speech-bar-previous-${KEY}`,
+      `speech-bar-prev-unit-${KEY}`,
       `speech-bar-playpause-${KEY}`,
+      `speech-bar-next-unit-${KEY}`,
       `speech-bar-next-${KEY}`,
       `speech-bar-scrubber-${KEY}`,
       `speech-bar-launchers-${KEY}`,
-      `speech-bar-eye-${KEY}`,
+      // The `+N` queue count sits beside the eye, ahead of it.
       `speech-bar-queue-${KEY}`,
+      `speech-bar-eye-${KEY}`,
     ];
     const els = ids.map((id) => screen.getByTestId(id));
     for (const el of els) expect(row!.contains(el)).toBe(true);
@@ -196,5 +199,114 @@ describe("SpeechRow", () => {
     const source = readFileSync(join(here, "..", "..", "terminal", "SpeechControlBar.tsx"), "utf8");
     expect(source).not.toMatch(/className="speech-bar-row"/);
     expect(source).not.toMatch(/className="speech-bar"/);
+  });
+});
+
+describe("unit step controls on the cell row", () => {
+  const unit = (i: number) => ({ text: `Unit ${i}.`, chars: 7, source: `Unit ${i}.` }) as never;
+  const UNITS = [unit(1), unit(2), unit(3)];
+  const at = (unitIndex: number) => ({ unitIndex, unitTime: 0, unitDuration: 2 });
+
+  function renderCell(over: {
+    progress: { unitIndex: number; unitTime: number; unitDuration: number | null } | null;
+    units?: unknown[];
+    state?: "ready" | "empty";
+    host?: Parameters<typeof makeSpeech>[0];
+  }) {
+    const state = over.state ?? "ready";
+    const speech = makeSpeech({
+      stateFor: () => state,
+      unitsFor: () => (over.units ?? UNITS) as never,
+      progressFor: () => over.progress,
+      ...over.host,
+    });
+    render(
+      <SpeechControlBar
+        sessionId={KEY}
+        speech={speech}
+        answerOpen={false}
+        onToggleAnswer={() => {}}
+        send={() => true}
+      />,
+    );
+    return speech;
+  }
+
+  const speechAt = (unitIndex: number) => {
+    const progress = at(unitIndex);
+    return makeSpeech({ stateFor: () => "ready", unitsFor: () => UNITS as never, progressFor: () => progress });
+  };
+
+  const prevUnit = () => screen.getByTestId(`speech-bar-prev-unit-${KEY}`) as HTMLButtonElement;
+  const nextUnit = () => screen.getByTestId(`speech-bar-next-unit-${KEY}`) as HTMLButtonElement;
+
+  it("row order is arm, previous answer, previous unit, play, next unit, next answer, rate, eye", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => [
+          { id: KEY, name: KEY, project: "p", cwd: "/srv/git/p", pid: 1, createdAt: "" },
+        ],
+      })),
+    );
+    try {
+      await refreshSessions();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    renderCell({ progress: at(1) });
+
+    const row = screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row")!;
+    const ids = [
+      `speech-bar-autoplay-${KEY}`,
+      `speech-bar-previous-${KEY}`,
+      `speech-bar-prev-unit-${KEY}`,
+      `speech-bar-playpause-${KEY}`,
+      `speech-bar-next-unit-${KEY}`,
+      `speech-bar-next-${KEY}`,
+      "speech-bar-rate-p",
+      `speech-bar-eye-${KEY}`,
+    ];
+    // The row's buttons, in DOM order, are exactly these (the scrubber is not a button).
+    const actual = [...row.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"));
+    expect(actual).toEqual(ids);
+  });
+
+  it("next unit button calls onNextUnit for the cell", () => {
+    const speech = renderCell({ progress: at(0) });
+    fireEvent.click(nextUnit());
+    expect(speech.onNextUnit).toHaveBeenCalledWith(KEY);
+    expect(speech.onPrevUnit).not.toHaveBeenCalled();
+  });
+
+  it("previous unit button calls onPrevUnit for the cell", () => {
+    const speech = renderCell({ progress: at(1) });
+    fireEvent.click(prevUnit());
+    expect(speech.onPrevUnit).toHaveBeenCalledWith(KEY);
+    expect(speech.onNextUnit).not.toHaveBeenCalled();
+  });
+
+  it("unit step buttons disable at the first and last unit", () => {
+    const first = render(
+      <SpeechControlBar sessionId={KEY} speech={speechAt(0)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+    );
+    expect(prevUnit()).toBeDisabled();
+    expect(nextUnit()).not.toBeDisabled();
+    first.unmount();
+
+    render(
+      <SpeechControlBar sessionId={KEY} speech={speechAt(2)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+    );
+    expect(prevUnit()).not.toBeDisabled();
+    expect(nextUnit()).toBeDisabled();
+  });
+
+  it("unit step buttons are disabled before the first answer", () => {
+    renderCell({ progress: null, units: [], state: "empty" });
+    expect(prevUnit()).toBeDisabled();
+    expect(nextUnit()).toBeDisabled();
+    expect(screen.getByTestId(`speech-bar-playpause-${KEY}`)).toBeDisabled();
   });
 });

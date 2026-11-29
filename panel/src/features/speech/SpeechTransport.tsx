@@ -38,6 +38,8 @@ export interface SpeechTransportProps {
   pulse?: boolean;
   /** Whether a reply is on its way (`data-pending`). Defaults to off. */
   pending?: boolean;
+  /** Rendered just before the play/pause button — the row's ◀. */
+  before?: ReactNode;
   /**
    * Rendered between the play/pause button and the underline. The cell bar puts
    * its `next` control and a separator here, so the row's DOM order — and the
@@ -134,6 +136,7 @@ export function SpeechTransport({
   onPress,
   pulse = false,
   pending = false,
+  before,
   between,
   hintUnit = null,
 }: SpeechTransportProps) {
@@ -172,6 +175,8 @@ export function SpeechTransport({
 
   return (
     <>
+      {before}
+
       <button
         type="button"
         title={PLAY_PAUSE_LABEL[state]}

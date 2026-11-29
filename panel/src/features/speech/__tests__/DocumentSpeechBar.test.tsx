@@ -137,6 +137,29 @@ const cacheToggle = () => screen.queryByTestId(`speech-bar-page-cache-${KEY}`);
 const clearDisabled = () => (clearButton() as HTMLButtonElement | null)?.disabled === true;
 
 describe("DocumentSpeechBar", () => {
+  it("document bar has unit steps and no answer steps", () => {
+    const progress = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
+    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(4), progressFor: () => progress });
+
+    const prev = screen.getByTestId(`document-speech-bar-prev-unit-${KEY}`);
+    const play = screen.getByTestId(`speech-bar-playpause-${KEY}`);
+    const next = screen.getByTestId(`document-speech-bar-next-unit-${KEY}`);
+    // ◀ play ▶, in that order.
+    expect(prev.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(play.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(prev).not.toBeDisabled();
+    expect(next).not.toBeDisabled();
+    // No ⏮ ⏭ on a page.
+    expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
+    expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();
+    expect(document.querySelector(".speech-bar-answer-step")).toBeNull();
+
+    fireEvent.click(next);
+    expect(stub.host!.onNextUnit).toHaveBeenCalledWith(KEY);
+    fireEvent.click(prev);
+    expect(stub.host!.onPrevUnit).toHaveBeenCalledWith(KEY);
+  });
+
   it("page row orders cache toggle, transport, share, clear icon", () => {
     cache.share = { cached: 4, bytes: 212 * 1024 };
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(6) });
@@ -172,9 +195,9 @@ describe("DocumentSpeechBar", () => {
     act(() => cache.changed());
     expect(cachedLabel()!.textContent).toBe("5 of 6 cached · 1.3 MB");
 
-    // Four buttons — cache toggle, play/pause, rate button, clear icon: no mode switch,
-    // previous/next, eye button, launchers or hide toggle.
-    expect(row.querySelectorAll("button")).toHaveLength(4);
+    // Six buttons — cache toggle, unit steps around play/pause, rate button, clear
+    // icon: no mode switch, answer steps, eye button, launchers or hide toggle.
+    expect(row.querySelectorAll("button")).toHaveLength(6);
     expect(screen.queryByTestId(`speech-bar-autoplay-${KEY}`)).toBeNull();
     expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
     expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();

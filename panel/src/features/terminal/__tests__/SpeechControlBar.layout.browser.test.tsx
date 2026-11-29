@@ -1,0 +1,287 @@
+/**
+ * The speech row's width-dependent look — the "(mockup check)" criteria of the
+ * unit-step change, asserted against the SHIPPED stylesheet at 1280 / 360 / 320px
+ * (and the breakpoint edges 768/767, 410/409, 350/349).
+ *
+ * ## What this does and does not exercise
+ *
+ * The `browser` vitest project here is jsdom, not a real browser: there is no
+ * Playwright/`@vitest/browser` in the panel, and jsdom neither lays anything
+ * out nor evaluates media queries in `getComputedStyle`. So this file does the
+ * one thing that can be done honestly: it puts the real `src/index.css` in the
+ * document, walks the parsed rules, keeps those whose `@media` conditions hold
+ * at the given viewport width, and resolves the cascade (specificity, then
+ * source order, `var()` included) on the RENDERED elements. It proves the
+ * CASCADE — which declaration wins at each width — not what pixels a browser
+ * paints. A mutation of any value pinned below fails its test.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeSpeech } from "../../speech/__tests__/speech.harness";
+import type { Utterance } from "../../speech/types";
+import { emptyUtteranceQueue } from "../../speech/utteranceQueue";
+
+vi.mock("../terminalInstances", () => ({
+  acquireTerminal: () => {
+    throw new Error("the row must not acquire a terminal");
+  },
+  releaseTerminal: () => {},
+  sendDismiss: () => {},
+  THEME: new Proxy({}, { get: () => "#000000" }),
+  followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
+}));
+
+vi.mock("../../speech/synth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../speech/synth")>()),
+  isSpeechSynthesized: () => false,
+  speechCacheState: () => "cold",
+  subscribeSpeechCache: () => () => {},
+}));
+
+const { SpeechControlBar } = await import("../SpeechControlBar");
+
+const KEY = "cell-a";
+const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8");
+
+// ---------------------------------------------------------------------------
+// A tiny cascade over the parsed stylesheet.
+// ---------------------------------------------------------------------------
+
+/** Whether a media condition such as `(min-width: 768px) and (max-width: 900px)` holds at `width`. */
+function mediaMatches(condition: string, width: number): boolean {
+  return condition.split(/\band\b/).every((part) => {
+    const m = /\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)px\s*\)/.exec(part);
+    if (!m) return false; // anything this helper cannot evaluate never matches
+    return m[1] === "min" ? width >= Number(m[2]) : width <= Number(m[2]);
+  });
+}
+
+/** Specificity as one comparable number: ids, then classes/attributes/pseudo-classes, then types. */
+function specificity(selector: string): number {
+  const bare = selector.replace(/:not\(|\)/g, " ");
+  const ids = (bare.match(/#[\w-]+/g) ?? []).length;
+  const classes =
+    (bare.match(/\.[\w-]+/g) ?? []).length +
+    (bare.match(/\[[^\]]*\]/g) ?? []).length +
+    (bare.match(/(?<!:):[\w-]+/g) ?? []).length;
+  const types = (bare.replace(/\[[^\]]*\]/g, "").match(/(?:^|[\s>+~])[a-z][\w-]*/gi) ?? []).length;
+  return ids * 10000 + classes * 100 + types;
+}
+
+interface Won {
+  value: string;
+  spec: number;
+  order: number;
+}
+
+function flatten(rules: CSSRuleList, width: number, out: CSSStyleRule[]): void {
+  for (const rule of Array.from(rules)) {
+    if (rule.constructor.name === "CSSMediaRule" || (rule as CSSMediaRule).media !== undefined) {
+      const media = rule as CSSMediaRule;
+      if (mediaMatches(media.media.mediaText, width)) flatten(media.cssRules, width, out);
+    } else if ((rule as CSSStyleRule).selectorText !== undefined) {
+      out.push(rule as CSSStyleRule);
+    }
+  }
+}
+
+let sheet: CSSStyleSheet;
+
+/** The declared value of `prop` on `el` at viewport `width`, `var()` resolved, or null. */
+function cascaded(el: Element, prop: string, width: number): string | null {
+  const rules: CSSStyleRule[] = [];
+  flatten(sheet.cssRules, width, rules);
+  let best: Won | null = null;
+  rules.forEach((rule, order) => {
+    for (const selector of rule.selectorText.split(",").map((s) => s.trim())) {
+      let hit = false;
+      try {
+        hit = el.matches(selector);
+      } catch {
+        hit = false;
+      }
+      if (!hit) continue;
+      const value = rule.style.getPropertyValue(prop);
+      if (!value) continue;
+      const spec = specificity(selector);
+      if (!best || spec > best.spec || (spec === best.spec && order >= best.order)) {
+        best = { value, spec, order };
+      }
+    }
+  });
+  const value = (best as Won | null)?.value ?? null;
+  if (value === null) return null;
+  return resolveVars(value, width);
+}
+
+function resolveVars(value: string, width: number): string {
+  return value.replace(/var\((--[\w-]+)\)/g, (_m, name: string) => {
+    const root = cascaded(document.documentElement, name, width);
+    return root ?? `UNRESOLVED(${name})`;
+  });
+}
+
+/** Shorthand-aware: a longhand is looked up directly, then through its shorthand's parts. */
+function px(el: Element, prop: string, width: number): number | null {
+  const v = cascaded(el, prop, width);
+  return v === null ? null : Number.parseFloat(v);
+}
+
+function styleOf(el: Element, prop: string, width: number): string {
+  const v = cascaded(el, prop, width);
+  if (v === null) throw new Error(`no ${prop} declared for ${el.className} at ${width}px`);
+  return v.trim();
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const unit = (i: number) => ({ text: `Unit ${i}.`, chars: 7, source: `Unit ${i}.` }) as never;
+const waiting = (id: string) => ({ id, sessionId: KEY, text: id }) as unknown as Utterance;
+const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
+const UNITS = [unit(1), unit(2), unit(3)];
+const QUEUE = {
+  ...emptyUtteranceQueue,
+  current: waiting("u-1"),
+  pending: [waiting("u-2"), waiting("u-3")],
+};
+
+function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty" } = {}) {
+  const progress = over.progress === undefined ? PROGRESS : over.progress;
+  const units = over.units ?? (UNITS as never[]);
+  render(
+    <SpeechControlBar
+      sessionId={KEY}
+      answerOpen={false}
+      onToggleAnswer={() => {}}
+      send={() => true}
+      speech={makeSpeech({
+        stateFor: () => over.state ?? "ready",
+        queueFor: () => QUEUE,
+        unitsFor: () => units,
+        progressFor: () => progress,
+      })}
+    />,
+  );
+}
+
+const byId = (id: string) => screen.getByTestId(`${id}-${KEY}`);
+const row = () => screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row") as HTMLElement;
+const GREEN = "#9ece6a";
+
+let style: HTMLStyleElement;
+beforeEach(() => {
+  style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
+  sheet = style.sheet as CSSStyleSheet;
+});
+afterEach(() => style.remove());
+
+describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
+  it("unit step buttons are green and dim to 0.6 when disabled", () => {
+    renderBar({ progress: { unitIndex: 0, unitTime: 0, unitDuration: 2 } });
+    const prev = byId("speech-bar-prev-unit"); // first unit: no neighbour behind
+    const next = byId("speech-bar-next-unit");
+    expect(prev).toBeDisabled();
+    expect(next).not.toBeDisabled();
+
+    for (const width of [1280, 360, 320]) {
+      // Enabled: the speech green.
+      expect(styleOf(next, "color", width)).toBe(GREEN);
+      // Disabled: dimmed to 0.6 and a neutral grey — never the warming red, never green.
+      expect(styleOf(prev, "opacity", width)).toBe("0.6");
+      const dimmed = styleOf(prev, "color", width);
+      expect(dimmed).toBe(styleOf(document.documentElement, "--text-secondary", width));
+      expect(dimmed).not.toBe(styleOf(document.documentElement, "--red", width));
+      expect(dimmed.toLowerCase()).not.toBe(GREEN);
+      // The enabled button is not dimmed.
+      expect(cascaded(next, "opacity", width)).toBeNull();
+    }
+  });
+
+  it("queue count is a pill at 1280px and a badge on the eye at 360px", () => {
+    renderBar();
+    const pill = byId("speech-bar-queue");
+    const eye = byId("speech-bar-eye");
+    expect(pill.textContent).toBe("+2");
+    // One element, beside the eye, inside the eye's wrapper (CSS-only switch).
+    expect(pill.parentElement).toBe(eye.parentElement);
+
+    // ≥768: an in-flow pill, mockup look.
+    for (const width of [1280, 768]) {
+      expect(cascaded(pill, "position", width)).not.toBe("absolute");
+      expect(px(pill, "font-size", width)).toBe(12);
+      expect(styleOf(pill, "padding", width)).toBe("1px 7px");
+      expect(px(pill, "border-radius", width)).toBe(9);
+      expect(styleOf(pill, "background-color", width)).toBe(styleOf(document.documentElement, "--bg-elevated", width));
+      expect(styleOf(pill, "color", width)).toBe(styleOf(document.documentElement, "--text-secondary", width));
+    }
+
+    // <768: the same element is a green badge pinned to the eye's corner.
+    for (const width of [767, 360, 320]) {
+      const wrap = pill.parentElement!;
+      expect(styleOf(wrap, "position", width)).toBe("relative");
+      expect(styleOf(pill, "position", width)).toBe("absolute");
+      expect(px(pill, "top", width)).toBe(1);
+      expect(px(pill, "right", width)).toBe(0);
+      expect(px(pill, "min-width", width)).toBe(16);
+      expect(px(pill, "height", width)).toBe(16);
+      expect(styleOf(pill, "padding", width)).toBe("0px 4px");
+      expect(px(pill, "border-radius", width)).toBe(8);
+      expect(styleOf(pill, "background-color", width)).toBe(GREEN);
+      expect(styleOf(pill, "color", width).toLowerCase()).toBe("rgb(16, 32, 10)");
+      expect(px(pill, "font-size", width)).toBe(10);
+      expect(styleOf(pill, "font-weight", width)).toBe("700");
+      expect(styleOf(pill, "line-height", width)).toBe("16px");
+    }
+  });
+
+  it("at 410px and up the row keeps its normal 44px buttons and 6px gap", () => {
+    renderBar();
+    for (const width of [1280, 410]) {
+      expect(px(byId("speech-bar-playpause"), "width", width)).toBe(44);
+      expect(px(byId("speech-bar-next-unit"), "height", width)).toBe(44);
+      expect(px(row(), "gap", width)).toBe(6);
+      expect(styleOf(row(), "padding", width)).toBe("6px 8px");
+    }
+  });
+
+  it("at 360px buttons are 40px with a 2px gap and none hidden", () => {
+    renderBar();
+    const buttons = Array.from(row().querySelectorAll<HTMLElement>("button"));
+    expect(buttons.length).toBeGreaterThanOrEqual(7);
+    for (const width of [409, 360, 350]) {
+      for (const button of buttons) {
+        expect(px(button, "width", width)).toBe(40);
+        expect(px(button, "height", width)).toBe(40);
+        expect(cascaded(button, "display", width)).not.toBe("none");
+      }
+      expect(px(row(), "gap", width)).toBe(2);
+      expect(styleOf(row(), "padding", width)).toBe("6px 4px");
+      expect(px(row(), "height", width)).toBe(56);
+    }
+  });
+
+  it("at 320px answer steps are hidden and unit steps remain", () => {
+    renderBar();
+    const answerSteps = [byId("speech-bar-previous"), byId("speech-bar-next")];
+    const unitSteps = [byId("speech-bar-prev-unit"), byId("speech-bar-next-unit")];
+    for (const width of [349, 320]) {
+      for (const button of answerSteps) expect(styleOf(button, "display", width)).toBe("none");
+      for (const button of unitSteps) {
+        expect(cascaded(button, "display", width)).not.toBe("none");
+        expect(px(button, "width", width)).toBe(40);
+      }
+      // Everything else on the row stays.
+      for (const id of ["speech-bar-autoplay", "speech-bar-playpause", "speech-bar-eye"]) {
+        expect(cascaded(byId(id), "display", width)).not.toBe("none");
+      }
+    }
+    // The breakpoint edge: still shown at 350.
+    for (const button of answerSteps) expect(cascaded(button, "display", 350)).not.toBe("none");
+  });
+});

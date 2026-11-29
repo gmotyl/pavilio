@@ -16,6 +16,7 @@ import { dismissAttentionOnArrival } from "./attentionArrival";
 import { speechPulse } from "./CellSpeakButton";
 import { useReadyPulseWindow } from "../speech/useReadyPulseWindow";
 import { newestUtteranceId, utteranceUnderCursor } from "../speech/utteranceQueue";
+import { useUnitSteps } from "../speech/useUnitSteps";
 import { stepsOffTheWave, stepsOntoTheWave } from "../speech/waveStep";
 import type { GridSpeech, SpeechMode } from "../speech/types";
 import { projectOfSession } from "./sessionProject";
@@ -355,6 +356,7 @@ export function SpeechControlBar({
   // cached unit reads as cold: the cache keys on voice + text. Both voice
   // preferences and the live OmniVoice list re-read it — `useVoiceForSession`.
   const voice = useVoiceForSession(sessionId);
+  const unitSteps = useUnitSteps(speech, sessionId);
 
   return (
     <SpeechRow
@@ -409,6 +411,7 @@ export function SpeechControlBar({
         onNext: () => speech.onNext(sessionId),
         canPrevious: hasPrevious,
         canNext: hasNext,
+        ...unitSteps,
       }}
       // `speechPulse` says whether the cell is asking (only `ready` is) — not
       // a second rule computed here. The header speak control exists only
@@ -449,7 +452,15 @@ export function SpeechControlBar({
       */
       middleExtra={silent ? <LauncherPills sessionId={sessionId} send={send} /> : null}
       trail={
-        <>
+        // One wrapper, one `+N` element: a pill beside the eye from 768px, a
+        // badge pinned to the eye's corner below — the switch is CSS alone.
+        <span className="speech-bar-eye-wrap">
+          {queue.pending.length > 0 ? (
+            <span className="speech-bar-pill" data-testid={`speech-bar-queue-${sessionId}`}>
+              +{queue.pending.length}
+            </span>
+          ) : null}
+
           <button
             type="button"
             // The position rides in the name — `(unitIndex ?? 0) + 1` — so a
@@ -468,13 +479,7 @@ export function SpeechControlBar({
           >
             <Eye size={17} />
           </button>
-
-          {queue.pending.length > 0 ? (
-            <span className="speech-bar-pill" data-testid={`speech-bar-queue-${sessionId}`}>
-              +{queue.pending.length}
-            </span>
-          ) : null}
-        </>
+        </span>
       }
     />
   );
