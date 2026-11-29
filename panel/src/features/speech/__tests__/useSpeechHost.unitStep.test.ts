@@ -8,14 +8,17 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  drain,
   emitUtterance,
   languageFor,
+  pageCache,
   pageCacheMock,
   played,
   resetSpeechHarness,
   response,
   settle,
   synthMock,
+  unlocks,
   unitsOf,
   useWebSocketMock,
 } from "./speech.harness";
@@ -81,6 +84,8 @@ describe("useSpeechHost unit steps", () => {
     await settle(() => result.current.onNextUnit("cell-a"));
 
     expect(played).toEqual([`blob:${units[1]}`]);
+    // `unlock()` runs once, as for any jump: the step is a user gesture.
+    expect(unlocks.length).toBe(1);
   });
 
   it("previous unit plays the preceding unit", async () => {
@@ -116,9 +121,20 @@ describe("useSpeechHost unit steps", () => {
     const result = renderHost();
     await settle(() => result.current.speakDocument({ key: PAGE, text, startUnit: 1 }));
     const before = played.length;
+    const listsBefore = pageCache.loadPageList.mock.calls.length;
+    const prunesBefore = pageCache.prunePage.mock.calls.length;
 
     await settle(() => result.current.onNextUnit(PAGE));
     expect(played.slice(before)).toEqual([`blob:${units[2]}`]);
+    // Only `speakDocument` lists and prunes the page's cache (a cell jump
+    // does not), so these calls prove the page went the document path, with
+    // its own stored text's units.
+    expect(pageCache.loadPageList.mock.calls.slice(listsBefore)).toEqual([[PAGE]]);
+    await drain();
+    const prunes = pageCache.prunePage.mock.calls.slice(prunesBefore);
+    expect(prunes.length).toBe(1);
+    expect(prunes[0][0]).toBe(PAGE);
+    expect(prunes[0][1].map((unit) => unit.text)).toEqual(units);
 
     await settle(() => result.current.onPrevUnit(PAGE));
     expect(played[played.length - 1]).toBe(`blob:${units[1]}`);
