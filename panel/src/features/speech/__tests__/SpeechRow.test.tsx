@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "./speech.harness";
 import type { Utterance } from "../types";
@@ -23,14 +23,31 @@ vi.mock("../../terminal/terminalInstances", () => ({
   followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
 }));
 
-// Everything cold unless a test says otherwise (`cacheByText`), nothing
-// notifies: the segments are not this file's subject.
+// Everything cold unless a test says otherwise (`cacheByText`). Listeners are
+// real, so a test can change the cache after render and call `notifyCaches()`.
 const cacheByText = vi.hoisted(() => new Map<string, "cold" | "warming" | "ready">());
+const speechListeners = vi.hoisted(() => new Set<() => void>());
 vi.mock("../synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../synth")>()),
   isSpeechSynthesized: () => false,
   speechCacheState: (text: string) => cacheByText.get(text) ?? "cold",
-  subscribeSpeechCache: () => () => {},
+  subscribeSpeechCache: (listener: () => void) => {
+    speechListeners.add(listener);
+    return () => speechListeners.delete(listener);
+  },
+}));
+
+// The page audio cache, seen the same way: answers for `doc:` keys only (the
+// hook never asks it about an answer's key) and a real listener registry.
+const pageByText = vi.hoisted(() => new Map<string, "cold" | "warming" | "ready">());
+const pageListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock("../pageCache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pageCache")>()),
+  pageUnitState: (_key: string, unit: { text: string }) => pageByText.get(unit.text),
+  subscribePageCache: (listener: () => void) => {
+    pageListeners.add(listener);
+    return () => pageListeners.delete(listener);
+  },
 }));
 
 // Imported after the mocks so they pick them up.
@@ -39,6 +56,10 @@ const { SpeechControlBar } = await import("../../terminal/SpeechControlBar");
 const { refreshSessions } = await import("../../terminal/sessionStore");
 
 const KEY = "cell-a";
+const notifyCaches = () =>
+  act(() => {
+    for (const l of [...speechListeners, ...pageListeners]) l();
+  });
 
 describe("SpeechRow", () => {
   it("speech row renders lead, transport, extra and trail in order", () => {
@@ -306,7 +327,55 @@ describe("unit step controls on the cell row", () => {
   });
 
   describe("next unit loading marker", () => {
-    afterEach(() => cacheByText.clear());
+    afterEach(() => {
+      cacheByText.clear();
+      pageByText.clear();
+    });
+
+    it("follows the speech cache after render: cold, warming, ready", () => {
+      render(
+        <SpeechControlBar sessionId={KEY} speech={speechAt(0)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      expect(nextUnit().getAttribute("data-loading")).not.toBe("true");
+
+      cacheByText.set("Unit 2.", "warming");
+      notifyCaches();
+      expect(nextUnit().getAttribute("data-loading")).toBe("true");
+
+      cacheByText.set("Unit 2.", "ready");
+      notifyCaches();
+      expect(nextUnit().getAttribute("data-loading")).not.toBe("true");
+    });
+
+    it("follows the page cache after render for a page's units", () => {
+      const docKey = "doc:proj/page.md";
+      const progress = at(0);
+      const speech = makeSpeech({ stateFor: () => "ready", unitsFor: () => UNITS as never, progressFor: () => progress });
+      render(
+        <SpeechControlBar sessionId={docKey} speech={speech} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      const next = () => screen.getByTestId(`speech-bar-next-unit-${docKey}`);
+      expect(next().getAttribute("data-loading")).not.toBe("true");
+
+      pageByText.set("Unit 2.", "warming");
+      notifyCaches();
+      expect(next().getAttribute("data-loading")).toBe("true");
+
+      pageByText.set("Unit 2.", "ready");
+      notifyCaches();
+      expect(next().getAttribute("data-loading")).not.toBe("true");
+    });
+
+    it("unsubscribes from both caches on unmount", () => {
+      const view = render(
+        <SpeechControlBar sessionId={KEY} speech={speechAt(0)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      expect(speechListeners.size).toBeGreaterThan(0);
+      expect(pageListeners.size).toBeGreaterThan(0);
+      view.unmount();
+      expect(speechListeners.size).toBe(0);
+      expect(pageListeners.size).toBe(0);
+    });
 
     it("marks next unit while the unit after the playhead is warming", () => {
       cacheByText.set("Unit 2.", "warming");
