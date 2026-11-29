@@ -17,12 +17,15 @@
  * reply arrived, so the mark moves to the bar's play button and the wait shrinks
  * rather than ending.
  *
- * There are THREE triggers, and they are independent:
+ * There are FOUR triggers, and they are independent:
  *
  * - **a draft was sent** (`beginWaiting`) — the body hands over at once,
  * - **the agent was asked to start** ({@link noteAgentStarting}) — a launcher
  *   pill was pressed, and the body hands over at once,
- * - **the session went busy** — the agent started working on its own.
+ * - **the session went busy** — the agent started working on its own,
+ * - **the user asked for the wave** ({@link showWave}) — the attention filter
+ *   on a busy session grants the third trigger's claim without its window,
+ *   still deferred behind a sentence being read, and ending as it does.
  *
  * `pending` belongs to the first of them only: it is the mark that says *the
  * reply to what you sent has not landed yet*, and neither an agent working on
@@ -901,6 +904,25 @@ export function noteAgentStarting(sessionId: string): void {
   // moving on, exactly as sending is. Leaving it up would let `derive` answer
   // the press with SETTLED — the old answer on the body, no wave — for the
   // whole run.
+  entry.held = false;
+  publish(sessionId);
+}
+
+/**
+ * The user asked to see the wave on this busy cell (the attention filter).
+ * Grants the agent's own claim now rather than after the window: a gesture is
+ * never debounced, but unlike a launcher press it still defers behind a
+ * sentence being read, so `agentArmed` is set rather than `starting` (which
+ * `derive` exempts from the deferral). Ends with the busy spell like the
+ * agent's claim; the send, its mark and `answered` are left as they are.
+ */
+export function showWave(sessionId: string): void {
+  const entry = ensureEntry(sessionId);
+  if (entry.activity !== "busy") return;
+  cancelDebounce(entry);
+  entry.agentArmed = true;
+  entry.deferred = entry.speaking;
+  // The user moved on from the text they were holding.
   entry.held = false;
   publish(sessionId);
 }
