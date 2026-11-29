@@ -197,12 +197,16 @@ export function TerminalsSurface({
   }, [focusedId, minimisedIds, onRestore]);
 
   // One-shot: the keep set is read at the press and never re-evaluated. Not an
-  // activation, so no focus change, reconnect or dismiss; the focused session is
-  // always kept, so Max still shows it.
+  // activation, so no focus change, reconnect or dismiss; the session on screen
+  // (the focused one, or `visibleSessionId`'s stand-in when the stored focus
+  // names a gone session) is always kept, so Max still shows it.
   const [waveRequest, setWaveRequest] = useState<{ ids: string[] } | null>(null);
   const handleAttentionFilter = () => {
     if (!focusedId || !onFilter) return;
-    const keep = attentionFilterKeep(sessions, focusedId, getActivityState);
+    const keptId = sessions.some((s) => s.id === focusedId)
+      ? focusedId
+      : visibleSessionId(visibleSessions, null);
+    const keep = attentionFilterKeep(sessions, keptId, getActivityState);
     onFilter(keep);
     // A new object per press, so a repeat press asks again.
     setWaveRequest({ ids: attentionFilterWaveIds(keep, getActivityState) });

@@ -779,6 +779,25 @@ describe("TerminalsSurface Attention filter", () => {
     expect(railProps.mock.calls.at(-1)![0].minimisedIds).toEqual(["d"]);
   });
 
+  // The global view does not reconcile focus when a session leaves the list, so
+  // the stored focus can name a gone session; the session on screen stands in.
+  it("Attention filter keeps the session on screen when the stored focus is stale", () => {
+    render(<Harness sessions={FOUR} focusedId="gone" maximized onFilter={onFilter} />);
+
+    pressToolbar();
+
+    expect(onFilter).toHaveBeenCalledWith(["a", "b", "c"]);
+  });
+
+  it("Attention filter with a stale focus over all-idle sessions keeps the one on screen", () => {
+    resetActivity();
+    render(<Harness sessions={FOUR} focusedId="gone" onFilter={onFilter} />);
+
+    pressRail();
+
+    expect(onFilter).toHaveBeenCalledWith(["a"]);
+  });
+
   it("Attention filter restores a minimised busy session", () => {
     render(<OrderedHarness />);
     act(() => (lastGrid().onMinimise as (id: string) => void)("b"));
