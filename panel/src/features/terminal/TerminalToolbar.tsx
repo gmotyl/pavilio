@@ -9,6 +9,7 @@ import {
   ChevronDown,
   FolderGit2,
   RotateCw,
+  ListFilter,
 } from "lucide-react";
 import type { SessionMeta, CreateSessionOpts } from "./useTerminalSessions";
 import { nextProjectName, sessionLabel } from "./useTerminalSessions";
@@ -40,6 +41,8 @@ interface Props {
   onToggleMaximize: () => void;
   onReorder: (fromId: string, toId: string) => void;
   onReconnect?: () => void;
+  /** One-shot: keep only busy and attention terminals in the grid. */
+  onAttentionFilter?: () => void;
   onApplyPreset?: (preset: LayoutPreset) => void;
   /** Sessions minimised on this surface, in session order — the tray's contents. */
   minimisedIds?: string[];
@@ -67,6 +70,7 @@ export function TerminalToolbar({
   onToggleMaximize,
   onReorder,
   onReconnect,
+  onAttentionFilter,
   onApplyPreset,
   minimisedIds = NONE,
   onRestore,
@@ -435,6 +439,25 @@ export function TerminalToolbar({
         className="flex items-stretch shrink-0"
         style={{ borderLeft: "1px solid var(--border-subtle)" }}
       >
+        {/* An action, not a toggle — so no pressed/active state. */}
+        <button
+          type="button"
+          data-testid="terminal-toolbar-attention-filter"
+          onClick={() => onAttentionFilter?.()}
+          disabled={!focusedId}
+          aria-label="Attention filter"
+          className="flex items-center px-2.5 transition-colors disabled:opacity-40"
+          style={{ color: "var(--text-secondary)" }}
+          onMouseEnter={(e) => {
+            if (focusedId) e.currentTarget.style.background = "var(--bg-hover)";
+          }}
+          onMouseLeave={(e) =>
+            (e.currentTarget.style.background = "transparent")
+          }
+          title="Keep only busy and attention terminals"
+        >
+          <ListFilter size={13} />
+        </button>
         <button
           type="button"
           data-testid="terminal-toolbar-reconnect"
