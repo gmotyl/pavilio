@@ -20,6 +20,8 @@ import { beginWaiting, releaseAnswer, useAnswerHeld, useAnswerWaiting } from "./
 import { usePlayPressCount } from "../speech/playPresses";
 import { PlayFromHere } from "../speech/PlayFromHere";
 import { projectOfSession } from "./sessionProject";
+import { useSidebarState } from "../shell/useSidebarState";
+import { useAnswerSwipe } from "./useAnswerSwipe";
 import { useActivityState } from "./useTerminalActivityChannel";
 import type { GridSpeech, SpeechUnit } from "../speech/types";
 import { unplayedSinceLastPlayed } from "../speech/unreadAnswers";
@@ -304,6 +306,20 @@ export function AnswerPane({
     // project comes from the tab's session list rather than from a prop.
     projectOfSession(sessionId),
   );
+
+  // Swipe the body to step answers. Side-panel state comes from the same store
+  // the Layout toggles, so an open panel (whose edge swipe closes it) wins.
+  const leftOpen = useSidebarState("leftSidebar").expanded;
+  const rightOpen = useSidebarState("rightSidebar").expanded;
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const stepNext = useCallback(() => speech.onNext(sessionId), [speech, sessionId]);
+  const stepPrevious = useCallback(() => speech.onPrevious(sessionId), [speech, sessionId]);
+  useAnswerSwipe({
+    target: bodyEl,
+    enabled: narrowViewport && !leftOpen && !rightOpen,
+    onNext: stepNext,
+    onPrevious: stepPrevious,
+  });
 
   const queue = speech.queueFor(sessionId);
   const answer = utteranceUnderCursor(queue);
@@ -596,7 +612,10 @@ export function AnswerPane({
       }}
     >
       <div
-        ref={bodyRef}
+        ref={(el) => {
+          bodyRef.current = el;
+          setBodyEl(el);
+        }}
         className="answer-pane-body"
         data-testid={`answer-pane-body-${sessionId}`}
         style={{ background: bodySolid ? ANSWER_GROUND : answerBodyGradient(opacityBottom) }}
