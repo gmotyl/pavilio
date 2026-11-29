@@ -675,7 +675,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
    *
    * The hold is dropped again at the end of this task: the rebuilt composer
    * mounts in the same commit and has taken it by then. One nobody took — the
-   * composer switched off in the rebuilt pane, the pane closed from the
+   * composer gone from the rebuilt pane, the pane closed from the
    * keyboard or with the speech row — must not focus a field opened later.
    *
    * Taking focus here counts as the user's own: `onFocus` runs and may repair
@@ -1140,7 +1140,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
 
   return (
     <>
-      {/* The grip is its own 7px row now, between the switches and the field,
+      {/* The grip is its own 7px row now, between the chip row and the field,
           rather than a rail floating on the composer's top edge. Desktop only,
           and gated HERE as well as inside the primitive: the row has a height
           of its own, so a mobile pane that rendered it would keep the 7px the

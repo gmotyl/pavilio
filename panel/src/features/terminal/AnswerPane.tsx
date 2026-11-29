@@ -110,8 +110,10 @@ function answerBodyGradient(opacity: number): string {
  * composer on: the grip (7), the chip row (~35: 8px padding, 1px seam, the
  * chip and its 4px margin — always drawn, since the `/ skills` chip and the
  * shortcut chips sit in it with nothing attached), the key hint
- * and the pane's drag row (7). Measured in a browser at 97px — 159px of fixed chrome at the default
- * 62px field, 145px at the 48px floor.
+ * and the pane's drag row (7). The 97px was measured in a browser while a meta row (the old switch row)
+ * still existed; that row is gone, so it is now a conservative floor, not a
+ * tight measurement. 159px of fixed chrome at the default 62px field, 145px
+ * at the 48px floor were the figures then.
  * Pinned against the stylesheet by `AnswerPane.resize.test.tsx`.
  */
 export const ANSWER_PANE_COMPOSER_CHROME = 97;

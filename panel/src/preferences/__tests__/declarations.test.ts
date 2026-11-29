@@ -478,7 +478,7 @@ describe("the launcher list and the answer composer", () => {
     expect(readPreference(preferences.terminalLaunchers)).toEqual(launchers);
   });
 
-  it("there is no answerComposerEnabled preference", () => {
+  it("there is no composer-enabled preference", () => {
     // The switch is gone: the composer is always shown. The removed names are
     // built from parts so no source line still spells the retired identifier.
     const removedName = ["answer", "Composer", "Enabled"].join("");

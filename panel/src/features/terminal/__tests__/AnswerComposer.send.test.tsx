@@ -354,7 +354,7 @@ describe("send", () => {
       expect(screen.getByRole("button", { name: "Send to terminal" })).toBeInTheDocument();
     });
 
-    it("a stored answerComposerEnabled false still shows the composer", () => {
+    it("a stored retired composer-off value still shows the composer", () => {
       // The retired preference's old storage key, built from parts so the
       // source does not spell the removed identifier.
       // Portable preferences live in the injected document, not localStorage.

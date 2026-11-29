@@ -1154,7 +1154,7 @@ input[type="checkbox"] {
    words ("blend all the way to bottom, form on bottom no terminal visible"),
    and the superseded `max-height: 100%` was exactly the ceiling that allowed
    the short pane. The body takes the slack (see its `flex: 1 1 auto`), so the
-   composer and the switch row sit on the bottom edge whatever the answer's
+   composer sits on the bottom edge whatever the answer's
    length.
 
    All four insets are what an UNRESIZED pane is, and that stays the whole of
@@ -1193,7 +1193,7 @@ input[type="checkbox"] {
      well — that is what made the text read as a card's inside, and it is also
      the xterm's own ground (`--bg-base`), which is the one thing the pane must
      not look like. The seam left is the hairline on the composer's chip row,
-     below the meta row, when the composer is on. */
+     above the field. */
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   /* The column's one claimant of free space. A short answer leaves empty
@@ -1369,14 +1369,14 @@ input[type="checkbox"] {
   }
 }
 
-/* The reply, at the foot of the pane and under the two switches.
+/* The reply, at the foot of the pane and under the answer body.
 
    The third ground of the three lives on the FIELD inside this row, not on the
    row itself: the bar and the pane share `#17171d`, the xterm keeps `#1a1b26`,
    and what YOU type is neither agent nor shell, so the well is darker than
    both. Putting it on the field rather than the row is what makes the send
    button beside it read as part of the surface instead of as part of the input.
-   The seam with the switches above is the chip row's `border-top` — that row
+   The seam with the body above is the chip row's `border-top` — that row
    sits between the two (see `.answer-pane-chip-row`).
 
    The row paints the SPEECH ground, not the well: the well is the field's, so
@@ -1397,7 +1397,7 @@ input[type="checkbox"] {
    inside the dragged height it was paid for out of the field — 16.5px of
    field at the default 62px, less than one line. Out here the field's row
    keeps the whole stored height and the chip row adds its own (wrapping, when
-   attachments pile up). It carries the composer's seam with the switches
+   attachments pile up). It carries the composer's seam with the body
    above, since it is now the composer's first row. The top padding is the
    composer's old one; the chip's own 4px margin plus the field row's 3px is
    the settled mockup's 7px between the chips and the field. */
@@ -1667,7 +1667,7 @@ input[type="checkbox"] {
   background: rgba(229, 168, 75, 0.24);
 }
 
-/* The composer's drag handle: its own 7px row between the switches and the
+/* The composer's drag handle: its own 7px row between the chip row and the
    field, rather than a rail floating on the composer's top edge. Positioned,
    because the `PaneResizer` inside it is `absolute top-0`. */
 .answer-pane-grip {
@@ -1692,8 +1692,7 @@ input[type="checkbox"] {
    the terminal the pane covers. Its own 7px row rather than a rail floating on
    the pane's bottom edge, for the reason the composer's grip is a row: an
    absolutely positioned rail there would sit on the last 8px of whatever row
-   ended up beneath it — the key hint, or the field itself when the composer is
-   switched off. It wears the grip's own bar, because it is the same gesture in
+   ended up beneath it — the key hint, or the field itself. It wears the grip's own bar, because it is the same gesture in
    the same place on a different box, and a second bar drawn differently would
    read as a different control.
 
