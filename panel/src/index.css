@@ -804,6 +804,7 @@ input[type="checkbox"] {
 }
 
 .speech-bar-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -906,6 +907,16 @@ input[type="checkbox"] {
   box-shadow: 0 0 0 1px rgba(158, 206, 106, 0.55);
 }
 
+/* The two separators are 1px items that each add a gap: with them the row's
+   fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
+   clip the eye. Below 424px the buttons' own gaps do the separating (the
+   mockup draws none). */
+@media (max-width: 423px) {
+  .speech-bar-sep {
+    display: none;
+  }
+}
+
 .speech-bar-sep {
   width: 1px;
   height: 22px;
@@ -917,37 +928,28 @@ input[type="checkbox"] {
    control. Blocks are equal and sit flush so a fully buffered answer reads as
    one continuous green line. */
 .speech-bar-scrub {
+  /* Out of flow, along the row's bottom edge: the underline sits BENEATH the
+     buttons, as in the mockup, and takes no width from them. Inline it was a
+     60px-minimum flex item, which put the row's fixed content at ~410px and
+     clipped the eye off a 360px phone. The row's own padding (6px+) is deeper
+     than the 4px line, so it never touches a button. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: stretch;
-  align-self: center;
   gap: 0;
   height: 4px;
-  flex: 1 1 auto;
-  min-width: 60px;
   padding: 0;
   background: var(--bg-elevated);
 }
 
-/* ...but not before the cell has spoken. The transport strip is on the row
-   from mount now — the eye has a pane to open from the first launcher press,
-   so hiding the strip left that pane with no way back — and the launcher pills
-   share the line with it until the first answer lands. Two `flex: 1` boxes in
-   one 56px row is one too many, and the scrubber is the one with nothing in
-   it: no units, so no segments, so its `min-width` would hold a blank gap open
-   in exactly the space the pills are for.
-
-   LONGHANDS, not the `flex` shorthand. `flex: 0 0 0` would be shorter and
-   would also reset `flex-shrink`, which is not this rule's business; spelling
-   out the two parts that change says that the strip keeps shrinking like any
-   other item and simply stops CLAIMING width. The padding goes with them
-   because a 2px box between the transport and the pills is a gap nobody asked
-   for. Nothing here touches height — the row is a fixed 56px spent at mount,
-   and this rule must never be a reason it moves. */
+/* ...but not before the cell has spoken: no units, no segments, nothing to
+   draw — and the launcher pills share the line. Gone rather than a bare 4px
+   rail. The row is a fixed 56px either way. */
 .speech-bar-scrub[data-empty="1"] {
-  flex-grow: 0;
-  flex-basis: 0;
-  min-width: 0;
-  padding: 0;
+  display: none;
 }
 
 /* One block per speech unit. The axis is UNITS, not seconds: a response is
@@ -1101,7 +1103,9 @@ input[type="checkbox"] {
   }
 }
 
-/* Compact row, 350-409px: 8 x 40 + 7 x 2 + 8 = 342px, so everything stays.
+/* Compact row, 350-409px: 8 x 40 buttons + 7 gaps x 2 + 8 padding = 342px (the
+   separators are hidden below 424px and the underline is out of flow), so
+   everything stays.
    Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on the answer pane
    replaces them and the unit steps (◀ ▶) remain. */
 @media (max-width: 409px) {

@@ -33,6 +33,9 @@ vi.mock("../terminalInstances", () => ({
   followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
 }));
 
+// A project, so the row carries its rate button — the real row is 8 buttons wide.
+vi.mock("../sessionProject", () => ({ projectOfSession: () => "alpha" }));
+
 vi.mock("../../speech/synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../speech/synth")>()),
   isSpeechSynthesized: () => false,
@@ -283,5 +286,56 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
     }
     // The breakpoint edge: still shown at 350.
     for (const button of answerSteps) expect(cascaded(button, "display", 350)).not.toBe("none");
+  });
+
+  it("the row's content fits the viewport at 409, 360, 350 and 320px (eye never clipped)", () => {
+    renderBar();
+    const SEPARATOR = 1; // `.speech-bar-sep` is 1px wide
+
+    /** In-flow width of a flex item: its declared width, else what its in-flow children add up to. */
+    const widthOf = (el: Element, width: number): number => {
+      const declared = px(el, "width", width);
+      if (declared !== null) return declared;
+      // A flex item that can shrink no further than its min-width (the old inline scrubber).
+      const floor = px(el, "min-width", width);
+      if (floor) return floor;
+      const inFlow = flowChildren(el, width);
+      if (inFlow.length === 0) throw new Error(`no width for ${el.className} at ${width}px`);
+      const gap = px(el, "gap", width) ?? 0;
+      return inFlow.reduce((sum, child) => sum + widthOf(child, width), 0) + gap * (inFlow.length - 1);
+    };
+    const flowChildren = (el: Element, width: number): Element[] =>
+      Array.from(el.children).filter(
+        (child) =>
+          cascaded(child, "display", width) !== "none" &&
+          cascaded(child, "position", width) !== "absolute",
+      );
+
+    expect(row().querySelectorAll("button").length).toBe(8);
+    for (const width of [424, 423, 410, 409, 360, 350, 320]) {
+      const items = flowChildren(row(), width);
+      const gap = px(row(), "gap", width)!;
+      const padding = styleOf(row(), "padding", width).split(/\s+/).map(Number.parseFloat);
+      const horizontal = padding.length === 1 ? padding[0] * 2 : padding[1] * 2;
+      const content =
+        items.reduce(
+          (sum, item) =>
+            sum + (item.classList.contains("speech-bar-sep") ? SEPARATOR : widthOf(item, width)),
+          0,
+        ) +
+        gap * (items.length - 1) +
+        horizontal;
+      expect(content, `row content at ${width}px`).toBeLessThanOrEqual(width);
+      // The eye is one of those in-flow items, so it is on screen with the rest.
+      expect(items).toContain(byId("speech-bar-eye").parentElement);
+    }
+    // The underline is out of flow: it adds no width, and sits on the row's bottom edge.
+    const scrub = byId("speech-bar-scrubber");
+    for (const width of [409, 360, 350, 320]) {
+      expect(styleOf(scrub, "position", width)).toBe("absolute");
+      expect(px(scrub, "height", width)).toBe(4);
+      expect(px(scrub, "bottom", width)).toBe(0);
+      expect(styleOf(scrub, "gap", width)).toBe("0px");
+    }
   });
 });
