@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TerminalToolbar } from "../TerminalToolbar";
 import { getLayoutPresets } from "../tileLayout";
@@ -569,5 +569,77 @@ describe("TerminalToolbar — missing linked repos", () => {
     fireEvent.click(screen.getByTestId("terminal-toolbar-new-repo-/srv/here"));
     expect(props.onCreate).toHaveBeenCalledWith({ cwd: "/srv/here", name: expect.any(String) });
     expect(screen.queryByTestId("terminal-toolbar-new-repo-/srv/gone")).toBeNull();
+  });
+});
+
+describe("TerminalToolbar — Attention filter", () => {
+  /** `a` comes before `b` in document order. */
+  const before = (a: Element, b: Element) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const two = () => [makeSession({ id: "s1" }), makeSession({ id: "s2" })];
+
+  it("right actions order is Attention filter, Reconnect, Fullscreen, Max, Layout", () => {
+    renderToolbar({ sessions: two(), onToggleFullscreen: vi.fn(), onAttentionFilter: vi.fn() });
+
+    const filter = screen.getByTestId("terminal-toolbar-attention-filter");
+    const group = screen.getByTestId("terminal-toolbar-reconnect").parentElement!;
+    expect(group.firstElementChild).toBe(filter);
+    const sequence = [
+      filter,
+      screen.getByTestId("terminal-toolbar-reconnect"),
+      screen.getByTestId("terminal-toolbar-fullscreen"),
+      screen.getByTestId("terminal-toolbar-maximize"),
+      screen.getByTestId("layout-preset-toggle"),
+    ];
+    for (let i = 1; i < sequence.length; i++) {
+      expect(
+        before(sequence[i - 1], sequence[i]),
+        `${sequence[i - 1].dataset.testid} before ${sequence[i].dataset.testid}`,
+      ).toBe(true);
+    }
+  });
+
+  it("Attention filter press calls onAttentionFilter and shows no pressed state", () => {
+    const onAttentionFilter = vi.fn();
+    renderToolbar({ onAttentionFilter });
+
+    const filter = screen.getByTestId("terminal-toolbar-attention-filter");
+    fireEvent.click(filter);
+
+    expect(onAttentionFilter).toHaveBeenCalledTimes(1);
+    expect(filter).not.toHaveAttribute("aria-pressed");
+    expect(filter).not.toHaveClass("is-active");
+  });
+
+  it("Attention filter is disabled without a focused session, like Reconnect", () => {
+    const onAttentionFilter = vi.fn();
+    renderToolbar({ focusedId: null, onAttentionFilter });
+
+    const filter = screen.getByTestId("terminal-toolbar-attention-filter");
+    expect(filter).toBeDisabled();
+    expect(screen.getByTestId("terminal-toolbar-reconnect")).toBeDisabled();
+    fireEvent.click(filter);
+    expect(onAttentionFilter).not.toHaveBeenCalled();
+
+    cleanup();
+    renderToolbar({ onAttentionFilter });
+    expect(screen.getByTestId("terminal-toolbar-attention-filter")).toBeEnabled();
+    expect(screen.getByTestId("terminal-toolbar-reconnect")).toBeEnabled();
+  });
+
+  it("minimised tray sits before the Attention filter", () => {
+    renderToolbar({
+      sessions: two(),
+      minimisedIds: ["s2"],
+      onRestore: vi.fn(),
+      onAttentionFilter: vi.fn(),
+    });
+
+    expect(
+      before(
+        screen.getByTestId("minimised-tray"),
+        screen.getByTestId("terminal-toolbar-attention-filter"),
+      ),
+    ).toBe(true);
   });
 });

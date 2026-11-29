@@ -130,4 +130,13 @@ describe("TerminalToolbar — icon families", () => {
     expect(fs).toHaveClass("is-active");
     expect(mx).toHaveClass("is-active");
   });
+
+  it("Attention filter is icon-only with ListFilter, tooltip and accessible name", () => {
+    renderToolbar({ onAttentionFilter: vi.fn() });
+    const btn = screen.getByTestId("terminal-toolbar-attention-filter");
+    expect(icon(btn, "list-filter")).not.toBeNull();
+    expect(btn.textContent?.trim()).toBe("");
+    expect(btn).toHaveAttribute("title", "Keep only busy and attention terminals");
+    expect(btn).toHaveAccessibleName("Attention filter");
+  });
 });

@@ -103,6 +103,7 @@ export default function ProjectTerminalsSurface({
       minimisedIds={terminal.minimisedIds}
       onMinimise={terminal.minimise}
       onRestore={terminal.restore}
+      onFilter={terminal.filter}
       speech={speech}
       fullscreen={fullscreen}
       fill={fill}

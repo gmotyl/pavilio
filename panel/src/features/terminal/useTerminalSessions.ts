@@ -363,6 +363,7 @@ export function useTerminalSessions(project: string) {
     minimisedIds: ordering.minimisedIds,
     minimise: ordering.minimise,
     restore: ordering.restore,
+    filter: ordering.filter,
   };
 }
 

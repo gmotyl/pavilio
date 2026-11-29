@@ -298,6 +298,23 @@ describe("useTerminalOrdering", () => {
     expect(global.result.current.tiles).toEqual(defaultFor(["a", "b", "c"]));
   });
 
+  it("useTerminalOrdering filter persists the minimised set for its own scope only", () => {
+    const list = [session("a"), session("b"), session("c"), session("d")];
+    const global = renderHook(() => useTerminalOrdering("__all__", list));
+    const project = renderHook(() => useTerminalOrdering("vector", list));
+    act(() => global.result.current.syncIds(["a", "b", "c", "d"]));
+    act(() => project.result.current.syncIds(["a", "b", "c", "d"]));
+    act(() => project.result.current.minimise("d"));
+
+    act(() => global.result.current.filter(["a", "c"]));
+
+    expect(global.result.current.minimisedIds).toEqual(["b", "d"]);
+    expect([...(storedMinimised("__all__") as string[])].sort()).toEqual(["b", "d"]);
+    expect(global.result.current.tiles).toEqual(defaultFor(["a", "c"]));
+    expect(project.result.current.minimisedIds).toEqual(["d"]);
+    expect(storedMinimised("vector")).toEqual(["d"]);
+  });
+
   it("stored minimised ids are restored and pruned to live sessions", () => {
     // `z` was minimised in an earlier panel run and has since ended.
     storeTiles("vector", defaultFor(["b", "c"]));

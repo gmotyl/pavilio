@@ -20,6 +20,7 @@ export function TerminalsPage() {
     minimisedIds,
     minimise,
     restore,
+    filter,
   } = useAllTerminalSessions({ persist: true });
   const [maximized, toggleMaximized] = useTerminalMaximized("__all__");
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export function TerminalsPage() {
       minimisedIds={minimisedIds}
       onMinimise={minimise}
       onRestore={restore}
+      onFilter={filter}
       speech={speech}
       fullscreen={fullscreen}
     />
