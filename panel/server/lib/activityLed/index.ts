@@ -6,6 +6,10 @@ export type { ActivityLedSettings } from "./report";
 export const HEARTBEAT_MS = 60_000;
 // Matches the favicon's BUSY_FAVICON_DEBOUNCE_MS so the LED and tab agree.
 export const BUSY_DEBOUNCE_MS = 2_000;
+// terminalActivity turns a long busy run into attention after 1 s of output silence, so an
+// agent that pauses to think flips busy → attention → busy. Counting attention only after it
+// holds keeps those pauses red instead of flashing green on the board.
+export const ATTENTION_DEBOUNCE_MS = 5_000;
 const ERROR_LOG_INTERVAL_MS = 60_000;
 
 export interface ActivityLedDeps {
@@ -26,8 +30,9 @@ export interface ActivityLed {
 
 export function startActivityLed(deps: ActivityLedDeps): ActivityLed {
   const states = new Map<string, string>();
-  const maturedBusy = new Set<string>();
-  const busyTimers = new Map<string, NodeJS.Timeout>();
+  // What the board shows per session; lags `states` by the debounce of the state it moves to.
+  const counted = new Map<string, "busy" | "attention">();
+  const pendingTimers = new Map<string, NodeJS.Timeout>();
   const lastErrorLogAt = new Map<string, number>();
   let settings = deps.getSettings();
   let lastBuf: Buffer | null = null;
@@ -36,8 +41,12 @@ export function startActivityLed(deps: ActivityLedDeps): ActivityLed {
 
   const counts = () => {
     let attention = 0;
-    for (const s of states.values()) if (s === "attention") attention++;
-    return { attention, busy: maturedBusy.size };
+    let busy = 0;
+    for (const s of counted.values()) {
+      if (s === "attention") attention++;
+      else busy++;
+    }
+    return { attention, busy };
   };
 
   const logError = (err: unknown) => {
@@ -88,34 +97,52 @@ export function startActivityLed(deps: ActivityLedDeps): ActivityLed {
     sendReport(buf);
   };
 
-  const clearBusyTimer = (id: string) => {
-    const t = busyTimers.get(id);
+  const clearPending = (id: string) => {
+    const t = pendingTimers.get(id);
     if (t) clearTimeout(t);
-    busyTimers.delete(id);
+    pendingTimers.delete(id);
   };
 
-  const apply = (sessionId: string, state: string) => {
+  // `immediate` counts attention at once: used for the start snapshot, where an answer is
+  // already waiting rather than a pause that may still turn back into busy.
+  const apply = (sessionId: string, state: string, immediate = false) => {
     const prev = states.get(sessionId);
     states.set(sessionId, state);
-    if (state === "busy") {
-      // Busy counts only after continuous busy; a repeated busy event keeps the running timer.
-      if (prev !== "busy") {
-        busyTimers.set(
-          sessionId,
-          setTimeout(() => {
-            busyTimers.delete(sessionId);
-            // The session may have vanished without an event while the timer ran.
-            reconcile();
-            if (states.get(sessionId) !== "busy") return;
-            maturedBusy.add(sessionId);
-            update();
-          }, BUSY_DEBOUNCE_MS),
-        );
-      }
-    } else {
-      clearBusyTimer(sessionId);
-      maturedBusy.delete(sessionId);
+    if (state !== "busy" && state !== "attention") {
+      clearPending(sessionId);
+      counted.delete(sessionId);
+      return;
     }
+    if (counted.get(sessionId) === state) {
+      // Back to what the board already shows (e.g. busy resumed within the attention window).
+      clearPending(sessionId);
+      return;
+    }
+    // Leaving attention is never debounced: green goes out the moment the session moves on.
+    // Leaving busy for attention keeps the session red until attention has held.
+    if (state === "busy") counted.delete(sessionId);
+    if (state === "attention" && immediate) {
+      clearPending(sessionId);
+      counted.set(sessionId, state);
+      return;
+    }
+    // A repeated event keeps the running timer.
+    if (prev === state && pendingTimers.has(sessionId)) return;
+    clearPending(sessionId);
+    pendingTimers.set(
+      sessionId,
+      setTimeout(
+        () => {
+          pendingTimers.delete(sessionId);
+          // The session may have vanished without an event while the timer ran.
+          reconcile();
+          if (states.get(sessionId) !== state) return;
+          counted.set(sessionId, state);
+          update();
+        },
+        state === "busy" ? BUSY_DEBOUNCE_MS : ATTENTION_DEBOUNCE_MS,
+      ),
+    );
   };
 
   // Sessions can vanish without an event (pty exit), so prune ids missing from the snapshot.
@@ -124,12 +151,12 @@ export function startActivityLed(deps: ActivityLedDeps): ActivityLed {
     for (const id of [...states.keys()]) {
       if (live.has(id)) continue;
       states.delete(id);
-      clearBusyTimer(id);
-      maturedBusy.delete(id);
+      clearPending(id);
+      counted.delete(id);
     }
   };
 
-  for (const { sessionId, state } of deps.getSnapshot()) apply(sessionId, state);
+  for (const { sessionId, state } of deps.getSnapshot()) apply(sessionId, state, true);
   const unsubscribe = deps.subscribe((ev) => {
     reconcile();
     apply(ev.sessionId, ev.state);
@@ -162,8 +189,8 @@ export function startActivityLed(deps: ActivityLedDeps): ActivityLed {
       stopped = true;
       unsubscribe();
       clearHeartbeat();
-      for (const t of busyTimers.values()) clearTimeout(t);
-      busyTimers.clear();
+      for (const t of pendingTimers.values()) clearTimeout(t);
+      pendingTimers.clear();
     },
   };
 }

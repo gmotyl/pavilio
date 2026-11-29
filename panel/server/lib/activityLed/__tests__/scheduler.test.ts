@@ -88,20 +88,74 @@ describe("activity LED scheduler", () => {
     led.stop();
   });
 
-  it("sends at once on attention change", () => {
+  it("counts attention only after 5 s of continuous attention", () => {
     const h = makeDeps();
     const led = startActivityLed(h.deps);
     h.emit("a", "attention");
+    vi.advanceTimersByTime(4999);
+    expect(h.sent).toHaveLength(1);
+    vi.advanceTimersByTime(1);
     expect(h.sent).toHaveLength(2);
     expect(counts(h.sent[1].buf)).toEqual({ attention: 1, busy: 0 });
+
+    // attention that returns to idle within 5 s never sends
+    h.emit("b", "attention");
+    vi.advanceTimersByTime(3000);
+    h.emit("b", "idle");
+    vi.advanceTimersByTime(10_000);
+    expect(h.sent).toHaveLength(2);
+    led.stop();
+  });
+
+  it("a short output pause in a busy session stays red and never flashes green", () => {
+    const h = makeDeps();
+    const led = startActivityLed(h.deps);
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(2_000);
+    expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 0, busy: 1 });
+    const before = h.sent.length;
+
+    // terminalActivity flips busy → attention after 1 s of silence, back on output
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(4_000);
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(20_000);
+
+    const after = h.sent.slice(before);
+    expect(after.every((s) => counts(s.buf).attention === 0 && counts(s.buf).busy === 1)).toBe(true);
+    led.stop();
+  });
+
+  it("a busy session that settles into attention turns green after 5 s", () => {
+    const h = makeDeps();
+    const led = startActivityLed(h.deps);
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(2_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(4_999);
+    expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 0, busy: 1 });
+    vi.advanceTimersByTime(1);
+    expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 1, busy: 0 });
+    led.stop();
+  });
+
+  it("leaving counted attention drops green at once", () => {
+    const h = makeDeps({ snapshot: [{ sessionId: "a", state: "attention" }] });
+    const led = startActivityLed(h.deps);
+    expect(counts(h.sent[0].buf)).toEqual({ attention: 1, busy: 0 });
+    h.emit("a", "busy");
+    expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 0, busy: 0 });
+    vi.advanceTimersByTime(2_000);
+    expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 0, busy: 1 });
     led.stop();
   });
 
   it("re-sends the last report every 60 s", () => {
     const h = makeDeps();
     const led = startActivityLed(h.deps);
-    vi.advanceTimersByTime(30_000);
-    h.emit("a", "attention"); // send resets the heartbeat
+    vi.advanceTimersByTime(25_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(5_000); // counted attention sends, which resets the heartbeat
     expect(h.sent).toHaveLength(2);
     vi.advanceTimersByTime(59_999);
     expect(h.sent).toHaveLength(2);
@@ -162,6 +216,7 @@ describe("activity LED scheduler", () => {
     expect(h.log.mock.calls[0][0]).toContain("EHOSTUNREACH");
 
     h.emit("a", "attention");
+    await vi.advanceTimersByTimeAsync(5_000);
     h.emit("a", "idle");
     await vi.advanceTimersByTimeAsync(0);
     expect(send.mock.calls.length).toBeGreaterThanOrEqual(3);
@@ -227,7 +282,7 @@ describe("activity LED scheduler", () => {
     h.emit("b", "busy");
     h.remove("b");
     h.emit("c", "attention"); // event reconciles: b dropped
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(10_000);
     expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 1, busy: 0 });
 
     // "a" is gone from state: it doesn't come back in later counts
