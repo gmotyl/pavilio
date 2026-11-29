@@ -76,6 +76,33 @@ describe("useAnswerSwipe", () => {
     expect(onPrevious).not.toHaveBeenCalled();
   });
 
+  it("a second finger on a sibling element cancels the swipe", () => {
+    const el = setup();
+    const sibling = document.createElement("div");
+    document.body.appendChild(sibling);
+    fireEvent.touchStart(el, { touches: [{ clientX: 300, clientY: 200 }] });
+    fireEvent.touchStart(sibling, {
+      touches: [
+        { clientX: 300, clientY: 200 },
+        { clientX: 200, clientY: 500 },
+      ],
+    });
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: 150, clientY: 205 }], touches: [] });
+    expect(onNext).not.toHaveBeenCalled();
+    expect(onPrevious).not.toHaveBeenCalled();
+    sibling.remove();
+  });
+
+  it("ending a swipe while another finger is still down does nothing", () => {
+    const el = setup();
+    fireEvent.touchStart(el, { touches: [{ clientX: 300, clientY: 200 }] });
+    fireEvent.touchEnd(el, {
+      changedTouches: [{ clientX: 150, clientY: 205 }],
+      touches: [{ clientX: 200, clientY: 500 }],
+    });
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
   it("no swipe handling on desktop", () => {
     // Desktop is `enabled: false`: no listener may be attached to the target.
     const spy = vi.spyOn(HTMLElement.prototype, "addEventListener");

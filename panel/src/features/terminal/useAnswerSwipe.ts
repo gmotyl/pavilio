@@ -45,9 +45,16 @@ export function useAnswerSwipe(opts: Options): void {
       startY = t.clientY;
     };
 
+    // A second finger anywhere (the sibling composer included) makes the
+    // gesture multi-touch: the touchstart bubbles to the window, not the body.
+    const onWindowTouchStart = (e: TouchEvent) => {
+      if (e.touches.length > 1) active = false;
+    };
+
     const onTouchEnd = (e: TouchEvent) => {
       if (!active) return;
       active = false;
+      if (e.touches.length > 0) return; // another finger is still down
       const t = e.changedTouches[0];
       if (!t) return;
       const dx = t.clientX - startX;
@@ -66,10 +73,12 @@ export function useAnswerSwipe(opts: Options): void {
     target.addEventListener("touchstart", onTouchStart, { passive: true });
     target.addEventListener("touchend", onTouchEnd, { passive: true });
     target.addEventListener("touchcancel", onTouchCancel, { passive: true });
+    window.addEventListener("touchstart", onWindowTouchStart, { passive: true });
     return () => {
       target.removeEventListener("touchstart", onTouchStart);
       target.removeEventListener("touchend", onTouchEnd);
       target.removeEventListener("touchcancel", onTouchCancel);
+      window.removeEventListener("touchstart", onWindowTouchStart);
     };
   }, [target, enabled, onNext, onPrevious, edgePx]);
 }
