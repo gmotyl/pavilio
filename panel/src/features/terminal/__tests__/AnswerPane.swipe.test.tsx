@@ -58,6 +58,14 @@ describe("AnswerPane swipe", () => {
   it("does nothing on desktop", () => {
     installMatchMedia();
     const { speech } = answerSpeech("hello");
+    // Desktop expands the sidebars by default, which alone would disable the
+    // swipe; collapse both so only the mobile gate can be what keeps it off.
+    function ClosePanels() {
+      useSidebarState("leftSidebar").setExpanded(false);
+      useSidebarState("rightSidebar").setExpanded(false);
+      return null;
+    }
+    render(<ClosePanels />);
     renderPane(speech);
     swipe(screen.getByTestId("answer-pane-body-cell-a"), [300, 200], [100, 200]);
     expect(speech.onNext).not.toHaveBeenCalled();
