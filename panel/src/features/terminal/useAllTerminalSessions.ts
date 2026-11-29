@@ -71,5 +71,6 @@ export function useAllTerminalSessions({ persist = false }: { persist?: boolean 
     minimisedIds: ordering.minimisedIds,
     minimise: ordering.minimise,
     restore: ordering.restore,
+    filter: ordering.filter,
   };
 }

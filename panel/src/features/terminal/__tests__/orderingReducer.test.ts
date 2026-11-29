@@ -445,3 +445,82 @@ describe("orderingReducer — minimised sessions", () => {
     expect(isValidLayout(next.layout)).toBe(true);
   });
 });
+
+describe("orderingReducer — filter", () => {
+  const five = ["A", "B", "C", "D", "E"];
+
+  it("filter minimises every session not in keep in one default re-tile", () => {
+    const base = deepFreezeState(state(five));
+
+    const next = orderingReducer(base, { type: "filter", keep: ["A", "B", "C"] });
+
+    expect([...next.minimised].sort()).toEqual(["D", "E"]);
+    expect(next.order).toEqual(five);
+    expect(next.layout).toEqual(defaultLayout(["A", "B", "C"]));
+  });
+
+  it("filter restores minimised sessions that are in keep at their order index", () => {
+    const base = deepFreezeState({
+      order: five,
+      layout: defaultLayout(["A", "D", "E"]),
+      minimised: ["C", "B"],
+    });
+
+    const next = orderingReducer(base, { type: "filter", keep: ["A", "B", "C"] });
+
+    expect(next.minimised).not.toContain("B");
+    expect(next.minimised).not.toContain("C");
+    expect(next.minimised).toContain("D");
+    expect(next.order).toEqual(five);
+    expect(next.layout).toEqual(defaultLayout(["A", "B", "C"]));
+    expect(idsOf(next.layout)).toEqual(["A", "B", "C"]);
+  });
+
+  it("filter discards custom seams when the visible set changes", () => {
+    const base = deepFreezeState({
+      order: ["A", "B", "C", "D"],
+      layout: [
+        { sessionId: "A", x: 0, y: 0, w: 30, h: 24 },
+        { sessionId: "B", x: 30, y: 0, w: 18, h: 24 },
+        { sessionId: "C", x: 0, y: 24, w: 20, h: 24 },
+        { sessionId: "D", x: 20, y: 24, w: 28, h: 24 },
+      ],
+      minimised: [],
+    });
+
+    const next = orderingReducer(base, { type: "filter", keep: ["A", "C", "D"] });
+
+    expect(next.minimised).toEqual(["B"]);
+    expect(next.layout).toEqual(expandPreset(["A", "C", "D"], getLayoutPresets(3)[0]));
+  });
+
+  it("filter with an empty keep set returns the same state", () => {
+    const base = deepFreezeState(state(five));
+
+    expect(orderingReducer(base, { type: "filter", keep: [] })).toBe(base);
+    expect(orderingReducer(base, { type: "filter", keep: ["Z"] })).toBe(base);
+  });
+
+  it("filter with an unchanged minimised set returns the same state regardless of array order", () => {
+    const base = deepFreezeState({
+      order: five,
+      layout: [
+        { sessionId: "A", x: 0, y: 0, w: 30, h: 48 },
+        { sessionId: "C", x: 30, y: 0, w: 18, h: 48 },
+      ],
+      minimised: ["E", "B", "D"],
+    });
+
+    expect(orderingReducer(base, { type: "filter", keep: ["C", "A"] })).toBe(base);
+  });
+
+  it("filter ignores keep ids that are not in order", () => {
+    const base = deepFreezeState(state(five));
+
+    const next = orderingReducer(base, { type: "filter", keep: ["A", "Z", "B"] });
+
+    expect([...next.minimised].sort()).toEqual(["C", "D", "E"]);
+    expect(next.order).toEqual(five);
+    expect(next.layout).toEqual(defaultLayout(["A", "B"]));
+  });
+});

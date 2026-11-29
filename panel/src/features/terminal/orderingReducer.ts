@@ -64,6 +64,7 @@ export type OrderingAction =
   | { type: "preset"; preset: LayoutPreset; order?: string[] }
   | { type: "minimise"; id: string }
   | { type: "restore"; id: string }
+  | { type: "filter"; keep: string[] }
   | { type: "reset"; state: OrderingState };
 
 function sameLayout(a: TileLayout, b: TileLayout): boolean {
@@ -276,6 +277,26 @@ export function orderingReducer(state: OrderingState, action: OrderingAction): O
       // The session returns at the index it kept in `order`.
       if (!state.minimised.includes(action.id)) return state;
       const minimised = state.minimised.filter((id) => id !== action.id);
+      return commit(
+        state,
+        state.order,
+        defaultTiling(visibleOf(state.order, minimised)),
+        minimised,
+      );
+    }
+
+    case "filter": {
+      // Minimises everything outside `keep` and restores what is inside it, in one
+      // default re-tile. Unknown ids are ignored; an empty keep would empty the grid.
+      const keepSet = new Set(action.keep.filter((id) => state.order.includes(id)));
+      if (keepSet.size === 0) return state;
+      const minimised = state.order.filter((id) => !keepSet.has(id));
+      // Set comparison, not `sameOrder`: the stored set is in minimise order, and an
+      // unchanged press must return the same reference so nothing is re-persisted.
+      const stored = new Set(state.minimised);
+      if (minimised.length === stored.size && minimised.every((id) => stored.has(id))) {
+        return state;
+      }
       return commit(
         state,
         state.order,

@@ -43,6 +43,8 @@ export interface TerminalOrdering {
   minimise: (id: string) => void;
   /** Put a minimised session back at its place in the order. */
   restore: (id: string) => void;
+  /** Leave visible only `keep`: minimise every other session, restore minimised ones in it. */
+  filter: (keep: string[]) => void;
 }
 
 function readOrder(scopeKey: string): string[] {
@@ -273,6 +275,10 @@ export function useTerminalOrdering(
     dispatch({ type: "restore", id });
   }, []);
 
+  const filter = useCallback((keep: string[]) => {
+    dispatch({ type: "filter", keep });
+  }, []);
+
   return {
     sessionOrder,
     orderedSessions,
@@ -286,5 +292,6 @@ export function useTerminalOrdering(
     minimisedIds,
     minimise,
     restore,
+    filter,
   };
 }
