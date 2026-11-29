@@ -70,6 +70,17 @@ describe("answerWaiting.showWave", () => {
     listener.stop();
   });
 
+  it("showWave cancels the pending debounce so a voice starting later keeps the wave", () => {
+    watchSessionActivity(SESSION);
+    activity("busy");
+    showWave(SESSION);
+    noteSpeaking(SESSION, true);
+
+    // A surviving window would re-arm the deferral against this voice.
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(session()).toEqual({ waiting: true, pending: false });
+  });
+
   it("showWave ignores idle and attention sessions", () => {
     watchSessionActivity(SESSION);
     const before = session();
@@ -197,5 +208,51 @@ describe("answerWaiting.showWave", () => {
     showWave(SESSION);
     expect(listener.count()).toBe(0);
     listener.stop();
+
+    // Deferred, handed over when the voice stopped, then the voice reads again.
+    const reread = "cell-b";
+    watchSessionActivity(reread);
+    noteSpeaking(reread, true);
+    activity("busy", reread);
+    showWave(reread);
+    noteSpeaking(reread, false);
+    noteSpeaking(reread, true);
+    expect(handedOver(reread)).toBe(true);
+
+    const rereadListener = countNotifications();
+    showWave(reread);
+    expect(rereadListener.count()).toBe(0);
+    expect(handedOver(reread)).toBe(true);
+    rereadListener.stop();
+  });
+
+  it("showWave keeps a debounce-armed wave when the voice started after it", () => {
+    watchSessionActivity(SESSION);
+    activity("busy");
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(handedOver()).toBe(true);
+    noteSpeaking(SESSION, true);
+
+    const listener = countNotifications();
+    showWave(SESSION);
+    expect(listener.count()).toBe(0);
+    expect(handedOver()).toBe(true);
+    listener.stop();
+  });
+
+  it("showWave on a held cell with a reading voice keeps the answer", () => {
+    watchSessionActivity(SESSION);
+    activity("busy");
+    vi.advanceTimersByTime(DEBOUNCE);
+    noteSpeaking(SESSION, true);
+    holdAnswer(SESSION);
+    expect(handedOver()).toBe(false);
+
+    showWave(SESSION);
+    expect(isAnswerHeld(SESSION)).toBe(false);
+    expect(handedOver()).toBe(false);
+
+    noteSpeaking(SESSION, false);
+    expect(handedOver()).toBe(true);
   });
 });

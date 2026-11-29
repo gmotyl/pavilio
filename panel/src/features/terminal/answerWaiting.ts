@@ -920,8 +920,11 @@ export function showWave(sessionId: string): void {
   const entry = ensureEntry(sessionId);
   if (entry.activity !== "busy") return;
   cancelDebounce(entry);
+  // A wave already on the body stays there: re-arming the deferral against a
+  // voice that started after the handover would take it away again. A held or
+  // still-deferred claim is re-asked against the voice reading now.
+  if (!entry.agentArmed || entry.deferred || entry.held) entry.deferred = entry.speaking;
   entry.agentArmed = true;
-  entry.deferred = entry.speaking;
   // The user moved on from the text they were holding.
   entry.held = false;
   publish(sessionId);
