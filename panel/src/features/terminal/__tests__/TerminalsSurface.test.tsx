@@ -23,6 +23,8 @@ import { useTerminalOrdering } from "../useTerminalOrdering";
 import {
   __resetAnswerWaitingForTests,
   getAnswerWaiting,
+  holdAnswer,
+  isAnswerHeld,
   noteSpeaking,
   watchSessionActivity,
 } from "../answerWaiting";
@@ -748,6 +750,8 @@ describe("TerminalsSurface Attention filter", () => {
     reconnectOnActivate.mockClear();
     reconnectSession.mockClear();
     reconnectAllDisconnected.mockClear();
+    // Pane state is module-level: an earlier test's open pane must not leak in.
+    for (const id of IDS) forgetAnswerPane(id);
     activity("b", "busy");
     activity("c", "attention");
     // Sessions are watched from creation, as `terminalInstances` does.
@@ -755,6 +759,7 @@ describe("TerminalsSurface Attention filter", () => {
   });
 
   afterEach(() => {
+    for (const id of IDS) forgetAnswerPane(id);
     resetActivity();
     __resetAnswerWaitingForTests();
     cells.mount = false;
@@ -817,7 +822,7 @@ describe("TerminalsSurface Attention filter", () => {
     const onToggleMaximize = vi.fn();
     setAnswerPaneOpen("c", true);
     const panes = () => IDS.map((id) => getAnswerPaneState(id).open);
-    const panesBefore = panes();
+    expect(panes()).toEqual([false, false, true, false]);
     render(
       <Harness
         sessions={FOUR}
@@ -839,8 +844,22 @@ describe("TerminalsSurface Attention filter", () => {
     expect(reconnectOnActivate).not.toHaveBeenCalled();
     expect(reconnectSession).not.toHaveBeenCalled();
     expect(reconnectAllDisconnected).not.toHaveBeenCalled();
-    expect(panes()).toEqual(panesBefore);
-    forgetAnswerPane("c");
+    expect(panes()).toEqual([false, false, true, false]);
+  });
+
+  it("a rerender after the press does not re-arm the wave", () => {
+    const { rerender } = render(<OrderedHarness />);
+    pressToolbar();
+    expect(getAnswerWaiting("b").waiting).toBe(true);
+
+    // The user steps off the wave; a later render must not put it back.
+    act(() => holdAnswer("b"));
+    expect(isAnswerHeld("b")).toBe(true);
+    rerender(<OrderedHarness sessions={[...FOUR]} />);
+    act(() => activity("d", "busy"));
+
+    expect(isAnswerHeld("b")).toBe(true);
+    expect(getAnswerWaiting("b").waiting).toBe(false);
   });
 
   it("later activity changes do not re-filter", () => {
