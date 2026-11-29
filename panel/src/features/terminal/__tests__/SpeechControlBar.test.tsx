@@ -1061,11 +1061,23 @@ describe("SpeechControlBar", () => {
       "cold",
       "played",
     ]);
-    // Each state has its own colour rule in the stylesheet.
-    for (const state of ["played", "ready", "warming", "cold", "playing"]) {
+    // Each state paints the colour the mockup specifies: played/ready soft
+    // green, playing full green, warming red, cold dark.
+    const colourOf = (state: string): string => {
       const rule = declarationsOf(`.speech-bar-seg[data-segment="${state}"]`);
-      expect(rule.background ?? rule["background-color"]).toBeTruthy();
+      return (rule.background ?? rule["background-color"] ?? "").replace(/\s+/g, " ");
+    };
+    const full = colourOf("playing");
+    expect(full).toBe("var(--speech-seg)");
+    expect(colourOf("warming")).toBe("var(--red)");
+    expect(colourOf("cold")).toBe("#0b0b0d");
+    for (const soft of [colourOf("ready"), colourOf("played")]) {
+      expect(soft).toMatch(/^color-mix\(.*var\(--speech-seg\).*\)$/);
+      expect(soft).not.toBe(full);
     }
+    // Soft is a partial mix, not the full colour in disguise.
+    expect(colourOf("ready")).toMatch(/var\(--speech-seg\) (?:[1-9]|[1-8]\d|9[0-4])(?:\.\d+)?%/);
+    expect(colourOf("played")).toBe(colourOf("ready"));
   });
 
   it("a fully buffered underline has no gaps between blocks", () => {

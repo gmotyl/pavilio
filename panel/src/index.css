@@ -953,7 +953,7 @@ input[type="checkbox"] {
 /* One block per speech unit. The axis is UNITS, not seconds: a response is
    many synthesized files. Colours: ready/played soft green, playing full green,
    warming red (synthesis in flight), cold dark (nothing requested). No cursor,
-   no outline, no radius: the blocks are not clickable and must tile flush. */
+   no outline except the hint, no radius: the blocks are not clickable and must tile flush. */
 .speech-bar-seg {
   height: 100%;
   background: #0b0b0d;
