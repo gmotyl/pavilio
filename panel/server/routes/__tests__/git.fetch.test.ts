@@ -140,7 +140,9 @@ describe("POST /api/git/fetch", () => {
 
   it("a fetch that outlives its timeout answers 504 and does not broadcast", async () => {
     const { clone } = originAndClone();
-    git(clone, `config remote.origin.uploadpack "${script("hang.sh", "exec sleep 1 </dev/null >/dev/null 2>&1")}"`);
+    // stdout must stay open: it is git's upload-pack pipe, and closing it lets git
+    // read EOF and fail fast (502) instead of hanging past the timeout.
+    git(clone, `config remote.origin.uploadpack "${script("hang.sh", "exec sleep 1 </dev/null 2>/dev/null")}"`);
     _setFetchTimeoutForTests(300);
     const res = await fetchRepo(clone);
     expect(res.status).toBe(504);
