@@ -30,6 +30,7 @@ vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
 import { voiceForSession } from "../../terminal/sessionVoice";
 import { docSpeechKey } from "../docKey";
 import { useSpeechHost } from "../useSpeechHost";
+import { useUnitSteps } from "../useUnitSteps";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
 const PAGE = docSpeechKey("p/wiki/page.md");
@@ -113,6 +114,29 @@ describe("useSpeechHost unit steps", () => {
     await settle(() => result.current.onNextUnit("cell-a"));
     expect(played.length).toBe(before);
     expect(result.current.progressFor("cell-a")?.unitIndex).toBe(2);
+  });
+
+  it("steps from unit 0 of the cursor's answer while another answer of the cell is speaking", async () => {
+    const aText = response(3, "Alpha");
+    const bUnits = unitsOf(response(4, "Beta"));
+    const result = renderHost();
+    await emitUtterance("cell-a", "u-a", aText);
+    await settle(() => result.current.onJumpToUnit("cell-a", 2)); // A speaks at unit 2
+    await emitUtterance("cell-a", "u-b", response(4, "Beta"));
+    // B queues behind A; the answer-step moves the cursor there silently, so A
+    // keeps playing at unit 2 while the row now shows B.
+    await settle(() => result.current.onNext("cell-a"));
+    expect(result.current.unitsFor("cell-a")).toHaveLength(4);
+    expect(result.current.progressFor("cell-a")?.unitIndex ?? 0).toBe(0);
+    // The buttons are computed for B (4 units, at its first), not A's index 2.
+    const steps = renderHook(() => useUnitSteps(result.current, "cell-a")).result.current;
+    expect(steps.canPrevUnit).toBe(false);
+    expect(steps.canNextUnit).toBe(true);
+    const before = played.length;
+
+    await settle(() => result.current.onNextUnit("cell-a"));
+
+    expect(played.slice(before)).toEqual([`blob:${bUnits[1]}`]);
   });
 
   it("a unit step on a doc key restarts the page at the neighbouring unit", async () => {

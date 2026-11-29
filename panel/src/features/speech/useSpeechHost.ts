@@ -1834,10 +1834,22 @@ export function useSpeechHost({
     };
   }, []);
 
+  /**
+   * The playhead of the key's speaking run — and only while that run is the
+   * utterance under the cursor. An answer-step moves the cursor without
+   * stopping the voice, so the cell can show B while A is still at unit 2;
+   * A's index means nothing for B's units, and every reader (the unit steps,
+   * the scrubber) draws B. Gated on the same measured utterance as
+   * `unitDurationsFor`.
+   */
   const progressFor = useCallback(
-    (sessionId: string): SpeechProgress | null =>
-      speakingRef.current === sessionId ? progressRef.current : null,
-    [],
+    (sessionId: string): SpeechProgress | null => {
+      if (speakingRef.current !== sessionId) return null;
+      const under = utteranceUnderCursor(queueFor(sessionId));
+      if (under && under.id !== measuredUtteranceRef.current) return null;
+      return progressRef.current;
+    },
+    [queueFor],
   );
 
   /**
