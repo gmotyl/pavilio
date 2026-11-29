@@ -40,6 +40,8 @@ export const INERT_SPEECH: GridSpeech = {
   unitDurationsFor: () => NO_DURATIONS,
   onJumpToUnit: () => {},
   onSeekWithinUnit: () => {},
+  onNextUnit: () => {},
+  onPrevUnit: () => {},
 };
 
 /**

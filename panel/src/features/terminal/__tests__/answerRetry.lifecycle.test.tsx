@@ -176,6 +176,8 @@ const speech: GridSpeech = {
   cycleSpeechMode: vi.fn(),
   onJumpToUnit: vi.fn(),
   onSeekWithinUnit: vi.fn(),
+  onNextUnit: vi.fn(),
+  onPrevUnit: vi.fn(),
 };
 
 /** A live socket: every frame this file writes lands. */

@@ -241,6 +241,13 @@ export interface GridSpeech {
    */
   onJumpToUnit: (sessionId: string, unitIndex: number) => void;
   /**
+   * Step the key's utterance one unit forward / back from the unit under the
+   * playhead (unit 0 when it is not running). `key` is a session id or a `doc:`
+   * key. Plays from any state; clamped at the ends, where nothing starts.
+   */
+  onNextUnit: (key: string) => void;
+  onPrevUnit: (key: string) => void;
+  /**
    * Move to `seconds` inside the unit this cell is speaking — a drag across the
    * playing segment. Re-synthesizes nothing, and does nothing at all for a cell
    * that is not the one running.
