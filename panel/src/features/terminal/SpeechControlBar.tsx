@@ -357,7 +357,7 @@ export function SpeechControlBar({
   // cached unit reads as cold: the cache keys on voice + text. Both voice
   // preferences and the live OmniVoice list re-read it — `useVoiceForSession`.
   const voice = useVoiceForSession(sessionId);
-  const unitSteps = useUnitSteps(speech, sessionId);
+  const unitSteps = useUnitSteps(speech, sessionId, voice);
 
   return (
     <SpeechRow

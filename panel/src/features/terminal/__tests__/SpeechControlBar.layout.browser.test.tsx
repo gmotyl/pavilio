@@ -17,7 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 import type { Utterance } from "../../speech/types";
@@ -36,10 +36,11 @@ vi.mock("../terminalInstances", () => ({
 // A project, so the row carries its rate button — the real row is 8 buttons wide.
 vi.mock("../sessionProject", () => ({ projectOfSession: () => "alpha" }));
 
+const cacheByText = vi.hoisted(() => new Map<string, "cold" | "warming" | "ready">());
 vi.mock("../../speech/synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../speech/synth")>()),
   isSpeechSynthesized: () => false,
-  speechCacheState: () => "cold",
+  speechCacheState: (text: string) => cacheByText.get(text) ?? "cold",
   subscribeSpeechCache: () => () => {},
 }));
 
@@ -196,7 +197,10 @@ beforeEach(() => {
   document.head.append(style);
   sheet = style.sheet as CSSStyleSheet;
 });
-afterEach(() => style.remove());
+afterEach(() => {
+  style.remove();
+  cacheByText.clear();
+});
 
 describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
   afterEach(() => {
@@ -221,6 +225,38 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
       expect(dimmed.toLowerCase()).not.toBe(GREEN);
       // The enabled button is not dimmed.
       expect(cascaded(next, "opacity", width)).toBeNull();
+    }
+  });
+
+  it("next unit turns the warming red while it loads, only when enabled", () => {
+    // Playing unit 0 of 3; unit 1 (the next) is still synthesizing.
+    cacheByText.set("Unit 2.", "warming");
+    renderBar({ progress: { unitIndex: 0, unitTime: 0, unitDuration: 2 } });
+    const next = byId("speech-bar-next-unit");
+    expect(next).not.toBeDisabled();
+    expect(next.getAttribute("data-loading")).toBe("true");
+    for (const width of [1280, 360, 320]) {
+      const red = styleOf(document.documentElement, "--red", width);
+      expect(styleOf(next, "color", width)).toBe(red);
+      expect(styleOf(next, "color", width).toLowerCase()).not.toBe(GREEN);
+    }
+    cleanup();
+
+    // Same state but the next unit is ready: green.
+    cacheByText.set("Unit 2.", "ready");
+    renderBar({ progress: { unitIndex: 0, unitTime: 0, unitDuration: 2 } });
+    for (const width of [1280, 360, 320]) {
+      expect(styleOf(byId("speech-bar-next-unit"), "color", width)).toBe(GREEN);
+    }
+    cleanup();
+
+    // Last unit: no next, the (stale) warming never paints a disabled button red.
+    cacheByText.set("Unit 3.", "warming");
+    renderBar({ progress: { unitIndex: 2, unitTime: 0, unitDuration: 2 } });
+    const last = byId("speech-bar-next-unit");
+    expect(last).toBeDisabled();
+    for (const width of [1280, 360, 320]) {
+      expect(styleOf(last, "color", width)).toBe(styleOf(document.documentElement, "--text-secondary", width));
     }
   });
 

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { subscribeUnitCache, unitCacheState } from "./segmentState";
 import type { GridSpeech } from "./types";
 
 export interface UnitSteps {
@@ -6,7 +7,22 @@ export interface UnitSteps {
   onNextUnit: () => void;
   canPrevUnit: boolean;
   canNextUnit: boolean;
+  /**
+   * The next unit exists but is still being synthesized (`warming`, the state
+   * the buffering underline draws red). Never true when `canNextUnit` is false.
+   */
+  nextUnitLoading: boolean;
 }
+
+/** Monotonic cache-change counter: the snapshot that re-renders on cache news. */
+let cacheVersion = 0;
+function subscribeCacheVersion(onStoreChange: () => void): () => void {
+  return subscribeUnitCache(() => {
+    cacheVersion += 1;
+    onStoreChange();
+  });
+}
+const readCacheVersion = () => cacheVersion;
 
 /**
  * The row's unit-step wiring for one key: the host's `onPrevUnit`/`onNextUnit`
@@ -14,14 +30,26 @@ export interface UnitSteps {
  * units — nothing has arrived yet — neither direction is enabled. An index with
  * no playhead (a finished run) reads as the first unit, like the eye's label.
  */
-export function useUnitSteps(speech: GridSpeech, key: string): UnitSteps {
+export function useUnitSteps(speech: GridSpeech, key: string, voice: string): UnitSteps {
+  // Told, not asked: synthesis finishing must flip ▶ back to green even while
+  // the playhead is paused (same reason the transport subscribes).
+  useSyncExternalStore(subscribeCacheVersion, readCacheVersion);
   const progress = useSyncExternalStore(speech.subscribeProgress, () => speech.progressFor(key));
   const count = speech.unitsFor(key).length;
   const index = progress?.unitIndex ?? 0;
+  const canNextUnit = count > 0 && index < count - 1;
+  const next = canNextUnit ? index + 1 : -1;
+  // The underline's own rule for a unit ahead of the playhead: the cache's
+  // answer, unless the unit has already been measured (played).
+  const nextUnitLoading =
+    canNextUnit &&
+    !speech.unitDurationsFor(key).has(next) &&
+    unitCacheState(key, speech.unitsFor(key)[next], voice) === "warming";
   return {
     onPrevUnit: () => speech.onPrevUnit(key),
     onNextUnit: () => speech.onNextUnit(key),
     canPrevUnit: count > 0 && index > 0,
-    canNextUnit: count > 0 && index < count - 1,
+    canNextUnit,
+    nextUnitLoading,
   };
 }

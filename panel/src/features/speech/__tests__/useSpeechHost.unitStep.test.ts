@@ -129,7 +129,7 @@ describe("useSpeechHost unit steps", () => {
     expect(result.current.unitsFor("cell-a")).toHaveLength(4);
     expect(result.current.progressFor("cell-a")?.unitIndex ?? 0).toBe(0);
     // The buttons are computed for B (4 units, at its first), not A's index 2.
-    const steps = renderHook(() => useUnitSteps(result.current, "cell-a")).result.current;
+    const steps = renderHook(() => useUnitSteps(result.current, "cell-a", "test-voice")).result.current;
     expect(steps.canPrevUnit).toBe(false);
     expect(steps.canNextUnit).toBe(true);
     const before = played.length;

@@ -1064,6 +1064,15 @@ input[type="checkbox"] {
   color: var(--speech-seg);
 }
 
+/* ▶ while the next unit is still synthesizing: the buffering underline's red,
+   so the user sees the jump is not available yet. Still clickable. Disabled
+   wins (the `:not([disabled])` guard): "nothing there" is never an alarm. The
+   hover rule repeats the colour or the green hover rule above would win. */
+.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:not([disabled]),
+.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:hover:not([disabled]) {
+  color: var(--red);
+}
+
 /* The eye and the answers waiting behind this one. The wrapper is the pill's
    containing block on phones; on wider screens it is just a flex pair. */
 .speech-bar-eye-wrap {

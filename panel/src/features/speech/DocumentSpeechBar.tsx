@@ -61,7 +61,6 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
   const speech = usePanelSpeech();
   const pageSpeech = usePageSpeech();
   const units = speech.unitsFor(docKey);
-  const unitSteps = useUnitSteps(speech, docKey);
   const [cacheEnabled, setCacheEnabled] = usePreference(preferences.speechPageCacheEnabled);
 
   // The voice the page's units were synthesized in — its project's, else the
@@ -77,6 +76,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
   useOpenaiVoicesSnapshot();
   usePocketVoicesSnapshot();
   const voice = voiceForDocKey(docKey);
+  const unitSteps = useUnitSteps(speech, docKey, voice);
 
   // One string snapshot, so `useSyncExternalStore` sees an unchanged share as
   // equal — `pageCachedShare` answers a fresh object on every call.

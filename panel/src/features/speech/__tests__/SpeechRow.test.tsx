@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEvent, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "./speech.harness";
 import type { Utterance } from "../types";
 import { emptyUtteranceQueue, type UtteranceQueue } from "../utteranceQueue";
@@ -23,11 +23,13 @@ vi.mock("../../terminal/terminalInstances", () => ({
   followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
 }));
 
-// Everything cold, nothing notifies: the segments are not this file's subject.
+// Everything cold unless a test says otherwise (`cacheByText`), nothing
+// notifies: the segments are not this file's subject.
+const cacheByText = vi.hoisted(() => new Map<string, "cold" | "warming" | "ready">());
 vi.mock("../synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../synth")>()),
   isSpeechSynthesized: () => false,
-  speechCacheState: () => "cold",
+  speechCacheState: (text: string) => cacheByText.get(text) ?? "cold",
   subscribeSpeechCache: () => () => {},
 }));
 
@@ -301,6 +303,54 @@ describe("unit step controls on the cell row", () => {
     );
     expect(prevUnit()).not.toBeDisabled();
     expect(nextUnit()).toBeDisabled();
+  });
+
+  describe("next unit loading marker", () => {
+    afterEach(() => cacheByText.clear());
+
+    it("marks next unit while the unit after the playhead is warming", () => {
+      cacheByText.set("Unit 2.", "warming");
+      render(
+        <SpeechControlBar sessionId={KEY} speech={speechAt(0)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      expect(nextUnit().getAttribute("data-loading")).toBe("true");
+      expect(prevUnit().hasAttribute("data-loading")).toBe(false);
+    });
+
+    it.each(["ready", "cold"] as const)("does not mark next unit when it is %s", (state) => {
+      cacheByText.set("Unit 2.", state);
+      render(
+        <SpeechControlBar sessionId={KEY} speech={speechAt(0)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      expect(nextUnit().getAttribute("data-loading")).not.toBe("true");
+    });
+
+    it("looks only at the NEXT unit, not at later ones or the playing one", () => {
+      cacheByText.set("Unit 1.", "warming");
+      cacheByText.set("Unit 3.", "warming");
+      render(
+        <SpeechControlBar sessionId={KEY} speech={speechAt(0)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      expect(nextUnit().getAttribute("data-loading")).not.toBe("true");
+    });
+
+    it("does not mark a disabled next unit (no next unit)", () => {
+      cacheByText.set("Unit 3.", "warming");
+      render(
+        <SpeechControlBar sessionId={KEY} speech={speechAt(2)} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />,
+      );
+      expect(nextUnit()).toBeDisabled();
+      expect(nextUnit().getAttribute("data-loading")).not.toBe("true");
+    });
+
+    it("stays clickable and still calls onNextUnit while loading", () => {
+      cacheByText.set("Unit 2.", "warming");
+      const speech = renderCell({ progress: at(0) });
+      expect(nextUnit().getAttribute("data-loading")).toBe("true");
+      expect(nextUnit()).not.toBeDisabled();
+      fireEvent.click(nextUnit());
+      expect(speech.onNextUnit).toHaveBeenCalledWith(KEY);
+    });
   });
 
   it("unit step buttons are disabled before the first answer", () => {

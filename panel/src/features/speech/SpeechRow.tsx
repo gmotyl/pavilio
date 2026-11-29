@@ -18,6 +18,8 @@ export interface SpeechRowStepControls {
   onNextUnit: () => void; // unit steps — cell and page
   canPrevUnit: boolean;
   canNextUnit: boolean;
+  /** The next unit is still synthesizing: ▶ turns red (still clickable). */
+  nextUnitLoading?: boolean;
 }
 
 export interface SpeechRowProps {
@@ -110,6 +112,9 @@ export function SpeechRow({
     speech.unitDurationsFor(speechKey),
   );
 
+  // Disabled wins: a button with no next unit is never the loading red.
+  const loadingNext = !!stepControls?.nextUnitLoading && !!stepControls.canNextUnit;
+
   return (
     <div
       className="speech-bar"
@@ -180,9 +185,10 @@ export function SpeechRow({
               <>
                 <button
                   type="button"
-                  title="Next unit"
+                  title={loadingNext ? "Next unit (still loading)" : "Next unit"}
                   aria-label="Next unit"
                   data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
+                  data-loading={loadingNext ? "true" : undefined}
                   className="speech-bar-btn speech-bar-unit-step"
                   disabled={!stepControls.canNextUnit}
                   onClick={stepControls.onNextUnit}
