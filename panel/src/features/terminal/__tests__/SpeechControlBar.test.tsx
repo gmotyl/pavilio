@@ -28,6 +28,7 @@ import { READY_PULSE_MS } from "../../speech/useReadyPulseWindow";
 import type { Utterance } from "../../speech/types";
 import { DEFAULT_SPEECH_VOICE, setProjectVoice } from "../../speech/voices";
 import { speechPulse } from "../CellSpeakButton";
+import { getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
 import { refreshSessions } from "../sessionStore";
 import { SpeechControlBar } from "../SpeechControlBar";
 import { StubResizeObserver } from "../../../test-utils";
@@ -1238,6 +1239,62 @@ describe("SpeechControlBar", () => {
       const waiting = railAt(0, [utterance("u-5")]);
       expect(waiting.next).not.toBeDisabled();
       waiting.unmount();
+    });
+  });
+
+  // Pressing play means the user wants to READ the answers, so a press that
+  // starts or resumes playback opens the answer pane through the same store
+  // the eye writes. A press that pauses touches nothing.
+  describe("play opens the answer pane", () => {
+    const barIn = (state: CellSpeechState): GridSpeech =>
+      speechWith({
+        state,
+        queue: queueWith({ current: utterance("u-1") }),
+        units: units(200, 240),
+      });
+
+    const press = (state: CellSpeechState) => {
+      render(
+        <SpeechControlBar
+          sessionId="cell-a"
+          answerOpen={false}
+          onToggleAnswer={noop}
+          send={noSend}
+          speech={barIn(state)}
+        />,
+      );
+      fireEvent.click(screen.getByTestId("speech-bar-playpause-cell-a"));
+    };
+
+    afterEach(() => {
+      setAnswerPaneOpen("cell-a", false);
+    });
+
+    it("opens a hidden pane when play starts an idle cell", () => {
+      setAnswerPaneOpen("cell-a", false, { byUser: true });
+      press("ready");
+      expect(getAnswerPaneState("cell-a")).toEqual({ open: true, hiddenByChoice: false });
+    });
+
+    it("opens a hidden pane when play resumes a paused cell", () => {
+      setAnswerPaneOpen("cell-a", false);
+      press("paused");
+      expect(getAnswerPaneState("cell-a").open).toBe(true);
+    });
+
+    it("does not open the pane when the press pauses", () => {
+      setAnswerPaneOpen("cell-a", false);
+      press("speaking");
+      expect(getAnswerPaneState("cell-a").open).toBe(false);
+    });
+
+    it("leaves an already open pane open (no toggle)", () => {
+      setAnswerPaneOpen("cell-a", true);
+      press("ready");
+      expect(getAnswerPaneState("cell-a").open).toBe(true);
+      // A pause press on an open pane does not close it either.
+      fireEvent.click(screen.getByTestId("speech-bar-playpause-cell-a"));
+      expect(getAnswerPaneState("cell-a").open).toBe(true);
     });
   });
 });

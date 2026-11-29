@@ -1,5 +1,6 @@
 import { Crosshair, Eye, Radio, Volume2 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
+import { setAnswerPaneOpen } from "./answerPaneState";
 import { SpeechRow } from "../speech/SpeechRow";
 import { LauncherPills } from "./LauncherPills";
 import { noteRetryUtterance } from "./answerRetry";
@@ -440,6 +441,15 @@ export function SpeechControlBar({
         // the user arriving). See `attentionArrival`. The transport calls this
         // above its intent branch, so a press of PAUSE dismisses too.
         dismissAttentionOnArrival(sessionId);
+        // Pressing play means the user wants to read the answers: a press that
+        // STARTS or RESUMES playback shows the pane, through the same store the
+        // eye writes (`byUser`, so a pane closed by choice reopens). Pause,
+        // and the no-op presses of `empty`/`preparing`, leave it alone, and
+        // an open pane is never toggled shut. The intent mirrors
+        // `transportIntent` in `SpeechTransport`.
+        if (state !== "speaking" && state !== "stalled" && !silent && state !== "preparing") {
+          setAnswerPaneOpen(sessionId, true, { byUser: true });
+        }
       }}
       /*
         The launchers, in the rail the collapsed scrubber just handed over

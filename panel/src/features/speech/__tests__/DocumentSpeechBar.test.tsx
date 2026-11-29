@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { makeSpeech, resetSpeechHarness, selectSynth, synth, synthMock } from "./speech.harness";
 import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
 import type { SpeechUnit } from "../types";
+import { getAnswerPaneState } from "../../terminal/answerPaneState";
 import { DEFAULT_SPEECH_VOICE, setProjectVoice, voiceForDocKey } from "../voices";
 import { engineVoiceKey } from "../engines";
 import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
@@ -137,6 +138,12 @@ const cacheToggle = () => screen.queryByTestId(`speech-bar-page-cache-${KEY}`);
 const clearDisabled = () => (clearButton() as HTMLButtonElement | null)?.disabled === true;
 
 describe("DocumentSpeechBar", () => {
+  it("play does not open any answer pane (a page has none)", () => {
+    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(2) });
+    fireEvent.click(screen.getByTestId(`speech-bar-playpause-${KEY}`));
+    expect(getAnswerPaneState(KEY).open).toBe(false);
+  });
+
   it("document bar has unit steps and no answer steps", () => {
     const progress = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(4), progressFor: () => progress });
