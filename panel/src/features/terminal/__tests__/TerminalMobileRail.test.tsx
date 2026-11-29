@@ -311,3 +311,90 @@ describe("TerminalMobileRail — minimised aggregate", () => {
     );
   });
 });
+
+describe("TerminalMobileRail — Attention filter", () => {
+  const sessions = () => [
+    makeSession({ id: "s1", project: "alpha", name: "claude-alpha" }),
+    makeSession({ id: "s2", project: "beta", name: "claude-beta" }),
+  ];
+
+  function renderWithFilter(
+    focusedId: string | null = "s1",
+    onAttentionFilter = vi.fn(),
+  ) {
+    render(
+      <TerminalMobileRail
+        sessions={sessions()}
+        focusedId={focusedId}
+        currentProject="alpha"
+        onFocus={vi.fn()}
+        onCreate={vi.fn()}
+        onReconnect={vi.fn()}
+        onAttentionFilter={onAttentionFilter}
+        minimisedIds={["s2"]}
+        onRestore={vi.fn()}
+      />,
+    );
+    return onAttentionFilter;
+  }
+
+  const filterBtn = () => screen.getByTestId("terminal-mobile-rail-attention-filter");
+
+  // Mockup check: dots, "+", spacer, counter, Attention filter, Reconnect.
+  it("rail order ends with minimised counter, Attention filter, Reconnect", () => {
+    renderWithFilter();
+    const children = Array.from(screen.getByTestId("terminal-mobile-rail").children);
+    const describeChild = (el: Element) =>
+      el.getAttribute("data-testid") ??
+      el.querySelector("[data-testid]")?.getAttribute("data-testid") ??
+      (el.classList.contains("flex-1") ? "spacer" : "?");
+    expect(children.map(describeChild)).toEqual([
+      "terminal-mobile-rail-session-s1",
+      "terminal-mobile-rail-new",
+      "spacer",
+      "terminal-mobile-rail-minimised",
+      "terminal-mobile-rail-attention-filter",
+      "terminal-mobile-rail-reconnect",
+    ]);
+  });
+
+  it("Attention filter is a 28x28 square styled like Reconnect", () => {
+    renderWithFilter();
+    const btn = filterBtn();
+    const reconnect = screen.getByTestId("terminal-mobile-rail-reconnect");
+    expect(btn).toHaveClass("w-7", "h-7", "rounded-md");
+    expect(btn.className).toBe(reconnect.className);
+    expect(btn.getAttribute("style")).toBe(reconnect.getAttribute("style"));
+  });
+
+  it("Attention filter shows ListFilter with its tooltip and aria-label", () => {
+    renderWithFilter();
+    const btn = filterBtn();
+    expect(btn.querySelector("svg.lucide-list-filter")).not.toBeNull();
+    expect(btn).toHaveTextContent(/^$/);
+    expect(btn).toHaveAttribute("title", "Keep only busy and attention terminals");
+    expect(btn).toHaveAttribute("aria-label", "Attention filter");
+  });
+
+  // A one-shot action, not a toggle: nothing to show as pressed.
+  it("Attention filter press calls onAttentionFilter and shows no pressed state", () => {
+    const onAttentionFilter = renderWithFilter();
+    const btn = filterBtn();
+    const assertNoPressedState = () => {
+      expect(btn).not.toHaveAttribute("aria-pressed");
+      expect(btn).not.toHaveClass("is-active");
+    };
+    assertNoPressedState();
+    fireEvent.click(btn);
+    expect(onAttentionFilter).toHaveBeenCalledTimes(1);
+    assertNoPressedState();
+  });
+
+  it("Attention filter is hidden without a focused session, like Reconnect", () => {
+    renderWithFilter(null);
+    expect(
+      screen.queryByTestId("terminal-mobile-rail-attention-filter"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("terminal-mobile-rail-reconnect")).not.toBeInTheDocument();
+  });
+});

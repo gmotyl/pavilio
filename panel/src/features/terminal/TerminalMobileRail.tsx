@@ -1,4 +1,4 @@
-import { Plus, RotateCw } from "lucide-react";
+import { ListFilter, Plus, RotateCw } from "lucide-react";
 import type { SessionMeta, CreateSessionOpts } from "./useTerminalSessions";
 import { mobileShortName } from "./useTerminalSessions";
 import { useProjectColors } from "./useProjectColors";
@@ -13,6 +13,8 @@ interface Props {
   onFocus: (id: string) => void;
   onCreate: (opts?: CreateSessionOpts) => void;
   onReconnect?: () => void;
+  /** One-shot: keep only busy and attention terminals in the grid. */
+  onAttentionFilter?: () => void;
   /** Sessions minimised on this surface, in session order — the aggregate's contents. */
   minimisedIds?: string[];
   /** Bring a minimised session back into the grid (and focus it). */
@@ -31,6 +33,7 @@ export function TerminalMobileRail({
   onFocus,
   onCreate,
   onReconnect,
+  onAttentionFilter,
   minimisedIds = NONE,
   onRestore,
 }: Props) {
@@ -122,6 +125,25 @@ export function TerminalMobileRail({
           testId="terminal-mobile-rail-minimised"
           variant="rail"
         />
+      )}
+
+      {/* An action, not a toggle — so no pressed/active state. */}
+      {focusedId && onAttentionFilter && (
+        <button
+          type="button"
+          data-testid="terminal-mobile-rail-attention-filter"
+          onClick={() => onAttentionFilter()}
+          className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center active:scale-95 transition-transform"
+          style={{
+            background: "var(--bg-base)",
+            border: "1px solid var(--border-subtle)",
+            color: "var(--text-secondary)",
+          }}
+          title="Keep only busy and attention terminals"
+          aria-label="Attention filter"
+        >
+          <ListFilter size={13} />
+        </button>
       )}
 
       {focusedId && onReconnect && (
