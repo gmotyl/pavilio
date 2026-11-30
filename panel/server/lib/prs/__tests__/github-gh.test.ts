@@ -12,6 +12,7 @@ import { PrUnavailableError } from "../provider.js";
 
 const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf-8");
 const REPO = "/work/acme-web";
+const isLoginCall = (c: { args: string[] }) => c.args[0] === "api" && c.args[1] === "user";
 
 interface Call {
   cmd: string;
@@ -35,7 +36,14 @@ function fakeRunner(respond: Responder): { run: Runner; calls: Call[] } {
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
 const originIs = (url: string) => (cmd: string, args: string[]) =>
-  cmd === "git" && args.join(" ") === "remote get-url origin" ? ok(`${url}\n`) : null;
+  cmd === "git" && args.join(" ") === "remote get-url origin"
+    ? ok(`${url}\n`)
+    : // The login lookup every list/view now makes; list/view fixtures must not answer it.
+      cmd === "gh" && args[0] === "api" && args[1] === "user"
+      ? ok("gmotyl\n")
+      : null;
+
+const rows = () => JSON.parse(fixture("gh-pr-list-mixed.json")) as Record<string, unknown>[];
 
 describe("GitHubGhProvider", () => {
   beforeEach(() => __resetGhFieldSupportForTests());
@@ -68,6 +76,7 @@ describe("GitHubGhProvider", () => {
       updatedAt: "2026-11-21T10:05:00Z",
       url: "https://github.com/o/r/pull/231",
       forge: "github",
+      viewer: "gmotyl",
     });
     expect(prs[1]).toMatchObject({ isDraft: true, reviewers: [], reviewDecision: null, checks: "none" });
     expect(prs[2]).toMatchObject({ reviewers: ["dave"], reviewDecision: "changes", checks: "fail", base: "release" });
@@ -125,6 +134,7 @@ describe("GitHubGhProvider", () => {
           updatedAt: "2026-11-21T10:05:00Z",
           url: "https://github.com/o/r/pull/231",
           forge: "github",
+          viewer: "gmotyl",
           state,
         });
       }
@@ -158,12 +168,12 @@ describe("GitHubGhProvider", () => {
       const prs = await provider.listOpen(REPO);
       expect(prs.map((p) => p.headSha)).toEqual(["", "", "", ""]);
       expect(prs[0]).toMatchObject({ number: 231, head: "feat/search", checks: "running" });
-      const ghCalls = calls.filter((c) => c.cmd === "gh");
+      const ghCalls = calls.filter((c) => c.cmd === "gh" && !isLoginCall(c));
       expect(ghCalls.map((c) => fieldsOf(c.args).includes("headRefOid"))).toEqual([true, false]);
 
       calls.length = 0;
       await createGitHubGhProvider({ run }).listOpen(REPO);
-      expect(calls.filter((c) => c.cmd === "gh").map((c) => fieldsOf(c.args).includes("headRefOid"))).toEqual([false]);
+      expect(calls.filter((c) => c.cmd === "gh" && !isLoginCall(c)).map((c) => fieldsOf(c.args).includes("headRefOid"))).toEqual([false]);
     });
 
     it("view falls back to the last commit's oid", async () => {
@@ -178,7 +188,7 @@ describe("GitHubGhProvider", () => {
       );
       const pr = await createGitHubGhProvider({ run }).getPr(REPO, 231);
       expect(pr).toMatchObject({ number: 231, state: "open", headSha: "c2" });
-      const last = calls.filter((c) => c.cmd === "gh").at(-1)!;
+      const last = calls.filter((c) => c.cmd === "gh" && !isLoginCall(c)).at(-1)!;
       expect(fieldsOf(last.args)).toEqual(expect.arrayContaining(["state", "commits"]));
       expect(fieldsOf(last.args)).not.toContain("headRefOid");
 
@@ -190,8 +200,8 @@ describe("GitHubGhProvider", () => {
       const origin = originIs("git@github.com:o/r.git");
       const { run, calls } = fakeRunner((cmd, args) => origin(cmd, args) ?? ok(JSON.stringify({ ...rows()[0], headRefOid: "h", state: "OPEN" })));
       expect((await createGitHubGhProvider({ run }).getPr(REPO, 231)).headSha).toBe("h");
-      expect(calls.filter((c) => c.cmd === "gh")).toHaveLength(1);
-      expect(fieldsOf(calls.find((c) => c.cmd === "gh")!.args)).not.toContain("commits");
+      expect(calls.filter((c) => c.cmd === "gh" && !isLoginCall(c))).toHaveLength(1);
+      expect(fieldsOf(calls.find((c) => c.cmd === "gh" && !isLoginCall(c))!.args)).not.toContain("commits");
     });
 
     it("maps unrelated gh failures as before, without a retry or remembering anything", async () => {
@@ -303,7 +313,7 @@ describe("GitHubGhProvider", () => {
       await expect(provider.listOpen(REPO)).resolves.toEqual([]);
       await provider.getPr(REPO, 231);
       await expect(provider.reviewComments(REPO, 231)).resolves.toEqual([]);
-      const ghCalls = calls.filter((c) => c.cmd === "gh");
+      const ghCalls = calls.filter((c) => c.cmd === "gh" && !isLoginCall(c));
       expect(ghCalls[0].args.slice(0, 4)).toEqual(["pr", "list", "--repo", "github.com/org/repo"]);
       expect(ghCalls[1].args.slice(0, 5)).toEqual(["pr", "view", "231", "--repo", "github.com/org/repo"]);
       expect(ghCalls[2].args.slice(0, 5)).toEqual(["api", "--hostname", "github.com", "--paginate", "repos/org/repo/pulls/231/comments"]);
@@ -339,6 +349,35 @@ describe("GitHubGhProvider", () => {
       "failed",
     );
     expect(await reasonFor(ok("not json"))).toBe("failed");
+  });
+
+  it("github PRs carry the gh login as viewer", async () => {
+    const origin = originIs("git@github.com:o/r.git");
+    const { run, calls } = fakeRunner(
+      (cmd, args) =>
+        origin(cmd, args) ??
+        ok(args[1] === "view" ? JSON.stringify({ ...rows()[0], state: "OPEN" }) : fixture("gh-pr-list-mixed.json")),
+    );
+    const provider = createGitHubGhProvider({ run });
+    const prs = await provider.listOpen(REPO);
+    expect(prs.map((p) => p.viewer)).toEqual(prs.map(() => "gmotyl"));
+    expect((await provider.getPr(REPO, 231)).viewer).toBe("gmotyl");
+    expect(calls.filter(isLoginCall)).toHaveLength(1);
+  });
+
+  it("github viewer is empty when gh login fails", async () => {
+    const origin = originIs("git@github.com:o/r.git");
+    const { run } = fakeRunner((cmd, args) =>
+      cmd === "gh" && args[0] === "api"
+        ? { code: 1, stdout: "", stderr: "boom" }
+        : (origin(cmd, args) ??
+          ok(args[1] === "view" ? JSON.stringify({ ...rows()[0], state: "OPEN" }) : fixture("gh-pr-list-mixed.json"))),
+    );
+    const provider = createGitHubGhProvider({ run });
+    const prs = await provider.listOpen(REPO);
+    expect(prs).toHaveLength(4);
+    expect(prs.map((p) => p.viewer)).toEqual(prs.map(() => ""));
+    expect((await provider.getPr(REPO, 231)).viewer).toBe("");
   });
 
   it("caches the gh login", async () => {

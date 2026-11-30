@@ -22,6 +22,8 @@ export interface PullRequest {
   updatedAt: string;
   url: string;
   forge: Forge;
+  /** The signed-in user's username on this PR's forge; "" when unknown. */
+  viewer: string;
 }
 
 /** An inline review comment on a PR diff line; `side` "old" is the base side, "new" the head side. */

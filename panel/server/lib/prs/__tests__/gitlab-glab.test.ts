@@ -74,6 +74,12 @@ const reviewer = (username: string, reviewState: string) => ({ username, mergeRe
 const listOut = (nodes: RawMr[]) => ok(JSON.stringify({ data: { project: { mergeRequests: { nodes } } } }));
 const oneOut = (m: RawMr) => ok(JSON.stringify({ data: { project: { mergeRequest: m } } }));
 
+const withUser = (out: RunResult, currentUser: unknown): RunResult => {
+  const doc = JSON.parse(out.stdout);
+  doc.data.currentUser = currentUser;
+  return ok(JSON.stringify(doc));
+};
+
 async function listOne(m: RawMr) {
   const { run } = fakeRunner(() => listOut([m]));
   return (await createGitLabGlabProvider({ run, resolve }).listOpen(REPO))[0];
@@ -88,6 +94,34 @@ const field = (args: string[], flag: string, key: string): string | undefined =>
 };
 
 describe("GitLabGlabProvider", () => {
+  it("listOpen stamps currentUser username as viewer", async () => {
+    const { run, calls } = fakeRunner(() => withUser(listOut([mr(), mr({ iid: "245" })]), { username: "dave" }));
+    const prs = await createGitLabGlabProvider({ run, resolve }).listOpen(REPO);
+    expect(field(calls[0].args, "-f", "query")).toContain("currentUser { username }");
+    expect(prs.map((p) => p.viewer)).toEqual(["dave", "dave"]);
+  });
+
+  it("getPr stamps currentUser username as viewer", async () => {
+    const { run, calls } = fakeRunner(() => withUser(oneOut(mr()), { username: "dave" }));
+    const pr = await createGitLabGlabProvider({ run, resolve }).getPr(REPO, 244);
+    expect(field(calls[0].args, "-f", "query")).toContain("currentUser");
+    expect(pr.viewer).toBe("dave");
+  });
+
+  it("missing currentUser yields empty viewer", async () => {
+    for (const cu of [undefined, null]) {
+      const { run } = fakeRunner(() => withUser(listOut([mr()]), cu));
+      const prs = await createGitLabGlabProvider({ run, resolve }).listOpen(REPO);
+      expect(prs[0].viewer).toBe("");
+    }
+  });
+
+  it("missing project still throws GitLab project not found when currentUser is present", async () => {
+    const out = ok(JSON.stringify({ data: { project: null, currentUser: { username: "dave" } } }));
+    const { run } = fakeRunner(() => out);
+    await expect(createGitLabGlabProvider({ run, resolve }).listOpen(REPO)).rejects.toThrow("GitLab project not found");
+  });
+
   it("listOpen makes one graphql call with hostname and project path", async () => {
     const { run, calls } = fakeRunner(() => listOut([mr()]));
     await createGitLabGlabProvider({ run, resolve }).listOpen(REPO);
@@ -140,6 +174,7 @@ describe("GitLabGlabProvider", () => {
       updatedAt: "2026-11-27T10:00:00Z",
       url: `https://${HOST}/${PROJECT}/-/merge_requests/244`,
       forge: "gitlab",
+      viewer: "",
     });
   });
 

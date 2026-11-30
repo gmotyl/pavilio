@@ -56,10 +56,14 @@ const RESTING: Record<Exclude<Unavailable, "failed">, (host: string | undefined)
 export function PrsNotices({ prs, testIdPrefix = "prs" }: { prs: PrsState; testIdPrefix?: string }) {
   return (
     <>
-      {prs.identityUnknown && (
-        <p className="prs-status" role="status" data-testid={`${testIdPrefix}-identity-unknown`}>
-          Couldn't tell who you are on GitHub, so Mine and Review requested are unavailable.
-        </p>
+      {prs.identityUnknown.length > 0 && (
+        <div data-testid={`${testIdPrefix}-identity-unknown`}>
+          {prs.identityUnknown.map((f) => (
+            <p key={f} className="prs-status" role="status">
+              Couldn't tell who you are on {f === "gitlab" ? "GitLab" : "GitHub"}, so Mine and Review requested are unavailable.
+            </p>
+          ))}
+        </div>
       )}
       {prs.unavailable.length > 0 && (
         <ul className="prs-unavailable" aria-label="Unavailable repositories">
@@ -326,7 +330,7 @@ function StoryActions({
 /** Full-width list of the project's open PRs under the remembered filter; no context switcher. */
 export default function PrsView({ project, prs, filter, setFilter, params, setParams }: ReposViewProps) {
   const current = params.get("pr");
-  const showingAll = (filter.preset === "all" || prs.identityUnknown) && filter.author === null;
+  const showingAll = (filter.preset === "all" || prs.noViewer) && filter.author === null;
   const [focused, setFocused] = useState<string | null>(null);
   const { revalidate } = prs;
   // The tab stays mounted: entering the view is when a remote change should show up.
@@ -411,7 +415,7 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
   const active = [focused, current].find((k) => k && keys.includes(k)) ?? keys[0];
 
   let body: ReactNode;
-  if (prs.loading && prs.me === null) body = <p className="prs-status">Loading pull requests…</p>;
+  if (prs.loading && !prs.loaded) body = <p className="prs-status">Loading pull requests…</p>;
   else if (prs.prs.length > 0)
     body = (
       <ul className="pr-list" role="listbox" aria-label="Open pull requests" onKeyDown={moveListFocus}>
@@ -421,7 +425,7 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
             <PrRow
               key={prKey(p)}
               pr={p}
-              me={prs.me}
+              viewer={p.viewer || null}
               selected={prKey(p) === current}
               tabbable={tabbable}
               onFocus={() => setFocused(prKey(p))}
@@ -453,12 +457,12 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
     <div className="prs-view" data-testid="prs-view">
       <PrFilter
         project={project}
-        me={prs.me}
+        viewers={prs.viewers}
         filter={filter}
         setFilter={setFilter}
         counts={prs.counts}
         authors={prs.authors}
-        identityUnknown={prs.identityUnknown}
+        identityUnknown={prs.noViewer}
       />
       <PrsNotices prs={prs} />
       {body}

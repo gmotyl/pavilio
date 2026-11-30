@@ -133,7 +133,7 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
     // Before "/api/prs": the first matching fragment wins.
     "/api/prs/open": open ?? (() => jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
     "/api/prs/comments": comments ?? (() => jsonResponse([])),
-    "/api/prs": list ?? { me: ME, prs, unavailable: [] },
+    "/api/prs": list ?? { prs, unavailable: [] },
     "/api/git/changed": changed ?? (() => jsonResponse(CHANGED)),
     "/api/git/tree": tree ?? (() => jsonResponse(TREE)),
     "/api/git/diff-ref": diffRef ?? ((url: string) => text(url.includes("gone.ts") ? GONE_DIFF : DIFF)),
@@ -235,6 +235,24 @@ describe("ReviewView", () => {
     expect(link).toHaveAttribute("href", "https://github.com/gmotyl/pavilio/pull/7");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("review header says you for the viewer's GitLab MR", async () => {
+    renderReview({
+      search: "?view=review&pr=pavilio%237",
+      prs: [pr({ number: 7, author: "gl-greg", viewer: "gl-greg", forge: "gitlab", head: "feat/thing" })],
+    });
+    const header = await waitFor(() => screen.getByTestId("review-header"));
+    expect(header).toHaveTextContent("you wants to merge feat/thing into main");
+  });
+
+  it("empty viewer labels nobody you in the review header", async () => {
+    renderReview({
+      search: "?view=review&pr=pavilio%237",
+      prs: [pr({ number: 7, author: "", viewer: "", head: "feat/thing" })],
+    });
+    const header = await waitFor(() => screen.getByTestId("review-header"));
+    expect(header).not.toHaveTextContent("you wants");
   });
 
   it("GitLab review header shows !n and Open on GitLab", async () => {
@@ -467,7 +485,7 @@ describe("ReviewView", () => {
     expect(within(viewer).getAllByRole("button", { name: /comments? on line/ })).toHaveLength(1);
     fireEvent.focus(marker);
     const pop = await screen.findByRole("dialog", { name: "Comments on line 15" });
-    // `me` reaches the marker: greg's reply reads as "you".
+    // `viewer` reaches the marker: greg's reply reads as "you".
     expect(pop).toHaveTextContent("you");
     expect(pop).toHaveTextContent("anna");
     fireEvent.click(within(pop).getByRole("button", { name: "Play all comments on line 15" }));
@@ -787,7 +805,7 @@ describe("ReviewView", () => {
       list: () =>
         fail
           ? jsonResponse({ error: "boom" }, { status: 500 })
-          : jsonResponse({ me: ME, prs: PRS, unavailable: [{ repo: "api", reason: "failed" }] }),
+          : jsonResponse({ prs: PRS, unavailable: [{ repo: "api", reason: "failed" }] }),
     });
     fireEvent.click(screen.getByTestId("pr-switcher"));
     const pop = screen.getByRole("dialog", { name: "Pick a pull request" });

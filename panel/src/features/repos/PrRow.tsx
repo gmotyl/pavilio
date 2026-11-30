@@ -6,7 +6,7 @@ import "./Prs.css";
 
 interface Props {
   pr: PullRequest;
-  me: string | null;
+  viewer: string | null;
   selected?: boolean;
   /** Roving tabindex: only the list's active row is in the tab order. */
   tabbable?: boolean;
@@ -75,9 +75,9 @@ const CHECKS: Partial<Record<ChecksState, [string, string]>> = {
   running: ["●", "Checks running"],
 };
 
-function badge(pr: PullRequest, me: string | null): [string, string] | null {
+function badge(pr: PullRequest, viewer: string | null): [string, string] | null {
   if (pr.isDraft) return ["Draft", ""];
-  if (me && pr.reviewers.includes(me)) return ["Your review requested", "pr-badge-req"];
+  if (viewer && pr.reviewers.includes(viewer)) return ["Your review requested", "pr-badge-req"];
   if (pr.reviewDecision === "approved") return ["Approved", "pr-badge-ok"];
   if (pr.reviewDecision === "changes") return ["Changes requested", "pr-badge-chg"];
   if (pr.reviewDecision === "required") return ["Review required", ""];
@@ -103,7 +103,7 @@ const FINISHED: readonly PrState[] = ["merged", "closed"];
 
 export default function PrRow({
   pr,
-  me,
+  viewer,
   selected = false,
   tabbable = true,
   onFocus,
@@ -114,7 +114,7 @@ export default function PrRow({
   standalone = false,
 }: Props) {
   const chk = CHECKS[pr.checks];
-  const b = state && FINISHED.includes(state) ? null : badge(pr, me);
+  const b = state && FINISHED.includes(state) ? null : badge(pr, viewer);
   const shared = {
     className: "pr-row",
     "data-testid": `pr-row-${prKey(pr)}`,
@@ -146,7 +146,7 @@ export default function PrRow({
         <span className="pr-av" style={{ background: hue(pr.author) }} title={pr.author} aria-hidden="true">
           {pr.author.slice(0, 2).toUpperCase()}
         </span>
-        <span>{pr.author === me ? "you" : pr.author}</span>
+        <span>{viewer && pr.author === viewer ? "you" : pr.author}</span>
         <span title={pr.updatedAt}>updated {updatedAgo(pr.updatedAt)}</span>
         {b && <span className={`pr-badge${b[1] ? ` ${b[1]}` : ""}`}>{b[0]}</span>}
         {extraBadges}

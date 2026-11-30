@@ -52,7 +52,7 @@ function Where() {
 }
 
 function renderPrs(
-  body: PrsResponse = { me: ME, prs: PRS, unavailable: [] },
+  body: PrsResponse = { prs: PRS, unavailable: [] },
   project = "pavilio",
   search = "?view=prs",
   // Read on every index fetch, so a test can add a story and call `refreshFileIndex`.
@@ -121,10 +121,45 @@ describe("PrsView", () => {
     expect(within(filterRow()).getByText("Remembered for pavilio")).toBeInTheDocument();
   });
 
+  it("author select labels each forge's viewer as you (login)", async () => {
+    renderPrs({
+      prs: [
+        pr({ number: 1, author: "greg", viewer: "greg" }),
+        pr({ number: 2, author: "gl-greg", viewer: "gl-greg", forge: "gitlab" }),
+        pr({ number: 3, author: "anna", viewer: "greg" }),
+      ],
+      unavailable: [],
+    });
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const author = within(filterRow()).getByRole("combobox", { name: "Author" });
+    expect(within(author).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Any author",
+      "anna",
+      "you (gl-greg)",
+      "you (greg)",
+    ]);
+  });
+
+  it("an empty project that already loaded keeps saying so during a revalidate", async () => {
+    renderPrs({ prs: [], unavailable: [] });
+    expect(await screen.findByText("No open pull requests.")).toBeInTheDocument();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    let release!: (r: Response) => void;
+    stubFetch({
+      "/api/prs": () => new Promise<Response>((r) => { release = r; }),
+      "/api/files/index": () => jsonResponse([]),
+    });
+    fireEvent.click(screen.getByTestId("repos-view-code"));
+    fireEvent.click(screen.getByTestId("repos-view-prs"));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(screen.queryByText("Loading pull requests…")).toBeNull();
+    expect(screen.getByText("No open pull requests.")).toBeInTheDocument();
+    release(jsonResponse({ prs: [], unavailable: [] }));
+  });
+
   it("row shows icon, title, repo, number, author, updated, badge and checks", async () => {
     const recent = new Date(Date.now() - 12 * 60_000).toISOString();
     renderPrs({
-      me: ME,
       prs: [
         pr({ number: 7, title: "feat: mine", author: ME, isDraft: true, checks: "running", updatedAt: recent }),
         pr({ number: 8, title: "fix: theirs", reviewers: [ME], checks: "pass" }),
@@ -211,7 +246,7 @@ describe("PrsView", () => {
 
   it("no open pull requests at all says so without Show all", async () => {
     writePreference(preferences.reposPrFilter, { preset: "mine", author: null }, "pavilio");
-    renderPrs({ me: ME, prs: [], unavailable: [] });
+    renderPrs({ prs: [], unavailable: [] });
     expect(await screen.findByText("No open pull requests.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
@@ -227,7 +262,6 @@ describe("PrsView", () => {
 
   it("unavailable repos render their resting lines", async () => {
     renderPrs({
-        me: ME,
         prs: [pr({ number: 1 })],
         unavailable: [
           { repo: "notes", reason: "unknown-forge", host: "git.example.org" },
@@ -253,7 +287,6 @@ describe("PrsView", () => {
   describe("GitHub and GitLab", () => {
     const GITLAB_URL = "https://git.cps.metro-markets.org/web/web-app-buyer-react/-/merge_requests/244";
     const mixed = (): PrsResponse => ({
-      me: ME,
       // The server sorts by last update, newest first, across forges.
       prs: [
         pr({ number: 244, repo: "web-app-buyer-react", forge: "gitlab", url: GITLAB_URL, updatedAt: "2026-11-22T12:00:00Z" }),
@@ -263,7 +296,7 @@ describe("PrsView", () => {
       unavailable: [],
     });
     const restingLine = async (entry: PrsResponse["unavailable"][number]) => {
-      renderPrs({ me: ME, prs: [pr({ number: 1 })], unavailable: [entry] });
+      renderPrs({ prs: [pr({ number: 1 })], unavailable: [entry] });
       await waitFor(() => expect(rows()).toHaveLength(1));
       const [line] = within(screen.getByRole("list", { name: "Unavailable repositories" })).getAllByRole("listitem");
       return line;
@@ -336,12 +369,30 @@ describe("PrsView", () => {
       expect(line.querySelector("code")).toHaveTextContent(/^glab$/);
     });
 
-    it("identity note still names GitHub", async () => {
-      renderPrs({ ...mixed(), me: "" });
+    it("identity note names the forge with an unknown viewer", async () => {
+      const body = mixed();
+      body.prs = body.prs.map((p) => (p.forge === "gitlab" ? { ...p, viewer: "" } : p));
+      renderPrs(body);
       await waitFor(() => expect(rows()).toHaveLength(3));
       expect(screen.getByTestId("prs-identity-unknown")).toHaveTextContent(
-        "Couldn't tell who you are on GitHub, so Mine and Review requested are unavailable.",
+        "Couldn't tell who you are on GitLab, so Mine and Review requested are unavailable.",
       );
+    });
+
+    it("identity note gets one line per unknown forge", async () => {
+      renderPrs({ prs: PRS.map((p, i) => ({ ...p, forge: i % 2 ? "gitlab" : "github", viewer: "" })), unavailable: [] });
+      await waitFor(() => expect(rows()).toHaveLength(6));
+      const lines = within(screen.getByTestId("prs-identity-unknown")).getAllByRole("status");
+      expect(lines.map((l) => l.textContent)).toEqual([
+        "Couldn't tell who you are on GitHub, so Mine and Review requested are unavailable.",
+        "Couldn't tell who you are on GitLab, so Mine and Review requested are unavailable.",
+      ]);
+    });
+
+    it("no identity note when every PR has a viewer", async () => {
+      renderPrs(mixed());
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      expect(screen.queryByTestId("prs-identity-unknown")).toBeNull();
     });
   });
 
@@ -371,7 +422,7 @@ describe("PrsView", () => {
 
   it("an unknown login disables the personal presets instead of counting zero", async () => {
     writePreference(preferences.reposPrFilter, { preset: "review", author: null }, "pavilio");
-    renderPrs({ me: "", prs: PRS, unavailable: [] });
+    renderPrs({ prs: PRS.map((p) => ({ ...p, viewer: "" })), unavailable: [] });
     await waitFor(() => expect(rows()).toHaveLength(6));
     expect(screen.getByTestId("prs-identity-unknown")).toHaveTextContent("Couldn't tell who you are");
     expect(chip(/^Review requested/)).toBeDisabled();
@@ -383,7 +434,7 @@ describe("PrsView", () => {
 
   describe("story controls", () => {
     const STORY = "pavilio/qa/stories/pavilio-pr-7.md";
-    const one = (over: Parameters<typeof pr>[0] = { number: 7 }) => ({ me: ME, prs: [pr(over)], unavailable: [] });
+    const one = (over: Parameters<typeof pr>[0] = { number: 7 }) => ({ prs: [pr(over)], unavailable: [] });
     const row = async () => {
       await waitFor(() => expect(rows()).toHaveLength(1));
       // Explain / ↻ stay inert until the file index has loaded once.
@@ -472,7 +523,7 @@ describe("PrsView", () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       let indexUp = false;
       stubFetch({
-        "/api/prs": { me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] },
+        "/api/prs": { prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] },
         "/api/files/index": () =>
           indexUp ? jsonResponse([{ relativePath: STORY, modified: 1 }]) : new Response("boom", { status: 500 }),
       });
@@ -523,7 +574,7 @@ describe("PrsView", () => {
     it("Explain is disabled when the launcher is not ready", async () => {
       writePreference(preferences.terminalLaunchers, [WHOLE_LINE]);
       renderPrs(
-        { me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] },
+        { prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] },
         "pavilio",
         "?view=prs",
         [STORY],
@@ -550,7 +601,7 @@ describe("PrsView", () => {
     });
 
     it("an archived story file does not count as the row's story", async () => {
-      renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [
+      renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [
         { relativePath: STORY, archived: true },
         "pavilio/qa/stories/pavilio-pr-8.md",
       ]);
@@ -562,7 +613,7 @@ describe("PrsView", () => {
     });
 
     it("row actions follow the roving tabindex", async () => {
-      renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+      renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
       await waitFor(() => expect(rows()).toHaveLength(2));
       await within(rows()[0]).findByRole("button", { name: "Story" });
       const tabIndexes = () => rows().map((r) => within(r).getAllByRole("button").map((b) => b.tabIndex));
@@ -576,7 +627,7 @@ describe("PrsView", () => {
     });
 
     it("arrow keys from a row's action button move to the next row", async () => {
-      renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 }), pr({ number: 9 })], unavailable: [] });
+      renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 }), pr({ number: 9 })], unavailable: [] });
       await waitFor(() => expect(rows()).toHaveLength(3));
       const explain = await within(rows()[1]).findByRole("button", { name: "Explain" });
       act(() => explain.focus());
@@ -594,7 +645,7 @@ describe("PrsView", () => {
     it("a pending launch disables every launch button until it settles", async () => {
       let finish = (_id: string) => {};
       vi.mocked(startTaskRun).mockImplementationOnce(() => new Promise<string>((done) => (finish = done)));
-      renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+      renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
       await waitFor(() => expect(rows()).toHaveLength(2));
       const rebuild = await within(rows()[0]).findByRole("button", { name: "Rebuild story for #7" });
       const explain = within(rows()[1]).getByRole("button", { name: "Explain" });
@@ -622,7 +673,7 @@ describe("PrsView", () => {
     it("keyboard launch keeps focus on the row's main half", async () => {
       let finish = (_id: string) => {};
       vi.mocked(startTaskRun).mockImplementationOnce(() => new Promise<string>((done) => (finish = done)));
-      renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] });
+      renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] });
       await waitFor(() => expect(rows()).toHaveLength(2));
       const explain = await within(rows()[0]).findByRole("button", { name: "Explain" });
       act(() => explain.focus());
@@ -686,7 +737,7 @@ describe("PrsView", () => {
       });
 
       it("picking PL writes the preference and every half reads PL", async () => {
-        renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+        renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
         await waitFor(() => expect(rows()).toHaveLength(2));
         await within(rows()[0]).findByRole("button", { name: "Story" });
         // The ↻ carries the language too (option A).
@@ -707,7 +758,7 @@ describe("PrsView", () => {
 
       it("Polish launch sends the Polish line", async () => {
         writePreference(preferences.storyLanguage, "pl");
-        renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+        renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
         await waitFor(() => expect(rows()).toHaveLength(2));
         fireEvent.click(await within(rows()[1]).findByRole("button", { name: "Explain" }));
         await waitFor(() => expect(vi.mocked(startTaskRun)).toHaveBeenCalledTimes(1));
@@ -811,7 +862,7 @@ describe("PrsView", () => {
 
       it("not-ready launcher still opens the language menu", async () => {
         writePreference(preferences.terminalLaunchers, [WHOLE_LINE]);
-        renderPrs({ me: ME, prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+        renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
         await waitFor(() => expect(rows()).toHaveLength(2));
         const rebuild = await within(rows()[0]).findByRole("button", { name: "Rebuild story for #7" });
         const explain = within(rows()[1]).getByRole("button", { name: "Explain" });
