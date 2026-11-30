@@ -421,7 +421,7 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
             <PrRow
               key={prKey(p)}
               pr={p}
-              me={p.viewer || null}
+              viewer={p.viewer || null}
               selected={prKey(p) === current}
               tabbable={tabbable}
               onFocus={() => setFocused(prKey(p))}

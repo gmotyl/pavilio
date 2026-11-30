@@ -114,7 +114,7 @@ export default function StoryPrHeader({ story }: { story: StoryPr }) {
       <div className="story-pr" data-testid="story-pr-header">
         <PrRow
           pr={pr}
-          me={pr.viewer || null}
+          viewer={pr.viewer || null}
           state={pr.state}
           standalone
           onOpen={() => navigate(reviewRoute(story))}

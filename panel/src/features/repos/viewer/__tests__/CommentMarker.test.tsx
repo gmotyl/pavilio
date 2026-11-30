@@ -96,7 +96,7 @@ afterEach(() => {
 
 describe("CommentMarker", () => {
   it("CommentMarker shows a count badge only for 2+ comments", () => {
-    const { unmount } = render(<CommentMarker thread={TWO} speechKey={KEY} me="gmotyl" forge="github" />);
+    const { unmount } = render(<CommentMarker thread={TWO} speechKey={KEY} viewer="gmotyl" forge="github" />);
     expect(marker()).toHaveAccessibleName("2 comments on line 14");
     expect(marker().querySelector("svg")).not.toBeNull();
     expect(marker().querySelector(".fv-cmk")).toHaveTextContent("2");
@@ -108,7 +108,7 @@ describe("CommentMarker", () => {
   });
 
   it("CommentMarker opens the thread on hover and on focus", () => {
-    const { unmount } = render(<CommentMarker thread={TWO} speechKey={KEY} me="gmotyl" forge="github" />);
+    const { unmount } = render(<CommentMarker thread={TWO} speechKey={KEY} viewer="gmotyl" forge="github" />);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(marker()).toHaveAttribute("aria-haspopup", "dialog");
     expect(marker()).toHaveAttribute("aria-expanded", "false");
@@ -125,14 +125,28 @@ describe("CommentMarker", () => {
     expect(msgs[0]).toHaveTextContent("KW");
     expect(msgs[0]).toHaveTextContent("kwojcik · 2 h ago");
     expect(within(msgs[0] as HTMLElement).getByRole("button", { name: "Play comment by kwojcik" })).toHaveAttribute("data-icon", "play");
-    // `me` reads as "you".
+    // `viewer` reads as "you".
     expect(msgs[1]).toHaveTextContent("you · 1 h ago");
     expect(msgs[1]).not.toHaveTextContent("gmotyl");
     unmount();
 
-    render(<CommentMarker thread={TWO} speechKey={KEY} me="gmotyl" forge="github" />);
+    render(<CommentMarker thread={TWO} speechKey={KEY} viewer="gmotyl" forge="github" />);
     act(() => marker().focus());
     expect(dialog()).toBeInTheDocument();
+  });
+
+  it("comment by the viewer is labelled you", () => {
+    render(<CommentMarker thread={TWO} speechKey={KEY} viewer="kwojcik" forge="gitlab" />);
+    act(() => marker().focus());
+    const msgs = dialog().querySelectorAll(".fv-cmmsg");
+    expect(msgs[0]).toHaveTextContent("you · ");
+    expect(msgs[1]).toHaveTextContent("gmotyl");
+  });
+
+  it("empty viewer labels nobody you", () => {
+    render(<CommentMarker thread={thread([comment({ author: "" })])} speechKey={KEY} viewer="" forge="gitlab" />);
+    act(() => marker().focus());
+    expect(dialog()).not.toHaveTextContent("you");
   });
 
   it("CommentMarker closes on pointer leave and Escape", () => {
@@ -207,12 +221,12 @@ describe("CommentMarker", () => {
     const OTHER = comment({ id: 995, author: "ajanik", body: "Unrelated nit.", createdAt: "2026-11-23T10:30:00Z" });
     const comments = [ROOT, OTHER, REPLY].map((c) => ({ ...c, url: `${MR}#note_${c.id}` }));
 
-    const { unmount } = render(<CommentMarker thread={thread(comments)} speechKey={KEY} me="gmotyl" forge="github" />);
+    const { unmount } = render(<CommentMarker thread={thread(comments)} speechKey={KEY} viewer="gmotyl" forge="github" />);
     fireEvent.focus(marker());
     const github = dialog().innerHTML;
     unmount();
 
-    render(<CommentMarker thread={thread(comments)} speechKey={KEY} me="gmotyl" forge="gitlab" />);
+    render(<CommentMarker thread={thread(comments)} speechKey={KEY} viewer="gmotyl" forge="gitlab" />);
     fireEvent.focus(marker());
     const pop = dialog();
     expect(pop.querySelector("header")).toHaveTextContent("Line 14 · 3 comments");
@@ -316,7 +330,7 @@ describe("CommentMarker", () => {
   });
 
   it("CommentMarker Play speaks one comment under its key", () => {
-    render(<CommentMarker thread={TWO} speechKey={KEY} me="gmotyl" forge="github" />);
+    render(<CommentMarker thread={TWO} speechKey={KEY} viewer="gmotyl" forge="github" />);
     fireEvent.focus(marker());
     const [first, second] = within(dialog()).getAllByRole("button", { name: /^Play comment by / });
     fireEvent.click(first);
@@ -326,7 +340,7 @@ describe("CommentMarker", () => {
   });
 
   it("CommentMarker Play all speaks the thread in order", () => {
-    render(<CommentMarker thread={TWO} speechKey={KEY} me="gmotyl" forge="github" />);
+    render(<CommentMarker thread={TWO} speechKey={KEY} viewer="gmotyl" forge="github" />);
     fireEvent.focus(marker());
     fireEvent.click(within(dialog()).getByRole("button", { name: "Play all comments on line 14" }));
     expect(speech.speakDocument).toHaveBeenCalledTimes(1);
@@ -365,7 +379,7 @@ describe("CommentMarker", () => {
 
   it("CommentMarker Play names hold their visible text and tell the comments apart", () => {
     host.states.set(`${KEY}/t/990`, "paused");
-    render(<CommentMarker thread={TWO} speechKey={KEY} me="gmotyl" forge="github" />);
+    render(<CommentMarker thread={TWO} speechKey={KEY} viewer="gmotyl" forge="github" />);
     fireEvent.focus(marker());
     const all = screen.getByTestId("comment-play-thread");
     expect(all).toHaveTextContent("Resume");

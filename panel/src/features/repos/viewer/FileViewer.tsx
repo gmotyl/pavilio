@@ -46,7 +46,7 @@ interface FileViewerBaseProps {
   /** The base speech key for the threads (`prSpeechKey`). */
   commentSpeechKey?: string;
   /** The signed-in login: their comments read as "you". */
-  me?: string | null;
+  viewer?: string | null;
   /**
    * A Markdown file's rendered view. When given, Code mode offers Rendered (the default, this node)
    * and Source (the line table); absent, Code mode is the table alone.
@@ -310,7 +310,7 @@ export default function FileViewer({
   scrollKey,
   comments,
   commentSpeechKey,
-  me,
+  viewer,
   forge,
   rendered,
 }: FileViewerProps) {
@@ -509,7 +509,7 @@ export default function FileViewer({
       <td className="fv-cm">
         {keys.map((k) => {
           const thread = comments.get(k);
-          return thread && <CommentMarker key={k} thread={thread} speechKey={commentSpeechKey} me={me} forge={forge} />;
+          return thread && <CommentMarker key={k} thread={thread} speechKey={commentSpeechKey} viewer={viewer} forge={forge} />;
         })}
       </td>
     );
@@ -575,7 +575,7 @@ export default function FileViewer({
       <p className="fv-unplaced" role="note" data-testid="file-viewer-unplaced">
         On lines not in this diff:
         {unplaced.map(([k, thread]) => (
-          <CommentMarker key={k} thread={thread} speechKey={commentSpeechKey} me={me} forge={forge} />
+          <CommentMarker key={k} thread={thread} speechKey={commentSpeechKey} viewer={viewer} forge={forge} />
         ))}
       </p>
     );
@@ -583,7 +583,7 @@ export default function FileViewer({
       <p className="fv-unplaced" role="note" data-testid="file-viewer-beyond">
         On lines further down:
         {beyond.map(([k, thread]) => (
-          <CommentMarker key={k} thread={thread} speechKey={commentSpeechKey} me={me} forge={forge} />
+          <CommentMarker key={k} thread={thread} speechKey={commentSpeechKey} viewer={viewer} forge={forge} />
         ))}
       </p>
     );

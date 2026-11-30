@@ -73,7 +73,7 @@ const CHECKS: Partial<Record<ChecksState, [string, string]>> = {
   running: ["●", "Checks running"],
 };
 
-function PrHeader({ pr, me }: { pr: PullRequest; me: string | null }) {
+function PrHeader({ pr, viewer }: { pr: PullRequest; viewer: string | null }) {
   const chk = CHECKS[pr.checks];
   const forge = forgeCopy(pr.forge);
   return (
@@ -84,7 +84,7 @@ function PrHeader({ pr, me }: { pr: PullRequest; me: string | null }) {
       <div className="rv-head-row">
         <span className={`rv-state${pr.isDraft ? " rv-state-draft" : ""}`}>{pr.isDraft ? "Draft" : "Open"}</span>
         <span>
-          <b>{pr.author === me ? "you" : pr.author}</b> wants to merge <code className="rv-ref">{pr.head}</code> into{" "}
+          <b>{viewer && pr.author === viewer ? "you" : pr.author}</b> wants to merge <code className="rv-ref">{pr.head}</code> into{" "}
           <code className="rv-ref">{pr.base}</code>
         </span>
         {chk && (
@@ -103,13 +103,13 @@ function PrHeader({ pr, me }: { pr: PullRequest; me: string | null }) {
 interface ReviewProps {
   project: string;
   pr: PullRequest;
-  me: string | null;
+  viewer: string | null;
   params: URLSearchParams;
   setParams: (patch: ParamsPatch) => void;
 }
 
 /** One PR's review; keyed by PR so switching starts from a clean slate and drops stale responses. */
-function PrReview({ project, pr, me, params, setParams }: ReviewProps) {
+function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   const forge = forgeCopy(pr.forge);
   const [attempt, setAttempt] = useState(0);
   const [opened, setOpened] = useState<Opened>({ status: "loading" });
@@ -316,16 +316,16 @@ function PrReview({ project, pr, me, params, setParams }: ReviewProps) {
       </>
     );
 
-  let viewer: ReactNode;
+  let viewerPane: ReactNode;
   if (!selected)
-    viewer = <PrDescription project={project} pr={pr} body={typeof description === "object" && description !== null ? undefined : description} />;
-  else if (!ready) viewer = null;
-  else if (!current) viewer = <p className="fv-empty">Loading {selected}…</p>;
-  else if (current.binary) viewer = <p className="fv-empty">{selected} is a binary file and can't be shown.</p>;
-  else if (current.tooLarge) viewer = <p className="fv-empty">{tooLargeMessage(current.size)}</p>;
-  else if (current.error) viewer = <p className="fv-empty" role="alert">Couldn't load {selected} ({current.error}).</p>;
+    viewerPane = <PrDescription project={project} pr={pr} body={typeof description === "object" && description !== null ? undefined : description} />;
+  else if (!ready) viewerPane = null;
+  else if (!current) viewerPane = <p className="fv-empty">Loading {selected}…</p>;
+  else if (current.binary) viewerPane = <p className="fv-empty">{selected} is a binary file and can't be shown.</p>;
+  else if (current.tooLarge) viewerPane = <p className="fv-empty">{tooLargeMessage(current.size)}</p>;
+  else if (current.error) viewerPane = <p className="fv-empty" role="alert">Couldn't load {selected} ({current.error}).</p>;
   else
-    viewer = (
+    viewerPane = (
       <>
         {current.codeNote && (
           <p className="rv-msg" role="status" data-testid="review-code-note">
@@ -345,7 +345,7 @@ function PrReview({ project, pr, me, params, setParams }: ReviewProps) {
           scrollKey={scrollHere?.key}
           comments={threads?.get(current.path) ?? NO_THREADS}
           commentSpeechKey={prSpeechKey(project, pr)}
-          me={me}
+          viewer={viewer}
           forge={pr.forge}
           rendered={
             // A deleted file has nothing at head to render.
@@ -366,7 +366,7 @@ function PrReview({ project, pr, me, params, setParams }: ReviewProps) {
 
   return (
     <>
-      <PrHeader pr={pr} me={me} />
+      <PrHeader pr={pr} viewer={viewer} />
       <div
         ref={bodyRef}
         className={`rv-body${stack ? " rv-stack" : ""}`}
@@ -437,7 +437,7 @@ function PrReview({ project, pr, me, params, setParams }: ReviewProps) {
               </button>
             </p>
           )}
-          {viewer}
+          {viewerPane}
         </div>
       </div>
     </>
@@ -465,7 +465,7 @@ export default function ReviewView({ project, prs, filter, setFilter, params, se
   if (!key) body = <p className="rv-msg">Pick a pull request from the switcher above.</p>;
   // Keyed by the clone, not the display name: a repo repointed under the same
   // name with the same PR number is another PR, and must not keep this one's state.
-  else if (pr) body = <PrReview key={`${pr.repoPath}#${pr.number}`} project={project} pr={pr} me={pr.viewer || null} params={params} setParams={setParams} />;
+  else if (pr) body = <PrReview key={`${pr.repoPath}#${pr.number}`} project={project} pr={pr} viewer={pr.viewer || null} params={params} setParams={setParams} />;
   else if (prs.error)
     body = (
       <p className="rv-msg" role="alert">

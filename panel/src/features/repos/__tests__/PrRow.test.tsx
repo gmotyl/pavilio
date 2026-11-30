@@ -6,7 +6,7 @@ import { pr } from "./prFixtures";
 const row = (props: Partial<Parameters<typeof PrRow>[0]> = {}) =>
   render(
     <ul role="listbox">
-      <PrRow pr={pr({ number: 7, reviewDecision: "approved" })} me={null} onOpen={vi.fn()} {...props} />
+      <PrRow pr={pr({ number: 7, reviewDecision: "approved" })} viewer={null} onOpen={vi.fn()} {...props} />
     </ul>,
   );
 
@@ -45,12 +45,25 @@ describe("PrRow", () => {
   });
 
   it("standalone drops the option semantics: no option role, no aria-selected, not in the tab order", () => {
-    render(<PrRow pr={pr({ number: 7 })} me={null} onOpen={vi.fn()} standalone />);
+    render(<PrRow pr={pr({ number: 7 })} viewer={null} onOpen={vi.fn()} standalone />);
     const el = screen.getByTestId("pr-row-pavilio#7");
     expect(el.tagName).toBe("DIV");
     expect(el.getAttribute("role")).toBeNull();
     expect(el.hasAttribute("aria-selected")).toBe(false);
     expect(el.hasAttribute("tabindex")).toBe(false);
     expect(screen.queryByRole("option")).toBeNull();
+  });
+
+  it("row says you when author is the viewer", () => {
+    row({ pr: pr({ number: 7, author: "gl-greg", viewer: "gl-greg" }), viewer: "gl-greg" });
+    expect(screen.getByText("you")).toBeInTheDocument();
+    expect(screen.queryByText("gl-greg")).toBeNull();
+  });
+
+  it("empty viewer labels nobody you", () => {
+    row({ pr: pr({ number: 7, author: "" , viewer: "" }), viewer: "" });
+    expect(screen.queryByText("you")).toBeNull();
+    row({ pr: pr({ number: 8, author: "anna", viewer: "" }), viewer: null });
+    expect(screen.queryByText("you")).toBeNull();
   });
 });

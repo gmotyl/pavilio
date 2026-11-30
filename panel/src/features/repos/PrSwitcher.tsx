@@ -92,7 +92,7 @@ export default function PrSwitcher({ project, prs, filter, setFilter, current, c
           <PrRow
             key={prKey(p)}
             pr={p}
-            me={p.viewer || null}
+            viewer={p.viewer || null}
             selected={prKey(p) === currentKey}
             tabbable={prKey(p) === active}
             onFocus={() => setFocused(prKey(p))}

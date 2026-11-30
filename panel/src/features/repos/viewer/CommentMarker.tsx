@@ -23,7 +23,7 @@ interface Props {
   /** The PR's speech key (`prSpeechKey`); without it the popover has no Play buttons. */
   speechKey?: string;
   /** The signed-in login: their comments read as "you". */
-  me?: string | null;
+  viewer?: string | null;
   /** The PR's forge: where "Reply on …" sends you. */
   forge: Forge;
 }
@@ -117,7 +117,7 @@ const ChatIcon = () => (
  * A review thread's marker in the file viewer's comment lane. Hover or focus opens the thread
  * (read-only) in a portal popover; it closes 150 ms after the pointer leaves both, or on Escape.
  */
-export default function CommentMarker({ thread, speechKey, me, forge }: Props) {
+export default function CommentMarker({ thread, speechKey, viewer, forge }: Props) {
   const speech = usePageSpeech();
   const host = usePanelSpeech();
   const [open, setOpen] = useState(false);
@@ -259,7 +259,7 @@ export default function CommentMarker({ thread, speechKey, me, forge }: Props) {
   const playAll = () => speechKey && speak(threadKey, groups.flatMap((g) => g.items.map(spoken)).join("\n\n"));
 
   /** How the popover names an author: "you" for the signed-in login. */
-  const who = (c: ReviewComment) => (me && c.author === me ? "you" : c.author);
+  const who = (c: ReviewComment) => (viewer && c.author === viewer ? "you" : c.author);
   /**
    * The control's look and press for `key`: Play starts it, a run in hand pauses, a held one resumes.
    * `what` completes its name after the verb; the name starts with the button's visible text (WCAG 2.5.3).
