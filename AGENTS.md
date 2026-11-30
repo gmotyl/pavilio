@@ -11,46 +11,14 @@ This file defines your project registry and workflow for AI agents (Claude Code,
 
 ## Answer formatting
 
-- **Every separate point is a markdown list item** (`- ` or `1. `), one per line, no blank line
-  between items. The panel renders markdown: plain lines separated by a single newline are glued
-  into one paragraph, so a point that is not a list item must be its own paragraph (blank line
-  before and after).
+- **Every separate point is a list item**, one per line; the panel glues plain lines into one paragraph.
 - **Bold key actions** so the bold text alone conveys the answer.
-- End **every answer** with a final `## 80/20` section, preceded by `---`. Summary only; introduce nothing new.
-- Each 80/20 line is a list item; include only lines with real content. **The emoji is the fixed
-  key; the label follows the reply language** (`## 80/20` and `---` never change):
-
-  | Emoji | English       | Polish     | When                                                                     |
-  | ----- | ------------- | ---------- | ------------------------------------------------------------------------ |
-  | ✅    | `Result:`     | `Wynik:`   | always, one line                                                         |
-  | 👉    | `Next:`       | `Dalej:`   | only when the user must act; numbered nested items, each action in bold  |
-  | ❓    | `Decide:`     | `Decyzja:` | only when the choice is the user's; options as nested items `  - A) …`   |
-  | ⚠️    | `Watch out:`  | `Uwaga:`   | only for a real risk                                                     |
-  | 🔀    | `Git:`        | `Git:`     | only when a repository changed                                           |
-
-- Examples:
-
-  ```markdown
-  ---
-  ## 80/20
-  - ✅ Result: QA plan ready.
-  - ⚠️ Watch out: ingress is not testable locally.
-  - ❓ Decide: which market to test?
-    - A) `de` (recommended)
-    - B) `es`
-    - C) Other
-  ```
-
-  ```markdown
-  ---
-  ## 80/20
-  - ✅ Wynik: plan QA gotowy.
-  - ⚠️ Uwaga: ingressu nie przetestujesz lokalnie.
-  - ❓ Decyzja: na którym rynku testować?
-    - A) `de` (polecam)
-    - B) `es`
-    - C) Inny
-  ```
+- End **every answer** with `---` then `## 80/20`: summary only, nothing new, one list item per line, only lines with content. Emoji fixed, label in the reply language:
+  - ✅ `Result:`/`Wynik:` — always, one line
+  - 👉 `Next:`/`Dalej:` — only when I must act; numbered, actions bold
+  - ❓ `Decide:`/`Decyzja:` — only when the choice is mine; options `A) …`
+  - ⚠️ `Watch out:`/`Uwaga:` — only for a real risk
+  - 🔀 `Git:` — only when a repo changed
 
 ## Writing for the voice
 
