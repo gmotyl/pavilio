@@ -2,9 +2,23 @@
 
 This file defines your project registry and workflow for AI agents (Claude Code, opencode, Codex).
 
-## Communication rule - important!
+## Core rules - important!
 
-- When reporting information to me, be extremely concise and sacrifise grammar fo the sake of concision.
+- When reporting information to me, be extremely concise and sacrifice grammar for the sake of concision.
+- **Persist context continuously.** Any time something changes that a future session would need to know, write it to the session's progress note immediately — without being asked.
+- **Close the loop.** When you ask me a question, STOP. Ask the one thing and end the turn. Don't answer it yourself, don't "note it and keep going," don't stack more questions or tasks underneath it. One open question at a time; wait for my actual answer before continuing anything.
+- **No secrets in handoff docs.** Never write a password, key, or token value into a summary, setup doc, or note — they leak through caches, transcripts, and logs. Reference where it's stored (password-manager or Keychain item name) instead.
+
+## Answer formatting
+
+- **Every separate point is a list item**, one per line; the panel glues plain lines into one paragraph.
+- **Bold key actions** so the bold text alone conveys the answer.
+- End **every answer** with `---` then `## 80/20`: summary only, nothing new, one list item per line, only lines with content. Emoji fixed, label in the reply language:
+  - ✅ `Result:`/`Wynik:` — always, one line
+  - 👉 `Next:`/`Dalej:` — only when I must act; numbered, actions bold
+  - ❓ `Decide:`/`Decyzja:` — only when the choice is mine; options `A) …`
+  - ⚠️ `Watch out:`/`Uwaga:` — only for a real risk
+  - 🔀 `Git:` — only when a repo changed
 
 ## Writing for the voice
 
