@@ -137,6 +137,7 @@ function mapPr(p: RawPr, repoPath: string): PullRequest {
     updatedAt: p.updatedAt,
     url: p.url,
     forge: "github",
+    viewer: "",
   };
 }
 

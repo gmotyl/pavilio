@@ -34,6 +34,7 @@ function pr(repoPath: string, number: number, updatedAt: string): PullRequest {
     updatedAt,
     url: `https://github.com/o/r/pull/${number}`,
     forge: "github",
+    viewer: "",
   };
 }
 

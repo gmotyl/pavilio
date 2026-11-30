@@ -14,8 +14,8 @@ import { defaultRunner, type RunResult, type Runner } from "./run.js";
 const MR_FIELDS =
   "iid title draft author { username } reviewers { nodes { username mergeRequestInteraction { reviewState } } } approved approvalsLeft approvalsRequired approvedBy { nodes { username } } headPipeline { status } sourceBranch targetBranch diffHeadSha updatedAt webUrl";
 
-const LIST_QUERY = `query($path: ID!) { project(fullPath: $path) { mergeRequests(state: opened, first: 100, sort: UPDATED_DESC) { nodes { ${MR_FIELDS} } } } }`;
-const ONE_QUERY = `query($path: ID!, $iid: String!) { project(fullPath: $path) { mergeRequest(iid: $iid) { ${MR_FIELDS} state description } } }`;
+const LIST_QUERY = `query($path: ID!) { currentUser { username } project(fullPath: $path) { mergeRequests(state: opened, first: 100, sort: UPDATED_DESC) { nodes { ${MR_FIELDS} } } } }`;
+const ONE_QUERY = `query($path: ID!, $iid: String!) { currentUser { username } project(fullPath: $path) { mergeRequest(iid: $iid) { ${MR_FIELDS} state description } } }`;
 const WEB_URL_QUERY = `query($path: ID!, $iid: String!) { project(fullPath: $path) { mergeRequest(iid: $iid) { webUrl } } }`;
 
 interface RawMr {
@@ -119,7 +119,7 @@ function isApproved(m: RawMr): boolean {
   return Boolean(m.approved) && (approvals > 0 || (m.approvalsRequired ?? 0) > 0);
 }
 
-function mapMr(m: RawMr, repoPath: string): PullRequest {
+function mapMr(m: RawMr, repoPath: string, viewer: string): PullRequest {
   const reviewers = reviewStates(m);
   // Pending requests, like GitHub's reviewRequests.
   const pending = reviewers.filter((r) => r.state === "UNREVIEWED").map((r) => r.username);
@@ -146,6 +146,7 @@ function mapMr(m: RawMr, repoPath: string): PullRequest {
     updatedAt: m.updatedAt,
     url: m.webUrl,
     forge: "gitlab",
+    viewer,
   };
 }
 
@@ -182,10 +183,10 @@ export function createGitLabGlabProvider(deps: {
     return r.stdout;
   }
 
-  async function graphql(repoPath: string, host: string, vars: string[]): Promise<unknown> {
+  async function graphql(repoPath: string, host: string, vars: string[]): Promise<{ project: unknown; viewer: string }> {
     // --hostname: an inherited GITLAB_HOST must not redirect the call.
     const stdout = await runGlab(["api", "graphql", "--hostname", host, ...vars], repoPath, host);
-    let doc: { data?: { project?: unknown } | null; errors?: unknown[] };
+    let doc: { data?: { project?: unknown; currentUser?: { username?: unknown } | null } | null; errors?: unknown[] };
     try {
       doc = JSON.parse(stdout) as typeof doc;
     } catch {
@@ -199,23 +200,25 @@ export function createGitLabGlabProvider(deps: {
     }
     const project = doc.data?.project;
     if (!project || typeof project !== "object") throw new PrUnavailableError("failed", "GitLab project not found", host);
-    return project;
+    const u = doc.data?.currentUser?.username;
+    return { project, viewer: typeof u === "string" ? u : "" };
   }
 
-  async function oneMr(repoPath: string, n: number): Promise<{ m: RawMr; host: string }> {
+  async function oneMr(repoPath: string, n: number): Promise<{ m: RawMr; host: string; viewer: string }> {
     const { host, projectPath } = await target(repoPath);
     // -f sends raw strings: -F would send iid as a number and read an `@`-prefixed path from a file.
-    const project = (await graphql(repoPath, host, [
+    const { project: rawProject, viewer } = await graphql(repoPath, host, [
       "-f",
       `query=${ONE_QUERY}`,
       "-f",
       `path=${projectPath}`,
       "-f",
       `iid=${n}`,
-    ])) as { mergeRequest?: RawMr | null };
+    ]);
+    const project = rawProject as { mergeRequest?: RawMr | null };
     const m = project.mergeRequest;
     if (!m || typeof m !== "object") throw new PrUnavailableError("failed", `PR !${n} not found`, host);
-    return { m, host };
+    return { m, host, viewer };
   }
 
   return {
@@ -226,18 +229,17 @@ export function createGitLabGlabProvider(deps: {
 
     async listOpen(repoPath) {
       const { host, projectPath } = await target(repoPath);
-      const project = (await graphql(repoPath, host, ["-f", `query=${LIST_QUERY}`, "-f", `path=${projectPath}`])) as {
-        mergeRequests?: { nodes?: RawMr[] | null } | null;
-      };
+      const { project: rawProject, viewer } = await graphql(repoPath, host, ["-f", `query=${LIST_QUERY}`, "-f", `path=${projectPath}`]);
+      const project = rawProject as { mergeRequests?: { nodes?: RawMr[] | null } | null };
       const nodes = project.mergeRequests?.nodes;
       if (!Array.isArray(nodes)) throw new PrUnavailableError("failed", "glab api graphql returned no merge requests", host);
-      return nodes.map((m) => mapMr(m, repoPath));
+      return nodes.map((m) => mapMr(m, repoPath, viewer));
     },
 
     async getPr(repoPath, n) {
       assertNumber(n);
-      const { m } = await oneMr(repoPath, n);
-      return { ...mapMr(m, repoPath), state: mapState(m.state) };
+      const { m, viewer } = await oneMr(repoPath, n);
+      return { ...mapMr(m, repoPath, viewer), state: mapState(m.state) };
     },
 
     async openPr(repoPath, n) {
@@ -257,17 +259,15 @@ export function createGitLabGlabProvider(deps: {
       assertNumber(n);
       const { host, projectPath } = await target(repoPath);
       // The discussions API carries no MR URL, and host + path would miss a relative URL root.
-      const [project, stdout] = await Promise.all([
-        graphql(repoPath, host, ["-f", `query=${WEB_URL_QUERY}`, "-f", `path=${projectPath}`, "-f", `iid=${n}`]) as Promise<{
-          mergeRequest?: { webUrl?: unknown } | null;
-        }>,
+      const [{ project: rawProject }, stdout] = await Promise.all([
+        graphql(repoPath, host, ["-f", `query=${WEB_URL_QUERY}`, "-f", `path=${projectPath}`, "-f", `iid=${n}`]),
         runGlab(
           ["api", "--hostname", host, "--paginate", `projects/${encodeURIComponent(projectPath)}/merge_requests/${n}/discussions`],
           repoPath,
           host,
         ),
       ]);
-      const webUrl = project.mergeRequest?.webUrl;
+      const webUrl = (rawProject as { mergeRequest?: { webUrl?: unknown } | null }).mergeRequest?.webUrl;
       if (typeof webUrl !== "string" || !webUrl) throw new PrUnavailableError("failed", `PR !${n} not found`, host);
       let pages: unknown[];
       try {

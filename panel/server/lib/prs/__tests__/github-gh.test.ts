@@ -68,6 +68,7 @@ describe("GitHubGhProvider", () => {
       updatedAt: "2026-11-21T10:05:00Z",
       url: "https://github.com/o/r/pull/231",
       forge: "github",
+      viewer: "",
     });
     expect(prs[1]).toMatchObject({ isDraft: true, reviewers: [], reviewDecision: null, checks: "none" });
     expect(prs[2]).toMatchObject({ reviewers: ["dave"], reviewDecision: "changes", checks: "fail", base: "release" });
@@ -125,6 +126,7 @@ describe("GitHubGhProvider", () => {
           updatedAt: "2026-11-21T10:05:00Z",
           url: "https://github.com/o/r/pull/231",
           forge: "github",
+          viewer: "",
           state,
         });
       }
