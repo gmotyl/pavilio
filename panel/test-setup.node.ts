@@ -1,4 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll } from "vitest";
 import { GIT_LOCATION_VARS } from "./server/lib/gitEnv.js";
+import { hermeticEnv } from "./server/lib/testEnv.js";
 
 // Git picks its repository from the environment before it looks at cwd, and it
 // exports these to every hook — absolute, in a linked worktree. Inherited, they
@@ -30,3 +35,16 @@ process.env.GIT_AUTHOR_NAME = "fixture";
 process.env.GIT_AUTHOR_EMAIL = "fixture@test";
 process.env.GIT_COMMITTER_NAME = "fixture";
 process.env.GIT_COMMITTER_EMAIL = "fixture@test";
+
+// The code under test reads the panel's own variables, and a run started in a
+// panel terminal or agent shell inherits them: a foreign PAVILIO_CANONICAL_ROOT
+// makes the config throw, a live PAVILIO_PANEL_URL sends hook posts to a real
+// panel, NODE_ENV=development changes code paths. Strip and pin them here so a
+// run's result does not depend on the shell that launched it. The state dirs
+// point into a per-file sandbox so a test that forgets to set them never writes
+// the real folders. A test that needs one of these sets it in its own scope.
+const sandboxDir = mkdtempSync(join(tmpdir(), "pavilio-test-env-"));
+const plan = hermeticEnv(process.env, sandboxDir);
+for (const name of plan.unset) delete process.env[name];
+Object.assign(process.env, plan.set);
+afterAll(() => rmSync(sandboxDir, { recursive: true, force: true }));
