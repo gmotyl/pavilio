@@ -121,6 +121,42 @@ describe("PrsView", () => {
     expect(within(filterRow()).getByText("Remembered for pavilio")).toBeInTheDocument();
   });
 
+  it("author select labels each forge's viewer as you (login)", async () => {
+    renderPrs({
+      prs: [
+        pr({ number: 1, author: "greg", viewer: "greg" }),
+        pr({ number: 2, author: "gl-greg", viewer: "gl-greg", forge: "gitlab" }),
+        pr({ number: 3, author: "anna", viewer: "greg" }),
+      ],
+      unavailable: [],
+    });
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const author = within(filterRow()).getByRole("combobox", { name: "Author" });
+    expect(within(author).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Any author",
+      "anna",
+      "you (gl-greg)",
+      "you (greg)",
+    ]);
+  });
+
+  it("an empty project that already loaded keeps saying so during a revalidate", async () => {
+    renderPrs({ prs: [], unavailable: [] });
+    expect(await screen.findByText("No open pull requests.")).toBeInTheDocument();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    let release!: (r: Response) => void;
+    stubFetch({
+      "/api/prs": () => new Promise<Response>((r) => { release = r; }),
+      "/api/files/index": () => jsonResponse([]),
+    });
+    fireEvent.click(screen.getByTestId("repos-view-code"));
+    fireEvent.click(screen.getByTestId("repos-view-prs"));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(screen.queryByText("Loading pull requests…")).toBeNull();
+    expect(screen.getByText("No open pull requests.")).toBeInTheDocument();
+    release(jsonResponse({ prs: [], unavailable: [] }));
+  });
+
   it("row shows icon, title, repo, number, author, updated, badge and checks", async () => {
     const recent = new Date(Date.now() - 12 * 60_000).toISOString();
     renderPrs({
@@ -341,6 +377,16 @@ describe("PrsView", () => {
       expect(screen.getByTestId("prs-identity-unknown")).toHaveTextContent(
         "Couldn't tell who you are on GitLab, so Mine and Review requested are unavailable.",
       );
+    });
+
+    it("identity note gets one line per unknown forge", async () => {
+      renderPrs({ prs: PRS.map((p, i) => ({ ...p, forge: i % 2 ? "gitlab" : "github", viewer: "" })), unavailable: [] });
+      await waitFor(() => expect(rows()).toHaveLength(6));
+      const lines = within(screen.getByTestId("prs-identity-unknown")).getAllByRole("status");
+      expect(lines.map((l) => l.textContent)).toEqual([
+        "Couldn't tell who you are on GitHub, so Mine and Review requested are unavailable.",
+        "Couldn't tell who you are on GitLab, so Mine and Review requested are unavailable.",
+      ]);
     });
 
     it("no identity note when every PR has a viewer", async () => {

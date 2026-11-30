@@ -83,7 +83,7 @@ export default function PrSwitcher({ project, prs, filter, setFilter, current, c
         </button>
       </p>
     );
-  else if (prs.loading && prs.all.length === 0) list = <p className="prs-status">Loading pull requests…</p>;
+  else if (prs.loading && !prs.loaded) list = <p className="prs-status">Loading pull requests…</p>;
   else if (prs.prs.length === 0) list = <p className="prs-empty">{prs.all.length === 0 ? "No open pull requests." : "No open pull requests match."}</p>;
   else
     list = (

@@ -57,9 +57,13 @@ export function PrsNotices({ prs, testIdPrefix = "prs" }: { prs: PrsState; testI
   return (
     <>
       {prs.identityUnknown.length > 0 && (
-        <p className="prs-status" role="status" data-testid={`${testIdPrefix}-identity-unknown`}>
-          Couldn't tell who you are on {prs.identityUnknown.map((f) => (f === "gitlab" ? "GitLab" : "GitHub")).join(" and ")}, so Mine and Review requested are unavailable.
-        </p>
+        <div data-testid={`${testIdPrefix}-identity-unknown`}>
+          {prs.identityUnknown.map((f) => (
+            <p key={f} className="prs-status" role="status">
+              Couldn't tell who you are on {f === "gitlab" ? "GitLab" : "GitHub"}, so Mine and Review requested are unavailable.
+            </p>
+          ))}
+        </div>
       )}
       {prs.unavailable.length > 0 && (
         <ul className="prs-unavailable" aria-label="Unavailable repositories">
@@ -411,7 +415,7 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
   const active = [focused, current].find((k) => k && keys.includes(k)) ?? keys[0];
 
   let body: ReactNode;
-  if (prs.loading && prs.all.length === 0) body = <p className="prs-status">Loading pull requests…</p>;
+  if (prs.loading && !prs.loaded) body = <p className="prs-status">Loading pull requests…</p>;
   else if (prs.prs.length > 0)
     body = (
       <ul className="pr-list" role="listbox" aria-label="Open pull requests" onKeyDown={moveListFocus}>

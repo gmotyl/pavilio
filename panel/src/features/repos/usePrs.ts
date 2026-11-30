@@ -60,6 +60,8 @@ export interface PrsState {
   authors: string[];
   unavailable: UnavailableRepo[];
   loading: boolean;
+  /** This project's list has arrived at least once; a revalidate keeps it true. */
+  loaded: boolean;
   error: string | null;
   reload: () => void;
   /** Refetch unless the last request is younger than FRESH_MS; for view entry and opening a picker. */
@@ -128,6 +130,7 @@ export function usePrs(project: string, filter: PrFilter): PrsState {
     authors,
     unavailable: data?.unavailable ?? [],
     loading,
+    loaded: data !== null,
     error,
     reload,
     revalidate,
