@@ -9,6 +9,8 @@ import { closeSession, createSession, getSession, listSessions } from "../termin
 // Real pty, real processes: no fakes. Drives the close escalation end to end
 // against a tree that ignores HUP and TERM, one member of which has also left
 // the session (`setsid`) so only the process-table snapshot can find it.
+// setsid(2) via perl: macOS ships no setsid(1) binary.
+const SETSID = `perl -MPOSIX -e 'POSIX::setsid() or die; exec @ARGV'`
 const SHORT_SCHEDULE = { hupToTermMs: 200, termToKillMs: 200, afterKillMs: 500 }
 
 // Sleeps are discovered only inside the PTY's process tree, so a concurrent
@@ -25,6 +27,11 @@ function findSleeps(rootPid: number): number[] {
   } catch {
     return [] // ps exits 1 when none of the pids exist
   }
+}
+
+// A new session's leader also leads its own process group.
+function leadsOwnGroup(pid: number): boolean {
+  return Number(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" })) === pid
 }
 
 function alive(pid: number): boolean {
@@ -89,13 +96,15 @@ describe.skipIf(process.platform === "win32")("closeSession (real pty)", () => {
     sessionId = meta.id
     rootPid = getSession(meta.id)!.pty.pid
     getSession(meta.id)!.pty.write(
-      `sh -c "trap '' HUP TERM; setsid sleep 999 & sleep 998 & wait"\r`,
+      `sh -c "trap '' HUP TERM; ${SETSID} sleep 999 & sleep 998 & wait"\r`,
     )
 
     // Wait until both sleeps are running before closing.
     const deadline = Date.now() + 5000
     while (Date.now() < deadline && (pids = findSleeps(rootPid)).length < 2) await sleep(50)
     expect(pids).toHaveLength(2)
+    // Exactly one sleep escaped: the 999 one, via setsid.
+    expect(pids.filter(leadsOwnGroup)).toHaveLength(1)
 
     expect(await closeSession(meta.id, SHORT_SCHEDULE)).toBe("exited")
 
