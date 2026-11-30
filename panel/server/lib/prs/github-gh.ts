@@ -119,7 +119,7 @@ function mapState(s: string | undefined): PrState {
 }
 
 /** One mapper for `gh pr list` and `gh pr view` rows. */
-function mapPr(p: RawPr, repoPath: string): PullRequest {
+function mapPr(p: RawPr, repoPath: string, viewer: string): PullRequest {
   return {
     repo: basename(repoPath),
     repoPath,
@@ -137,7 +137,7 @@ function mapPr(p: RawPr, repoPath: string): PullRequest {
     updatedAt: p.updatedAt,
     url: p.url,
     forge: "github",
-    viewer: "",
+    viewer,
   };
 }
 
@@ -230,7 +230,16 @@ export function createGitHubGhProvider(
     return { repoArg: `${GITHUB_HOST}/${slug}`, slug };
   }
 
-  return {
+  /** The gh login stamped on each PR; "" when the lookup fails (never fails the list). */
+  async function viewer(): Promise<string> {
+    try {
+      return await provider.whoami();
+    } catch {
+      return "";
+    }
+  }
+
+  const provider: PrProvider = {
     whoami() {
       if (login && now() - login.at < LOGIN_TTL_MS) return login.value;
       const entry = {
@@ -259,7 +268,8 @@ export function createGitHubGhProvider(
         throw new PrUnavailableError("failed", "gh pr list returned invalid JSON");
       }
       if (!Array.isArray(raw)) throw new PrUnavailableError("failed", "gh pr list returned non-array JSON");
-      return raw.map((p) => mapPr(p, repoPath));
+      const who = await viewer();
+      return raw.map((p) => mapPr(p, repoPath, who));
     },
 
     async getPr(repoPath, n) {
@@ -288,7 +298,7 @@ export function createGitHubGhProvider(
         throw new PrUnavailableError("failed", "gh pr view returned a non-object");
       }
       if (!hasHeadOid) raw = { ...raw, headRefOid: raw.commits?.at(-1)?.oid ?? "" };
-      return { ...mapPr(raw, repoPath), state: mapState(raw.state) };
+      return { ...mapPr(raw, repoPath, await viewer()), state: mapState(raw.state) };
     },
 
     async openPr(repoPath, n) {
@@ -344,4 +354,5 @@ export function createGitHubGhProvider(
       return comments;
     },
   };
+  return provider;
 }
