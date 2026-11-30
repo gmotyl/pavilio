@@ -121,11 +121,35 @@ function setupMixed() {
 }
 
 describe("/api/prs", () => {
+  it("list response carries viewer per row and no me", async () => {
+    const { gh, provider } = setup();
+    provider.listOpen.mockImplementation(async (p: string) => {
+      if (p === gh) return [{ ...pr(gh, 1, "2026-11-20T00:00:00Z"), viewer: "alice" }];
+      throw new PrUnavailableError("unknown-forge");
+    });
+    const res = await request(appFor(provider)).get("/api/prs?project=proj");
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty("me");
+    expect(res.body.prs.map((p: PullRequest) => p.viewer)).toEqual(["alice"]);
+  });
+
+  it("one response carries viewer", async () => {
+    const { provider } = setup();
+    provider.getPr.mockImplementation(async (p: string, n: number) => ({
+      ...pr(p, n, "2026-11-22T00:00:00Z"),
+      state: "merged" as const,
+      viewer: "alice",
+    }));
+    const res = await request(appFor(provider)).get("/api/prs/one").query({ project: "proj", repo: "GitHub Repo", number: "1" });
+    expect(res.status).toBe(200);
+    expect(res.body.viewer).toBe("alice");
+  });
+
   it("aggregates PRs across present GitHub repos", async () => {
     const { gh, provider } = setup();
     const res = await request(appFor(provider)).get("/api/prs?project=proj");
     expect(res.status).toBe(200);
-    expect(res.body.me).toBe("me");
+    expect(res.body).not.toHaveProperty("me");
     expect(res.body.prs.map((p: PullRequest) => [p.repoPath, p.number])).toEqual([
       [gh, 2],
       [gh, 1],
@@ -170,7 +194,7 @@ describe("/api/prs", () => {
     });
     const res = await request(appFor(provider)).get("/api/prs?project=proj");
     expect(res.status).toBe(200);
-    expect(res.body.me).toBe("");
+    expect(res.body).not.toHaveProperty("me");
     expect(res.body.unavailable).toEqual([{ repo: "gl-repo", reason: "failed" }]);
   });
 
@@ -489,11 +513,11 @@ describe("/api/prs", () => {
       expect(gitlab.getPr).toHaveBeenCalledTimes(1);
     });
 
-    it("identity comes from the github provider only", async () => {
+    it("the route never asks any provider who the user is", async () => {
       const { github, gitlab, app } = setupMixed();
       const res = await request(app).get("/api/prs?project=mix");
-      expect(res.body.me).toBe("github-me");
-      expect(github.whoami).toHaveBeenCalledTimes(1);
+      expect(res.body).not.toHaveProperty("me");
+      expect(github.whoami).not.toHaveBeenCalled();
       expect(gitlab.whoami).not.toHaveBeenCalled();
     });
   });

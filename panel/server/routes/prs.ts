@@ -125,11 +125,7 @@ export function createPrsRouter(
 
     // A repo missing on this machine is a resting state: never run anything there.
     const repos = readRepos(join(projectsDir, name), name).filter((r) => r.present);
-    const [me, results] = await Promise.all([
-      // One identity for every forge, always from gh.
-      providers.github.whoami().catch(() => ""),
-      Promise.allSettled(repos.map((r) => listOpen(targetOf(r)))),
-    ]);
+    const results = await Promise.allSettled(repos.map((r) => listOpen(targetOf(r))));
 
     const prs: PullRequest[] = [];
     const unavailable: { repo: string; reason: Unavailable; host?: string }[] = [];
@@ -140,7 +136,7 @@ export function createPrsRouter(
         unavailable.push({ repo: repos[i].name, reason: reasonOf(r.reason), ...hostOf(r.reason) });
     });
     prs.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
-    res.json({ me, prs, unavailable });
+    res.json({ prs, unavailable });
   });
 
   router.get("/one", async (req, res) => {
