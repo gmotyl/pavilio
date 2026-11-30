@@ -116,6 +116,12 @@ describe("GitLabGlabProvider", () => {
     }
   });
 
+  it("missing project still throws GitLab project not found when currentUser is present", async () => {
+    const out = ok(JSON.stringify({ data: { project: null, currentUser: { username: "dave" } } }));
+    const { run } = fakeRunner(() => out);
+    await expect(createGitLabGlabProvider({ run, resolve }).listOpen(REPO)).rejects.toThrow("GitLab project not found");
+  });
+
   it("listOpen makes one graphql call with hostname and project path", async () => {
     const { run, calls } = fakeRunner(() => listOut([mr()]));
     await createGitLabGlabProvider({ run, resolve }).listOpen(REPO);
