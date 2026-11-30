@@ -83,7 +83,7 @@ export default function PrSwitcher({ project, prs, filter, setFilter, current, c
         </button>
       </p>
     );
-  else if (prs.loading && prs.me === null) list = <p className="prs-status">Loading pull requests…</p>;
+  else if (prs.loading && prs.all.length === 0) list = <p className="prs-status">Loading pull requests…</p>;
   else if (prs.prs.length === 0) list = <p className="prs-empty">{prs.all.length === 0 ? "No open pull requests." : "No open pull requests match."}</p>;
   else
     list = (
@@ -92,7 +92,7 @@ export default function PrSwitcher({ project, prs, filter, setFilter, current, c
           <PrRow
             key={prKey(p)}
             pr={p}
-            me={prs.me}
+            me={p.viewer || null}
             selected={prKey(p) === currentKey}
             tabbable={prKey(p) === active}
             onFocus={() => setFocused(prKey(p))}
@@ -134,12 +134,12 @@ export default function PrSwitcher({ project, prs, filter, setFilter, current, c
         <div ref={popRef} className="rv-sw-pop" role="dialog" aria-label="Pick a pull request">
           <PrFilter
             project={project}
-            me={prs.me}
+            viewers={prs.viewers}
             filter={filter}
             setFilter={setFilter}
             counts={prs.counts}
             authors={prs.authors}
-            identityUnknown={prs.identityUnknown}
+            identityUnknown={prs.noViewer}
           />
           <PrsNotices prs={prs} testIdPrefix="pr-switcher" />
           <div className="rv-sw-list">{list}</div>

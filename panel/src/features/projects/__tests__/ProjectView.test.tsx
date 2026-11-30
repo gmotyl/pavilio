@@ -131,7 +131,7 @@ describe("ProjectView layout", () => {
       "/api/git/worktrees": [{ path: "/root/git/prv/pavilio", head: "a".repeat(40), branch: "main" }],
       "/api/git/tree": { files: [] },
       "/api/git/status": [],
-      "/api/prs": { me: "me", prs: [], unavailable: [] },
+      "/api/prs": { prs: [], unavailable: [] },
       "/api/files/index": [],
     });
     renderReposTab("?view=prs");

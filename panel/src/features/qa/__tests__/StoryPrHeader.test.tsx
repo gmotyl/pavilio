@@ -2,10 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
 import { ME, pr } from "../../repos/__tests__/prFixtures";
-import { __resetKnownLoginForTests, usePrs } from "../../repos/usePrs";
 import StoryPrHeader from "../StoryPrHeader";
 import { useStoryPr, type StoryPr } from "../useStoryPr";
 
@@ -57,11 +56,6 @@ const header = () => screen.getByTestId("story-pr-header");
 const oneCalls = (fetch: ReturnType<typeof stubFetch>) =>
   fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/prs/one"));
 
-// knownLogin() is module state: a test that loads a PRs list must not leak its login into the next.
-beforeEach(() => {
-  __resetKnownLoginForTests();
-});
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -86,14 +80,8 @@ describe("StoryPrHeader", () => {
     expect(within(row).queryByText("Story behind")).toBeNull();
   });
 
-  it("the review badge uses the PRs list's login once the list has loaded", async () => {
-    stubFetch({
-      "/api/prs/one": { ...OPEN, reviewers: [ME] },
-      "/api/prs?": { me: ME, prs: [], unavailable: [] },
-    });
-    const list = renderHook(() => usePrs("woozle", { preset: "all", author: null }));
-    await waitFor(() => expect(list.result.current.me).toBe(ME));
-    list.unmount();
+  it("the review badge uses the PR's own viewer", async () => {
+    stubFetch({ "/api/prs/one": { ...OPEN, reviewers: [ME], viewer: ME } });
     renderHeader();
     expect((await screen.findByText("Your review requested")).className).toContain("pr-badge-req");
   });

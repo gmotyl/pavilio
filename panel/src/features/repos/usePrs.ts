@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PrFilter, PrFilterPreset } from "../../preferences/declarations";
-import type { PullRequest, Unavailable } from "../../../server/lib/prs/provider";
+import type { Forge, PullRequest, Unavailable } from "../../../server/lib/prs/provider";
 
 export type { PullRequest };
 
@@ -12,48 +12,43 @@ export interface UnavailableRepo {
 }
 
 export interface PrsResponse {
-  me: string;
   prs: PullRequest[];
   unavailable: UnavailableRepo[];
 }
 
 export type PresetCounts = Record<PrFilterPreset, number>;
 
-const matchesPreset = (p: PullRequest, preset: PrFilterPreset, me: string): boolean =>
-  preset === "mine" ? p.author === me : preset === "review" ? p.reviewers.includes(me) : true;
+/** Each PR is compared against its own viewer; an empty viewer (unknown) never matches. */
+const matchesPreset = (p: PullRequest, preset: PrFilterPreset): boolean =>
+  preset === "mine"
+    ? p.viewer !== "" && p.author === p.viewer
+    : preset === "review"
+      ? p.viewer !== "" && p.reviewers.includes(p.viewer)
+      : true;
 
 /** The PRs a filter shows, and each preset's count under the same author narrowing. */
-export function filterPrs(prs: PullRequest[], me: string, filter: PrFilter): { prs: PullRequest[]; counts: PresetCounts } {
+export function filterPrs(prs: PullRequest[], filter: PrFilter): { prs: PullRequest[]; counts: PresetCounts } {
   const byAuthor = filter.author ? prs.filter((p) => p.author === filter.author) : prs;
   return {
-    prs: byAuthor.filter((p) => matchesPreset(p, filter.preset, me)),
+    prs: byAuthor.filter((p) => matchesPreset(p, filter.preset)),
     counts: {
-      mine: byAuthor.filter((p) => matchesPreset(p, "mine", me)).length,
-      review: byAuthor.filter((p) => matchesPreset(p, "review", me)).length,
+      mine: byAuthor.filter((p) => matchesPreset(p, "mine")).length,
+      review: byAuthor.filter((p) => matchesPreset(p, "review")).length,
       all: byAuthor.length,
     },
   };
-}
-
-/**
- * The GitHub login from the last PRs list that named one. `/api/prs/one` carries
- * no login, so a lone PR row (the QA tab's story header) borrows it here for its
- * "Your review requested" badge; null until a list has loaded in this tab.
- */
-let lastLogin: string | null = null;
-export const knownLogin = (): string | null => lastLogin;
-/** Tests only: forget the borrowed login so suites don't depend on run order. */
-export function __resetKnownLoginForTests(): void {
-  lastLogin = null;
 }
 
 /** A view entry refetches only past this age; the server caches lists for a minute anyway. */
 const FRESH_MS = 15_000;
 
 export interface PrsState {
-  me: string | null;
-  /** The list loaded but the login lookup failed: Mine / Review requested can't be told apart from zero. */
-  identityUnknown: boolean;
+  /** Forges with at least one PR whose viewer is unknown: Mine / Review requested can't see those PRs. */
+  identityUnknown: Forge[];
+  /** Distinct known viewers across the PRs, for the "you" label in the author select. */
+  viewers: string[];
+  /** No PR has a known viewer: the personal presets are unavailable. */
+  noViewer: boolean;
   /** Every open PR, unfiltered. */
   all: PullRequest[];
   /** The PRs `filter` selects. */
@@ -92,8 +87,6 @@ export function usePrs(project: string, filter: PrFilter): PrsState {
       })
       .then((body) => {
         if (cancelled) return;
-        // Only a current response may update the borrowed login.
-        if (body.me) lastLogin = body.me;
         setLoaded({ project, body });
       })
       .catch((e: unknown) => {
@@ -114,18 +107,20 @@ export function usePrs(project: string, filter: PrFilter): PrsState {
 
   const data = loaded?.project === project ? loaded.body : null;
 
-  const me = data?.me ?? null;
-  const identityUnknown = !!data && !data.me;
   const all = useMemo(() => data?.prs ?? [], [data]);
-  // Without a login, Mine / Review requested would match nothing and read as "none": list everything instead.
-  const effective = useMemo<PrFilter>(() => (identityUnknown ? { ...filter, preset: "all" } : filter), [identityUnknown, filter]);
-  const filtered = useMemo(() => filterPrs(all, me ?? "", effective), [all, me, effective]);
-  const reviewRequested = useMemo(() => (me ? all.filter((p) => p.reviewers.includes(me)).length : 0), [all, me]);
+  const identityUnknown = useMemo<Forge[]>(() => [...new Set(all.filter((p) => p.viewer === "").map((p) => p.forge))], [all]);
+  // When no PR has a viewer, Mine / Review requested would match nothing and read as "none": list everything instead.
+  const noViewer = all.length > 0 && all.every((p) => p.viewer === "");
+  const effective = useMemo<PrFilter>(() => (noViewer ? { ...filter, preset: "all" } : filter), [noViewer, filter]);
+  const filtered = useMemo(() => filterPrs(all, effective), [all, effective]);
+  const reviewRequested = useMemo(() => all.filter((p) => matchesPreset(p, "review")).length, [all]);
+  const viewers = useMemo(() => [...new Set(all.map((p) => p.viewer).filter(Boolean))], [all]);
   const authors = useMemo(() => [...new Set(all.map((p) => p.author))].sort(), [all]);
 
   return {
-    me,
     identityUnknown,
+    viewers,
+    noViewer,
     all,
     prs: filtered.prs,
     counts: filtered.counts,

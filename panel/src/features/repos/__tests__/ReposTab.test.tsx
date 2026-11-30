@@ -36,7 +36,6 @@ const pill = (name: string | RegExp) => within(screen.getByRole("group", { name:
 beforeEach(() => {
   stubFetch({
     "/api/prs": {
-      me: ME,
       prs: [pr({ number: 1, reviewers: [ME] }), pr({ number: 2, reviewers: ["bob", ME] }), pr({ number: 3, author: ME })],
       unavailable: [],
     },

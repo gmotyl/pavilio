@@ -1,7 +1,6 @@
 import { Link, useNavigate } from "react-router-dom";
 import PrRow, { PrIcon, prKey } from "../repos/PrRow";
 import { forgeCopy } from "../repos/forgeCopy";
-import { knownLogin } from "../repos/usePrs";
 import { useStoryPr, type StoryPr, type StoryPrData, type StoryPrProblem } from "./useStoryPr";
 import "../repos/Prs.css";
 import "./StoryPrHeader.css";
@@ -115,7 +114,7 @@ export default function StoryPrHeader({ story }: { story: StoryPr }) {
       <div className="story-pr" data-testid="story-pr-header">
         <PrRow
           pr={pr}
-          me={knownLogin()}
+          me={pr.viewer || null}
           state={pr.state}
           standalone
           onOpen={() => navigate(reviewRoute(story))}

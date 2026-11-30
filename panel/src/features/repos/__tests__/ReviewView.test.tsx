@@ -133,7 +133,7 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
     // Before "/api/prs": the first matching fragment wins.
     "/api/prs/open": open ?? (() => jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
     "/api/prs/comments": comments ?? (() => jsonResponse([])),
-    "/api/prs": list ?? { me: ME, prs, unavailable: [] },
+    "/api/prs": list ?? { prs, unavailable: [] },
     "/api/git/changed": changed ?? (() => jsonResponse(CHANGED)),
     "/api/git/tree": tree ?? (() => jsonResponse(TREE)),
     "/api/git/diff-ref": diffRef ?? ((url: string) => text(url.includes("gone.ts") ? GONE_DIFF : DIFF)),
@@ -787,7 +787,7 @@ describe("ReviewView", () => {
       list: () =>
         fail
           ? jsonResponse({ error: "boom" }, { status: 500 })
-          : jsonResponse({ me: ME, prs: PRS, unavailable: [{ repo: "api", reason: "failed" }] }),
+          : jsonResponse({ prs: PRS, unavailable: [{ repo: "api", reason: "failed" }] }),
     });
     fireEvent.click(screen.getByTestId("pr-switcher"));
     const pop = screen.getByRole("dialog", { name: "Pick a pull request" });

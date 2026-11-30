@@ -5,12 +5,13 @@ import "./Prs.css";
 
 interface Props {
   project: string;
-  me: string | null;
+  /** Known viewers across the PRs; their author entry reads "you". */
+  viewers: string[];
   filter: PrFilterValue;
   setFilter: PreferenceSetter<PrFilterValue>;
   counts: PresetCounts;
   authors: string[];
-  /** Login lookup failed: the personal presets can't be counted, only All works. */
+  /** No PR has a known viewer: the personal presets can't be counted, only All works. */
   identityUnknown?: boolean;
 }
 
@@ -21,7 +22,7 @@ const PRESETS: { preset: PrFilterPreset; label: string }[] = [
 ];
 
 /** Preset chips + author select; the value is the project's remembered `repos.prFilter`. */
-export default function PrFilter({ project, me, filter, setFilter, counts, authors, identityUnknown = false }: Props) {
+export default function PrFilter({ project, viewers, filter, setFilter, counts, authors, identityUnknown = false }: Props) {
   return (
     <div className="prf" role="group" aria-label="Filter pull requests">
       {PRESETS.map(({ preset, label }) => {
@@ -35,7 +36,7 @@ export default function PrFilter({ project, me, filter, setFilter, counts, autho
             data-testid={`pr-filter-${preset}`}
             aria-pressed={identityUnknown ? !personal : filter.preset === preset}
             disabled={off}
-            title={off ? "Couldn't tell who you are on GitHub" : undefined}
+            title={off ? "Couldn't tell who you are" : undefined}
             onClick={() => setFilter((prev) => ({ ...prev, preset }))}
           >
             {label}
@@ -57,7 +58,7 @@ export default function PrFilter({ project, me, filter, setFilter, counts, autho
         {/* A remembered author with no open PRs stays selectable, else the select would lie. */}
         {(filter.author && !authors.includes(filter.author) ? [...authors, filter.author] : authors).map((a) => (
           <option key={a} value={a}>
-            {a === me ? `you (${a})` : a}
+            {viewers.includes(a) ? `you (${a})` : a}
           </option>
         ))}
       </select>
