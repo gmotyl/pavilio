@@ -2,9 +2,55 @@
 
 This file defines your project registry and workflow for AI agents (Claude Code, opencode, Codex).
 
-## Communication rule - important!
+## Core rules - important!
 
-- When reporting information to me, be extremely concise and sacrifise grammar fo the sake of concision.
+- When reporting information to me, be extremely concise and sacrifice grammar for the sake of concision.
+- **Persist context continuously.** Any time something changes that a future session would need to know, write it to the session's progress note immediately — without being asked.
+- **Close the loop.** When you ask me a question, STOP. Ask the one thing and end the turn. Don't answer it yourself, don't "note it and keep going," don't stack more questions or tasks underneath it. One open question at a time; wait for my actual answer before continuing anything.
+- **No secrets in handoff docs.** Never write a password, key, or token value into a summary, setup doc, or note — they leak through caches, transcripts, and logs. Reference where it's stored (password-manager or Keychain item name) instead.
+
+## Answer formatting
+
+- **Every separate point is a markdown list item** (`- ` or `1. `), one per line, no blank line
+  between items. The panel renders markdown: plain lines separated by a single newline are glued
+  into one paragraph, so a point that is not a list item must be its own paragraph (blank line
+  before and after).
+- **Bold key actions** so the bold text alone conveys the answer.
+- End **every answer** with a final `## 80/20` section, preceded by `---`. Summary only; introduce nothing new.
+- Each 80/20 line is a list item; include only lines with real content. **The emoji is the fixed
+  key; the label follows the reply language** (`## 80/20` and `---` never change):
+
+  | Emoji | English       | Polish     | When                                                                     |
+  | ----- | ------------- | ---------- | ------------------------------------------------------------------------ |
+  | ✅    | `Result:`     | `Wynik:`   | always, one line                                                         |
+  | 👉    | `Next:`       | `Dalej:`   | only when the user must act; numbered nested items, each action in bold  |
+  | ❓    | `Decide:`     | `Decyzja:` | only when the choice is the user's; options as nested items `  - A) …`   |
+  | ⚠️    | `Watch out:`  | `Uwaga:`   | only for a real risk                                                     |
+  | 🔀    | `Git:`        | `Git:`     | only when a repository changed                                           |
+
+- Examples:
+
+  ```markdown
+  ---
+  ## 80/20
+  - ✅ Result: QA plan ready.
+  - ⚠️ Watch out: ingress is not testable locally.
+  - ❓ Decide: which market to test?
+    - A) `de` (recommended)
+    - B) `es`
+    - C) Other
+  ```
+
+  ```markdown
+  ---
+  ## 80/20
+  - ✅ Wynik: plan QA gotowy.
+  - ⚠️ Uwaga: ingressu nie przetestujesz lokalnie.
+  - ❓ Decyzja: na którym rynku testować?
+    - A) `de` (polecam)
+    - B) `es`
+    - C) Inny
+  ```
 
 ## Writing for the voice
 
