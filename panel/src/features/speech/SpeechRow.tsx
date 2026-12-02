@@ -70,6 +70,8 @@ export interface SpeechRowProps {
    * stylesheet drops the hairline against the terminal on it. Cell only.
    */
   answerOpen?: boolean;
+  /** The cell has never spoken (state `empty`): `data-silent="1"` on `.speech-bar`. Cell only. */
+  silent?: boolean;
 }
 
 /**
@@ -97,6 +99,7 @@ export function SpeechRow({
   pulse,
   pending,
   answerOpen,
+  silent,
 }: SpeechRowProps) {
   const state = speech.stateFor(speechKey);
   const units = speech.unitsFor(speechKey);
@@ -120,6 +123,9 @@ export function SpeechRow({
       className="speech-bar"
       data-testid={`${testIdPrefix}-${speechKey}`}
       data-answer-open={answerOpen === undefined ? undefined : answerOpen ? "1" : "0"}
+      // Present or absent, never "0": the stylesheet keys on presence, and a
+      // page row (which never passes it) must not match by accident.
+      data-silent={silent ? "1" : undefined}
       // A cell header is `draggable` and a cell root focuses on click, so every
       // gesture that could reach either stops here.
       draggable={false}

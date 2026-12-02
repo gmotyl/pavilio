@@ -374,6 +374,10 @@ export function SpeechControlBar({
       // derived there: the pane is a sibling mounted by `TerminalView`, so no
       // selector can reach from the row to it.
       answerOpen={answerOpen}
+      // The same one-directional `empty`, on the row: the phone layout reflows
+      // a cell that has never spoken, and only the row's own root is in reach
+      // of the stylesheet.
+      silent={silent}
       lead={
         <button
           type="button"

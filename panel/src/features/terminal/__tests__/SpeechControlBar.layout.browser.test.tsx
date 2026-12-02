@@ -45,6 +45,7 @@ vi.mock("../../speech/synth", async (importOriginal) => ({
 }));
 
 const { SpeechControlBar } = await import("../SpeechControlBar");
+const { SpeechRow } = await import("../../speech/SpeechRow");
 
 const KEY = "cell-a";
 const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8");
@@ -167,9 +168,12 @@ const QUEUE = {
   pending: [waiting("u-2"), waiting("u-3")],
 };
 
-function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty" } = {}) {
+function renderBar(
+  over: { progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty"; queue?: typeof QUEUE } = {},
+) {
   const progress = over.progress === undefined ? PROGRESS : over.progress;
   const units = over.units ?? (UNITS as never[]);
+  const queue = over.queue ?? QUEUE;
   render(
     <SpeechControlBar
       sessionId={KEY}
@@ -178,7 +182,7 @@ function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; s
       send={() => true}
       speech={makeSpeech({
         stateFor: () => over.state ?? "ready",
-        queueFor: () => QUEUE,
+        queueFor: () => queue,
         unitsFor: () => units,
         progressFor: () => progress,
       })}
@@ -189,6 +193,29 @@ function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; s
 const byId = (id: string) => screen.getByTestId(`${id}-${KEY}`);
 const row = () => screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row") as HTMLElement;
 const GREEN = "#9ece6a";
+
+/** A cell that has never spoken: state `empty`, nothing queued, no units — the row carries `data-silent`. */
+const renderSilent = () =>
+  renderBar({ state: "empty", progress: null, units: [], queue: { ...emptyUtteranceQueue } as typeof QUEUE });
+
+/** The row's transport, by test id: mode switch, answer steps, unit steps, play/pause, rate. */
+const TRANSPORT = [
+  "speech-bar-autoplay",
+  "speech-bar-previous",
+  "speech-bar-prev-unit",
+  "speech-bar-playpause",
+  "speech-bar-next-unit",
+  "speech-bar-next",
+];
+const transport = (): HTMLElement[] => [...TRANSPORT.map(byId), screen.getByTestId("speech-bar-rate-alpha")];
+
+/** Whether `el` or any ancestor up to the row resolves to `display: none` at `width`. */
+function hiddenAt(el: Element, width: number): boolean {
+  for (let node: Element | null = el; node && node !== row().parentElement; node = node.parentElement) {
+    if (cascaded(node, "display", width) === "none") return true;
+  }
+  return false;
+}
 
 let style: HTMLStyleElement;
 beforeEach(() => {
@@ -392,20 +419,115 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
       expect(styleOf(scrub, "gap", width)).toBe("0px");
     }
   });
-  it("the rate and the eye are pushed to the right end of the row; the left group is not", () => {
-    // Cascade only (jsdom lays nothing out): the first right-group item resolves
-    // `margin-left: auto`, which a flex row turns into a right-aligned group.
+  it("on a phone a silent row displays the mode switch, the launchers and the eye", () => {
+    renderSilent();
+    expect(screen.getByTestId(`speech-bar-${KEY}`)).toHaveAttribute("data-silent", "1");
+    const mode = byId("speech-bar-autoplay");
+    const launchers = byId("speech-bar-launchers");
+    const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
+    expect(mode.parentElement, "mode switch is a direct row child").toBe(row());
+    expect(launchers.parentElement, "launcher strip is a direct row child").toBe(row());
+    expect(eyeWrap.parentElement, "eye wrapper is a direct row child").toBe(row());
+    for (const width of [360, 767]) {
+      // The mode switch is the only control that arms autoplay for the first answer.
+      expect(hiddenAt(mode, width), `mode switch at ${width}px`).toBe(false);
+      for (const control of transport().filter((c) => c !== mode)) {
+        expect(hiddenAt(control, width), `${control.dataset.testid} at ${width}px`).toBe(true);
+      }
+      expect(hiddenAt(launchers, width), `launchers at ${width}px`).toBe(false);
+      expect(hiddenAt(eyeWrap, width), `eye wrapper at ${width}px`).toBe(false);
+      expect(hiddenAt(byId("speech-bar-eye"), width), `eye at ${width}px`).toBe(false);
+      // Only the row's contents change: its reserved height does not.
+      expect(px(row(), "height", width)).toBe(56);
+    }
+  });
+
+  it("on a phone a silent row hides both separators", () => {
+    renderSilent();
+    const seps = Array.from(row().querySelectorAll(":scope > .speech-bar-sep"));
+    expect(seps).toHaveLength(2);
+    for (const width of [360, 767]) {
+      for (const [i, sep] of seps.entries()) {
+        expect(hiddenAt(sep, width), `separator ${i} at ${width}px`).toBe(true);
+      }
+    }
+  });
+
+  it("at 767px a silent row hides the transport; at 768px it does not", () => {
+    renderSilent();
+    for (const control of transport().filter((c) => c !== byId("speech-bar-autoplay"))) {
+      expect(hiddenAt(control, 767), `${control.dataset.testid} at 767px`).toBe(true);
+    }
+    expect(hiddenAt(byId("speech-bar-autoplay"), 767)).toBe(false);
+    for (const width of [768, 1280]) {
+      for (const control of transport()) {
+        expect(hiddenAt(control, width), `${control.dataset.testid} at ${width}px`).toBe(false);
+      }
+      expect(hiddenAt(byId("speech-bar-eye"), width)).toBe(false);
+      expect(hiddenAt(byId("speech-bar-launchers"), width)).toBe(false);
+      expect(px(row(), "height", width)).toBe(56);
+    }
+  });
+
+  it("on a phone a row that has spoken displays the full transport", () => {
+    renderBar();
+    expect(screen.getByTestId(`speech-bar-${KEY}`)).not.toHaveAttribute("data-silent");
+    for (const control of [...transport(), byId("speech-bar-eye")]) {
+      expect(hiddenAt(control, 360), `${control.dataset.testid} at 360px`).toBe(false);
+    }
+    expect(px(row(), "height", 360)).toBe(56);
+  });
+
+  it("only the eye group takes the free space", () => {
+    // Cascade only (jsdom lays nothing out): the eye wrapper resolves
+    // `margin-left: auto`, which a flex row turns into an eye glued to the
+    // right edge; the rate stays beside the transport.
     renderBar();
     const rate = screen.getByTestId("speech-bar-rate-alpha");
     expect(rate.parentElement, "rate button is a direct row child").toBe(row());
     const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
-    for (const width of [1280, 410, 360]) {
-      expect(styleOf(rate, "margin-left", width)).toBe("auto");
-      // The eye follows the rate directly: only the first of the group carries the auto margin.
-      expect(cascaded(eyeWrap, "margin-left", width)).toBe("0px");
+    for (const width of [1280, 768, 410, 360]) {
+      expect(styleOf(eyeWrap, "margin-left", width), `eye wrapper at ${width}px`).toBe("auto");
+      expect(cascaded(rate, "margin-left", width), `rate at ${width}px`).not.toBe("auto");
       for (const id of ["speech-bar-previous", "speech-bar-prev-unit", "speech-bar-playpause", "speech-bar-next-unit", "speech-bar-next"]) {
         expect(cascaded(byId(id), "margin-left", width), `${id} at ${width}px`).toBeNull();
       }
+    }
+  });
+
+  it("the rate button keeps its margin when the cell first speaks", () => {
+    renderSilent();
+    const silent = cascaded(screen.getByTestId("speech-bar-rate-alpha"), "margin-left", 1280);
+    cleanup();
+    renderBar();
+    const spoken = cascaded(screen.getByTestId("speech-bar-rate-alpha"), "margin-left", 1280);
+    expect(silent).not.toBe("auto");
+    expect(spoken).toBe(silent);
+  });
+
+  it("a page row keeps its trail at the right edge and the rate beside the transport", () => {
+    // The page's slots, as `DocumentSpeechBar` fills them: cache toggle, cached
+    // share, clear-cache icon. Rendered through the shared row, not the page
+    // adapter, whose host wiring is beside the point of a cascade check.
+    render(
+      <SpeechRow
+        speechKey="doc:p/page.md"
+        speech={makeSpeech()}
+        voice="test-voice"
+        project="alpha"
+        testIdPrefix="document-speech-bar"
+        stepControls={{ onPrevUnit: () => {}, onNextUnit: () => {}, canPrevUnit: false, canNextUnit: false }}
+        lead={<button type="button" className="speech-bar-btn" data-page-cache="on" data-testid="page-lead" />}
+        middleExtra={<span data-testid="page-cached">0 of 3 cached</span>}
+        trail={<button type="button" className="speech-bar-btn" data-testid="page-clear" />}
+      />,
+    );
+    const rate = screen.getByTestId("speech-bar-rate-alpha");
+    const clear = screen.getByTestId("page-clear");
+    for (const width of [1280, 768, 360]) {
+      expect(styleOf(clear, "margin-left", width), `clear-cache at ${width}px`).toBe("auto");
+      expect(cascaded(rate, "margin-left", width), `rate at ${width}px`).not.toBe("auto");
+      expect(cascaded(screen.getByTestId("page-cached"), "margin-left", width)).not.toBe("auto");
     }
   });
 
