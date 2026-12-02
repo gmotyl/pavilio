@@ -45,6 +45,7 @@ vi.mock("../../speech/synth", async (importOriginal) => ({
 }));
 
 const { SpeechControlBar } = await import("../SpeechControlBar");
+const { SpeechRow } = await import("../../speech/SpeechRow");
 
 const KEY = "cell-a";
 const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8");
@@ -418,15 +419,19 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
       expect(styleOf(scrub, "gap", width)).toBe("0px");
     }
   });
-  it("on a phone a silent row displays only the launchers and the eye", () => {
+  it("on a phone a silent row displays the mode switch, the launchers and the eye", () => {
     renderSilent();
     expect(screen.getByTestId(`speech-bar-${KEY}`)).toHaveAttribute("data-silent", "1");
+    const mode = byId("speech-bar-autoplay");
     const launchers = byId("speech-bar-launchers");
     const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
+    expect(mode.parentElement, "mode switch is a direct row child").toBe(row());
     expect(launchers.parentElement, "launcher strip is a direct row child").toBe(row());
     expect(eyeWrap.parentElement, "eye wrapper is a direct row child").toBe(row());
     for (const width of [360, 767]) {
-      for (const control of transport()) {
+      // The mode switch is the only control that arms autoplay for the first answer.
+      expect(hiddenAt(mode, width), `mode switch at ${width}px`).toBe(false);
+      for (const control of transport().filter((c) => c !== mode)) {
         expect(hiddenAt(control, width), `${control.dataset.testid} at ${width}px`).toBe(true);
       }
       expect(hiddenAt(launchers, width), `launchers at ${width}px`).toBe(false);
@@ -437,11 +442,23 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
     }
   });
 
+  it("on a phone a silent row hides both separators", () => {
+    renderSilent();
+    const seps = Array.from(row().querySelectorAll(":scope > .speech-bar-sep"));
+    expect(seps).toHaveLength(2);
+    for (const width of [360, 767]) {
+      for (const [i, sep] of seps.entries()) {
+        expect(hiddenAt(sep, width), `separator ${i} at ${width}px`).toBe(true);
+      }
+    }
+  });
+
   it("at 767px a silent row hides the transport; at 768px it does not", () => {
     renderSilent();
-    for (const control of transport()) {
+    for (const control of transport().filter((c) => c !== byId("speech-bar-autoplay"))) {
       expect(hiddenAt(control, 767), `${control.dataset.testid} at 767px`).toBe(true);
     }
+    expect(hiddenAt(byId("speech-bar-autoplay"), 767)).toBe(false);
     for (const width of [768, 1280]) {
       for (const control of transport()) {
         expect(hiddenAt(control, width), `${control.dataset.testid} at ${width}px`).toBe(false);
@@ -461,20 +478,56 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
     expect(px(row(), "height", 360)).toBe(56);
   });
 
-  it("the rate and the eye are pushed to the right end of the row; the left group is not", () => {
-    // Cascade only (jsdom lays nothing out): the first right-group item resolves
-    // `margin-left: auto`, which a flex row turns into a right-aligned group.
+  it("only the eye group takes the free space", () => {
+    // Cascade only (jsdom lays nothing out): the eye wrapper resolves
+    // `margin-left: auto`, which a flex row turns into an eye glued to the
+    // right edge; the rate stays beside the transport.
     renderBar();
     const rate = screen.getByTestId("speech-bar-rate-alpha");
     expect(rate.parentElement, "rate button is a direct row child").toBe(row());
     const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
-    for (const width of [1280, 410, 360]) {
-      expect(styleOf(rate, "margin-left", width)).toBe("auto");
-      // The eye follows the rate directly: only the first of the group carries the auto margin.
-      expect(cascaded(eyeWrap, "margin-left", width)).toBe("0px");
+    for (const width of [1280, 768, 410, 360]) {
+      expect(styleOf(eyeWrap, "margin-left", width), `eye wrapper at ${width}px`).toBe("auto");
+      expect(cascaded(rate, "margin-left", width), `rate at ${width}px`).not.toBe("auto");
       for (const id of ["speech-bar-previous", "speech-bar-prev-unit", "speech-bar-playpause", "speech-bar-next-unit", "speech-bar-next"]) {
         expect(cascaded(byId(id), "margin-left", width), `${id} at ${width}px`).toBeNull();
       }
+    }
+  });
+
+  it("the rate button keeps its margin when the cell first speaks", () => {
+    renderSilent();
+    const silent = cascaded(screen.getByTestId("speech-bar-rate-alpha"), "margin-left", 1280);
+    cleanup();
+    renderBar();
+    const spoken = cascaded(screen.getByTestId("speech-bar-rate-alpha"), "margin-left", 1280);
+    expect(silent).not.toBe("auto");
+    expect(spoken).toBe(silent);
+  });
+
+  it("a page row keeps its trail at the right edge and the rate beside the transport", () => {
+    // The page's slots, as `DocumentSpeechBar` fills them: cache toggle, cached
+    // share, clear-cache icon. Rendered through the shared row, not the page
+    // adapter, whose host wiring is beside the point of a cascade check.
+    render(
+      <SpeechRow
+        speechKey="doc:p/page.md"
+        speech={makeSpeech()}
+        voice="test-voice"
+        project="alpha"
+        testIdPrefix="document-speech-bar"
+        stepControls={{ onPrevUnit: () => {}, onNextUnit: () => {}, canPrevUnit: false, canNextUnit: false }}
+        lead={<button type="button" className="speech-bar-btn" data-page-cache="on" data-testid="page-lead" />}
+        middleExtra={<span data-testid="page-cached">0 of 3 cached</span>}
+        trail={<button type="button" className="speech-bar-btn" data-testid="page-clear" />}
+      />,
+    );
+    const rate = screen.getByTestId("speech-bar-rate-alpha");
+    const clear = screen.getByTestId("page-clear");
+    for (const width of [1280, 768, 360]) {
+      expect(styleOf(clear, "margin-left", width), `clear-cache at ${width}px`).toBe("auto");
+      expect(cascaded(rate, "margin-left", width), `rate at ${width}px`).not.toBe("auto");
+      expect(cascaded(screen.getByTestId("page-cached"), "margin-left", width)).not.toBe("auto");
     }
   });
 
