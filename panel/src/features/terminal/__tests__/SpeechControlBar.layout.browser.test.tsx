@@ -167,9 +167,12 @@ const QUEUE = {
   pending: [waiting("u-2"), waiting("u-3")],
 };
 
-function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty" } = {}) {
+function renderBar(
+  over: { progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty"; queue?: typeof QUEUE } = {},
+) {
   const progress = over.progress === undefined ? PROGRESS : over.progress;
   const units = over.units ?? (UNITS as never[]);
+  const queue = over.queue ?? QUEUE;
   render(
     <SpeechControlBar
       sessionId={KEY}
@@ -178,7 +181,7 @@ function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; s
       send={() => true}
       speech={makeSpeech({
         stateFor: () => over.state ?? "ready",
-        queueFor: () => QUEUE,
+        queueFor: () => queue,
         unitsFor: () => units,
         progressFor: () => progress,
       })}
@@ -189,6 +192,29 @@ function renderBar(over: { progress?: typeof PROGRESS | null; units?: never[]; s
 const byId = (id: string) => screen.getByTestId(`${id}-${KEY}`);
 const row = () => screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row") as HTMLElement;
 const GREEN = "#9ece6a";
+
+/** A cell that has never spoken: state `empty`, nothing queued, no units — the row carries `data-silent`. */
+const renderSilent = () =>
+  renderBar({ state: "empty", progress: null, units: [], queue: { ...emptyUtteranceQueue } as typeof QUEUE });
+
+/** The row's transport, by test id: mode switch, answer steps, unit steps, play/pause, rate. */
+const TRANSPORT = [
+  "speech-bar-autoplay",
+  "speech-bar-previous",
+  "speech-bar-prev-unit",
+  "speech-bar-playpause",
+  "speech-bar-next-unit",
+  "speech-bar-next",
+];
+const transport = (): HTMLElement[] => [...TRANSPORT.map(byId), screen.getByTestId("speech-bar-rate-alpha")];
+
+/** Whether `el` or any ancestor up to the row resolves to `display: none` at `width`. */
+function hiddenAt(el: Element, width: number): boolean {
+  for (let node: Element | null = el; node && node !== row().parentElement; node = node.parentElement) {
+    if (cascaded(node, "display", width) === "none") return true;
+  }
+  return false;
+}
 
 let style: HTMLStyleElement;
 beforeEach(() => {
@@ -392,6 +418,49 @@ describe("SpeechControlBar layout (stylesheet cascade at fixed widths)", () => {
       expect(styleOf(scrub, "gap", width)).toBe("0px");
     }
   });
+  it("on a phone a silent row displays only the launchers and the eye", () => {
+    renderSilent();
+    expect(screen.getByTestId(`speech-bar-${KEY}`)).toHaveAttribute("data-silent", "1");
+    const launchers = byId("speech-bar-launchers");
+    const eyeWrap = byId("speech-bar-eye").parentElement as HTMLElement;
+    expect(launchers.parentElement, "launcher strip is a direct row child").toBe(row());
+    expect(eyeWrap.parentElement, "eye wrapper is a direct row child").toBe(row());
+    for (const width of [360, 767]) {
+      for (const control of transport()) {
+        expect(hiddenAt(control, width), `${control.dataset.testid} at ${width}px`).toBe(true);
+      }
+      expect(hiddenAt(launchers, width), `launchers at ${width}px`).toBe(false);
+      expect(hiddenAt(eyeWrap, width), `eye wrapper at ${width}px`).toBe(false);
+      expect(hiddenAt(byId("speech-bar-eye"), width), `eye at ${width}px`).toBe(false);
+      // Only the row's contents change: its reserved height does not.
+      expect(px(row(), "height", width)).toBe(56);
+    }
+  });
+
+  it("at 767px a silent row hides the transport; at 768px it does not", () => {
+    renderSilent();
+    for (const control of transport()) {
+      expect(hiddenAt(control, 767), `${control.dataset.testid} at 767px`).toBe(true);
+    }
+    for (const width of [768, 1280]) {
+      for (const control of transport()) {
+        expect(hiddenAt(control, width), `${control.dataset.testid} at ${width}px`).toBe(false);
+      }
+      expect(hiddenAt(byId("speech-bar-eye"), width)).toBe(false);
+      expect(hiddenAt(byId("speech-bar-launchers"), width)).toBe(false);
+      expect(px(row(), "height", width)).toBe(56);
+    }
+  });
+
+  it("on a phone a row that has spoken displays the full transport", () => {
+    renderBar();
+    expect(screen.getByTestId(`speech-bar-${KEY}`)).not.toHaveAttribute("data-silent");
+    for (const control of [...transport(), byId("speech-bar-eye")]) {
+      expect(hiddenAt(control, 360), `${control.dataset.testid} at 360px`).toBe(false);
+    }
+    expect(px(row(), "height", 360)).toBe(56);
+  });
+
   it("the rate and the eye are pushed to the right end of the row; the left group is not", () => {
     // Cascade only (jsdom lays nothing out): the first right-group item resolves
     // `margin-left: auto`, which a flex row turns into a right-aligned group.

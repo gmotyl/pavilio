@@ -1157,6 +1157,22 @@ input[type="checkbox"] {
   }
 }
 
+/* A phone cell that has never spoken (`data-silent`, set by the row until the
+   first answer) shows only the launcher strip and the eye. The transport is
+   all disabled at that point, yet its fixed 40-44px buttons claim the line
+   first, and the strip — `min-width: 0` so it scrolls instead of growing the
+   row — is squeezed to nothing: the pills you need before a first answer are
+   the ones you cannot see. Hiding the transport hands the strip the line; the
+   first answer drops the attribute and the full row returns. The row keeps
+   its 56px, so a cell resizes nothing either way. A viewport query, not the
+   bar's container: the squeeze is a phone problem, and a narrow tile on a
+   desktop keeps the row it has always had. */
+@media (max-width: 767px) {
+  .speech-bar[data-silent="1"] .speech-bar-row > :not(.speech-bar-launchers):not(.speech-bar-eye-wrap) {
+    display: none;
+  }
+}
+
 /* The answer pane: the utterance under the cursor, rendered as markdown over
    the terminal area. NOT a card. The chrome went the way the bar's did (see
    the note on the speech row above): nothing sits behind an in-flow speech
