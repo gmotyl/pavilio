@@ -372,6 +372,30 @@ describe("the bar always carries the eye and the transport", () => {
     expect(pillLabels()).toEqual([]);
   });
 
+  it("a cell that has never spoken marks its row silent", () => {
+    renderBar(speechWith());
+
+    expect(screen.getByTestId(`speech-bar-${SESSION}`)).toHaveAttribute("data-silent", "1");
+  });
+
+  it("the first answer removes the silent marker", () => {
+    const view = renderBar(speechWith());
+    expect(screen.getByTestId(`speech-bar-${SESSION}`)).toHaveAttribute("data-silent", "1");
+
+    view.rerender(
+      <SpeechControlBar
+        sessionId={SESSION}
+        speech={spokenSpeech()}
+        answerOpen={false}
+        onToggleAnswer={noop}
+        send={noSend}
+      />,
+    );
+
+    // Gone, not "0": the stylesheet keys on the attribute's presence.
+    expect(screen.getByTestId(`speech-bar-${SESSION}`)).not.toHaveAttribute("data-silent");
+  });
+
   /**
    * The bug this whole change is for, driven through the cell that owns both
    * halves: the pane's open state lives in `answerPaneState`, Alt+Shift+O is

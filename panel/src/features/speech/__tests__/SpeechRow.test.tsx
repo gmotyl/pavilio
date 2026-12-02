@@ -95,6 +95,23 @@ describe("SpeechRow", () => {
     }
   });
 
+  it("a row without the silent prop carries no silent marker", () => {
+    // A page row never passes `silent`: the marker is the cell's alone, and
+    // absent rather than "0" so no selector can match a page by accident.
+    render(
+      <SpeechRow
+        speechKey={KEY}
+        speech={makeSpeech()}
+        voice="test-voice"
+        testIdPrefix="speech-bar"
+        lead={null}
+        trail={null}
+      />,
+    );
+
+    expect(screen.getByTestId(`speech-bar-${KEY}`)).not.toHaveAttribute("data-silent");
+  });
+
   it("speech row stops pointer events reaching its container", () => {
     const onMouseDown = vi.fn();
     const onDragStart = vi.fn();
