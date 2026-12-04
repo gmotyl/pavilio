@@ -317,4 +317,97 @@ describe("ActionModal", () => {
     render(<ActionModal index={0} onClose={() => {}} />);
     expect(screen.getByRole("button", { name: "gemini" }).getAttribute("aria-pressed")).toBe("true");
   });
+
+  describe("Model field", () => {
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    it("shows the Model field with claude suggestions for a claude runner", () => {
+      render(<ActionModal index={0} onClose={() => {}} />);
+      const model = field("Model");
+      expect(model.placeholder).toBe("CLI default");
+      const list = document.getElementById(model.getAttribute("list") ?? "");
+      expect(list?.tagName).toBe("DATALIST");
+      expect(Array.from(list!.querySelectorAll("option")).map((o) => o.value)).toEqual([
+        "opus",
+        "sonnet",
+        "haiku",
+      ]);
+      // Directly below Runs with: the group's next sibling is the Model label.
+      const group = screen.getByRole("group", { name: "Runs with" });
+      expect(group.nextElementSibling?.textContent).toBe("Model");
+    });
+
+    it("hides the Model field for shell and custom launchers", () => {
+      writePreference(preferences.terminalLaunchers, [
+        { name: "claude", command: "claude" },
+        { name: "mine", command: "my-agent --fast" },
+      ]);
+      render(<ActionModal index={0} onClose={() => {}} />);
+      expect(field("Model")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "shell" }));
+      expect(screen.queryByLabelText("Model")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "mine" }));
+      expect(screen.queryByLabelText("Model")).toBeNull();
+    });
+
+    it("saves a trimmed model", () => {
+      clearPreference(preferences.homeActions);
+      render(<ActionModal index={0} onClose={() => {}} />);
+      expect(field("Label").value).toBe("Process meetings");
+      fireEvent.change(field("Model"), { target: { value: "  haiku  " } });
+      save();
+      expect(stored()[0]).toEqual({
+        label: "Process meetings",
+        runner: "claude",
+        text: "pavilio-note-batch",
+        project: "workspace",
+        model: "haiku",
+      });
+    });
+
+    it("omits model when blank", () => {
+      clearPreference(preferences.homeActions);
+      render(<ActionModal index={0} onClose={() => {}} />);
+      fireEvent.change(field("Model"), { target: { value: "   " } });
+      save();
+      expect("model" in stored()[0]).toBe(false);
+    });
+
+    it("omits model when the runner is unsupported at save", () => {
+      render(<ActionModal index={0} onClose={() => {}} />);
+      fireEvent.change(field("Model"), { target: { value: "opus" } });
+      fireEvent.click(screen.getByRole("button", { name: "shell" }));
+      save();
+      expect(stored()[0].runner).toBe("shell");
+      expect("model" in stored()[0]).toBe(false);
+    });
+
+    it("opens filled with the action's model", () => {
+      clearPreference(preferences.homeActions);
+      render(<ActionModal index={0} onClose={() => {}} />);
+      expect(field("Model").value).toBe("sonnet");
+    });
+
+    it("treats actions differing only by model as different", () => {
+      const base = { label: "A", runner: "claude", text: "go", project: "metro" };
+      writePreference(preferences.homeActions, [
+        { ...base, model: "opus" },
+        { ...base, model: "haiku" },
+      ]);
+      render(<ActionModal index={1} onClose={() => {}} />);
+      // The list moves underneath: the edited action now sits at index 0.
+      act(() => {
+        writePreference(preferences.homeActions, [
+          { ...base, model: "haiku" },
+          { ...base, model: "opus" },
+        ]);
+      });
+      fireEvent.change(field("Label"), { target: { value: "B" } });
+      save();
+      expect(stored()).toEqual([
+        { ...base, label: "B", model: "haiku" },
+        { ...base, model: "opus" },
+      ]);
+    });
+  });
 });
