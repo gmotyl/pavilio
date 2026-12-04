@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePreference } from "../../preferences/usePreference";
 import { preferences, type HomeAction } from "../../preferences/declarations";
 import { useProjects } from "./useProjects";
@@ -145,7 +146,9 @@ export function ActionModal({
   const btn =
     "rounded-md border px-3 py-1 text-sm cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]";
 
-  return (
+  // Portalled to <body>: rendered in place, an ancestor stacking context (the
+  // project page) would trap the fixed z-[100] layer beneath page content.
+  return createPortal(
     <div
       data-testid="action-modal-backdrop"
       onClick={close}
@@ -281,6 +284,7 @@ export function ActionModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

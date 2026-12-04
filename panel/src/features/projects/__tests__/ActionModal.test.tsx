@@ -17,8 +17,11 @@ const proj = (name: string) => ({
 });
 let PROJECTS = [proj("metro"), proj("workspace")];
 vi.mock("../useProjects", () => ({ useProjects: () => PROJECTS }));
+vi.mock("../useLaunchRun", () => ({ useLaunchRun: () => async () => {} }));
+vi.mock("../../alerts/store", () => ({ alerts: { error: vi.fn(), success: vi.fn() } }));
 
 import { ActionModal } from "../ActionModal";
+import { ActionsSection } from "../ActionsSection";
 import { preferences } from "../../../preferences/declarations";
 import {
   __resetPreferenceStoreForTests,
@@ -295,6 +298,16 @@ describe("ActionModal", () => {
     first.focus();
     fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(last);
+  });
+
+  it("mounts the dialog on document.body, outside the actions section", () => {
+    // An ancestor stacking context would trap a fixed z-[100] modal under the page.
+    const { container } = render(<ActionsSection project="workspace" />);
+    fireEvent.click(screen.getByTestId("action-edit-0"));
+    const dialog = screen.getByRole("dialog");
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(container.contains(dialog)).toBe(false);
+    expect(screen.getByTestId("actions-section").contains(dialog)).toBe(false);
   });
 
   it("keeps a stored runner that is no longer a launcher pressed", () => {
