@@ -306,8 +306,8 @@ describe("ActionModal", () => {
     fireEvent.click(screen.getByTestId("action-edit-0"));
     const dialog = screen.getByRole("dialog");
     expect(document.body.contains(dialog)).toBe(true);
+    // The guard: rendered in place, the dialog would sit inside the render container.
     expect(container.contains(dialog)).toBe(false);
-    expect(screen.getByTestId("actions-section").contains(dialog)).toBe(false);
   });
 
   it("keeps a stored runner that is no longer a launcher pressed", () => {
