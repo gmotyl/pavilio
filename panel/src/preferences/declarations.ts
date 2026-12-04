@@ -313,9 +313,15 @@ export interface HomeAction {
   runner: string;
   text: string;
   project: string;
+  /** Model for the runner's CLI; absent = the CLI's default. */
+  model?: string;
 }
 
-/** A stored action rebuilt from its four fields, or `null`: all must be non-blank strings. */
+/**
+ * A stored action rebuilt from its four fields, or `null`: all must be
+ * non-blank strings. An optional `model` is kept only as a non-blank string;
+ * otherwise the field (not the action) is dropped, so older lists still load.
+ */
 function toHomeAction(value: unknown): HomeAction | null {
   if (
     !isRecord(value) ||
@@ -326,7 +332,14 @@ function toHomeAction(value: unknown): HomeAction | null {
   ) {
     return null;
   }
-  return { label: value.label, runner: value.runner, text: value.text, project: value.project };
+  const action: HomeAction = {
+    label: value.label,
+    runner: value.runner,
+    text: value.text,
+    project: value.project,
+  };
+  if (isFilled(value.model)) action.model = value.model;
+  return action;
 }
 
 /**
@@ -335,12 +348,19 @@ function toHomeAction(value: unknown): HomeAction | null {
  * REFERENCE when nothing is stored.
  */
 export const DEFAULT_HOME_ACTIONS: HomeAction[] = [
-  { label: "Process meetings", runner: "claude", text: "pavilio-note-batch", project: "workspace" },
+  {
+    label: "Process meetings",
+    runner: "claude",
+    text: "pavilio-note-batch",
+    project: "workspace",
+    model: "sonnet",
+  },
   {
     label: "Knowledge harvest",
     runner: "claude",
     text: "pavilio-wiki-ingest-knowledge",
     project: "workspace",
+    model: "sonnet",
   },
 ];
 
