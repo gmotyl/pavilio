@@ -34,14 +34,55 @@ describe("home actions and sidebar section preferences", () => {
 
   it("home.actions defaults to the two shipped actions", () => {
     expect(readPreference(preferences.homeActions)).toEqual([
-      { label: "Process meetings", runner: "claude", text: "pavilio-note-batch", project: "workspace" },
+      {
+        label: "Process meetings",
+        runner: "claude",
+        text: "pavilio-note-batch",
+        project: "workspace",
+        model: "sonnet",
+      },
       {
         label: "Knowledge harvest",
         runner: "claude",
         text: "pavilio-wiki-ingest-knowledge",
         project: "workspace",
+        model: "sonnet",
       },
     ]);
+  });
+
+  it("shipped actions default to model sonnet", () => {
+    const actions = readPreference(preferences.homeActions);
+    expect(actions.map((a) => a.label)).toEqual(["Process meetings", "Knowledge harvest"]);
+    for (const a of actions) expect(a.model, a.label).toBe("sonnet");
+  });
+
+  it("keeps a non-blank string model", () => {
+    const codec = preferences.homeActions.codec;
+    const stored = { label: "Go", runner: "claude", text: "x", project: "pavilio", model: "haiku" };
+    expect(codec.parse(JSON.stringify([stored]))).toEqual([stored]);
+  });
+
+  it("drops a non-string or blank model but keeps the action", () => {
+    const codec = preferences.homeActions.codec;
+    const base = { label: "Go", runner: "claude", text: "x", project: "pavilio" };
+    const decoded = codec.parse(
+      JSON.stringify([
+        { ...base, model: 42 },
+        { ...base, model: "" },
+        { ...base, model: "  " },
+      ]),
+    );
+    expect(decoded).toEqual([base, base, base]);
+    for (const a of decoded) expect(Object.hasOwn(a, "model")).toBe(false);
+  });
+
+  it("reads an action without model as before", () => {
+    const codec = preferences.homeActions.codec;
+    const base = { label: "Go", runner: "shell", text: "ls", project: "pavilio" };
+    const [decoded] = codec.parse(JSON.stringify([base]));
+    expect(decoded).toEqual(base);
+    expect(Object.hasOwn(decoded, "model")).toBe(false);
   });
 
   it("shell.starredOrder keeps only string entries and rejects non-lists", () => {

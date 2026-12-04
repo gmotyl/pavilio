@@ -412,7 +412,18 @@ export function SpeechControlBar({
         // host, because the chord and the OS media keys raise the same
         // callbacks and must behave the same way — a rule the row kept for
         // itself would be a second transport.
-        onPrevious: () => speech.onPrevious(sessionId),
+        //
+        // The one addition is the PANE, not the step: stepping back means the
+        // user wants to read an earlier answer, so the bar's Previous button
+        // shows the pane through the same store write play makes (`byUser`, so
+        // a pane hidden by choice reopens). It lives here rather than in the
+        // host because only this button should do it — the chord, swipe and
+        // media keys step without touching the layout. A disabled button is
+        // never pressed, so it opens nothing.
+        onPrevious: () => {
+          setAnswerPaneOpen(sessionId, true, { byUser: true });
+          speech.onPrevious(sessionId);
+        },
         onNext: () => speech.onNext(sessionId),
         canPrevious: hasPrevious,
         canNext: hasNext,

@@ -1297,4 +1297,75 @@ describe("SpeechControlBar", () => {
       expect(getAnswerPaneState("cell-a").open).toBe(true);
     });
   });
+
+  // Stepping back means the user wants to READ an earlier answer, so the bar's
+  // Previous button shows a hidden pane the way play does. Only the button:
+  // the host's step (and the chord, swipe and media keys that share it) is
+  // untouched, and Next leaves the pane alone.
+  describe("previous shows the answer pane", () => {
+    /** One answer behind `current` and one waiting, so Previous and Next are both live. */
+    const steppable = (): GridSpeech =>
+      speechWith({
+        state: "ready",
+        queue: queueWith({
+          previous: [utterance("u-1")],
+          current: utterance("u-2"),
+          pending: [utterance("u-3")],
+        }),
+        units: units(200, 240),
+      });
+
+    const mount = (speech: GridSpeech) =>
+      render(
+        <SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />,
+      );
+
+    afterEach(() => {
+      setAnswerPaneOpen("cell-a", false);
+    });
+
+    it("Previous opens a pane hidden by choice and still steps back", () => {
+      setAnswerPaneOpen("cell-a", false, { byUser: true });
+      const speech = steppable();
+      mount(speech);
+      fireEvent.click(screen.getByTestId("speech-bar-previous-cell-a"));
+      expect(getAnswerPaneState("cell-a")).toEqual({ open: true, hiddenByChoice: false });
+      expect(speech.onPrevious).toHaveBeenCalledTimes(1);
+      expect(speech.onPrevious).toHaveBeenCalledWith("cell-a");
+    });
+
+    it("Previous keeps an open pane open", () => {
+      setAnswerPaneOpen("cell-a", true);
+      const speech = steppable();
+      mount(speech);
+      fireEvent.click(screen.getByTestId("speech-bar-previous-cell-a"));
+      expect(getAnswerPaneState("cell-a").open).toBe(true);
+      expect(speech.onPrevious).toHaveBeenCalledWith("cell-a");
+    });
+
+    it("Next leaves a hidden pane hidden", () => {
+      setAnswerPaneOpen("cell-a", false, { byUser: true });
+      const speech = steppable();
+      mount(speech);
+      fireEvent.click(screen.getByTestId("speech-bar-next-cell-a"));
+      expect(speech.onNext).toHaveBeenCalledWith("cell-a");
+      expect(getAnswerPaneState("cell-a")).toEqual({ open: false, hiddenByChoice: true });
+    });
+
+    it("a disabled Previous opens nothing", () => {
+      setAnswerPaneOpen("cell-a", false, { byUser: true });
+      // No history: the button is disabled, so a click never reaches the handler.
+      const speech = speechWith({
+        state: "ready",
+        queue: queueWith({ current: utterance("u-1") }),
+        units: units(200, 240),
+      });
+      mount(speech);
+      const previous = screen.getByTestId("speech-bar-previous-cell-a");
+      expect(previous).toBeDisabled();
+      fireEvent.click(previous);
+      expect(speech.onPrevious).not.toHaveBeenCalled();
+      expect(getAnswerPaneState("cell-a")).toEqual({ open: false, hiddenByChoice: true });
+    });
+  });
 });

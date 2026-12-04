@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePreference } from "../../preferences/usePreference";
 import { preferences, type HomeAction } from "../../preferences/declarations";
 import { useProjects } from "./useProjects";
+import { modelCli } from "./homeActions";
 
 const FIELD_STYLE = {
   background: "var(--bg-base)",
@@ -10,7 +12,11 @@ const FIELD_STYLE = {
 };
 
 const sameAction = (a: HomeAction, b: HomeAction) =>
-  a.label === b.label && a.runner === b.runner && a.text === b.text && a.project === b.project;
+  a.label === b.label &&
+  a.runner === b.runner &&
+  a.text === b.text &&
+  a.project === b.project &&
+  a.model === b.model;
 
 /**
  * Add / edit / delete one Home action. `index` is the action being edited, or
@@ -48,6 +54,9 @@ export function ActionModal({
 
   const [label, setLabel] = useState(editing?.label ?? "");
   const [text, setText] = useState(editing?.text ?? "");
+  // Kept across runner switches; only a supported runner saves it.
+  const [model, setModel] = useState(editing?.model ?? "");
+  const modelListId = useId();
   // `null` = untouched: the default is derived, so a project list that loads
   // after the modal opened still fills the field.
   const [pickedRunner, setPickedRunner] = useState<string | null>(null);
@@ -65,6 +74,8 @@ export function ActionModal({
   const projectOptions =
     project !== "" && !projectNames.includes(project) ? [project, ...projectNames] : projectNames;
   const isShell = runner === "shell";
+  const runnerCommand = isShell ? undefined : launchers.find((l) => l.name === runner)?.command;
+  const cli = runnerCommand === undefined ? null : modelCli(runnerCommand);
   const canSave = label.trim() !== "" && text.trim() !== "" && project !== "";
 
   const close = useCallback(() => onClose(), [onClose]);
@@ -128,6 +139,8 @@ export function ActionModal({
   const save = () => {
     if (!canSave) return;
     const next: HomeAction = { label: label.trim(), runner, text: text.trim(), project };
+    const trimmedModel = model.trim();
+    if (cli !== null && trimmedModel !== "") next.model = trimmedModel;
     if (isNew) setActions([...actions, next]);
     else {
       const at = currentIndex();
@@ -145,7 +158,9 @@ export function ActionModal({
   const btn =
     "rounded-md border px-3 py-1 text-sm cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]";
 
-  return (
+  // Portalled to <body>: rendered in place, an ancestor stacking context (the
+  // project page) would trap the fixed z-[100] layer beneath page content.
+  return createPortal(
     <div
       data-testid="action-modal-backdrop"
       onClick={close}
@@ -211,6 +226,27 @@ export function ActionModal({
               </button>
             ))}
           </div>
+          {cli !== null && (
+            <>
+              <label htmlFor="action-model" className="text-sm self-center text-[var(--text-secondary)]">
+                Model
+              </label>
+              <input
+                id="action-model"
+                list={modelListId}
+                value={model}
+                placeholder="CLI default"
+                onChange={(e) => setModel(e.target.value)}
+                className="rounded-md px-2 py-1 text-sm font-mono min-w-0 w-full"
+                style={FIELD_STYLE}
+              />
+              <datalist id={modelListId}>
+                {cli.suggestions.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </>
+          )}
           <label htmlFor="action-text" className="text-sm self-center text-[var(--text-secondary)]">
             {isShell ? "Command" : "Prompt"}
           </label>
@@ -281,6 +317,7 @@ export function ActionModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

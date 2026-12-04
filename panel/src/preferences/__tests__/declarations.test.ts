@@ -192,8 +192,20 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
   [
     "home.actions",
     [
-      { label: "Process meetings", runner: "claude", text: "pavilio-note-batch", project: "workspace" },
-      { label: "Knowledge harvest", runner: "claude", text: "pavilio-wiki-ingest-knowledge", project: "workspace" },
+      {
+        label: "Process meetings",
+        runner: "claude",
+        text: "pavilio-note-batch",
+        project: "workspace",
+        model: "sonnet",
+      },
+      {
+        label: "Knowledge harvest",
+        runner: "claude",
+        text: "pavilio-wiki-ingest-knowledge",
+        project: "workspace",
+        model: "sonnet",
+      },
     ],
     "global",
   ],

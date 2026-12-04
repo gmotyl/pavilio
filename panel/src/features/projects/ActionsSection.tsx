@@ -160,7 +160,7 @@ export function ActionsSection({
   // card across a reorder, unlike an index.
   const seen = new Map<string, number>();
   const keys = actions.map((a) => {
-    const base = `${a.label}|${a.project}|${a.runner}|${a.text}`;
+    const base = `${a.label}|${a.project}|${a.runner}|${a.text}|${a.model ?? ""}`;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return `${base}#${n}`;
