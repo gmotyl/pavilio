@@ -1,19 +1,53 @@
 import type { HomeAction, TerminalLauncher } from "../../preferences/declarations";
-import { composeRunLine } from "./runPrompt";
+import { composeRunLine, singleQuoted } from "./runPrompt";
 
 /** The runner name that types the action text into a shell as-is. */
 const SHELL_RUNNER = "shell";
 
+/** An agent CLI that takes a model, with its flag and the models the editor suggests. */
+export interface ModelCli {
+  name: "claude" | "codex" | "opencode";
+  flag: "--model";
+  suggestions: readonly string[];
+}
+
+export const MODEL_CLIS: readonly ModelCli[] = [
+  { name: "claude", flag: "--model", suggestions: ["opus", "sonnet", "haiku"] },
+  { name: "codex", flag: "--model", suggestions: ["gpt-6.1-sol", "gpt-6-luna"] },
+  {
+    name: "opencode",
+    flag: "--model",
+    suggestions: ["anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"],
+  },
+];
+
+/** Row for a launcher command: basename of its first token, or null. */
+export function modelCli(command: string): ModelCli | null {
+  const first = command.trim().split(/\s+/)[0] ?? "";
+  const base = first.slice(first.lastIndexOf("/") + 1);
+  return MODEL_CLIS.find((c) => c.name === base) ?? null;
+}
+
+/** A model as a shell word: bare when it holds only safe characters, else single-quoted. */
+function modelWord(model: string): string {
+  return /^[A-Za-z0-9._/:@-]+$/.test(model) ? model : singleQuoted(model);
+}
+
 /**
  * The line a home action types into a new session: a shell action sends its
  * text verbatim; an agent action is the launcher's command plus the text as
- * its start prompt (no run loop). `null` for a runner that is neither.
+ * its start prompt (no run loop). The action's model goes after the command
+ * when the launcher is a CLI that takes one; otherwise it is ignored. `null`
+ * for a runner that is neither.
  */
 export function actionRunLine(a: HomeAction, launchers: TerminalLauncher[]): string | null {
   if (a.runner === SHELL_RUNNER) return a.text;
   const launcher = launchers.find((l) => l.name === a.runner);
   if (!launcher) return null;
-  return composeRunLine(launcher.command, launcher.promptFlag ?? "", "{prompt}", a.text);
+  const cli = a.model ? modelCli(launcher.command) : null;
+  const command =
+    cli && a.model ? `${launcher.command.trim()} ${cli.flag} ${modelWord(a.model)}` : launcher.command;
+  return composeRunLine(command, launcher.promptFlag ?? "", "{prompt}", a.text);
 }
 
 /** Why an action cannot run right now, or `null` when it can. */

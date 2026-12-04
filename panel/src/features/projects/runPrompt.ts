@@ -73,6 +73,11 @@ function inSingleQuotes(text: string): string {
   return fold(text).replace(/'/g, `'\\''`);
 }
 
+/** The text as one single-quoted shell word, control characters folded to spaces. */
+export function singleQuoted(text: string): string {
+  return `'${inSingleQuotes(text)}'`;
+}
+
 /** `command [promptFlag] '` — everything the line holds before the start prompt's text. */
 function head(command: string, promptFlag: string): string {
   return `${[command.trim(), promptFlag.trim()].filter(Boolean).join(" ")} '`;
