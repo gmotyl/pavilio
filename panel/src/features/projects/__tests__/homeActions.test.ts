@@ -94,6 +94,22 @@ describe("modelCli", () => {
     expect(modelCli("kilo")).toBeNull();
     expect(modelCli("")).toBeNull();
   });
+
+  it("modelCli resolves a quoted executable path with spaces", () => {
+    expect(modelCli('"/opt/AI Tools/claude" --foo')?.name).toBe("claude");
+    expect(modelCli("'/opt/AI Tools/claude'")?.name).toBe("claude");
+    expect(modelCli("/opt/AI\\ Tools/codex --foo")?.name).toBe("codex");
+    expect(modelCli('"/opt/a \\"b\\"/opencode"')?.name).toBe("opencode");
+    expect(modelCli("\t/usr/bin/claude")?.name).toBe("claude");
+    expect(modelCli('"/opt/AI Tools/kilo"')).toBeNull();
+  });
+
+  it("keeps a quoted launcher command verbatim when adding the model", () => {
+    const launchers: TerminalLauncher[] = [{ name: "claude", command: '"/opt/AI Tools/claude"' }];
+    expect(actionRunLine(action("claude", "go", "workspace", "sonnet"), launchers)).toBe(
+      `"/opt/AI Tools/claude" --model sonnet 'go'`,
+    );
+  });
 });
 
 describe("actionBlocker", () => {

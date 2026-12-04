@@ -21,9 +21,39 @@ export const MODEL_CLIS: readonly ModelCli[] = [
   },
 ];
 
-/** Row for a launcher command: basename of its first token, or null. */
+/**
+ * The first shell word of a command, unquoted: honours single quotes, double
+ * quotes (with backslash escapes inside) and backslash escapes outside quotes.
+ */
+function firstShellWord(command: string): string {
+  const s = command.trimStart();
+  let word = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word += ch;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === "\\" && i + 1 < s.length) word += s[++i];
+      else word += ch;
+    } else if (/\s/.test(ch)) {
+      break;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === "\\" && i + 1 < s.length) {
+      word += s[++i];
+    } else {
+      word += ch;
+    }
+  }
+  return word;
+}
+
+/** Row for a launcher command: basename of its first shell word, or null. */
 export function modelCli(command: string): ModelCli | null {
-  const first = command.trim().split(/\s+/)[0] ?? "";
+  const first = firstShellWord(command);
   const base = first.slice(first.lastIndexOf("/") + 1);
   return MODEL_CLIS.find((c) => c.name === base) ?? null;
 }
