@@ -367,9 +367,17 @@ describe("ActionModal", () => {
 
     it("omits model when blank", () => {
       clearPreference(preferences.homeActions);
+      // Read what the modal hands the store, before the codec: reading back
+      // through `stored()` would pass even without the modal's own guard,
+      // because `toHomeAction` already drops a blank model on parse.
+      const serialize = vi.spyOn(preferences.homeActions.codec, "serialize");
       render(<ActionModal index={0} onClose={() => {}} />);
       fireEvent.change(field("Model"), { target: { value: "   " } });
       save();
+      expect(serialize).toHaveBeenCalled();
+      const written = serialize.mock.lastCall![0];
+      serialize.mockRestore();
+      expect("model" in written[0]).toBe(false);
       expect("model" in stored()[0]).toBe(false);
     });
 
