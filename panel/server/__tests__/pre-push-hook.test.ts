@@ -162,6 +162,29 @@ describe("pre-push hook", () => {
     expect(git(["ls-remote", "--heads", remote, "topic"])).toBe("");
   });
 
+  it("refuses a push whose remote ref name holds a term", () => {
+    // Content, paths and messages are all clean: only the ref name the push
+    // creates on the remote holds the term.
+    git(["checkout", "-q", "-b", "topic"]);
+    commit("c.txt", "clean\n");
+
+    const r = push(["origin", "HEAD:refs/heads/acme-topic"]);
+    expect(r.status).not.toBe(0);
+    expect(r.output).toContain("pre-push: refusing a ref name that failed the blocked-terms check");
+    const hookLines = r.output.split("\n").filter((l) => /^(pre-push|blocked-terms):/.test(l));
+    expect(hookLines.join("\n").toLowerCase()).not.toContain("acme");
+    expect(recorded().filter((c) => c.startsWith("pnpm"))).toEqual([]);
+    expect(git(["ls-remote", "--heads", remote, "acme-topic"])).toBe("");
+  });
+
+  it("lets a push delete a ref whose name holds a term", () => {
+    git(["push", "-q", "--no-verify", "origin", "main:acme-old"]);
+
+    const r = push(["origin", "--delete", "acme-old"]);
+    expect(r.status, r.output).toBe(0);
+    expect(git(["ls-remote", "--heads", remote, "acme-old"])).toBe("");
+  });
+
   it("refuses an annotated tag whose message holds a term", () => {
     // The tagged commit is main's published tip, so its tree, paths, range and
     // commit messages are all clean: only the tag object's message holds the term.
