@@ -3,10 +3,14 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,6 +189,27 @@ describe("install-leak-guard", () => {
     expect(existsSync(join(cwd, "pwned"))).toBe(false);
     expect(hook.status, `${hook.stdout}${hook.stderr}`).toBe(0);
     expect(command).toBe(`node ${shellQuote(join(clone, "panel", "hooks", "leak-guard.mjs"))}`);
+  });
+
+  it("keeps a symlinked settings.json a symlink", () => {
+    // Dotfiles setups link settings.json into a managed repo; the write must
+    // land in the link's target, not replace the link with a regular file.
+    const target = join(home, "dotfiles", "claude.json");
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, `${JSON.stringify({ model: "opus" }, null, 2)}\n`);
+    chmodSync(target, 0o600);
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    symlinkSync(join("..", "dotfiles", "claude.json"), settingsPath);
+
+    expect(run().status).toBe(0);
+
+    expect(lstatSync(settingsPath).isSymbolicLink()).toBe(true);
+    const settings = JSON.parse(readFileSync(target, "utf8")) as Settings;
+    expect(settings.model).toBe("opus");
+    expect(leakGuardCommands(settings)).toEqual([HOOK_COMMAND]);
+    expect(statSync(target).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dirname(settingsPath))).toEqual(["settings.json"]);
+    expect(readdirSync(dirname(target))).toEqual(["claude.json"]);
   });
 
   it("creates the settings file when there is none", () => {

@@ -10,14 +10,17 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
 /**
  * A target failure that the walk reports and survives. Thrown instead of
@@ -37,6 +40,25 @@ export function fail(message) {
 const NEW_CONFIG_MODE = 0o600;
 
 /**
+ * The file a write to `targetPath` must actually replace. A symlinked config
+ * (dotfiles setups) resolves to its target, so the rename lands there and the
+ * link survives; renaming onto the link itself would swap it for a regular file.
+ * A dangling link resolves to where it points, which the write then creates.
+ */
+function resolveWriteTarget(targetPath) {
+  try {
+    if (!lstatSync(targetPath).isSymbolicLink()) return targetPath;
+  } catch {
+    return targetPath;
+  }
+  try {
+    return realpathSync(targetPath);
+  } catch {
+    return resolve(dirname(targetPath), readlinkSync(targetPath));
+  }
+}
+
+/**
  * Temp file + rename, so an interrupted run cannot truncate a real config.
  *
  * The rename lands a *new* inode, which is why the mode has to be carried over
@@ -47,25 +69,29 @@ const NEW_CONFIG_MODE = 0o600;
  *
  * `tmpSuffix` names the temp file beside the target. Each installer passes its
  * own, so two installers writing the same settings file never share (and so
- * never clobber) one temp file.
+ * never clobber) one temp file. It sits beside the *real* file, so the rename
+ * stays on one filesystem even when a symlink points across mounts.
  */
 export function writeFileAtomically(targetPath, text, { tmpSuffix = ".install.tmp" } = {}) {
   mkdirSync(dirname(targetPath), { recursive: true });
+  const realPath = resolveWriteTarget(targetPath);
   // statSync, not existsSync-then-stat: one syscall, and a file that vanishes
   // between the two would otherwise throw where it should fall back.
   let mode = NEW_CONFIG_MODE;
   try {
-    mode = statSync(targetPath).mode & 0o777;
+    mode = statSync(realPath).mode & 0o777;
   } catch {
     // No existing file to inherit from; the conservative default stands.
   }
-  const tmpPath = `${targetPath}${tmpSuffix}`;
+  const tmpPath = `${realPath}${tmpSuffix}`;
   try {
     // `mode` on the write covers creation (umask still applies to it), chmod
     // then pins the exact bits — including on a stale temp file we reused.
+    // The real file's directory may differ from the link's (dangling link).
+    mkdirSync(dirname(realPath), { recursive: true });
     writeFileSync(tmpPath, text, { encoding: "utf8", mode });
     chmodSync(tmpPath, mode);
-    renameSync(tmpPath, targetPath);
+    renameSync(tmpPath, realPath);
   } catch (err) {
     if (existsSync(tmpPath)) {
       try {
