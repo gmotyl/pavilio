@@ -162,6 +162,35 @@ describe("pre-push hook", () => {
     expect(git(["ls-remote", "--heads", remote, "topic"])).toBe("");
   });
 
+  it("refuses an annotated tag whose message holds a term", () => {
+    // The tagged commit is main's published tip, so its tree, paths, range and
+    // commit messages are all clean: only the tag object's message holds the term.
+    git(["tag", "-a", "v3", "-m", "acme release"]);
+
+    const r = push(["origin", "v3"]);
+    expect(r.status).not.toBe(0);
+    expect(r.output.toLowerCase()).not.toContain("acme");
+    expect(recorded().filter((c) => c.startsWith("pnpm"))).toEqual([]);
+    expect(git(["ls-remote", "--tags", remote, "v3"])).toBe("");
+  });
+
+  it("scans the tree of each pushed ref, not HEAD", () => {
+    // The term is already on the remote topic branch (it predates the list), so
+    // the pushed range — remote sha..new tip — never adds it. Only a scan of the
+    // pushed ref's tree finds it; HEAD (main) is clean.
+    git(["checkout", "-q", "-b", "topic"]);
+    commit("notes.txt", "acme\n", "old notes");
+    git(["push", "-q", "--no-verify", "origin", "topic"]);
+    commit("c.txt", "clean\n");
+    git(["checkout", "-q", "main"]);
+
+    const r = push(["origin", "topic"]);
+    expect(r.status).not.toBe(0);
+    expect(r.output).toContain("blocked-terms: blocked term in tracked content");
+    expect(r.output.toLowerCase()).not.toContain("acme");
+    expect(recorded().filter((c) => c.startsWith("pnpm"))).toEqual([]);
+  });
+
   it("scans an existing remote branch from its remote sha", () => {
     git(["checkout", "-q", "-b", "topic"]);
     const first = commit("a.txt", "one\n");

@@ -48,6 +48,17 @@ while read -r _lref lsha _rref rsha; do
   if [ -n "$base" ]; then range="$base..$lsha"; else range="$lsha"; fi
 
   bash scripts/git-hooks/blocked-terms --rev "$lsha" "$range" </dev/null || exit 1
+  # An annotated tag publishes its own message, which no commit scan sees. Scan
+  # the message of every tag object on the way down to the commit (tags nest);
+  # the headers (tagger identity) are skipped, as commit authors are.
+  obj="$lsha"
+  while [ "$(git cat-file -t "$obj" </dev/null)" = tag ]; do
+    if ! git cat-file tag "$obj" </dev/null | sed '1,/^$/d' | bash scripts/git-hooks/blocked-terms --text; then
+      echo "pre-push: refusing tag object $(git rev-parse --short "$obj" </dev/null) (its message failed the blocked-terms check)" >&2
+      exit 1
+    fi
+    obj=$(git cat-file tag "$obj" </dev/null | sed -n '1s/^object //p')
+  done
   if [ "$gitleaks" = 1 ]; then
     gitleaks git --no-banner --redact --log-opts="$range" </dev/null || exit 1
   fi

@@ -4,7 +4,9 @@
 #   bash scripts/install-git-hooks      (run by panel/package.json "prepare")
 #
 # The hooks under panel/.husky are pavilio's own development gates: pre-push
-# runs `pnpm lint && pnpm knip && pnpm test` against pavilio's root scripts.
+# runs the leak guard (blocked terms, annotated tag messages, gitleaks) over each
+# pushed ref, then `pnpm lint && pnpm knip`, plus `pnpm test:slow` when the push
+# touches what the slow suites execute (the fast `pnpm test` is CI's job).
 # panel/ is also rsync'd into sync-mode workspaces (scripts/update.sh), where
 # `pnpm install` runs the same "prepare" — and a bare `husky panel/.husky` there
 # pointed the *workspace* repo's core.hooksPath at those gates. The workspace
