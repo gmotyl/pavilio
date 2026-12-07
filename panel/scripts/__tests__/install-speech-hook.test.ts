@@ -468,6 +468,12 @@ function runWithRetiredRegistration(...args: string[]) {
   for (const sibling of ["seed-omnivoice-voices.mjs", "install-kokoro.mjs", "install-pocket.mjs"]) {
     copyFileSync(join(TEST_DIR, "..", sibling), join(stagedDir, sibling));
   }
+  // ...and its shared Claude settings helpers from lib/.
+  mkdirSync(join(stagedDir, "lib"), { recursive: true });
+  copyFileSync(
+    join(TEST_DIR, "..", "lib", "claude-settings.mjs"),
+    join(stagedDir, "lib", "claude-settings.mjs"),
+  );
   writeFileSync(
     staged,
     source.replace(
