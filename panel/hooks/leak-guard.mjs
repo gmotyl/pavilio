@@ -13,7 +13,7 @@
  *   of any `--body-file`/`-F`/`--notes-file`/`--input` file (and `gh api`
  *   `-F key=@file` fields), goes through `scripts/git-hooks/blocked-terms
  *   --text`. A match → deny.
- * - `git push …`: `--no-verify` → deny (the pre-push hook is the backstop that
+ * - `git push …`: `--no-verify` (or a prefix git accepts for it) → deny (the pre-push hook is the backstop that
  *   flag skips). Otherwise every pushed ref name goes through the same check.
  *
  * Deny = one JSON object on stdout with `permissionDecision: "deny"`. Allow =
@@ -303,17 +303,29 @@ function defaultRemote(cwd) {
 
 const PUSH_OPTS_WITH_VALUE = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
 
+/**
+ * git accepts unambiguous long-option prefixes, so `--no-verif` skips pre-push
+ * as well. git 2.50 takes `--no-veri`+ and rejects `--no-ver` and shorter as
+ * ambiguous with `--no-verbose`; deny from `--no-v` up anyway, in case another
+ * git version resolves them — git refuses those forms itself, so nothing is lost.
+ */
+const isNoVerify = (a) => a.length >= "--no-v".length && "--no-verify".startsWith(a);
+
 function checkPush(args, cwd) {
   const positional = [];
   let noVerify = false;
   let all = false;
   let tags = false;
+  let followTags = false;
   let repoOpt;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--no-verify") noVerify = true;
+    if (isNoVerify(a)) noVerify = true;
     else if (a === "--all" || a === "--mirror" || a === "--branches") all = true;
-    else if (a === "--tags" || a === "--follow-tags") tags = true;
+    else if (a === "--tags") tags = true;
+    // Unlike --tags, --follow-tags keeps the default refspec (current branch)
+    // and adds the annotated tags it reaches; scan every tag name to be safe.
+    else if (a === "--follow-tags") followTags = true;
     else if (a.startsWith("--repo=")) repoOpt = a.slice(7);
     else if (PUSH_OPTS_WITH_VALUE.has(a)) {
       if (a === "--repo") repoOpt = args[i + 1];
@@ -341,7 +353,7 @@ function checkPush(args, cwd) {
     }
   }
   if (all) names.push(gitOut(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]) ?? "");
-  if (tags) names.push(gitOut(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]) ?? "");
+  if (tags || followTags) names.push(gitOut(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]) ?? "");
   if (names.length && holdsTerm(names.join("\n"))) deny(REASON_REF);
 }
 

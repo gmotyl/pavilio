@@ -158,6 +158,31 @@ describe("leak-guard hook", () => {
     expectAllow(run(bash("git push origin main", pavilio)));
   });
 
+  it("denies an abbreviated --no-verify to pavilio", () => {
+    // git accepts unambiguous long-option prefixes; --no-verif and --no-veri
+    // skip pre-push. Shorter ones are ambiguous with --no-verbose (git 2.50).
+    for (const opt of ["--no-verif", "--no-veri", "--no-ver", "--no-ve", "--no-v"]) {
+      const reason = expectDeny(run(bash(`git push ${opt} origin main`, pavilio)));
+      expect(reason).toContain("without --no-verify");
+    }
+    // Not prefixes of --no-verify: left to git.
+    expectAllow(run(bash("git push --no-thin origin main", pavilio)));
+    expectAllow(run(bash("git push --verbose origin main", pavilio)));
+    expectAllow(run(bash("git push --no-veri origin main", archive)));
+  });
+
+  it("denies --follow-tags from a branch whose name holds a term", () => {
+    git(pavilio, ["checkout", "-q", "-b", `feat/${TERM}-x`]);
+    // --follow-tags still pushes the current branch (the default refspec).
+    expectDeny(run(bash("git push --follow-tags", pavilio)));
+    expectDeny(run(bash("git push -u origin --follow-tags", pavilio)));
+    // A clean branch passes, unless a tag it would carry holds a term.
+    git(pavilio, ["checkout", "-q", "main"]);
+    expectAllow(run(bash("git push --follow-tags", pavilio)));
+    git(pavilio, ["tag", "-a", "-m", "release", `v1-${TERM}`]);
+    expectDeny(run(bash("git push --follow-tags origin main", pavilio)));
+  });
+
   it("denies a branch name holding a term", () => {
     expectDeny(run(bash(`git push -u origin feat/${TERM}-fix`, pavilio)));
     expectDeny(run(bash(`git push origin HEAD:refs/heads/${TERM.toUpperCase()}`, pavilio)));
@@ -181,8 +206,13 @@ describe("leak-guard hook", () => {
     expect(missing.stderr.trim().split("\n")).toHaveLength(1);
     expect(missing.stderr.toLowerCase()).not.toContain(TERM);
 
-    // Not a Bash call: allowed without a word.
-    const read = run({ tool_name: "Read", tool_input: { file_path: "/x" }, cwd: pavilio });
+    // Not a Bash call: allowed without a word, even when it carries a command
+    // the Bash path would deny — the tool_name gate is what lets it through.
+    const read = run({
+      tool_name: "Read",
+      tool_input: { file_path: "/x", command: `gh pr create --body "${TERM}"` },
+      cwd: pavilio,
+    });
     expectAllow(read);
     expect(read.stderr).toBe("");
   });
