@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,7 +28,12 @@ const SCRIPT = join(PANEL, "scripts", "install-leak-guard.mjs");
 const MARKER = "panel/hooks/leak-guard.mjs";
 // Resolved the way the installer resolves it: from its own location.
 const HOOK_PATH = join(PANEL, "hooks", "leak-guard.mjs");
-const HOOK_COMMAND = `node "${HOOK_PATH}"`;
+const HOOK_COMMAND = `node ${shellQuote(HOOK_PATH)}`;
+
+/** POSIX single-quoting: the only character needing care inside '…' is ' itself. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
 
 interface HookCommand {
   type?: string;
@@ -136,6 +142,51 @@ describe("install-leak-guard", () => {
     expect(settings.hooks?.PreToolUse).toContainEqual(SPEECH_QUESTION);
   });
 
+  it("replaces an old double-quoted entry from this clone", () => {
+    const old = { type: "command", command: `node "${HOOK_PATH}"` };
+    writeSettings({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [old] }] } });
+
+    expect(run().status).toBe(0);
+
+    expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);
+  });
+
+  it("shell-quotes a clone path holding shell syntax", () => {
+    // A clone copy whose path carries a command substitution, a backtick, a
+    // double quote and a single quote. The registered command, run the way
+    // Claude Code runs it (sh -c), must reach the hook and execute nothing else.
+    const clone = join(sandbox, "clone $(touch pwned) `touch pwned` \" it's");
+    mkdirSync(join(clone, "panel", "scripts", "lib"), { recursive: true });
+    mkdirSync(join(clone, "panel", "hooks"), { recursive: true });
+    copyFileSync(SCRIPT, join(clone, "panel", "scripts", "install-leak-guard.mjs"));
+    copyFileSync(
+      join(PANEL, "scripts", "lib", "claude-settings.mjs"),
+      join(clone, "panel", "scripts", "lib", "claude-settings.mjs"),
+    );
+    copyFileSync(HOOK_PATH, join(clone, "panel", "hooks", "leak-guard.mjs"));
+
+    const install = spawnSync(
+      process.execPath,
+      [join(clone, "panel", "scripts", "install-leak-guard.mjs")],
+      { env: sandboxEnv(), encoding: "utf8" },
+    );
+    expect(install.status, `${install.stdout}${install.stderr}`).toBe(0);
+
+    const [command] = leakGuardCommands(readSettings());
+
+    const cwd = join(sandbox, "cwd");
+    mkdirSync(cwd);
+    const hook = spawnSync("sh", ["-c", command], {
+      cwd,
+      env: sandboxEnv({ PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` }),
+      encoding: "utf8",
+      input: "{}",
+    });
+    expect(existsSync(join(cwd, "pwned"))).toBe(false);
+    expect(hook.status, `${hook.stdout}${hook.stderr}`).toBe(0);
+    expect(command).toBe(`node ${shellQuote(join(clone, "panel", "hooks", "leak-guard.mjs"))}`);
+  });
+
   it("creates the settings file when there is none", () => {
     expect(run().status).toBe(0);
     expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);
@@ -184,7 +235,7 @@ describe("scripts/setup:claude-code", () => {
     const settings = readSettings();
     expect(settings.hooks?.Stop).toEqual([SPEECH_STOP]);
     expect(leakGuardCommands(settings)).toEqual([
-      `node "${join(repo, "panel", "hooks", "leak-guard.mjs")}"`,
+      `node ${shellQuote(join(repo, "panel", "hooks", "leak-guard.mjs"))}`,
     ]);
   });
 });

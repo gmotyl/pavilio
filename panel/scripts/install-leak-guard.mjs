@@ -29,11 +29,20 @@ const EVENT = "PreToolUse";
 const MATCHER = "Bash";
 const MARKER = "panel/hooks/leak-guard.mjs";
 
+// POSIX single-quoting: nothing inside '…' is special to sh except ' itself,
+// which closes the quote, gets escaped, and reopens it. Double quotes would
+// still expand $(…), backticks and a stray ".
+function shellQuote(value) {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 // The hook in the clone this installer runs from — resolved from the script's
-// own location, never from cwd. Quoted so a path with spaces stays one argument.
+// own location, never from cwd. Shell-quoted because Claude Code runs the
+// command through a shell and the clone path is arbitrary. The marker is the
+// path's tail, after any escaping, so old double-quoted entries still match.
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const hookPath = resolve(scriptDir, "..", "hooks", "leak-guard.mjs");
-const command = `node "${hookPath}"`;
+const command = `node ${shellQuote(hookPath)}`;
 
 // HOME first so a test (or a scripted install into another account) can redirect
 // the whole operation; homedir() is the fallback for platforms without HOME.
