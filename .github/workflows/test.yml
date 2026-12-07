@@ -1,6 +1,7 @@
 name: Test
 
-# Unit tests + typecheck on every pull request and on pushes to main.
+# Leak guard, typecheck, dead files, unit tests and build on every pull
+# request and on pushes to main.
 on:
   pull_request:
   push:
@@ -32,12 +33,43 @@ jobs:
           PAVILIO_BLOCKED_TERMS: ${{ secrets.PAVILIO_BLOCKED_TERMS }}
           REQUIRE: ${{ github.event.pull_request.head.repo.fork && 'no' || 'yes' }}
           RANGE: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '' }}
-        run: bash scripts/git-hooks/blocked-terms ${{ env.REQUIRE == 'yes' && '--require' || '' }} $RANGE
-
-      - name: Secrets scan
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
-          ./gitleaks dir . --no-banner --redact
+          args=()
+          if [ "$REQUIRE" = yes ]; then args+=(--require); fi
+          if [ -n "$RANGE" ]; then args+=("$RANGE"); fi
+          bash scripts/git-hooks/blocked-terms "${args[@]}"
+
+      # The PR title and body are published the moment the PR opens. They reach
+      # the script only through env:, never interpolated into it, so a crafted
+      # title cannot inject shell. An empty body arrives as an empty string.
+      - name: PR text
+        if: github.event_name == 'pull_request'
+        env:
+          PAVILIO_BLOCKED_TERMS: ${{ secrets.PAVILIO_BLOCKED_TERMS }}
+          REQUIRE: ${{ github.event.pull_request.head.repo.fork && 'no' || 'yes' }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          args=(--text)
+          if [ "$REQUIRE" = yes ]; then args+=(--require); fi
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | bash scripts/git-hooks/blocked-terms "${args[@]}"
+
+      # Pinned gitleaks over the commits this run adds: the PR's commits, or the
+      # pushed commit on main (the whole history when it has no parent).
+      - name: Secrets scan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz -C "$RUNNER_TEMP" gitleaks
+          if [ "$EVENT" = pull_request ]; then
+            range="origin/$BASE_REF..HEAD"
+          elif git rev-parse --verify --quiet 'HEAD~1^{commit}' >/dev/null; then
+            range="HEAD~1..HEAD"
+          else
+            range="HEAD"
+          fi
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="$range"
 
       # The pnpm version comes from the root package.json "packageManager" field.
       - run: corepack enable
@@ -52,5 +84,12 @@ jobs:
       - name: Typecheck
         run: pnpm lint
 
+      - name: Dead files
+        run: pnpm knip
+
       - name: Unit tests
         run: pnpm test
+
+      # vite build only; it needs no secrets.
+      - name: Build
+        run: pnpm build
