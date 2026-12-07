@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Blocked-terms guard: refuse a push (or fail CI) when the tracked tree, a
+# tracked path, or a commit message in the pushed range matches a term from a
+# private list — employer and client names, internal hostnames, people's names.
+#
+# The list itself never lives in this repository: a public list of the words
+# you must not publish would publish them. It comes from, in order:
+#   1. $PAVILIO_BLOCKED_TERMS       newline-separated (CI: an Actions secret)
+#   2. $PAVILIO_BLOCKED_TERMS_FILE  a file path
+#   3. ${XDG_CONFIG_HOME:-~/.config}/pavilio/blocked-terms
+# One case-insensitive extended regex per line; blank lines and lines starting
+# with `#` are ignored.
+#
+#   blocked-terms [--require] [<rev-range>]
+#
+# --require   fail (exit 2) when no list is configured; CI passes it so a
+#             missing secret cannot turn the check into a silent pass. Without
+#             it a missing list is a quiet no-op — contributors have no list.
+# <rev-range> also scan the commit messages in this range (e.g. origin/main..HEAD).
+#
+# Matches are reported as path:line or a commit hash only, never the matched
+# text, so the report cannot leak a term into a public CI log.
+#
+# Exit: 0 clean or no list, 1 a blocked term found, 2 usage / missing list.
+set -u
+
+require=0
+range=""
+for arg in "$@"; do
+  case "$arg" in
+    --require) require=1 ;;
+    -*) echo "blocked-terms: unknown option $arg" >&2; exit 2 ;;
+    *) range="$arg" ;;
+  esac
+done
+
+patterns="$(mktemp)"
+trap 'rm -f "$patterns"' EXIT
+
+file="${PAVILIO_BLOCKED_TERMS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/pavilio/blocked-terms}"
+if [ -n "${PAVILIO_BLOCKED_TERMS:-}" ]; then
+  printf '%s\n' "$PAVILIO_BLOCKED_TERMS" > "$patterns"
+elif [ -f "$file" ]; then
+  cat "$file" > "$patterns"
+fi
+# Drop comments, blank lines and CRs, so an empty line never matches everything.
+sed -i -e 's/\r$//' -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$patterns"
+
+if [ ! -s "$patterns" ]; then
+  if [ "$require" = 1 ]; then
+    echo "blocked-terms: no list configured (PAVILIO_BLOCKED_TERMS is empty)" >&2
+    exit 2
+  fi
+  exit 0
+fi
+
+found=0
+
+# Tracked content at HEAD: path:line only.
+hits="$(git grep -I -i -n -E -f "$patterns" HEAD -- . 2>/dev/null | cut -d: -f2,3)"
+if [ -n "$hits" ]; then
+  echo "blocked-terms: blocked term in tracked content:" >&2
+  # A path that itself holds a term is masked; the path check below counts it.
+  printf '%s\n' "$hits" | while IFS= read -r hit; do
+    if printf '%s\n' "${hit%:*}" | grep -q -i -E -f "$patterns"; then
+      echo "  <blocked path>:${hit##*:}" >&2
+    else
+      echo "  $hit" >&2
+    fi
+  done
+  found=1
+fi
+
+# Tracked paths.
+names="$(git ls-tree -r --name-only HEAD | grep -i -E -f "$patterns" | wc -l)"
+if [ "$names" -gt 0 ]; then
+  echo "blocked-terms: blocked term in $names tracked path(s)" >&2
+  found=1
+fi
+
+# Commit messages in the range: hash only.
+if [ -n "$range" ]; then
+  if ! git rev-list "$range" >/dev/null 2>&1; then
+    echo "blocked-terms: bad range $range" >&2
+    exit 2
+  fi
+  for c in $(git rev-list "$range"); do
+    if git log -1 --format=%B "$c" | grep -q -i -E -f "$patterns"; then
+      echo "blocked-terms: blocked term in the message of commit $(git rev-parse --short "$c")" >&2
+      found=1
+    fi
+  done
+fi
+
+if [ "$found" = 1 ]; then
+  echo "blocked-terms: matches are not shown, to keep them out of public logs." >&2
+  exit 1
+fi
+exit 0

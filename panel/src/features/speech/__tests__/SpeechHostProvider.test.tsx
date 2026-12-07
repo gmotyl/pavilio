@@ -1,0 +1,289 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { act, render } from "@testing-library/react";
+import { useEffect } from "react";
+import { MemoryRouter, useNavigate } from "react-router-dom";
+import {
+  SpeechHostProvider,
+  usePageSpeech,
+  usePanelSpeech,
+  type FocusedCellPort,
+} from "../SpeechHostProvider";
+import type { AnswerWaitingPort, PageSpeech } from "../useSpeechHost";
+import type { GridSpeech } from "../types";
+
+/**
+ * The provider knows nothing about terminals: sessions, focus, drawer
+ * visibility, arrival dismissal, answer waiting and voices all come in as
+ * props. The host and the two document-wide hooks are stubbed so the suite can
+ * see exactly what the provider hands them.
+ */
+const seen = vi.hoisted(() => ({
+  hostArgs: [] as Array<Record<string, unknown>>,
+  transportArrivals: [] as unknown[],
+  keyArrivals: [] as unknown[],
+  host: {
+    marker: "the host",
+    speakDocument: vi.fn(),
+    stopDocument: vi.fn(),
+  } as unknown as {
+    speakDocument: ReturnType<typeof vi.fn>;
+    stopDocument: ReturnType<typeof vi.fn>;
+  },
+}));
+
+vi.mock("../useSpeechHost", () => {
+  const useSpeechHost = (args: Record<string, unknown>) => {
+    seen.hostArgs.push(args);
+    return seen.host;
+  };
+  return { useSpeechHost, default: useSpeechHost };
+});
+vi.mock("../useMediaSessionTransport", () => ({
+  useMediaSessionTransport: (_target: unknown, onArrival: unknown) => {
+    seen.transportArrivals.push(onArrival);
+  },
+}));
+vi.mock("../useSpeechKeys", () => ({
+  useSpeechKeys: (_target: unknown, onArrival: unknown) => {
+    seen.keyArrivals.push(onArrival);
+  },
+}));
+
+afterEach(() => {
+  seen.hostArgs.length = 0;
+  seen.host.speakDocument.mockClear();
+  seen.host.stopDocument.mockClear();
+  seen.transportArrivals.length = 0;
+  seen.keyArrivals.length = 0;
+});
+
+describe("SpeechHostProvider", () => {
+  it("the provider serves usePanelSpeech to its children from props alone", () => {
+    const answerWaiting: AnswerWaitingPort = {
+      get: () => ({ waiting: false, pending: false }),
+      hold: () => {},
+      release: () => {},
+      noteTransport: () => {},
+      isHeld: () => false,
+    };
+    const voiceFor = vi.fn(() => "a-voice");
+    const onArrival = vi.fn();
+    const isSessionOpen = vi.fn(() => true);
+    const unsubscribe = vi.fn();
+    const focusedCell: FocusedCellPort = {
+      read: vi.fn(() => null),
+      readStandalone: vi.fn(() => null),
+      subscribe: vi.fn(() => unsubscribe),
+    };
+    let served: GridSpeech | null = null;
+    function Reader() {
+      served = usePanelSpeech();
+      return null;
+    }
+
+    const { unmount } = render(
+      <SpeechHostProvider
+        sessionOf={() => undefined}
+        isSessionOpen={isSessionOpen}
+        focusedCell={focusedCell}
+        drawerVisible={false}
+        onArrival={onArrival}
+        answerWaiting={answerWaiting}
+        voiceFor={voiceFor}
+        languageFor={() => "en"}
+      >
+        <Reader />
+      </SpeechHostProvider>,
+    );
+
+    expect(served).toBe(seen.host);
+    const args = seen.hostArgs.at(-1);
+    expect(args?.answerWaiting).toBe(answerWaiting);
+    expect(args?.voiceFor).toBe(voiceFor);
+    // Handed through behind the page wrapper: a cell's session is asked of
+    // the panel's port as before.
+    expect((args?.isSessionOpen as (id: string) => boolean)("sess-1")).toBe(true);
+    expect(isSessionOpen).toHaveBeenCalledWith("sess-1");
+    expect(seen.transportArrivals.at(-1)).toBe(onArrival);
+    expect(seen.keyArrivals.at(-1)).toBe(onArrival);
+    // The looked-at rule is rechecked on a focus change the port reports.
+    expect(focusedCell.subscribe).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("doc key counts as open only while spoken", () => {
+    const isSessionOpen = vi.fn(() => false);
+    let page: PageSpeech | null = null;
+    function Reader() {
+      page = usePageSpeech();
+      return null;
+    }
+
+    render(
+      <SpeechHostProvider
+        sessionOf={() => undefined}
+        isSessionOpen={isSessionOpen}
+        focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+        drawerVisible={false}
+        onArrival={vi.fn()}
+        answerWaiting={{
+          get: () => ({ waiting: false, pending: false }),
+          hold: () => {},
+          release: () => {},
+          noteTransport: () => {},
+          isHeld: () => false,
+        }}
+        voiceFor={() => "a-voice"}
+        languageFor={() => "en"}
+      >
+        <Reader />
+      </SpeechHostProvider>,
+    );
+    const isOpen = seen.hostArgs.at(-1)?.isSessionOpen as (id: string) => boolean;
+    const key = "doc:p/page.md";
+    expect(isOpen(key)).toBe(false);
+
+    page!.speakDocument({ key, text: "Hello." });
+    expect(seen.host.speakDocument).toHaveBeenCalledWith({ key, text: "Hello." });
+    expect(isOpen(key)).toBe(true);
+    // A doc key is the page's to answer, never the terminal port's.
+    expect(isSessionOpen).not.toHaveBeenCalledWith(key);
+
+    page!.stopDocument(key);
+    expect(seen.host.stopDocument).toHaveBeenCalledWith(key);
+    expect(isOpen(key)).toBe(false);
+  });
+
+  it("a child effect speaks through the host of the same commit", () => {
+    const original = seen.host.speakDocument;
+    function Speaker({ text }: { text: string }) {
+      const page = usePageSpeech();
+      useEffect(() => {
+        page.speakDocument({ key: "doc:p/page.md", text });
+      }, [page, text]);
+      return null;
+    }
+    const tree = (text: string) => (
+      <SpeechHostProvider
+        sessionOf={() => undefined}
+        isSessionOpen={() => false}
+        focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+        drawerVisible={false}
+        onArrival={vi.fn()}
+        answerWaiting={{
+          get: () => ({ waiting: false, pending: false }),
+          hold: () => {},
+          release: () => {},
+          noteTransport: () => {},
+          isHeld: () => false,
+        }}
+        voiceFor={() => "a-voice"}
+        languageFor={() => "en"}
+      >
+        <Speaker text={text} />
+      </SpeechHostProvider>
+    );
+
+    try {
+      const { rerender } = render(tree("One."));
+      expect(original).toHaveBeenCalledWith({ key: "doc:p/page.md", text: "One." });
+
+      // The host's pair moves in the same commit as the child's effect: a
+      // child's passive effect runs before its parent's, so a mirror synced in
+      // one would hand the child last render's host.
+      const next = vi.fn();
+      seen.host.speakDocument = next;
+      rerender(tree("Two."));
+
+      expect(next).toHaveBeenCalledWith({ key: "doc:p/page.md", text: "Two." });
+      expect(original).toHaveBeenCalledTimes(1);
+    } finally {
+      seen.host.speakDocument = original;
+    }
+  });
+
+  it("the host is told the looked-at cell: focus, route and tab visibility", () => {
+    let focused: string | null = "cell-a";
+    let onFocusChange: () => void = () => {};
+    let navigate: (path: string) => void = () => {};
+    function Navigator() {
+      navigate = useNavigate();
+      return null;
+    }
+    let visibility: DocumentVisibilityState = "visible";
+    const visibilitySpy = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => visibility);
+    const lookedAt = () => seen.hostArgs.at(-1)?.lookedAtSessionId;
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/terminals"]}>
+          <SpeechHostProvider
+            sessionOf={() => undefined}
+            isSessionOpen={() => true}
+            focusedCell={{
+              read: () => null,
+              readStandalone: () => focused,
+              subscribe: (onChange) => {
+                onFocusChange = onChange;
+                return () => {};
+              },
+            }}
+            drawerVisible={false}
+            onArrival={vi.fn()}
+            answerWaiting={{
+              get: () => ({ waiting: false, pending: false }),
+              hold: () => {},
+              release: () => {},
+              noteTransport: () => {},
+              isHeld: () => false,
+            }}
+            voiceFor={() => "a-voice"}
+            languageFor={() => "en"}
+          >
+            <Navigator />
+          </SpeechHostProvider>
+        </MemoryRouter>,
+      );
+      // The standalone page's focused cell, read once the route is known.
+      expect(lookedAt()).toBe("cell-a");
+
+      // A focus change the port reports.
+      focused = "cell-b";
+      act(() => onFocusChange());
+      expect(lookedAt()).toBe("cell-b");
+
+      // A hidden tab looks at nothing; coming back looks again.
+      visibility = "hidden";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(lookedAt()).toBeNull();
+      visibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(lookedAt()).toBe("cell-b");
+
+      // A route with no cell on screen.
+      act(() => navigate("/"));
+      expect(lookedAt()).toBeNull();
+    } finally {
+      visibilitySpy.mockRestore();
+    }
+  });
+
+  it("usePageSpeech throws without a provider", () => {
+    function Reader() {
+      usePageSpeech();
+      return null;
+    }
+    // React reports the render error on the console as well as throwing it.
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(() => render(<Reader />)).toThrow(/usePageSpeech: no <SpeechHostProvider>/);
+    quiet.mockRestore();
+  });
+});

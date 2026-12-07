@@ -1,0 +1,56 @@
+name: Test
+
+# Unit tests + typecheck on every pull request and on pushes to main.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history, so the blocked-terms guard can read the PR's commit messages.
+          fetch-depth: 0
+
+      # Employer/client names, internal hosts and people's names must never land
+      # here. The list is an Actions secret (a public list would publish the
+      # terms); --require turns a missing secret into a failure, except on fork
+      # PRs, which GitHub never hands secrets to.
+      - name: Blocked terms
+        env:
+          PAVILIO_BLOCKED_TERMS: ${{ secrets.PAVILIO_BLOCKED_TERMS }}
+          REQUIRE: ${{ github.event.pull_request.head.repo.fork && 'no' || 'yes' }}
+          RANGE: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '' }}
+        run: bash scripts/git-hooks/blocked-terms ${{ env.REQUIRE == 'yes' && '--require' || '' }} $RANGE
+
+      - name: Secrets scan
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks dir . --no-banner --redact
+
+      # The pnpm version comes from the root package.json "packageManager" field.
+      - run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test

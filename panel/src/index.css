@@ -1,0 +1,2670 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import "highlight.js/styles/tokyo-night-dark.css";
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+:root {
+  --bg-base: #121215;
+  --bg-surface: #1a1a1f;
+  --bg-elevated: #222228;
+  --bg-hover: #2a2a32;
+  --bg-active: #32323c;
+
+  --border-subtle: #2a2a32;
+  --border-default: #353540;
+  --border-strong: #45454f;
+
+  --text-primary: #e8e6e3;
+  --text-secondary: #9d9b97;
+  --text-tertiary: #6d6b67;
+  --text-muted: #4d4b47;
+
+  --accent: #e5a84b;
+  --accent-dim: rgba(229, 168, 75, 0.15);
+  --accent-hover: #edb85e;
+
+  --green: #4ade80;
+  --green-dim: rgba(74, 222, 128, 0.12);
+  --yellow: #facc15;
+  --yellow-dim: rgba(250, 204, 21, 0.12);
+  --red: #f87171;
+  --red-dim: rgba(248, 113, 113, 0.12);
+  --blue: #60a5fa;
+  --blue-dim: rgba(96, 165, 250, 0.12);
+  --purple: #a78bfa;
+
+  /* The speech surface's green — Tokyo-Night #9ece6a, the one colour the row
+     took from the mockup rather than from the tokens above (see the note on
+     `.speech-bar`). It is a TOKEN now because the scrubber is no longer the
+     only thing drawn in it: the answer pane's waiting wave is the same
+     segments in another shape, and a literal repeated in a second place is a
+     second place to forget. Named for the segment because that is what it
+     paints — `.speech-bar-seg` and the wave's crests.
+
+     Only the segments moved to it. The rest of the speech surface's greens —
+     the speak control, the activity LED, the speech mode control — are the same hue
+     for their own reasons and are not this token's to change. */
+  --speech-seg: #9ece6a;
+
+  --heading-h1: #e5a84b;
+  --heading-h2: #e0815c;
+  --heading-h3: #c678dd;
+  --heading-h4: #60a5fa;
+
+  /*
+   * No `--sidebar-width` here. Since the sidebars grew resize rails their live
+   * width is an inline pixel value from `shell.leftSidebar.width` /
+   * `shell.rightSidebar.width`, and each default lives in that declaration and
+   * nowhere else. A copy here read by nothing was a promise that the two
+   * numbers were changed together, which nothing kept.
+   *
+   * `--sidebar-collapsed` is descriptive in the same way — the collapse is
+   * `width: 0` inline plus `.sidebar-collapsed` below.
+   */
+  --sidebar-collapsed: 0px;
+  --transition-sidebar: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-fast: 150ms ease;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
+}
+
+body {
+  font-family: 'DM Sans', system-ui, sans-serif;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code, pre, .font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, monospace !important;
+}
+
+/*
+ * Remote-panel tint. Set on <html> by useHostModeRoot when window.location
+ * isn't localhost/127.0.0.1. Subtle warm wash on the breadcrumb header
+ * and left sidebar so the user notices, peripherally, that they're not
+ * looking at their own machine. Desktop only — phones reach the panel
+ * exclusively via QR pairing, so the answer is always "remote" there
+ * and the wash would be permanent visual noise.
+ */
+@media (min-width: 768px) {
+  html[data-host-mode="remote"] nav[aria-label="Breadcrumb"] {
+    background: linear-gradient(
+      90deg,
+      rgba(250, 204, 21, 0.06),
+      rgba(250, 204, 21, 0.02) 30%,
+      transparent 60%
+    );
+  }
+  html[data-host-mode="remote"] .sidebar-left {
+    background: linear-gradient(
+      180deg,
+      rgba(250, 204, 21, 0.05),
+      var(--bg-surface) 120px
+    ) !important;
+  }
+}
+
+/* Sidebar transitions */
+.sidebar {
+  transition: width var(--transition-sidebar),
+              opacity var(--transition-sidebar),
+              padding var(--transition-sidebar);
+  overflow: hidden;
+}
+
+.sidebar-collapsed {
+  width: 0 !important;
+  padding: 0 !important;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Mobile: sidebars become overlay drawers over the main content.
+   Main content keeps its width; drawers slide in/out via transform. */
+@media (max-width: 767px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: 280px !important;
+    padding: initial !important;
+    opacity: 1 !important;
+    z-index: 40;
+    transform: translateX(0);
+    transition:
+      transform var(--transition-sidebar),
+      box-shadow var(--transition-sidebar);
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.45);
+    border-right: 1px solid var(--border-subtle);
+    border-left: none;
+  }
+  .sidebar.sidebar-left {
+    left: 0;
+  }
+  .sidebar.sidebar-right {
+    left: auto;
+    right: 0;
+    border-left: 1px solid var(--border-subtle);
+    border-right: none;
+  }
+  .sidebar.sidebar-collapsed {
+    pointer-events: none;
+    box-shadow: none;
+  }
+  .sidebar.sidebar-left.sidebar-collapsed {
+    transform: translateX(-100%);
+  }
+  .sidebar.sidebar-right.sidebar-collapsed {
+    transform: translateX(100%);
+  }
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 35;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-sidebar);
+}
+.sidebar-backdrop.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Sidebar toggle buttons */
+.sidebar-toggle {
+  position: absolute;
+  top: 12px;
+  z-index: 20;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  opacity: 0;
+}
+
+.sidebar-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
+.layout-container:hover .sidebar-toggle,
+.sidebar-toggle.visible {
+  opacity: 1;
+}
+
+/* The left sidebar's hamburger.
+ *
+ * Fixed to the VIEWPORT, with constant offsets: this is the whole reason the
+ * control exists. Its predecessor's `left` was computed from the sidebar's
+ * width plus a docked drawer's, and both of those moved. Nothing here reads a
+ * width, so nothing about the sidebar or the drawer can displace it.
+ *
+ * `top`/`left` line it up with `.sidebar-hamburger-slot`, the box the sidebar's
+ * first header row reserves: 12px is the column's `p-3` padding, and the extra
+ * 4px is the header row's own `px-1`. Above `.sidebar`'s z-40 mobile overlay,
+ * so it stays clickable over an open drawer-style sidebar on a phone.
+ *
+ * The transition names its colour properties rather than `all`. `all` is what
+ * turned the right toggle's offset into pointer lag the moment that offset
+ * started moving; there is no geometry here for it to chase today, and naming
+ * the properties means there never will be. */
+.sidebar-hamburger {
+  position: fixed;
+  top: 12px;
+  left: 16px;
+  z-index: 45;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.sidebar-hamburger:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
+/* The space the header row keeps for it — same box, in flow, so the heading
+ * beside it starts after the button rather than under it. */
+.sidebar-hamburger-slot {
+  display: block;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+/* The same reservation, made by a LEFT-docked drawer whose sidebar is
+ * collapsed — there the drawer's own origin is x=0 and the fixed button lands
+ * inside its header row.
+ *
+ * Wider than `.sidebar-hamburger-slot` by exactly the button's `left`, and for
+ * a reason: the slot sits inside a column already inset by `p-3` + `px-1`, so
+ * it only has to be as wide as the button. This box starts at the viewport
+ * edge, so it has to span the offset as well — 16px `left` + 24px wide. The
+ * three rules are cross-checked against each other by
+ * `SidebarHamburger.test.tsx` rather than by the cascade, because a stylesheet
+ * cannot assert that two boxes still line up. */
+.drawer-hamburger-gap {
+  display: block;
+  flex: none;
+  width: 40px;
+}
+
+/* The same reservation, made by the project page-tab row in the focus layout
+ * while the left sidebar is collapsed: with the breadcrumb row gone the tab
+ * row is the top row, and the fixed button would sit on its first tab. The
+ * row already starts inside the page's `p-6` (24px), so 24px more puts the
+ * first tab at 48px — past the button's right edge (16px `left` + 24px wide)
+ * with the row's own `gap-2` to spare. Checked against `.sidebar-hamburger` by
+ * `ProjectView.focus.test.tsx`. */
+.tab-row-hamburger-inset {
+  padding-left: 24px;
+}
+
+/* The mirror image on the right: the focus toggle at the right end of the
+ * breadcrumb row (`px-6`) or the focus tab row (inside the page's `p-6`) ends
+ * 24px from `<main>`'s right edge, while the collapsed right sidebar toggle
+ * (`.sidebar-toggle`, 8px `right` + 24px wide) reaches 32px in, in the same
+ * top band. 16px more puts the button's right edge at 40px — 8px clear.
+ * Checked against `.sidebar-toggle` by `ProjectView.focus.test.tsx`. */
+.focus-toggle-sidebar-inset {
+  margin-right: 16px;
+}
+
+/* Diff viewer */
+.diff-line-add {
+  background: var(--green-dim);
+}
+.diff-line-remove {
+  background: var(--red-dim);
+}
+.diff-line-header {
+  background: var(--blue-dim);
+  color: var(--blue);
+}
+
+/* Prose overrides for warmer tones */
+.prose {
+  --tw-prose-body: var(--text-primary);
+  --tw-prose-headings: var(--text-primary);
+  --tw-prose-links: var(--accent);
+  --tw-prose-bold: var(--text-primary);
+  --tw-prose-code: var(--accent);
+  --tw-prose-pre-bg: var(--bg-surface);
+  --tw-prose-pre-code: var(--text-primary);
+  --tw-prose-th-borders: var(--border-default);
+  --tw-prose-td-borders: var(--border-subtle);
+}
+
+.prose a:hover {
+  color: var(--accent-hover);
+}
+
+.prose h1 { color: var(--heading-h1); }
+.prose h2 { color: var(--heading-h2); }
+.prose h3 { color: var(--heading-h3); }
+.prose h4, .prose h5, .prose h6 { color: var(--heading-h4); }
+
+.prose pre {
+  background: var(--bg-elevated) !important;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0 8px 8px 0;
+}
+
+/* Fenced code block + its copy button.
+   The button is a sibling of the `pre` and is positioned against this wrapper,
+   not against anything inside the fence, because nothing in there is a stable
+   anchor. In a highlighted fence the horizontal scroll box is the `code` inside
+   the `pre`: `pre code.hljs`, from the highlight.js theme imported at the top of
+   this file, is `display: block` + `overflow-x: auto`, so wide code scrolls
+   inside the `code` while the `pre` stays at its container width. An unlabelled
+   fence gets no `hljs` class, and then the `pre`'s own `overflow-x: auto` (from
+   `@tailwindcss/typography`; the `.prose pre` rule above only paints it) is the
+   scroll box. This wrapper never scrolls either way, so anchoring the button
+   here instead of inside the `pre` is what keeps it in the corner. */
+.code-block {
+  position: relative;
+}
+
+/* Line-number gutter of a PR-explain story's diff block (`storyDiff.ts`). The
+   number is generated content from `data-line`, never text, so a selection or
+   copy of the code cannot pick it up; a removed line gets an empty cell. */
+.diff-line::before {
+  content: attr(data-line);
+  display: inline-block;
+  min-width: 4ch;
+  margin-right: 1.5ch;
+  text-align: right;
+  color: var(--text-tertiary);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* A story diff block in a known language (`MarkdownRenderer`'s `colourStoryDiff`): each row is a line
+   with a sign cell and syntax-coloured code; added and removed rows are tinted like the Review view's. */
+.story-line {
+  display: block;
+}
+.story-line-added {
+  background: var(--green-dim);
+}
+.story-line-removed {
+  background: var(--red-dim);
+}
+/* Rows the hovered or focused line note names (`StoryNoteItem`). Block, so the tint spans the row in the
+   whole-line fallback too, whose rows are otherwise inline; later than the add/remove tints, so it wins. */
+.diff-line.story-line-hit {
+  display: block;
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.story-line-sign {
+  display: inline-block;
+  width: 2ch;
+  color: var(--text-muted);
+}
+
+.code-block > button {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.25rem;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  opacity: 0;
+  /* Longhand, not the `transition` shorthand: the shorthand resets
+     `transition-property`, which would drop `CopyIconButton`'s own
+     `transition-colors` and make its hover colour change instant. */
+  transition-property: opacity, color;
+  transition-duration: 0.12s;
+  transition-timing-function: ease-in-out;
+}
+
+/* Revealed by the pointer, and by the keyboard: `:focus-within` is what keeps
+   the button usable when it is tabbed to, where no hover ever happens. */
+.code-block:hover > button,
+.code-block:focus-within > button {
+  opacity: 1;
+}
+
+/* Touch devices have no hover state, so the button would never appear there. */
+@media (hover: none) {
+  .code-block > button {
+    opacity: 1;
+  }
+}
+
+/* Inline code carries a copy chip that floats just above the span's end, so
+   the sentence around it does not reflow when it appears. */
+.inline-code-wrap {
+  position: relative;
+}
+
+.inline-code-copy {
+  position: absolute;
+  right: -0.25rem;
+  bottom: 100%;
+  z-index: 1;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  /* The chip is not text: a selection across the sentence must not pick up
+     anything from it. */
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-in-out;
+}
+
+.inline-code-wrap:hover > .inline-code-copy,
+.inline-code-wrap:focus-within > .inline-code-copy {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Hover-only by design: on touch there is no hover, and a chip on every span
+   would clutter running text, so it is not shown there at all. */
+@media (hover: none) {
+  .inline-code-copy {
+    display: none;
+  }
+}
+
+/* `@tailwindcss/typography` zeroes the outer margins of `.prose`'s first and
+   last child, but those selectors now match this wrapper, which has no margin
+   of its own. The `pre`'s own margin then collapses THROUGH the wrapper
+   (`position: relative` creates no block formatting context), so a document
+   that opens or closes with a fence gained ~20px of leading/trailing space.
+   Zero it where it actually lives: on the `pre`. */
+.prose > .code-block:first-child > pre {
+  margin-top: 0;
+}
+.prose > .code-block:last-child > pre {
+  margin-bottom: 0;
+}
+
+/* A blockquote shares the code block's corner copy button; room on the right
+   keeps the button off the quote's text. */
+.quote-block > blockquote {
+  padding-right: 2rem;
+}
+.prose > .quote-block:first-child > blockquote {
+  margin-top: 0;
+}
+.prose > .quote-block:last-child > blockquote {
+  margin-bottom: 0;
+}
+
+/* Markdown tables: zebra rows + visible column lines */
+.prose table {
+  border-collapse: collapse;
+}
+.prose thead th {
+  background: var(--bg-elevated);
+}
+.prose th,
+.prose td {
+  border: 1px solid var(--border-default);
+  padding: 0.45em 0.75em;
+}
+.prose tbody tr:nth-child(even) {
+  background: var(--bg-surface);
+}
+
+/* Custom checkbox */
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* Active file auto-scroll target */
+.file-tree-active {
+  scroll-margin-top: 80px;
+  scroll-margin-bottom: 40px;
+}
+
+/* Terminal activity LED — tri-state:
+     idle       → dim mustard (quiet)
+     busy       → red + soft pulse (pty is emitting output)
+     attention  → green + faster pulse for 5 min, then solid green (needs check)
+   State is set via data-state on the element. */
+@keyframes terminal-led-pulse-busy {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(247, 118, 142, 0.7);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(247, 118, 142, 0);
+    opacity: 0.9;
+  }
+}
+
+@keyframes terminal-led-pulse-attention {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(158, 206, 106, 0.7);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(158, 206, 106, 0);
+    opacity: 0.8;
+  }
+}
+
+.terminal-led {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6b5a20;
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.terminal-led[data-state="busy"] {
+  background: #f7768e;
+  animation: terminal-led-pulse-busy 1.2s ease-in-out infinite;
+}
+
+.terminal-led[data-state="attention"] {
+  background: #9ece6a;
+  animation: terminal-led-pulse-attention 0.8s ease-in-out infinite;
+}
+
+.terminal-led[data-state="attention"][data-pulse="0"] {
+  background: #9ece6a;
+  animation: none;
+}
+
+.terminal-led-lg {
+  width: 8px;
+  height: 8px;
+}
+
+/* The project row's activity slot (`ProjectActivityLed`): one fixed-width box
+   before the mark tile, holding at most one LED or the speaker, or nothing.
+   Its width never depends on its content, so mark tiles align across rows. */
+.project-activity-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  flex-shrink: 0;
+}
+
+/* The sidebar speaker (`SessionSpeaker`), shown while a session's audio is
+   playing. Both rows that draw it have one slot, and in both the speaker
+   REPLACES the LED while it plays:
+     - the expanded session row (`SessionIndicator`), for that session;
+     - the project row (`ProjectActivityLed`), for any of its sessions — even
+       over an attention dot belonging to a different session. That trade was
+       accepted on purpose: it lasts only as long as the audio, and the
+       attention dot returns when speech stops.
+
+   Its box is EXACTLY the LED's, because in a single-slot row the two swap in
+   and out of the same place and the row's text must not move when they do. So
+   the glyph inside is drawn bigger and centred on that box, overflowing it
+   symmetrically: a speaker rendered at 6px is a smudge, and the box, not the
+   icon, is what the row's layout is made of. Keep this rule free of margin,
+   padding and border for the same reason — the box is measured against
+   `.terminal-led` in SessionIndicator.test.tsx.
+
+   The attention green (#9ece6a), and deliberately NO animation: the pulse in
+   this panel means "something is waiting for you", and audio that is already
+   playing is not waiting. */
+.session-speaker {
+  display: inline-block;
+  position: relative;
+  width: 6px;
+  height: 6px;
+  color: #9ece6a;
+}
+
+.session-speaker > svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.session-speaker-lg {
+  width: 8px;
+  height: 8px;
+}
+
+/* Cell-header speak control and speech-controls disclosure. Both borrow the
+   activity LED's vocabulary above rather than inventing a second one: the same
+   green (#9ece6a), the same `terminal-led-pulse-attention` keyframes, and the
+   same `data-pulse` switch.
+
+   Only the speak control uses that vocabulary now. The disclosure beside it is
+   muted, full stop: it reports nothing, so it has nothing to be coloured by. */
+.terminal-speak,
+.terminal-speech-controls {
+  color: var(--text-muted);
+  transition:
+    color 200ms ease,
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+
+/* The speak control exists only while its cell is speaking (`CellSpeakButton`
+   renders nothing otherwise), so only the two "run in hand" states are styled.
+   Green is a run playing — the activity LED's green; red is a run blocked on
+   its next unit — the panel's `--red`, the same "the audio is not here yet" the
+   bar's warming segments draw. Each gets a fill so it reads as a thing being
+   held rather than a thing being offered. */
+.terminal-speak[data-speech="speaking"] {
+  color: #9ece6a;
+  background: rgba(158, 206, 106, 0.16);
+}
+
+.terminal-speak[data-speech="stalled"] {
+  color: var(--red);
+  background: var(--red-dim);
+}
+
+/* ONE animation, two controls. The header speak control pulses for as long as
+   it is there (it is only there while the cell speaks); the bar's play button
+   pulses while an unheard answer is ready, for its first ten seconds
+   (`speechPulse` ANDed with `useReadyPulseWindow` in `SpeechControlBar.tsx`).
+   Different reasons, one rule: a second copy of the declaration is a second
+   thing to keep in sync, and that includes whatever this rule grows later.
+
+   Both stop under `prefers-reduced-motion`, together, in the query at the FOOT
+   of this file — one query for both, so the two can never disagree. */
+.terminal-speak[data-pulse="1"],
+.speech-bar-primary[data-pulse="1"] {
+  animation: terminal-led-pulse-attention 0.8s ease-in-out infinite;
+}
+
+.speech-bar-primary[data-pulse="0"] {
+  animation: none;
+}
+
+/* The header disclosure used to take the same green plus a fill under
+   `[data-armed="1"]`, and its hover was gated on `[data-armed="0"]` so the
+   green survived a pointer. Both are gone with the attribute: the control no
+   longer reports arming, and nothing in the panel writes `data-armed` any more
+   (the bar's mode control reports `data-speech-mode`), so neither rule could
+   ever match again. The bar keeps the green — see
+   `.speech-bar-btn[data-speech-mode="autoplay"]` below.
+
+   Hover feedback like the sibling header buttons. The speak control always
+   stands on its fill, so only the disclosure takes it. */
+.terminal-speech-controls:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Mobile: let xterm own vertical swipe for scrollback; keep the browser
+   from stealing the gesture for page scroll, pull-to-refresh, or the
+   iOS/Android back swipe. */
+.xterm,
+.xterm .xterm-viewport,
+.xterm .xterm-screen {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.xterm .xterm-viewport {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Hide xterm's internal scrollbar on all viewports. xterm's FitAddon
+   measures (offsetWidth - clientWidth) on the viewport element to decide
+   how many columns fit; with `scrollbar-width: none` that delta becomes
+   0, so the column count reclaims the ~12-15px the scrollbar gutter was
+   stealing. Scroll still works: wheel forwards to the PTY in TUIs or
+   scrolls xterm's scrollback in plain shell; two-finger touch on mobile
+   hits the same paths. Users never needed to click-drag the bar. */
+.xterm .xterm-viewport {
+  scrollbar-width: none;
+}
+.xterm .xterm-viewport::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Speech control bar — layout A of
+   `projects/pavilio/mockups/2026-09-14-speech-control-bar-options.html`: one
+   56px rail with 44px tap targets, sitting between the cell header and the
+   xterm.
+
+   IN FLOW, and that is not a style choice either. `TerminalView` runs
+   `new ResizeObserver(() => inst.fit())` with no coalescing, and `inst.fit()`
+   refreshes the terminal AND sends a PTY resize even when nothing changed. The
+   bar used to float over the xterm to keep that from firing when a control
+   appeared. Its height is now RESERVED FROM MOUNT instead, which cuts the same
+   chain at its first link: the observed box is settled before the cell has
+   spoken, so no arrival can change it. The one remaining trigger is the user's
+   own hide toggle, which `TerminalView` answers with a single deliberate fit.
+
+   The card chrome goes with the overlay. Nothing sits behind an in-flow row to
+   blur, and a floating panel's radius and drop shadow would draw an edge where
+   there is now a seam. What separates the row from the terminal is ground
+   colour — #17171d, the speech surface, against the xterm's own #1a1b26 — with
+   one hairline for the seam itself.
+
+   Tokens are the panel's own (index.css `:root`) rather than the mockup's
+   literals; the one exception is the green, which is the Tokyo-Night #9ece6a
+   the speak control and the activity LED already share. */
+.speech-bar {
+  flex: 0 0 auto;
+  /* The row's compaction (below) keys off THIS box, not the viewport: a tile in
+     a many-column grid is far narrower than the screen and its cell clips
+     (`overflow-hidden`), so a viewport query would leave a 160-400px tile
+     wearing the 424px desktop row and cut the eye off. Inline-size only: the
+     width never depends on the row's content, which is what makes it safe. */
+  container-type: inline-size;
+  background: #17171d;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+/* ...except when the pane is open. The hairline above is the row's seam
+   against the XTERM; the pane is absolutely positioned at the terminal area's
+   `top: 0`, which is that very edge, and it paints the row's own #17171d. So
+   with the pane open the line is not a seam between two surfaces — it is a
+   break drawn across the middle of one, which is exactly what "the bar and the
+   open pane read as one surface" rules out.
+
+   The COLOUR goes, not the border. `border-bottom: 0` would take a pixel out
+   of the row's height every time the pane opened, and the terminal wrapper
+   under it would change size — the uncoalesced `ResizeObserver` in
+   `TerminalView` answers that with `inst.fit()` and a PTY resize, which is the
+   chain the whole in-flow row exists to avoid. Transparent keeps the box
+   exactly where it was and lets the row's background paint through, because a
+   background fills the border box. */
+.speech-bar[data-answer-open="1"] {
+  border-bottom-color: transparent;
+}
+
+/* The document speech bar under a viewer's action row. The cell's #17171d
+   ground and xterm seam mean nothing on a page, so here the bar is a surface
+   card in the panel's own tokens. `width: 0; min-width: 100%`
+   spans the action row without ever widening it. The card rule names the
+   bar as the wrapper's child rather than `.speech-bar`, so the cell bar's
+   rule stays the only `.speech-bar` block (BootLegend reads it as such). */
+.viewer-speech-bar {
+  width: 0;
+  min-width: 100%;
+}
+
+.viewer-speech-bar > * {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.viewer-speech-bar .speech-bar-btn:hover:not([disabled]) {
+  background: var(--bg-hover);
+}
+
+/* The page's sticky speech row host (`PageSpeechRowHost`): a block child of
+   the viewer's scrolled content, so it sticks to the top of the scroll area
+   (the viewer sets `top` below any sticky chrome) and is as wide as the page.
+   Painted on the page's ground, above the page text and the ▶ layer
+   (`.play-from-here` is z-index 1). Empty — the page not playing — it has no
+   height. In it the bar is a plain block: the toolbar-fitting width above
+   would only cap it. */
+.page-speech-row-host {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg-base);
+}
+
+.page-speech-row-host:not(:empty) {
+  padding-bottom: 8px;
+}
+
+.page-speech-row-host > .viewer-speech-bar {
+  width: auto;
+  min-width: 0;
+}
+
+.speech-bar-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  height: 56px;
+}
+
+.speech-bar-btn {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    color 200ms ease,
+    background 200ms ease;
+}
+
+.speech-bar-btn:hover:not([disabled]) {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+}
+
+/* Dimmed, but still THERE. 0.32 composited the glyph to `rgb(66,65,68)` over
+   the row's #17171d — 1.76:1, well under the 3:1 WCAG asks of a non-text
+   control — which made "disabled" render as "absent" and falsified the row's
+   own rule, that disabled says *not yet* where hiding said *never*. It was a
+   faint smudge on a monitor and nothing at all on a phone: Greg reported the
+   transport arrows as gone on mobile, and at 390x844 they were laid out
+   exactly where the desktop puts them, unclipped, and merely disabled.
+
+   0.6 puts the glyph at 3.13:1. The state is still obviously the weaker one —
+   enabled is 6.43:1 — and it keeps its two other signals, no hover response
+   and `cursor: default`. `speechBarDisabledContrast.test.ts` pins both halves,
+   so a later nudge in either direction has to argue with a number. */
+.speech-bar-btn[disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The speech mode control, one look per `data-speech-mode`. `off` dims only
+   the glyph, at the disabled floor's 0.6 (3.13:1, see above) so it reads as
+   "nothing happening here" without reading as unclickable — the button keeps
+   its hover fill and pointer, and a hover lifts the glyph back. `armed` takes
+   the green ink alone: the cell is preloading, not speaking. `autoplay` reads
+   the same as the header toggle used to: the same green, the same fill. The
+   eye, while the answer pane is open, wears that pressed state too. The page
+   row's cache toggle (`data-page-cache`) borrows two of these looks: `off`
+   dims like a cell with speech off, `on` takes the armed green ink. */
+.speech-bar-btn[data-speech-mode="off"] svg,
+.speech-bar-btn[data-page-cache="off"] svg {
+  opacity: 0.6;
+  transition: opacity 200ms ease;
+}
+
+.speech-bar-btn[data-speech-mode="off"]:hover svg,
+.speech-bar-btn[data-page-cache="off"]:hover svg {
+  opacity: 1;
+}
+
+.speech-bar-btn[data-speech-mode="armed"],
+.speech-bar-btn[data-page-cache="on"] {
+  color: #9ece6a;
+}
+
+.speech-bar-btn[data-speech-mode="autoplay"],
+.speech-bar-btn[data-open="1"] {
+  color: #9ece6a;
+  background: rgba(158, 206, 106, 0.16);
+}
+
+/* The primary control borrows the speak button's colour channel wholesale —
+   green for "something here is unheard", red for "blocked on synthesis" — so
+   the bar and the header never disagree about where the audio is. */
+.speech-bar-primary[data-speech="ready"],
+.speech-bar-primary[data-speech="speaking"],
+.speech-bar-primary[data-speech="paused"],
+.speech-bar-primary[data-speech="heard"] {
+  color: #9ece6a;
+  background: var(--green-dim);
+}
+
+.speech-bar-primary[data-speech="preparing"],
+.speech-bar-primary[data-speech="stalled"] {
+  color: var(--red);
+  background: var(--red-dim);
+}
+
+/* A reply still on its way, after the user pressed the transport and took the
+   pane's body back to the text. A ring rather than a fill or a pulse: the fill
+   is already spoken for by the colour channel above, and the pulse by
+   `data-pulse` — this has to be legible ON TOP of whichever of those the button
+   is wearing, so it takes the one channel neither of them uses. */
+.speech-bar-primary[data-pending="1"] {
+  box-shadow: 0 0 0 1px rgba(158, 206, 106, 0.55);
+}
+
+/* The two separators are 1px items that each add a gap: with them the row's
+   fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
+   clip the eye. Below 424px the buttons' own gaps do the separating (the
+   mockup draws none). */
+@container (max-width: 423px) {
+  .speech-bar-sep {
+    display: none;
+  }
+}
+
+.speech-bar-sep {
+  width: 1px;
+  height: 22px;
+  flex: 0 0 auto;
+  background: var(--border-subtle);
+}
+
+/* The buffering underline: a 4px read-out of the units, no gaps, not a
+   control. Blocks are equal and sit flush so a fully buffered answer reads as
+   one continuous green line. */
+.speech-bar-scrub {
+  /* Out of flow, along the row's bottom edge: the underline sits BENEATH the
+     buttons, as in the mockup, and takes no width from them. Inline it was a
+     60px-minimum flex item, which put the row's fixed content at ~410px and
+     clipped the eye off a 360px phone. The row's own padding (6px+) is deeper
+     than the 4px line, so it never touches a button. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: 4px;
+  padding: 0;
+  background: var(--bg-elevated);
+}
+
+/* ...but not before the cell has spoken: no units, no segments, nothing to
+   draw — and the launcher pills share the line. Gone rather than a bare 4px
+   rail. The row is a fixed 56px either way. */
+.speech-bar-scrub[data-empty="1"] {
+  display: none;
+}
+
+/* One block per speech unit. The axis is UNITS, not seconds: a response is
+   many synthesized files. Colours: ready/played soft green, playing full green,
+   warming red (synthesis in flight), cold dark (nothing requested). No cursor,
+   no outline except the hint, no radius: the blocks are not clickable and must tile flush. */
+.speech-bar-seg {
+  height: 100%;
+  background: #0b0b0d;
+}
+
+.speech-bar-seg[data-segment="played"],
+.speech-bar-seg[data-segment="ready"] {
+  background: color-mix(in srgb, var(--speech-seg) 45%, transparent);
+}
+
+.speech-bar-seg[data-segment="warming"] {
+  background: var(--red);
+}
+
+.speech-bar-seg[data-segment="cold"] {
+  background: #0b0b0d;
+}
+
+.speech-bar-seg[data-segment="playing"] {
+  background: var(--speech-seg);
+}
+
+/* The block a hovered page block would start at (`PlayFromHere`). Outline, not
+   border, so the block keeps its width. */
+.speech-bar-seg[data-hint] {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The launchers, which fill the row until the cell has spoken — where the
+   scrubber sits afterwards, and taking its place in the flex line: `1 1 auto`,
+   so the pills occupy the rail rather than huddling beside the arm switch.
+
+   It SCROLLS rather than wraps. The row is a fixed 56px, spent at mount so a
+   first utterance resizes nothing; a wrapping strip would grow that row on a
+   narrow cell with six launchers configured, which is the one thing the row
+   exists not to do. `scrollbar-width: none` because the strip is 44px tall and
+   a scrollbar inside it would eat the pills. */
+.speech-bar-launchers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* One pill per configured launcher: the name, over the bar's own ground. Sized
+   from the text rather than the 44px square the transport buttons use — a
+   launcher is read before it is pressed, and a name under a 44px square would
+   be unreadable. `flex: 0 0 auto` keeps a long list scrolling instead of
+   squeezing every pill into an ellipsis. */
+.speech-bar-launch {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1;
+  padding: 7px 12px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 200ms ease,
+    background 200ms ease,
+    border-color 200ms ease;
+}
+
+/* Every pill wearing this class is live: the launchers on a cell that has not
+   launched, and the single `start` pill that stands in their place once one
+   has. Nothing renders a disabled one any more, so the hover lift needs no
+   `:not([disabled])` guard and the greyed spent-pill rule that used to sit
+   below it is gone with the state it described. */
+.speech-bar-launch:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+/* ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one
+   dimming rule (opacity 0.6, see `.speech-bar-btn[disabled]`) and drops to the
+   neutral secondary ink: a button with no neighbour is "nothing there", never
+   an alarm, so it is neither green nor the warming red. The hover rule is
+   restated because `.speech-bar-btn:hover:not([disabled])` would turn the
+   green glyph white. */
+.speech-bar-btn.speech-bar-unit-step {
+  color: var(--speech-seg);
+}
+
+.speech-bar-btn.speech-bar-unit-step[disabled] {
+  color: var(--text-secondary);
+}
+
+.speech-bar-btn.speech-bar-unit-step:hover:not([disabled]) {
+  background: color-mix(in srgb, var(--speech-seg) 14%, transparent);
+  color: var(--speech-seg);
+}
+
+/* ▶ while the next unit is still synthesizing: the buffering underline's red,
+   so the user sees the jump is not available yet. Still clickable. Disabled
+   wins (the `:not([disabled])` guard): "nothing there" is never an alarm. The
+   hover rule repeats the colour or the green hover rule above would win. */
+.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:not([disabled]),
+.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:hover:not([disabled]) {
+  color: var(--red);
+}
+
+/* The eye and the answers waiting behind this one. The wrapper is the pill's
+   containing block on phones; on wider screens it is just a flex pair. */
+.speech-bar-eye-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* The trail — the cell's eye wrapper, the page's clear-cache icon — sits at
+   the row's right edge. The underline used to be the in-flow flex-grow item
+   that pushed it there; out of flow it pushes nothing, so the trail takes the
+   free space as an auto margin. Only the trail: the rate button never does,
+   so it stays beside the transport in every state. (It used to lead the
+   right group, which on a silent cell put it left of the launchers and, on
+   the first answer, made it jump to the eye.) The trail is one element in
+   both rows, so it is the row's last child; `:not(.speech-bar-rate)` keeps
+   a trail-less row from handing the margin back to the rate. Where the row
+   is full (compact tiles) there is no free space and this is a no-op. */
+.speech-bar-row > :last-child:not(.speech-bar-rate) {
+  margin-left: auto;
+}
+
+/* From 768px: a pill beside the eye. */
+.speech-bar-pill {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* Below 768px the SAME element is a badge on the eye's top-right corner —
+   CSS only, so the markup, the test id and the count never move. It is taken
+   out of flow, so the row loses nothing to it. */
+@container (max-width: 767px) {
+  .speech-bar-pill {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background-color: var(--speech-seg);
+    color: #10200a;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+  }
+}
+
+/* Compact row, 350-409px: 8 x 40 buttons + 7 gaps x 2 + 8 padding = 342px (the
+   separators are hidden below 424px and the underline is out of flow), so
+   everything stays.
+   Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on the answer pane
+   replaces them and the unit steps (◀ ▶) remain. */
+@container (max-width: 409px) {
+  .speech-bar-row {
+    gap: 2px;
+    padding: 6px 4px;
+  }
+
+  .speech-bar-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@container (max-width: 349px) {
+  .speech-bar-btn.speech-bar-answer-step {
+    display: none;
+  }
+}
+
+/* A phone cell that has never spoken (`data-silent`, set by the row until the
+   first answer) shows only the mode switch, the launcher strip and the eye.
+   The mode switch stays because it is the only control that arms autoplay
+   for the first answer, and a new cell starts `off`. The transport is
+   all disabled at that point, yet its fixed 40-44px buttons claim the line
+   first, and the strip — `min-width: 0` so it scrolls instead of growing the
+   row — is squeezed to nothing: the pills you need before a first answer are
+   the ones you cannot see. Hiding the transport hands the strip the line; the
+   first answer drops the attribute and the full row returns. The row keeps
+   its 56px, so a cell resizes nothing either way. A viewport query, not the
+   bar's container: the squeeze is a phone problem, and a narrow tile on a
+   desktop keeps the row it has always had. */
+@media (max-width: 767px) {
+  .speech-bar[data-silent="1"] .speech-bar-row > :not([data-speech-mode]):not(.speech-bar-launchers):not(.speech-bar-eye-wrap) {
+    display: none;
+  }
+}
+
+/* The answer pane: the utterance under the cursor, rendered as markdown over
+   the terminal area. NOT a card. The chrome went the way the bar's did (see
+   the note on the speech row above): nothing sits behind an in-flow speech
+   surface to blur, and a floating panel's border, radius and drop shadow would
+   draw an edge exactly where the row and the pane are meant to read as one
+   surface. So no border, no radius, no shadow, no blur — and the row's own
+   ground, #17171d, which is what makes the pane a continuation of the row
+   rather than a thing sitting on the terminal.
+
+   Still an overlay, for the bar's ORIGINAL reason — see the note on
+   `AnswerPane` — but over the TERMINAL AREA rather than the cell.
+   `TerminalView` wraps the observed xterm container in a positioned box and
+   mounts the pane as its sibling inside it, so:
+
+     - `top: 0` IS the row's bottom edge, by construction rather than by
+       arithmetic. The superseded `top: 68px` was the floating bar's
+       6 + 56px + 6, and it became a 12px gap the moment the row entered the
+       flow; a retuned number would only wait for the next change to the row.
+     - the row and the cell header are outside this box, so no amount of pane
+       can cover either.
+     - the pane is still a SIBLING of the observed container, never a child, so
+       the uncoalesced `ResizeObserver` never sees it appear.
+
+   All four insets, so the open pane IS the terminal area rather than a box as
+   tall as its text. A deliberate departure from design.md, which sized the pane
+   to its content and faded the bottom edge with a mask so "the terminal
+   underneath is implied, never announced": read in a real browser that came out
+   as a reply box floating mid-cell with live terminal output scrolling beneath
+   it — two things to read at once. Greg asked for the opposite in as many
+   words ("blend all the way to bottom, form on bottom no terminal visible"),
+   and the superseded `max-height: 100%` was exactly the ceiling that allowed
+   the short pane. The body takes the slack (see its `flex: 1 1 auto`), so the
+   composer sits on the bottom edge whatever the answer's
+   length.
+
+   All four insets are what an UNRESIZED pane is, and that stays the whole of
+   what this rule says. The handle on the pane's bottom edge gives the last of
+   them up at runtime — `height: <dragged>px; bottom: auto`, written as inline
+   style by `AnswerPane`, because that number is measured against the terminal
+   area and no stylesheet can know it. So nothing here declares a height or a
+   ceiling: `max-height` was the content-sized bug above, and a `height` would
+   be a second opinion about a number the drag already owns.
+
+   Transparent, so the body's bottom-edge fade (the project's answer opacity)
+   shows the terminal through it: `AnswerPane` paints the body inline and puts
+   the solid #17171d back on this box at 100, where nothing may show through.
+   Every other row paints the ground itself. */
+.answer-pane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  outline: none;
+}
+
+/* The scroll container. Positioned, so that it ends the offset-parent chain a
+   block's scroll target is summed along (the follow effect in `AnswerPane`).
+   One grid column: the waiting state, the held wave and the text stack in it.
+   Play from here's ▶ sits in the text column's left padding. */
+.answer-pane-body {
+  position: relative;
+  /* The row's own ground, #17171d, as inline style from `AnswerPane`: solid,
+     or faded towards the bottom by the project's answer opacity. Never a darker
+     well — that is what made the text read as a card's inside, and it is also
+     the xterm's own ground (`--bg-base`), which is the one thing the pane must
+     not look like. The seam left is the hairline on the composer's chip row,
+     above the field. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* The column's one claimant of free space. A short answer leaves empty
+     ground here rather than floating the composer up into the middle of the
+     cell; a long one scrolls inside this box instead of pushing the composer
+     off the bottom. `min-height: 0` is what lets it shrink under its content —
+     a flex item's floor is otherwise its content, and the overflow never
+     engages. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 10px 6px;
+}
+
+/* The body while a reply is pending. It replaces the text and spans the
+   body's whole grid row. The wave and its halo sit in the box this rule owes
+   the state machine; they are below. */
+.answer-pane-waiting {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 96px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* The state's name — and, with the wave `aria-hidden`, the only thing a screen
+   reader gets out of this box. `--text-secondary` rather than the box's own
+   `--text-muted`: muted is the pane's dimmest ink, picked for furniture sitting
+   BESIDE text, and here there is no text for it to sit beside. */
+.answer-pane-waiting-label {
+  color: var(--text-secondary);
+}
+
+/* How many answers have never been played. A line of TEXT under the state's
+   name, not a number painted on the ornament: the wave is `aria-hidden`, so a
+   count drawn there would exist for sighted readers alone.
+
+   Dimmer and smaller than the label, because it is the second thing the state
+   says rather than a badge competing with the first — and left in normal flow
+   for the same reason, so nothing here may hide it. `--speech-seg` on the ink
+   ties it to the crests above it: the count is about the same backlog the wave
+   is running for. */
+.answer-pane-waiting-count {
+  color: color-mix(in srgb, var(--speech-seg) 75%, var(--text-muted));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* The wave with the body taken away from it.
+
+   Stepping back through the transport pins the answer on screen, and the agent
+   may still be working — so the wave does not disappear, it shrinks onto this
+   button and goes on running. A bare, borderless control: everything that says
+   "this is live" is already inside it, and a chrome box around the crests would
+   read as a second thing rather than as the same thing, smaller.
+
+   It spans the body's grid row, like the waiting state it came from, and sits
+   above the answer it is holding — the position the wave would have had if it
+   still had the body. */
+.answer-pane-waiting-next {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.answer-pane-waiting-next:hover .answer-pane-halo,
+.answer-pane-waiting-next:focus-visible .answer-pane-halo {
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--speech-seg) 22%, transparent),
+    transparent
+  );
+}
+
+/* The halo: the ground the wave sits on, not a thing of its own. A closest-side
+   wash in the segment colour, so the state reads as a soft patch of light in a
+   dark body rather than five bars floating in the middle of an empty pane. It
+   does NOT move — the movement is the wave's, and a breathing halo under it
+   would be the same beat drawn twice.
+
+   The ornament's outermost node, which is why `AnswerWaiting` hangs
+   `aria-hidden` here: one attribute covers the halo, the wave and every crest. */
+.answer-pane-halo {
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 48px;
+  border-radius: 999px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--speech-seg) 12%, transparent),
+    transparent
+  );
+}
+
+/* The wave. ONE CREST PER SEGMENT, in the scrubber's own vocabulary: the
+   speech row's scrubber is a strip of segments in `--speech-seg`, and this is
+   those segments while there is nothing yet to draw a scrubber for. A spinner would have been a
+   second visual language for "the speech surface is busy" on the one surface
+   that already has one.
+
+   Laid out the way `.speech-bar-scrub` lays out its segments — a flex row,
+   sitting on its bottom edge, a few px apart. */
+.answer-pane-wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+}
+
+/* One crest. Its HEIGHT is not here: each crest declares its own below, so the
+   row has a shape before anything animates it — which is exactly what is left
+   of the wave under `prefers-reduced-motion`. What is here is what the crests
+   share, the segment colour included. */
+.answer-pane-wave-crest {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--speech-seg);
+  transform-origin: bottom;
+  animation: answer-pane-wave-crest 1200ms ease-in-out infinite;
+}
+
+/* The shape, and the stagger that makes it travel. Symmetric about the middle
+   crest: the wave rises through the row and falls back, rather than scrolling
+   off one end. */
+.answer-pane-wave-crest:nth-child(1) {
+  height: 9px;
+  animation-delay: 0ms;
+}
+
+.answer-pane-wave-crest:nth-child(2) {
+  height: 16px;
+  animation-delay: 140ms;
+}
+
+.answer-pane-wave-crest:nth-child(3) {
+  height: 24px;
+  animation-delay: 280ms;
+}
+
+.answer-pane-wave-crest:nth-child(4) {
+  height: 16px;
+  animation-delay: 420ms;
+}
+
+.answer-pane-wave-crest:nth-child(5) {
+  height: 9px;
+  animation-delay: 560ms;
+}
+
+/* Rest is the crest's declared height at full strength; the keyframes only take
+   it DOWN and let it back. So the frame the animation is stopped at — 100%, or
+   the static box when it never starts — is the tallest the crest gets, and the
+   row still draws the shape above. */
+@keyframes answer-pane-wave-crest {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* The reply, at the foot of the pane and under the answer body.
+
+   The third ground of the three lives on the FIELD inside this row, not on the
+   row itself: the bar and the pane share `#17171d`, the xterm keeps `#1a1b26`,
+   and what YOU type is neither agent nor shell, so the well is darker than
+   both. Putting it on the field rather than the row is what makes the send
+   button beside it read as part of the surface instead of as part of the input.
+   The seam with the body above is the chip row's `border-top` — that row
+   sits between the two (see `.answer-pane-chip-row`).
+
+   The row paints the SPEECH ground, not the well: the well is the field's, so
+   the send button beside it reads as part of the surface rather than as part of
+   the input. `align-items: flex-end` is what parks the 34px button on the
+   field's bottom edge however tall the field has been dragged. */
+.answer-pane-composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 3px 12px 10px;
+  background: #17171d;
+}
+
+/* The chip row: its own row between the grip and the field's row, OUTSIDE the
+   height the grip drags. The `/ skills` chip means it is always drawn, and
+   inside the dragged height it was paid for out of the field — 16.5px of
+   field at the default 62px, less than one line. Out here the field's row
+   keeps the whole stored height and the chip row adds its own (wrapping, when
+   attachments pile up). It carries the composer's seam with the body
+   above, since it is now the composer's first row. The top padding is the
+   composer's old one; the chip's own 4px margin plus the field row's 3px is
+   the settled mockup's 7px between the chips and the field. */
+.answer-pane-chip-row {
+  flex: none;
+  padding: 8px 12px 0;
+  background: #17171d;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* The field's column — the one that takes the row's width and leaves the send
+   button its 34px. Stretched, because the row aligns its items to the bottom
+   and this one must still fill the height the grip dragged. */
+.answer-pane-composer-well {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The command picker (commands-in-context, Strand A): floated above the chip
+   row so nothing in the pane moves when it opens (D1) — the answer it covers is
+   the one the user is replying to, and it comes back on Escape. Drawn after
+   the settled mockup's `.picker`. The list scrolls rather than growing past a
+   short cell. */
+.command-picker {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+  width: 320px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.command-picker-group {
+  padding: 5px 9px 3px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.command-picker-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.command-picker-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 9px 5px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.command-picker-option[aria-selected="true"] {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.command-picker-name {
+  flex: none;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+}
+
+.command-picker-option[aria-selected="true"] .command-picker-name {
+  color: var(--accent);
+}
+
+.command-picker-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  text-align: right;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-picker-status {
+  padding: 4px 9px 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.command-picker-foot {
+  padding: 5px 9px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+/* A phone has no arrow keys or Escape to name; the list is tapped. */
+@media (max-width: 767px) {
+  .command-picker-foot {
+    display: none;
+  }
+}
+
+/* The third ground of design.md's three: what YOU type is neither what the
+   agent said nor what the shell printed, so the well is darker than both the
+   speech surface and the xterm. `resize: none` because the grip IS the resize
+   handle, on the edge that has room to grow into. */
+.answer-pane-composer-field {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  outline: none;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #101014;
+  border: 1px solid var(--border-default);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary, #c0caf5);
+}
+
+.answer-pane-composer-field:focus {
+  border-color: var(--border-strong);
+}
+
+.answer-pane-composer-field::placeholder {
+  color: var(--text-muted);
+}
+
+/* The attachment chips, above the field rather than inside it — a textarea
+   holds text, not elements, and the raw path has to stay editable. See the note
+   on `AnswerComposer`. */
+.answer-pane-composer-chips {
+  flex: none;
+  /* The command picker floats over the answer from here. */
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.answer-pane-composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px 2px 5px;
+  margin-bottom: 4px;
+  border-radius: 4px;
+  background: rgba(96, 165, 250, 0.14);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  color: #60a5fa;
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The `/ skills` chip: the picker's visible door, first in the same row as
+   the attachments. Neutral rather than blue, so it never reads as a file that
+   has been attached; the accent is only on the slash. */
+.answer-pane-command-chip {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.answer-pane-command-chip b {
+  color: var(--accent);
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+}
+
+.answer-pane-command-chip:hover,
+.answer-pane-command-chip[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+/* A composer shortcut: a one-press quick reply, after the `/ skills` chip and
+   before the attachments. The same neutral pill as the skills chip — it is a
+   control, not a file — capped in width so a 24-character label cannot widen
+   the row; the label inside it carries the ellipsis (a flex container's bare
+   text is an anonymous item that `text-overflow` never reaches). */
+.answer-pane-shortcut-chip {
+  flex: none;
+  max-width: 14em;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.answer-pane-shortcut-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+/* Down socket: the press would send nowhere, so the chip says so. */
+.answer-pane-shortcut-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.answer-pane-shortcut-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A thumb, not a pointer: every chip in the composer row — `/ skills`, each
+   quick reply, each attachment — is a real touch target on a phone on its own,
+   not only when a taller neighbour happens to stretch its line. Selected as
+   the row's children (all chips but the floating picker) rather than by
+   `.answer-pane-composer-chip`, so that class keeps the single rule the pane's
+   chrome-height test reads its desktop metrics from. */
+@media (max-width: 767px) {
+  .answer-pane-composer-chips > :not(.command-picker) {
+    min-height: 32px;
+  }
+
+  .answer-pane-shortcut-chip {
+    padding: 4px 12px;
+  }
+}
+
+/* The one control that survives the mobile collapse: on a phone there is no
+   Shift+Enter to explain and no grip to drag, so this is the whole affordance. */
+.answer-pane-composer-send {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.answer-pane-composer-send:hover {
+  background: rgba(229, 168, 75, 0.24);
+}
+
+/* The composer's drag handle: its own 7px row between the chip row and the
+   field, rather than a rail floating on the composer's top edge. Positioned,
+   because the `PaneResizer` inside it is `absolute top-0`. */
+.answer-pane-grip {
+  position: relative;
+  flex: none;
+  height: 7px;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  background: #17171d;
+}
+
+.answer-pane-grip-bar {
+  display: block;
+  width: 34px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+/* The PANE's drag handle — the last row of the column, dragged up to uncover
+   the terminal the pane covers. Its own 7px row rather than a rail floating on
+   the pane's bottom edge, for the reason the composer's grip is a row: an
+   absolutely positioned rail there would sit on the last 8px of whatever row
+   ended up beneath it — the key hint, or the field itself. It wears the grip's own bar, because it is the same gesture in
+   the same place on a different box, and a second bar drawn differently would
+   read as a different control.
+
+   Positioned, because the `PaneResizer` inside it is `absolute bottom-0`. */
+.answer-pane-drag {
+  position: relative;
+  flex: none;
+  height: 7px;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  background: #17171d;
+}
+
+/* A submit the socket refused, said where the reply is: directly under the
+   field that still holds it, in the same monospace furniture the hint uses so
+   it reads as part of the composer rather than as something modal.
+
+   `--red` on the ink and nothing else — no panel, no border, no icon. The row
+   lasts only until the user types again, and a box drawn around it would keep
+   claiming space in a pane whose whole job is to show an answer. The sentence
+   itself carries the message for anyone the colour does not reach, and
+   `role="alert"` on the element carries it to a screen reader. On every
+   viewport, unlike the hint above it: a phone is exactly where a socket
+   drops. */
+.answer-pane-send-failed {
+  flex: none;
+  padding: 0 13px 7px;
+  background: #17171d;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--red);
+}
+
+/* The same row before there is a verdict: a send is in flight and may be up to
+   three seconds from an answer. `--red` would be a lie about a submit that has
+   not failed, so the wait gets an ink of its own — quieter than the refusal,
+   and quieter than the answer above it, without being unreadable.
+
+   `--text-secondary` and NOT `--text-tertiary`, which is what this row wore
+   while the colour lived in an inline style. Tertiary (#6d6b67) on this row's
+   #17171d is 3.36:1, and WCAG AA asks 4.5:1 of normal text — which 10px
+   JetBrains Mono emphatically is. Secondary (#9d9b97) is 6.43:1.
+   `AnswerComposer.reconnect.test.tsx` ("pending row") computes both ratios
+   rather than trusting this comment. */
+.answer-pane-send-failed[data-state="pending"] {
+  color: var(--text-secondary);
+}
+
+/* The one manual Return, offered when a submit the socket accepted produced
+   nothing at all. It shares the notice row's furniture — the same strip ground
+   of #17171d, the same 13px gutter, the same 10px JetBrains Mono — because it
+   is the same strip of the pane answering the same question, and a control
+   drawn in the pane's ordinary UI font here would read as part of the answer
+   above rather than as part of the composer below.
+
+   The ground and the gutter belong to the ROW, not the button: the pane behind
+   it is transparent when the body fades, and a gutter made of the button's
+   margin would be a transparent frame with the terminal showing through it,
+   in the composer that is meant to stay solid. */
+.answer-pane-retry-row {
+  flex: none;
+  /* A row of one, so the button keeps its own width instead of the pane's:
+     left to stretch it would be a click target running the width of the pane
+     for an action the user must take deliberately and exactly once. */
+  display: flex;
+  padding: 0 13px 7px;
+  background: #17171d;
+}
+
+/* The accent, not `--red`: nothing has failed. The submit went, and this is
+   the offer to press the key again — so it wears what the send button wears,
+   at the size of the row it sits in. Its own #17171d stays under the tint so
+   the contrast it is measured on is stated here, not borrowed from the row. */
+.answer-pane-retry-enter {
+  flex: none;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: linear-gradient(var(--accent-dim), var(--accent-dim)), #17171d;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.answer-pane-retry-enter:hover {
+  background: linear-gradient(rgba(229, 168, 75, 0.24), rgba(229, 168, 75, 0.24)), #17171d;
+}
+
+/* What the three keys do, in the pane's dimmest ink. Desktop only — two of
+   them do not exist on a phone — so nothing here has a mobile case. */
+.answer-pane-hint {
+  flex: none;
+  padding: 0 13px 7px;
+  background: #17171d;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+/* The hint line's newest fact, `/ FOR SKILLS`, in the accent the settled
+   mockup gives it (`.hintline .new`): the one part of the line that is new. */
+.answer-pane-hint-new {
+  color: var(--accent);
+}
+
+/* The right padding is the corner's: Copy as Markdown sits over the body's
+   top-right, and without it the first line runs under the icon. The left
+   padding is Play from here's: its 22px ▶ sits 4px left of a block's text, so
+   it lands in this padding instead of over the start of the text. */
+.answer-pane-text {
+  min-width: 0;
+  padding-left: 32px;
+  /* Clears the copy-all chip: 16px wide at 14px from the pane's edge, so it
+     reaches 30px in; the body's 12px plus this put the text 36px in. */
+  padding-right: 24px;
+}
+
+/* Copy as Markdown, pinned to the pane's top-right corner. A child of the pane
+   (itself positioned), not of the scroll box, so it does not move with the
+   text, and stacked above the body. Always visible — there is no hover to wait
+   for on touch, and the answer is always there to copy. */
+.answer-pane-copy-all {
+  position: absolute;
+  top: 8px;
+  /* Off a classic (non-overlay) scrollbar's track. */
+  right: 14px;
+  z-index: 3;
+}
+
+/* ── THE BOOT LEGEND ──────────────────────────────────────────────────────────
+
+   Two callouts over the cell, each on a leader line ending on the control it
+   names, shown once per browser while a cell waits for the agent it was just
+   asked to start.
+
+   A CELL-LEVEL overlay, and the geometry is why. It covers the whole cell —
+   `inset: 0` against the cell root's `relative` — because the two controls it
+   points at are in the speech row and the pane below that row cannot draw
+   outside its own box. `BootLegend.tsx`'s header carries the full argument.
+
+   IT MUST NOT EAT THE PRESS IT IS TEACHING. The overlay spans the row, so a
+   `pointer-events: auto` sheet here would swallow the click on the eye — the
+   legend would be pointing at a control it had itself made unclickable. The
+   root is therefore transparent to the pointer and only the callouts take it
+   back, which is also what leaves the terminal under it usable. */
+.boot-legend {
+  position: absolute;
+  inset: 0;
+  /* Above the answer pane's 4: the legend is drawn over the wave, and over the
+     row, which is the one thing in the cell it has to reach across. */
+  z-index: 6;
+  pointer-events: none;
+}
+
+/* `overflow: visible` because a leader leaves this box by construction: the
+   callouts sit below the row and the lines run UP into it. */
+.boot-legend-leads {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.boot-legend-leads path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+  opacity: 0.75;
+}
+
+.boot-legend-leads circle {
+  fill: var(--accent);
+}
+
+/* The callouts sit in a band under the row, and WHERE that band is comes from
+   the component, not from here: `BootLegend` writes each box's `top` inline,
+   at its own leader's start point, so the line and the box it leaves cannot
+   disagree. They did. The line ran from `centre + LEADER_DROP` = 54px up to
+   the control, while this rule parked the box at 82px — an 18px gap at every
+   width, a leader floating clear of the thing it named.
+
+   The 82 came from arithmetic that had gone false. It reasoned "56px of row
+   plus its hairline" as though the padding were outside the 56 — but Tailwind's
+   preflight sets `box-sizing: border-box` on everything, so `.speech-bar-row`'s
+   `height: 56px` with `padding: 6px 8px` IS 56px in total, and `.speech-bar`'s
+   1px `border-bottom` sits BELOW the row rather than inside it. The row is 56
+   and the bar 57. A control is centred in the row, so its centre is 28px down,
+   and the band starts a `LEADER_DROP` below that.
+
+   The 54px here is therefore the fallback and nothing else: it is what an
+   UNMEASURED callout uses — a control not in the document, which yields a null
+   endpoint and so a leaderless box. Keeping it right anyway is the point of
+   writing the arithmetic down.
+
+   Parked at the two ends on `data-leader`, because that is the side each
+   control is actually on: the transport is the first thing after the arm
+   switch, the eye is the last control on the line. The `left`/`right` insets
+   and the `max-width` are the three numbers `BOTH_CALLOUTS_MIN_CELL` in
+   `BootLegend.tsx` is built from — see the note on the solo rule below. */
+.boot-legend-callout {
+  position: absolute;
+  top: 54px;
+  max-width: 190px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  /* The one thing on this overlay a pointer may reach — see the root's note. */
+  pointer-events: auto;
+  animation: boot-legend-in 180ms ease-out both;
+}
+
+.boot-legend-callout[data-leader="transport"] {
+  left: 10px;
+}
+
+.boot-legend-callout[data-leader="eye"] {
+  right: 10px;
+}
+
+.boot-legend-callout b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+/* A short arrival, once, so the pair reads as one thing appearing rather than
+   as two boxes that were always there. Stopped under `prefers-reduced-motion`
+   with the wave — see the single query at the FOOT of this file, which is where
+   it has to be to beat this rule. */
+@keyframes boot-legend-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A narrow cell cannot carry two 190px boxes on one line, and WHICH cell is
+   narrow is not a question this stylesheet can answer.
+
+   This was `@media (max-width: 520px)`, and that was wrong in the way a media
+   query is always wrong about a cell: the query asks about the WINDOW. A cell
+   is narrow long before the window is — a 2x2 grid on a 2560px monitor gives
+   each cell ~600px and a 3x2 gives ~420px — so the fallback fired on a phone
+   and never on the desktop layouts that need it. Measured in Chrome at a wide
+   viewport with the cell narrowed: at 320px the two boxes sat on top of each
+   other by 124px, both still `display: block`.
+
+   So the decision moved into `BootLegend.tsx`, which measures its own root —
+   the root IS the cell, `inset: 0` — and simply does not RENDER the transport
+   callout when the two cannot both fit. `BOTH_CALLOUTS_MIN_CELL` there is
+   derived from the three numbers below, so changing one of them without
+   changing that constant is a drift a test catches.
+
+   What is left here is the shape of the one that stays: the eye's callout
+   spans the cell instead of keeping the width it would have shared. The eye is
+   the one kept because it is the control with no other way in — the transport
+   is reachable by trying it, and does nothing harmful when pressed early. */
+.boot-legend-callout[data-solo="1"] {
+  max-width: none;
+  left: 10px;
+  right: 10px;
+}
+
+/* ── THE RUN BANNER ───────────────────────────────────────────────────────────
+
+   Above a change's `tasks.md` while it has unchecked boxes. The accent rule on
+   the left is the one thing that says "this can be started"; the rest stays in
+   the elevated-surface family so it reads as part of the viewer, not a toast.
+   Collapsed, the same element becomes one flex row carrying count, switch and
+   Run — the chevron is the only thing that changes its shape. */
+.run-banner {
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  padding: 9px 11px;
+  margin: 0 0 13px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.run-banner[data-collapsed],
+.run-banner-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.run-banner[data-collapsed] {
+  padding: 6px 11px;
+}
+
+.run-banner-top {
+  margin-bottom: 7px;
+}
+
+.run-banner-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.run-banner-grow {
+  flex: 1;
+}
+
+/* A finished change: the accent edge turns green with the check and the bar,
+   and the row carries only the icon and the count. */
+.run-banner[data-done] {
+  border-left-color: var(--green);
+}
+
+.run-banner[data-done] .run-banner-top {
+  gap: 7px;
+  margin-bottom: 0;
+}
+
+.run-banner-done-icon {
+  flex: none;
+  color: var(--green);
+}
+
+.run-banner-chevron {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  padding: 1px;
+  color: var(--text-muted);
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.run-banner-chevron:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+/* `via <cli>`: the project's Agent CLI, named and linked to the Overview
+   where it is changed. Read as a label; the dotted rule says it is a link. */
+.run-banner-via {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--text-tertiary);
+  white-space: nowrap;
+  transition: color var(--transition-fast);
+}
+
+.run-banner-via b {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.run-banner-via:hover {
+  color: var(--text-primary);
+}
+
+.run-banner-none {
+  color: var(--text-muted);
+}
+
+.run-banner-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg-base);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  white-space: nowrap;
+  transition: background var(--transition-fast);
+}
+
+.run-banner-run:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.run-banner-run:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Archive: Run's size, on the danger red — archiving retires the change. Armed
+   (asking to confirm), it stays red; only its label changes. */
+.run-banner-archive {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+  background: var(--red);
+  color: var(--bg-base);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  white-space: nowrap;
+  transition: filter var(--transition-fast);
+}
+
+.run-banner-archive:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.run-banner-archive:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* What the terminal will receive. The launcher's wrapper is dimmed and is
+   plain text; only the objective between it is a field. */
+.run-banner-prompt {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+
+.run-banner-wrap {
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}
+
+/* In the wrapper's place when the launcher's run loop is a whole command
+   line: why Run is off, and where to fix it. */
+.run-banner-blocked {
+  color: var(--yellow);
+  margin-bottom: 4px;
+}
+
+/* The done banner has no prompt row: the note sits between the top row and
+   the bar. */
+.run-banner[data-done] > .run-banner-blocked {
+  margin-top: 6px;
+}
+
+/* The collapsed banner is one wrapping row: the note takes a full line of its
+   own under the controls. */
+.run-banner[data-collapsed] > .run-banner-blocked {
+  flex-basis: 100%;
+  margin-bottom: 0;
+}
+
+.run-banner-blocked-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.run-banner-objective {
+  display: block;
+  width: 100%;
+  /* Grows with its content; a hand-dragged height would leave the objective
+     box's mirror layer behind. */
+  resize: none;
+  field-sizing: content;
+  min-height: 1.5em;
+  margin: 1px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  box-shadow: inset 0 -1px 0 var(--border-strong);
+  outline: none;
+}
+
+.run-banner-objective:focus-visible {
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+/* The objective box: the textarea over a mirror layer that tints the
+   template's placeholders while it is focused. Both sit in one grid cell, so
+   the box is as tall as the taller of the two and their lines coincide; the
+   mirror copies the textarea's font, padding and wrapping exactly, and the
+   textarea's own text goes transparent so only the caret and selection show. */
+.objective-field {
+  position: relative;
+  display: grid;
+  /* Room for the copy button in the top-right corner. */
+  padding-right: 26px;
+}
+
+.objective-field > .run-banner-objective,
+.objective-field-overlay {
+  grid-area: 1 / 1;
+  /* The same gutter on both, so a scrollbar on the textarea never narrows its
+     lines while the mirror's stay wide. */
+  scrollbar-gutter: stable;
+}
+
+.objective-field-overlay {
+  margin: 1px 0;
+  padding: 0;
+  color: var(--text-primary);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  /* Clipped, not scrolled on its own: its scrollTop follows the textarea's. */
+  overflow: hidden;
+}
+
+.objective-field-overlay mark {
+  color: var(--accent);
+  background: transparent;
+}
+
+.objective-field[data-editing] > .run-banner-objective {
+  color: transparent;
+  caret-color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The resolved objective while the template is being edited: read by a
+   screen reader through the textarea's description, never painted. */
+.objective-field-preview {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.objective-field-copy {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.objective-field-copy:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+.objective-field-copy:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.objective-field-copied {
+  position: absolute;
+  top: 1px;
+  right: 22px;
+  font-size: 10px;
+  color: var(--green);
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+.objective-field-copied[data-on] {
+  opacity: 1;
+}
+
+.run-banner-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.objective-override-reset {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.objective-override-reset:hover {
+  text-decoration: underline;
+}
+
+.run-banner-progress {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  margin: 8px 0 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.run-banner-progress [data-segment] {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-active);
+}
+
+.run-banner-progress [data-segment="done"] {
+  background: var(--green);
+}
+
+/* Too many tasks for a segment each: one continuous fill over the track. */
+.run-banner-progress:has(.run-banner-progress-fill) {
+  background: var(--bg-active);
+}
+
+.run-banner-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--green);
+}
+
+.run-banner-foot {
+  margin-top: 7px;
+  color: var(--text-muted);
+}
+
+.run-banner-note {
+  margin-top: 5px;
+  color: var(--text-muted);
+}
+
+.run-banner-objective:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── SESSION SWIPE ───────────────────────────────────────────────────────────
+
+   A committed swipe on a project tab slides the terminal area out toward the
+   gesture before the panel navigates to /terminals (`useSessionSwipe`, whose
+   `SLIDE_OUT_MS` matches the duration). Left ("next") leaves to the left. No
+   slide under `prefers-reduced-motion`: the hook skips the class and navigates
+   at once, and the query at the foot of the file drops the transition too. */
+.terminal-slide-out {
+  transition: transform 200ms ease-out;
+  pointer-events: none;
+}
+
+.terminal-slide-out-next {
+  transform: translateX(-100%);
+}
+
+.terminal-slide-out-previous {
+  transform: translateX(100%);
+}
+
+/* The answer carousel of /terminals: a drag released short of the threshold
+   animates both answer panes home (inline transforms from `AnswerCarousel`). */
+.answer-carousel-return {
+  transition: transform 200ms ease-out;
+}
+
+/* ── ALERTS ───────────────────────────────────────────────────────────────────
+
+   The panel-wide alert stack (`features/alerts/AlertHost.tsx`). Everything
+   static is inline in the TSX; only the motion lives here. The countdown bar
+   is drawing only: the host's timers run whether or not it animates, and a
+   card shown late gets a negative `animation-delay` so its bar starts where
+   its clock is. Stopped under `prefers-reduced-motion` in the query at the
+   foot of the file, along with the swipe's snap-back and slide-out. */
+@keyframes alert-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes alert-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.alert-card {
+  animation: alert-drop-in 160ms ease-out;
+}
+
+/* The action button of an actionable card reads as the card's text, not as
+   a control: no chrome of its own, so the card looks the same either way. */
+.alert-action {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: inherit;
+}
+
+.alert-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+.alert-countdown {
+  transform-origin: left center;
+  animation-name: alert-countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.alert-card[data-paused="1"] .alert-countdown {
+  animation-play-state: paused;
+}
+
+/* Swipe (`data-swipe` is written by the card's pointer handlers). While the
+   pointer drags, the card follows it with no transition; a short release
+   eases back, a dismissing one slides off and fades before the store drops
+   it. `SLIDE_OUT_MS` in AlertHost.tsx waits out the 160ms here. */
+.alert-card[data-swipe="dragging"] {
+  user-select: none;
+}
+
+.alert-card[data-swipe="settling"] {
+  transition: transform 160ms ease-out;
+}
+
+.alert-card[data-swipe="leaving"] {
+  transition:
+    transform 160ms ease-in,
+    opacity 160ms ease-in;
+}
+
+/* ── REDUCED MOTION, LAST IN THE FILE ─────────────────────────────────────────
+
+   The one `prefers-reduced-motion` query in this stylesheet. The wave is a row
+   of bars moving continuously in the middle of the pane's body, in the reader's
+   line of sight, for as long as the agent takes to answer, and the legend is an
+   overlay that arrives over a surface the user is reading. The speak control's
+   pulse joined them once it became the header's only signal that a cell is
+   talking: it pulses for the whole run now, not for a moment. It stops in ONE
+   arm with the bar's play button, because the two share one pulse rule and a
+   query for one of them alone would be the two disagreeing.
+
+   `animation: none`, NEVER `display: none`. The wave IS how the pane says it is
+   waiting, so taking the movement away has to leave the shape — which is what
+   the per-crest heights are for, and why the keyframes produce no height of
+   their own. The legend's leaders are how it says which control each callout is
+   about, so the same rule holds there.
+
+   WHY IT IS AT THE FOOT OF THE FILE, and why this block must stay here.
+
+   A media query adds NO specificity. `.boot-legend *` is (0,1,0) and so is
+   `.boot-legend-callout`, so when this block sat 350 lines above the legend's
+   own rules the tie went to source order and the LATER rule won: measured in
+   headless Chrome under `--force-prefers-reduced-motion`, the callouts animated
+   with `boot-legend-in` at 180ms, which is the only animated part the legend
+   has. The old test could not see it, because it read the stylesheet as text
+   and text has no cascade.
+
+   Last in the file is the fix that keeps `*` meaning what it says. Raising the
+   specificity here would have to be raised AGAIN for every `.boot-legend-…` or
+   `.answer-pane-…` rule that grows an animation later; being last covers the
+   parts nobody has written yet — the same argument the `*` itself makes. The
+   two arms stay in ONE query for the same reason they always did: two queries
+   for one preference are two places to keep in step by hand.
+
+   The wave's arm does not need the position — `.answer-pane-waiting
+   .answer-pane-wave *` is (0,2,0) and outranks `.answer-pane-wave-crest` on
+   specificity, as its own note always said. It moves because the query moves,
+   and it loses nothing by being later. */
+@media (prefers-reduced-motion: reduce) {
+  .answer-pane-waiting .answer-pane-wave *,
+  .answer-pane-waiting-next .answer-pane-wave * {
+    animation: none;
+  }
+
+  .boot-legend,
+  .boot-legend * {
+    animation: none;
+  }
+
+  /* The copy acknowledgement appears and goes without a fade. */
+  .objective-field-copied {
+    transition: none;
+  }
+
+  /* The speak control and the bar's play button stand still, in their colour.
+     One arm for both, as their pulse is one rule (see `.terminal-speak`). */
+  .terminal-speak[data-pulse="1"],
+  .speech-bar-primary[data-pulse="1"] {
+    animation: none;
+  }
+
+  /* Alerts arrive without the drop and keep no moving bar; their timers run. */
+  .alert-card,
+  .alert-countdown {
+    animation: none;
+  }
+
+  /* A short drag jumps back; a dismissing swipe removes the card at once. */
+  .alert-card[data-swipe] {
+    transition: none;
+  }
+
+  /* A session swipe swaps terminals without the slide. */
+  .terminal-slide-out {
+    transition: none;
+  }
+
+  /* No carousel transform is written under reduced motion; belt and braces. */
+  .answer-carousel-return {
+    transition: none;
+  }
+}
+
+/* An unresolved wikilink (D14): plain text, flagged in the warning colour. */
+.wikilink-missing {
+  color: var(--yellow);
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+/* Play from here: the page's ▶ layer. Over the page, transparent to the
+   pointer; each ▶ sits left of its block's text when the page has room there
+   (its padding, a list marker), over the start of the text otherwise — no
+   gutter is reserved, so nothing moves and a phone keeps its width. Hidden
+   and pointer-transparent until its block is hovered, focused or tapped, so a
+   first tap on touch lands on the block, not the ▶. Only the ▶ shows: the
+   block itself is not highlighted. */
+.play-from-here-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.play-from-here {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  color: var(--speech-seg);
+  cursor: pointer;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 1;
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+
+.play-from-here svg {
+  width: 12px;
+  height: 12px;
+}
+
+.play-from-here[data-shown],
+.play-from-here:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.play-from-here:hover {
+  border-color: var(--speech-seg);
+}
+
+.play-from-here:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The pinned ▶ while the voice reads (Pause): full strength — tinted with the
+   segment green and ringed in it — so it reads as where the voice is, not as
+   one more hover affordance. Paused, it drops back to the plain ▶. */
+.play-from-here[data-playing] {
+  background: color-mix(in srgb, var(--speech-seg) 18%, var(--bg-elevated));
+  border-color: var(--speech-seg);
+}
+
+
+/* Window toggles (fullscreen, maximise) that are on: a tinted background so
+   the state reads without relying on the icon alone. */
+.is-active {
+  background: color-mix(in srgb, var(--accent, #6b9eff) 18%, transparent);
+  color: var(--text-primary) !important;
+}

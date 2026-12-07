@@ -1,0 +1,157 @@
+---
+name: pavilio-session-start
+description: THE skill for the word "resume" — "resume", "resume <project>", "resume work on X", "pick up where we left off" all mean this, never /pavilio-resume (that one needs an explicit handoff file path). Starts/resumes a project session by loading recent progress, PROJECT.md, and the active (un-archived) OpenSpec change dirs, then classifying the session's intent: build work enters planning mode via [[pavilio-grill]], while questions, meeting prep, note-digging, or reviews are answered directly with no grill and no change dir. Also on explicit `/pavilio-session-start`. Fast-entry form `/pavilio-session-start <project> <task>` skips the summary and goes straight at the task.
+---
+
+# Pavilio Session Start
+
+Start work on a project by loading context, checking in-progress plans, and entering planning mode.
+
+## Usage
+
+- `/pavilio-session-start [project]` — start/resume a project session (project name optional if previously set this conversation)
+- `/pavilio-session-start [project] <task description>` — fast-entry: skip summary, jump straight to designing the described task
+
+## Behavior
+
+**Path anchor (read this first):** every `projects/...` path below is relative to the **workspace repo root** (`git rev-parse --show-toplevel`, e.g. `/Users/.../git/prv/projects`). That repo is itself named `projects`, and the project folders live in its **`projects/` subdirectory** — so a project's notes dir is `<root>/projects/<name>/`. Do **not** collapse the `projects/projects` nesting: `<root>/<name>/` does not exist. The authoritative name→path map is the **Notes Path** column of `.projects.local.md` at the repo root — resolve the project against it and confirm the folder exists before loading anything.
+
+**Workspace rules first:** if the workspace `<root>/AGENTS.md` has not been read in this conversation yet, read it now, before project resolution and before any output. It holds the rules every answer follows: answer formatting (the closing `## 80/20` section), concision, close-the-loop questions, no secrets in notes, and writing for the voice. A slash command can start a conversation before the agent has opened it, so never assume an earlier turn did. Already read this conversation → don't re-read. The lazy rule below limits *project* context only; it never excuses skipping `AGENTS.md`.
+
+**Project resolution (in order):**
+1. `[project]` argument provided → look it up in `.projects.local.md`, use its Notes Path, remember it for this conversation
+2. No argument → run `pwd`; if it is inside `<root>/projects/<name>/...`, use that `<name>`
+3. Remembered from an earlier `/pavilio-session-start` call this conversation → use it
+4. None of the above → ask: "Which project do you want to start?" and wait for reply
+
+If the resolved folder is missing, say so and re-resolve via `.projects.local.md` — never guess a sibling path like `<root>/<name>/`.
+
+**Then follow the lazy start logic.** With no task known yet, read only the two files below plus the frontmatter of each active change's `proposal.md`, and nothing else — no git history beyond change ages, no `CONTEXT.md`, no `adr/`, no wiki pages, no repo code, no `tasks.md`, specs or `design.md`:
+
+1. Load the most recent progress file from `<root>/projects/[project]/progress/`
+2. Read `PROJECT.md` — the resume card: overview, repos + working rules, gotchas (always; capped at 60 lines for exactly this read). `STATUS.md` is **not** read at start; it holds meeting-driven state for [[pavilio-question]] / [[pavilio-manager]]. Read it only when the session turns out to be meeting prep or a status question.
+   - **Group siblings** — when PROJECT.md's frontmatter declares `group:`, scan the frontmatter of every other non-archived `projects/<p>/PROJECT.md` (skip `projects/archived/`) for the same `group:` and list each sibling: name, first sentence of its `## Overview`, and `[[<p>:PROJECT]]`. Read nothing else from sibling projects. No `group:` → no list.
+3. Derive **active work** by listing the un-archived change directories under the project's configured OpenSpec sources — a change dir under `openspec/changes/` that is **not** under `changes/archive/` (see [[pavilio-openspec-storage]]). There is no active-plan pointer file to read. For each one, read **only the frontmatter** of its `proposal.md` — the Change summary (`title`, `summary`) — all of them in **one shell pass** (bash and zsh alike; CRLF-safe, at most 20 lines per file), e.g.:
+
+   ```bash
+   find <changes-dir> -mindepth 1 -maxdepth 1 -type d ! -name archive | sort | while IFS= read -r d; do
+     echo "== ${d##*/}"
+     if [ -f "$d/proposal.md" ]; then
+       awk '{sub(/\r$/,"")} NR==1{if($0!="---"){print "[no frontmatter]";f=1;exit};next} $0=="---"{f=1;printf "%s",b;exit} NR>20{exit} {b=b $0 "\n"} END{if(!f)print (NR?"[unclosed frontmatter]":"[no frontmatter]")}' "$d/proposal.md"
+     elif [ -f "$d/design.md" ]; then echo "[no proposal] [design.md]"
+     else echo "[no proposal]"; fi
+   done
+   ```
+
+   Each `== <slug>` block prints either the frontmatter fields or one marker, which picks the backfill branch below: fields without `title:`/`summary:`, `[no frontmatter]` or `[unclosed frontmatter]` → backfill the proposal; `[no proposal] [design.md]` → design-only backfill; `[no proposal]` → neither file.
+
+   Do not open `tasks.md`, specs or `design.md`, and nothing below the frontmatter — except in the one-time backfill (below) for a change that has no Change summary yet.
+4. **Always display the last-session summary first** — regardless of how many active changes exist: describe in 1-3 sentences what we worked on yesterday/today (from the latest progress file), then state the recommended next step in a separate sentence. When the project has group siblings (step 2), show the group-siblings list right after the summary. Only the fast-entry variant skips this.
+5. **Branch on the active changes found:**
+
+   **None** → After the summary, ask: "What do you want to work on today?" Wait for reply, then **classify the intent** (see below) and take the matching lane — build work enters the workflow at **step 1: Design**; a question, meeting prep, or anything else with no diff at the end does not.
+
+   **One active change** → After the summary, render the **change table** (below) with its one row, followed by the change's slug and the question, as the turn's last lines:
+   ```
+   Change `<slug>`.
+   Continue this change, or do you have a different task?
+   ```
+   Wait for reply. If confirmed → the task is known: load its scope (below), read that change's `tasks.md` for the next unchecked task, and enter the workflow at **step 3: Execute**. If new task → treat as fast-entry with task description.
+
+   **Multiple active changes** → After the summary, render the **change table** (below), one row per change, then end the turn with the question on its own line after the table:
+   ```
+   Which change — reply with its `#` — or a different task?
+   ```
+   Wait for selection. The `#` column is the selection key — the user replies `1`; the table stands in for [[pavilio-ask]] rule 3's lettered list (numbered like rule 4's candidates, but pick one), and the table plus question form the self-contained final message (rule 6). Once a change is picked, name it by its slug in the next line.
+
+   **Change table** — columns `#`, `Title`, `Description`, `Age`; rows sorted by age, **newest first**, rows with `—` age last; no slug column. Put a blank line before it:
+
+   ```markdown
+   | # | Title | Description | Age |
+   |---|---|---|---|
+   | 1 | Per-machine preferences | Two panels on one workspace stop overwriting each other's preferences … | 6 days |
+   ```
+
+   - **Title** = frontmatter `title`; **Description** = frontmatter `summary`. A Title cell never holds a date prefix, a raw slug (when a Change summary exists) or a `Change:`/`Proposal:` prefix.
+   - **Age** source, in order: the dir's `YYYY-MM-DD-` prefix → else `git log --diff-filter=A --format=%as -- <dir> | tail -1` (the dir's first-add date) → else `—`. Buckets (N floored; singular when N is 1 — `1 day`, `1 week`, `1 month`, `1 year`): under 1 day → `today`; under 14 days → `N days`; under 8 weeks → `N weeks`; under 24 months → `N months`; else `N years`.
+
+   **Backfill (once per change)** — before rendering, for every active change missing a Change summary (see [[pavilio-openspec-storage]] § Proposal frontmatter):
+   - `proposal.md` lacks `title` or `summary` → derive them from its H1 and the first `## Why` paragraph (no `## Why` → the first prose paragraph after the H1) and write them into the frontmatter (add the block above the H1 if absent), **keeping any field that already exists**.
+   - No `proposal.md` but a `design.md` → derive them from `design.md`'s H1 and its first prose paragraph and create a minimal `proposal.md`: the frontmatter, an H1 `# Change: <slug>`, and the line `Backfilled at session start — the design lives in [design.md](design.md).`
+   - Neither file → write nothing; the row shows a slug-derived title (date prefix dropped, dashes to spaces, sentence case) and `—` as Description.
+   - Any backfill written → commit before rendering the table — workspace auto-sync sweeps dirty edits otherwise — in the repo that holds the change dir (the workspace store → the workspace repo; a repo-native `<repo>/openspec/` → that repo), on that repo's current branch. **One** commit per repo, message `<project>: backfill change summaries` (e.g. `pavilio: backfill change summaries`). Nothing backfilled → no commit, so a second start writes nothing.
+
+**Once the task is known** (reply to the question above, a selected change, or fast-entry), load context for that scope only, guided by `PROJECT.md`:
+- `CONTEXT.md` (if present) — the project glossary; with `wiki/`, walk on from it per `skills/pavilio-wiki/CONVENTIONS.md § Reading ladder` (the reading ladder: wiki index → ≤2 section indexes → ≤3 pages, no logging) instead of sweeping notes; no `wiki/` → `CONTEXT.md` whole, as before
+- `adr/` (if present) — **list filenames/titles only**, read a body only when the task touches it
+- the relevant change dir (`proposal.md`, `design.md`, `tasks.md`) and only the specs under `openspec/specs/` for the capabilities in scope
+- repo code only when the task needs it, via targeted reads
+
+**Wiki catch-up** (once per project per day — only the first session start of the day runs it, right after the project is resolved; it reads no wiki pages, so the lazy rule holds):
+1. `scripts/wiki config` → `sessionStartIngest` false → skip silently, ingest nothing.
+2. Daily gate: `${XDG_STATE_HOME:-$HOME/.local/state}/pavilio/wiki-catchup/<p>` (outside every repo, so auto-sync never commits it; per machine and user) holds today's date (`date +%F`) → skip silently, ingest nothing. Otherwise write today's date there (`mkdir -p` first) and go on — written before the checks below, so a day with nothing to ingest or a backlog too big to ingest still counts as done.
+3. No `projects/<p>/wiki/` → one line: `No wiki yet — /pavilio-wiki-migrate <p> to build it.` Ingest nothing.
+4. `scripts/wiki pending <p>` (no `--only`; any path a skill passes to `--only` is project-relative, e.g. `notes/<file>.md`). It already includes unledgered or changed top-level `wiki/raw/*.md` snapshots (migration's `context-snapshot-*.md` excepted), so a snapshot an interrupted ingest left behind counts too: 0 → `scripts/wiki backlog <p>`; any `create` or `update` slug (pages an earlier run left owed) → the same background `/pavilio-wiki <p> ingest` with the line `Wiki catch-up: updating <n> pages in the background.`, else nothing; 1–5 → spawn a **background** subagent running `/pavilio-wiki <p> ingest` (it locks, ingests and commits on its own) and show one line: `Wiki catch-up: ingesting <n> records in the background.`; >5 → one line: `Wiki has <n> pending records — /pavilio-wiki-migrate <p> to catch up.` Ingest nothing.
+5. Never wait on the subagent; its one-line report is shown when it lands.
+
+**Fast-entry variant** (`/pavilio-session-start [project] <task description>`):
+1. Read `<root>/AGENTS.md` if not yet read this conversation (as above), then load PROJECT.md silently (no display); the task is known, so apply the same lazy rule — load `CONTEXT.md` plus the reading ladder (as above), ADR titles, and the relevant change and specs for that scope
+2. Skip progress summary
+3. Classify the argument: a build task → enter the workflow at **step 1: Design** with it in hand. A question or a non-build ask ("what did we decide about X", "prep me for the call with Y") → answer it directly in the non-build lane; fast-entry is a shortcut past the summary, not a commitment to grill.
+
+## Classify the intent before choosing a workflow
+
+Not every session is build work. Once you know what the user wants to do, put it in one of two lanes — say which lane in one short line, then proceed.
+
+**Build lane** — a new feature, a change request, a bugfix, a refactor: anything that will end in a diff. → the four-step workflow below, starting at Design.
+
+**Non-build lane** — a question about the project, meeting prep, reading/summarising notes, digging through history, reviewing someone else's work, writing a memo or a ticket, planning-adjacent thinking with no code outcome. → **no grill, no change dir, no `tasks.md`.** Just do the thing, using the loaded context and whatever skill actually fits ([[pavilio-question]], [[pavilio-search]], [[pavilio-memo]], [[pavilio-memo-explain]], [[pavilio-code-review]], …). Don't route a question through a design process.
+
+**Unclear which lane?** Ask once — "Is this something we're going to build, or do you just want to talk it through?" — then stop and wait. Don't default to grilling.
+
+The one thing that holds in **both** lanes: never jump straight into editing source. In the build lane that means Design first; in the non-build lane it means there is nothing to edit in the first place. A non-build session that turns into build work mid-conversation switches lanes at that moment — grill then, not before.
+
+## Workflow after start (build lane)
+
+Build work lands in **planning mode**, never directly in code edits. Follow the four-step workflow:
+
+1. **Design → Plan** — [[pavilio-grill]]: stress-test the task against the project's `CONTEXT.md` and `adr/`. Sharpen terminology and surface hidden constraints; resolved terms go to the change's `design.md § Glossary` (never `CONTEXT.md` — archive-plan folds them in). Once you approve the design, grill invokes [[pavilio-writing-plans]] itself (its §6, mandatory) to write the bite-sized plan — don't invoke the plan writer by hand. Grill is finished only when the change dir holds all four of `proposal.md`, `design.md`, `specs/<capability>/spec.md`, `tasks.md`.
+2. **Execute** — [[pavilio-execute-plan]]: run the change's `tasks.md` task-by-task with review checkpoints. Enter here directly when an un-archived change dir already exists; if it is missing `tasks.md`, execute-plan writes the contract first (its step 1.0) rather than stalling. Check off each step as it lands.
+3. **Implement** — red-green-refactor for every feature or bugfix: write the failing test → see it fail → minimal implementation → see it pass → commit. (The per-step rhythm inside Execute.)
+
+## Open a progress file for this session
+
+Right after the project is resolved, **open `<root>/projects/[project]/progress/[date]-slug.md`** (create if missing, slug derived from the task or "wip" if undecided). This is the live notebook for the session — append to it as you go:
+
+- decisions and their rationale
+- problems hit + how they were solved (or remain open)
+- next steps and blockers as they emerge
+- context a future session would need
+
+### `wip` is a placeholder, not a filename
+
+A slug of `wip` means *"the theme isn't known yet"*. It is not allowed to survive a session that produced content. **The moment the session's actual theme is clear — the first real decision, the task being confirmed, the first file touched — rename the file** and say so in one line. Don't wait for session end, and don't ask permission: a slug is not a decision that needs approving.
+
+```bash
+# already committed (hourly auto-sync commits progress files) — use git mv
+cd <root> && git mv projects/<project>/progress/2026-07-28-wip.md \
+                   projects/<project>/progress/2026-07-28-unified-file-list-sidebar.md
+```
+
+Rules for the rename:
+- Slug = the session's theme, max 4 words, kebab-case, no date repetition.
+- Use `git mv` when the file is already tracked so history follows; a plain `mv` otherwise.
+- Never rename a progress file from a *previous* day — those are closed records, even if their slug is `wip`.
+- Renaming once is enough. If the theme shifts later, keep the name unless it is now actively misleading.
+
+[[pavilio-session-end]] then just verifies completeness and commits — it should not be the moment when context is first dumped from memory, nor the moment the file finally gets a real name.
+
+## Rules
+
+- `<root>/AGENTS.md` is read once per conversation, before the first output of this skill — in both the full and the fast-entry start — and every reply from then on follows its answer formatting, including the closing `## 80/20` section
+- Always remember the project for subsequent [[pavilio-session-end]] calls in this conversation
+- Use the `context-mode` MCP (`ctx_search`, `ctx_execute`, `ctx_execute_file`) for codebase exploration and any operation that would otherwise dump a large output into context. Do **not** fall back to `ls`/`find`/glob browsing — the one exception is the single change-listing pass in lazy-start step 3. If `context-mode` is not installed, prompt the user to install it from https://github.com/mksglu/context-mode and run `/context-mode:ctx-doctor` to verify.
+- Classify the intent before picking a workflow — **build work** begins with Design ([[pavilio-grill]]) and never jumps straight to code; **questions, meeting prep, note-digging, reviews, memos** skip grill entirely and are answered directly
+- Keep the in-session progress file focused on resume-context, not a transcript
+- Active changes are always shown as the change table (`#`, Title, Description, Age, newest first), read from `proposal.md` frontmatter only; a missing Change summary is backfilled once and committed as `<project>: backfill change summaries` in the repo holding the change dir, on its current branch
+- A `-wip.md` progress file must be renamed to its real theme as soon as that theme exists — same session, without being asked
