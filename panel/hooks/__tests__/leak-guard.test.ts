@@ -1,0 +1,189 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+/**
+ * panel/hooks/leak-guard.mjs — Claude Code `PreToolUse` hook on `Bash` that
+ * refuses `gh` text and `git push` ref names holding a blocked term, and any
+ * `git push --no-verify`, when the target is gmotyl/pavilio. Each case runs the
+ * real hook as a process against sandbox clones and a test-only list (`acme`).
+ */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const HOOK = join(HERE, "..", "leak-guard.mjs");
+const TERM = "acme";
+
+let sandbox: string;
+let pavilio: string;
+let archive: string;
+let listFile: string;
+
+function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const base = { ...process.env };
+  delete base.PAVILIO_BLOCKED_TERMS;
+  delete base.PAVILIO_BLOCKED_TERMS_FILE;
+  // Git exports these into hooks in linked worktrees; inherited, they would
+  // point every fixture git call at the real repository.
+  delete base.GIT_DIR;
+  delete base.GIT_WORK_TREE;
+  delete base.GIT_INDEX_FILE;
+  return {
+    ...base,
+    HOME: join(sandbox, "home"),
+    XDG_CONFIG_HOME: join(sandbox, "config"),
+    GIT_CONFIG_GLOBAL: join(sandbox, "gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+    PAVILIO_BLOCKED_TERMS_FILE: listFile,
+    ...extra,
+  };
+}
+
+function git(cwd: string, args: string[]) {
+  const r = spawnSync("git", args, { cwd, env: env(), encoding: "utf8" });
+  expect(r.status, `git ${args.join(" ")}: ${r.stderr}`).toBe(0);
+}
+
+function clone(name: string, origin: string) {
+  const dir = join(sandbox, name);
+  mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  git(dir, ["remote", "add", "origin", origin]);
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  git(dir, ["add", "README.md"]);
+  git(dir, ["commit", "-q", "-m", "init"]);
+  return dir;
+}
+
+function run(payload: unknown, extra: Record<string, string> = {}) {
+  const r = spawnSync(process.execPath, [HOOK], {
+    env: env(extra),
+    encoding: "utf8",
+    input: typeof payload === "string" ? payload : JSON.stringify(payload),
+  });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+function bash(command: string, cwd: string) {
+  return {
+    session_id: "s",
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command },
+    cwd,
+  };
+}
+
+function expectDeny(r: ReturnType<typeof run>) {
+  expect(r.status).toBe(0);
+  const out = JSON.parse(r.stdout) as {
+    hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string };
+  };
+  expect(out.hookSpecificOutput.hookEventName).toBe("PreToolUse");
+  expect(out.hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(out.hookSpecificOutput.permissionDecisionReason.toLowerCase()).not.toContain(TERM);
+  expect(r.stderr.toLowerCase()).not.toContain(TERM);
+  return out.hookSpecificOutput.permissionDecisionReason;
+}
+
+function expectAllow(r: ReturnType<typeof run>) {
+  expect(r.status).toBe(0);
+  expect(r.stdout).toBe("");
+}
+
+beforeEach(() => {
+  sandbox = mkdtempSync(join(tmpdir(), "leak-guard-"));
+  mkdirSync(join(sandbox, "home"));
+  writeFileSync(join(sandbox, "gitconfig"), "");
+  listFile = join(sandbox, "blocked-terms");
+  writeFileSync(listFile, `# test-only list\n${TERM}\n`);
+  pavilio = clone("pavilio", "https://github.com/gmotyl/pavilio.git");
+  archive = clone("archive", "git@github.com:gmotyl/pavilio-archive.git");
+});
+
+afterEach(() => {
+  rmSync(sandbox, { recursive: true, force: true });
+});
+
+describe("leak-guard hook", () => {
+  it("denies gh pr create whose body holds a term, without naming it", () => {
+    expectDeny(run(bash(`gh pr create --title "fix" --body "works for ACME too"`, pavilio)));
+    // A heredoc body inside a compound command, after a cd into the clone.
+    const heredoc = `cd ${pavilio} && gh pr create --title "fix" --body "$(cat <<'EOF'\nNotes about ${TERM}.\nEOF\n)"`;
+    expectDeny(run(bash(heredoc, sandbox)));
+    // The ssh form of the origin URL counts too.
+    const ssh = clone("ssh", "git@github.com:gmotyl/pavilio");
+    expectDeny(run(bash(`gh pr comment 1 --body "${TERM}"`, ssh)));
+    // Control: clean text passes.
+    expectAllow(run(bash(`gh pr create --title "fix" --body "works for example.com"`, pavilio)));
+  });
+
+  it("denies a body-file holding a term", () => {
+    writeFileSync(join(pavilio, "notes.md"), `Mentions ${TERM}.\n`);
+    writeFileSync(join(pavilio, "clean.md"), "Nothing to see.\n");
+    expectDeny(run(bash("gh pr create --title fix --body-file notes.md", pavilio)));
+    expectDeny(run(bash("gh issue create --title fix -F notes.md", pavilio)));
+    expectDeny(run(bash(`gh pr edit 3 -R gmotyl/pavilio --body-file=${join(pavilio, "notes.md")}`, sandbox)));
+    expectAllow(run(bash("gh pr create --title fix --body-file clean.md", pavilio)));
+  });
+
+  it("checks -R gmotyl/pavilio from any cwd", () => {
+    expectDeny(run(bash(`gh issue create -R gmotyl/pavilio --title "${TERM}" --body x`, sandbox)));
+    expectDeny(run(bash(`gh pr create --repo GMOTYL/Pavilio --title x --body "${TERM}"`, archive)));
+    expectDeny(run(bash(`gh pr create --repo=github.com/gmotyl/pavilio --title x --body "${TERM}"`, archive)));
+  });
+
+  it("allows the same text for another repo", () => {
+    const cmd = `gh pr create --title fix --body "works for ${TERM}"`;
+    expectAllow(run(bash(cmd, archive)));
+    expectAllow(run(bash(`${cmd} -R gmotyl/pavilio-archive`, pavilio)));
+    expectAllow(run(bash(`${cmd} -R example/other`, pavilio)));
+    expectAllow(run(bash(cmd, sandbox)));
+  });
+
+  it("denies git push --no-verify to pavilio", () => {
+    const reason = expectDeny(run(bash("git push --no-verify origin main", pavilio)));
+    expect(reason).toContain("without --no-verify");
+    expectDeny(run(bash("git push --no-verify", pavilio)));
+    expectDeny(run(bash(`git -C ${pavilio} push --no-verify -u origin main`, sandbox)));
+    expectDeny(run(bash("git push --no-verify https://github.com/gmotyl/pavilio main", archive)));
+    // Another repo is not this hook's business.
+    expectAllow(run(bash("git push --no-verify origin main", archive)));
+    expectAllow(run(bash("git push origin main", pavilio)));
+  });
+
+  it("denies a branch name holding a term", () => {
+    expectDeny(run(bash(`git push -u origin feat/${TERM}-fix`, pavilio)));
+    expectDeny(run(bash(`git push origin HEAD:refs/heads/${TERM.toUpperCase()}`, pavilio)));
+    // No refspec: the current branch is what gets pushed.
+    git(pavilio, ["checkout", "-q", "-b", `feat/${TERM}-local`]);
+    expectDeny(run(bash("git push", pavilio)));
+    expectDeny(run(bash("git push -u origin HEAD", pavilio)));
+    expectAllow(run(bash(`git push -u origin feat/${TERM}-fix`, archive)));
+  });
+
+  it("fails open on a bad payload", () => {
+    const bad = run("{not json");
+    expectAllow(bad);
+    expect(bad.stderr.trim().split("\n")).toHaveLength(1);
+
+    // An unreadable list: allow, one stderr line, the term never shown.
+    const missing = run(bash(`gh pr create --body "${TERM}"`, pavilio), {
+      PAVILIO_BLOCKED_TERMS_FILE: join(sandbox, "no-such-list"),
+    });
+    expectAllow(missing);
+    expect(missing.stderr.trim().split("\n")).toHaveLength(1);
+    expect(missing.stderr.toLowerCase()).not.toContain(TERM);
+
+    // Not a Bash call: allowed without a word.
+    const read = run({ tool_name: "Read", tool_input: { file_path: "/x" }, cwd: pavilio });
+    expectAllow(read);
+    expect(read.stderr).toBe("");
+  });
+});

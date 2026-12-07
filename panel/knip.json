@@ -4,6 +4,7 @@
     "hooks/speak-question.mjs",
     "hooks/speak-response.mjs",
     "hooks/speak-response-codex.mjs",
+    "hooks/leak-guard.mjs",
     "scripts/install-speech-hook.mjs",
     "public/sw.js",
     "server/lib/sync-role-cli.ts",
