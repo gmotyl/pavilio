@@ -146,13 +146,24 @@ describe("blocked-terms", () => {
     expect(r.stderr.toLowerCase()).not.toContain("acme");
   });
 
-  it("does not treat a +++ diff header as an added line", () => {
+  it("fails on a path added then renamed away inside the range", () => {
     const base = git(["rev-parse", "HEAD"]);
-    // The path holds the term only in the intermediate commit's diff header.
+    // Clean content; the term is only in the intermediate commit's path.
     commit("acme/x.txt", "clean\n", "add x");
+    const adding = git(["rev-parse", "--short", "HEAD"]);
     git(["mv", "acme/x.txt", "x.txt"]);
     git(["commit", "-q", "-m", "move x"]);
-    expect(run([`${base}..HEAD`], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const moving = git(["rev-parse", "--short", "HEAD"]);
+    // The tip's tree and paths are clean, so only the range finds it.
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run([`${base}..HEAD`], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`blocked term in a path added by commit ${adding}`);
+    expect(r.stderr).not.toContain(moving);
+    // The +++ header is judged as a path, never as an added line.
+    expect(r.stderr).not.toContain("line added");
+    expect(r.stderr).not.toContain("x.txt");
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
   });
 
   it("scans the tree at --rev instead of HEAD", () => {
