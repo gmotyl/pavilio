@@ -1,0 +1,190 @@
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+/**
+ * install-leak-guard.mjs registers panel/hooks/leak-guard.mjs as a Claude Code
+ * `PreToolUse` hook matched on `Bash`. Every run gets HOME inside a temp dir:
+ * the installer resolves ~/.claude/settings.json from HOME, so the developer's
+ * real settings are never read or written.
+ */
+const TEST_DIR = dirname(fileURLToPath(import.meta.url));
+const PANEL = resolve(TEST_DIR, "..", "..");
+const REPO = resolve(PANEL, "..");
+const SCRIPT = join(PANEL, "scripts", "install-leak-guard.mjs");
+
+const MARKER = "panel/hooks/leak-guard.mjs";
+// Resolved the way the installer resolves it: from its own location.
+const HOOK_PATH = join(PANEL, "hooks", "leak-guard.mjs");
+const HOOK_COMMAND = `node "${HOOK_PATH}"`;
+
+interface HookCommand {
+  type?: string;
+  command?: string;
+}
+interface HookEntry {
+  matcher?: string;
+  hooks?: HookCommand[];
+}
+interface Settings {
+  hooks?: Record<string, HookEntry[]>;
+  [key: string]: unknown;
+}
+
+// What install:speech leaves behind — the entries this installer must not touch.
+const SPEECH_STOP: HookEntry = {
+  hooks: [{ type: "command", command: 'node "/somewhere/panel/hooks/speak-response.mjs"' }],
+};
+const SPEECH_QUESTION: HookEntry = {
+  matcher: "AskUserQuestion",
+  hooks: [{ type: "command", command: 'node "/somewhere/panel/hooks/speak-question.mjs"' }],
+};
+
+let sandbox: string;
+let home: string;
+let settingsPath: string;
+
+function sandboxEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, ...extra };
+  // A hook-run suite inherits git's absolute GIT_DIR; nothing here may follow it.
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+
+function run() {
+  const res = spawnSync(process.execPath, [SCRIPT], { env: sandboxEnv(), encoding: "utf8" });
+  return { status: res.status, output: `${res.stdout}${res.stderr}` };
+}
+
+function readSettings(): Settings {
+  return JSON.parse(readFileSync(settingsPath, "utf8")) as Settings;
+}
+
+function writeSettings(settings: Settings) {
+  mkdirSync(dirname(settingsPath), { recursive: true });
+  writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+}
+
+/** Every PreToolUse command that references the leak-guard hook. */
+function leakGuardCommands(settings: Settings): string[] {
+  return (settings.hooks?.PreToolUse ?? []).flatMap((entry) =>
+    (entry.hooks ?? [])
+      .map((hook) => hook.command ?? "")
+      .filter((command) => command.includes(MARKER)),
+  );
+}
+
+beforeEach(() => {
+  sandbox = mkdtempSync(join(tmpdir(), "install-leak-guard-"));
+  home = join(sandbox, "home");
+  mkdirSync(home, { recursive: true });
+  settingsPath = join(home, ".claude", "settings.json");
+});
+
+afterEach(() => {
+  rmSync(sandbox, { recursive: true, force: true });
+});
+
+describe("install-leak-guard", () => {
+  it("adds one PreToolUse Bash entry and keeps the speech hooks", () => {
+    writeSettings({ model: "opus", hooks: { Stop: [SPEECH_STOP], PreToolUse: [SPEECH_QUESTION] } });
+
+    const res = run();
+    expect(res.status, res.output).toBe(0);
+
+    const settings = readSettings();
+    expect(settings.model).toBe("opus");
+    expect(settings.hooks?.Stop).toEqual([SPEECH_STOP]);
+    expect(settings.hooks?.PreToolUse).toEqual([
+      SPEECH_QUESTION,
+      { matcher: "Bash", hooks: [{ type: "command", command: HOOK_COMMAND }] },
+    ]);
+  });
+
+  it("is idempotent", () => {
+    writeSettings({ hooks: { PreToolUse: [SPEECH_QUESTION] } });
+
+    expect(run().status).toBe(0);
+    const first = readFileSync(settingsPath, "utf8");
+    expect(run().status).toBe(0);
+
+    expect(readFileSync(settingsPath, "utf8")).toBe(first);
+    expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);
+  });
+
+  it("replaces an entry from a moved clone", () => {
+    const old = { type: "command", command: 'node "/old/clone/panel/hooks/leak-guard.mjs"' };
+    writeSettings({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [old] }, SPEECH_QUESTION] } });
+
+    expect(run().status).toBe(0);
+
+    const settings = readSettings();
+    expect(leakGuardCommands(settings)).toEqual([HOOK_COMMAND]);
+    expect(settings.hooks?.PreToolUse).toContainEqual(SPEECH_QUESTION);
+  });
+
+  it("creates the settings file when there is none", () => {
+    expect(run().status).toBe(0);
+    expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);
+  });
+
+  it("refuses a settings file that is not JSON and leaves it alone", () => {
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    writeFileSync(settingsPath, "{ not json");
+
+    const res = run();
+    expect(res.status).not.toBe(0);
+    expect(readFileSync(settingsPath, "utf8")).toBe("{ not json");
+  });
+});
+
+describe("scripts/setup:claude-code", () => {
+  /**
+   * The setup script works on its own repo root, so it runs as a copy inside the
+   * sandbox (with the installer and its lib beside it) — the skills it links and
+   * the .claude/ it writes land in the sandbox, not in this checkout. A stub
+   * `claude` on PATH satisfies the "CLI installed" check.
+   */
+  it("installs the leak guard", () => {
+    const repo = join(sandbox, "repo");
+    const bin = join(sandbox, "bin");
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    mkdirSync(join(repo, "panel", "scripts", "lib"), { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    copyFileSync(join(REPO, "scripts", "setup:claude-code"), join(repo, "scripts", "setup:claude-code"));
+    copyFileSync(SCRIPT, join(repo, "panel", "scripts", "install-leak-guard.mjs"));
+    copyFileSync(
+      join(PANEL, "scripts", "lib", "claude-settings.mjs"),
+      join(repo, "panel", "scripts", "lib", "claude-settings.mjs"),
+    );
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(bin, "claude"), 0o755);
+    writeSettings({ hooks: { Stop: [SPEECH_STOP] } });
+
+    const res = spawnSync("bash", [join(repo, "scripts", "setup:claude-code")], {
+      env: sandboxEnv({ PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH ?? ""}` }),
+      encoding: "utf8",
+      input: "",
+    });
+    expect(res.status, `${res.stdout}${res.stderr}`).toBe(0);
+
+    const settings = readSettings();
+    expect(settings.hooks?.Stop).toEqual([SPEECH_STOP]);
+    expect(leakGuardCommands(settings)).toEqual([
+      `node "${join(repo, "panel", "hooks", "leak-guard.mjs")}"`,
+    ]);
+  });
+});

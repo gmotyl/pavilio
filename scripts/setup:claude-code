@@ -90,6 +90,14 @@ for name in $(retired_skills); do
     fi
 done
 
+# The leak-guard PreToolUse hook (panel/hooks/leak-guard.mjs) in ~/.claude/settings.json:
+# refuses `gh` text, branch names and `git push --no-verify` that would publish a blocked
+# term to the public repo. Idempotent, keeps every other hook, so `pnpm pull` re-applies it.
+if [ -f panel/scripts/install-leak-guard.mjs ]; then
+    echo "🛡️  Installing the leak-guard hook..."
+    node panel/scripts/install-leak-guard.mjs
+fi
+
 # Create .claude/settings.json if it doesn't exist
 if [ ! -f ".claude/settings.json" ]; then
     cat > ".claude/settings.json" << 'EOFCONFIG'

@@ -6,6 +6,7 @@
     "hooks/speak-response-codex.mjs",
     "hooks/leak-guard.mjs",
     "scripts/install-speech-hook.mjs",
+    "scripts/install-leak-guard.mjs",
     "public/sw.js",
     "server/lib/sync-role-cli.ts",
     "server/lib/machine-id-cli.ts"

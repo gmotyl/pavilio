@@ -44,8 +44,12 @@ const NEW_CONFIG_MODE = 0o600;
  * account on the machine can read their API tokens. The mode is stamped on the
  * temp file before the rename rather than on the target after it, so the
  * permissive window never exists at the real path.
+ *
+ * `tmpSuffix` names the temp file beside the target. Each installer passes its
+ * own, so two installers writing the same settings file never share (and so
+ * never clobber) one temp file.
  */
-export function writeFileAtomically(targetPath, text) {
+export function writeFileAtomically(targetPath, text, { tmpSuffix = ".install.tmp" } = {}) {
   mkdirSync(dirname(targetPath), { recursive: true });
   // statSync, not existsSync-then-stat: one syscall, and a file that vanishes
   // between the two would otherwise throw where it should fall back.
@@ -55,7 +59,7 @@ export function writeFileAtomically(targetPath, text) {
   } catch {
     // No existing file to inherit from; the conservative default stands.
   }
-  const tmpPath = `${targetPath}.install-speech-hook.tmp`;
+  const tmpPath = `${targetPath}${tmpSuffix}`;
   try {
     // `mode` on the write covers creation (umask still applies to it), chmod
     // then pins the exact bits — including on a stale temp file we reused.
@@ -126,6 +130,6 @@ export function pruneRegistration(hooks, { event, marker }) {
   else if (event in hooks) delete hooks[event];
 }
 
-export function writeSettings(settingsPath, settings) {
-  writeFileAtomically(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+export function writeSettings(settingsPath, settings, options) {
+  writeFileAtomically(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, options);
 }

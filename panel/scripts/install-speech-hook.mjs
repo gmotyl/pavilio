@@ -62,6 +62,9 @@ import {
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
+// This installer's temp-file name beside every config it rewrites atomically.
+const WRITE_OPTIONS = { tmpSuffix: ".install-speech-hook.tmp" };
+
 // HOME first so a test (or a scripted install into another account) can redirect
 // the whole operation; homedir() is the fallback for platforms without HOME.
 const home = process.env.HOME || homedir();
@@ -186,7 +189,7 @@ const claudeTarget = {
   name: "claude",
   root: claudeRoot,
   install() {
-    writeSettings(settingsPath, withOurHooks(readSettings(settingsPath)));
+    writeSettings(settingsPath, withOurHooks(readSettings(settingsPath)), WRITE_OPTIONS);
     // One `claude: …` line, then one indented continuation per registration —
     // the per-agent report stays one line per agent.
     return [
@@ -203,7 +206,7 @@ const claudeTarget = {
     if (!existsSync(settingsPath)) {
       return `Nothing to remove — ${settingsPath} does not exist.`;
     }
-    writeSettings(settingsPath, withoutOurHooks(readSettings(settingsPath)));
+    writeSettings(settingsPath, withoutOurHooks(readSettings(settingsPath)), WRITE_OPTIONS);
     return `Removed the speech hooks from ${settingsPath}`;
   },
 };
@@ -335,7 +338,7 @@ function readCodexConfig() {
 }
 
 function writeCodexConfig(text) {
-  writeFileAtomically(codexConfigPath, text);
+  writeFileAtomically(codexConfigPath, text, WRITE_OPTIONS);
 }
 
 const codexTarget = {
