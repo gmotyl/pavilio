@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Blocked-terms guard: refuse a push (or fail CI) when the tracked tree, a
-# tracked path, or a commit message in the pushed range matches a term from a
-# private list — employer and client names, internal hostnames, people's names.
+# tracked path, a commit message or a line a commit adds in the pushed range
+# matches a term from a private list — employer and client names, internal hostnames, people's names.
 #
 # The list itself never lives in this repository: a public list of the words
 # you must not publish would publish them. It comes from, in order:
@@ -11,12 +11,20 @@
 # One case-insensitive extended regex per line; blank lines and lines starting
 # with `#` are ignored.
 #
-#   blocked-terms [--require] [<rev-range>]
+#   blocked-terms [--require] [--rev <sha>] [<rev-range>]
+#   blocked-terms [--require] --text
 #
 # --require   fail (exit 2) when no list is configured; CI passes it so a
 #             missing secret cannot turn the check into a silent pass. Without
 #             it a missing list is a quiet no-op — contributors have no list.
-# <rev-range> also scan the commit messages in this range (e.g. origin/main..HEAD).
+# --rev <sha> scan the tree and paths at <sha> instead of HEAD, so pre-push can
+#             check a ref that is not checked out.
+# <rev-range> also scan this range (e.g. origin/main..HEAD): each commit's
+#             message and every line it adds. A term added and removed again
+#             inside the range still fails — the intermediate blob is published
+#             with the branch.
+# --text      scan stdin only (a PR title/body, a command); no tree, path or
+#             range checks.
 #
 # Matches are reported as path:line or a commit hash only, never the matched
 # text, so the report cannot leak a term into a public CI log.
@@ -26,13 +34,24 @@ set -u
 
 require=0
 range=""
-for arg in "$@"; do
-  case "$arg" in
+rev=HEAD
+text=0
+while [ $# -gt 0 ]; do
+  case "$1" in
     --require) require=1 ;;
-    -*) echo "blocked-terms: unknown option $arg" >&2; exit 2 ;;
-    *) range="$arg" ;;
+    --text) text=1 ;;
+    --rev)
+      if [ $# -lt 2 ]; then echo "blocked-terms: --rev needs a commit" >&2; exit 2; fi
+      rev="$2"; shift ;;
+    -*) echo "blocked-terms: unknown option $1" >&2; exit 2 ;;
+    *) range="$1" ;;
   esac
+  shift
 done
+if [ "$text" = 1 ] && { [ -n "$range" ] || [ "$rev" != HEAD ]; }; then
+  echo "blocked-terms: --text takes no --rev or range" >&2
+  exit 2
+fi
 
 patterns="$(mktemp)"
 trap 'rm -f "$patterns"' EXIT
@@ -54,10 +73,24 @@ if [ ! -s "$patterns" ]; then
   exit 0
 fi
 
+# Stdin only: the text is never echoed back.
+if [ "$text" = 1 ]; then
+  if grep -q -i -E -f "$patterns"; then
+    echo "blocked-terms: blocked term in the text (not shown, to keep it out of public logs)" >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
+  echo "blocked-terms: bad revision $rev" >&2
+  exit 2
+fi
+
 found=0
 
-# Tracked content at HEAD: path:line only.
-hits="$(git grep -I -i -n -E -f "$patterns" HEAD -- . 2>/dev/null | cut -d: -f2,3)"
+# Tracked content at $rev: path:line only (git grep prefixes "<rev>:").
+hits="$(git grep -I -i -n -E -f "$patterns" "$rev" -- . 2>/dev/null | cut -d: -f2,3)"
 if [ -n "$hits" ]; then
   echo "blocked-terms: blocked term in tracked content:" >&2
   # A path that itself holds a term is masked; the path check below counts it.
@@ -72,13 +105,13 @@ if [ -n "$hits" ]; then
 fi
 
 # Tracked paths.
-names="$(git ls-tree -r --name-only HEAD | grep -i -E -f "$patterns" | wc -l)"
+names="$(git ls-tree -r --name-only "$rev" | grep -i -E -f "$patterns" | wc -l)"
 if [ "$names" -gt 0 ]; then
   echo "blocked-terms: blocked term in $names tracked path(s)" >&2
   found=1
 fi
 
-# Commit messages in the range: hash only.
+# Commit messages and added lines in the range: hash only.
 if [ -n "$range" ]; then
   if ! git rev-list "$range" >/dev/null 2>&1; then
     echo "blocked-terms: bad range $range" >&2
@@ -87,6 +120,16 @@ if [ -n "$range" ]; then
   for c in $(git rev-list "$range"); do
     if git log -1 --format=%B "$c" | grep -q -i -E -f "$patterns"; then
       echo "blocked-terms: blocked term in the message of commit $(git rev-parse --short "$c")" >&2
+      found=1
+    fi
+    # Lines the commit adds (a merge: against its first parent). Only hunk
+    # bodies count: the awk drops each file header, `+++ b/<path>` included,
+    # so a path is judged by the path check and not here.
+    if git diff-tree -p -r --root --no-color --no-ext-diff --no-textconv --no-commit-id \
+        --diff-merges=first-parent "$c" \
+      | awk '/^diff --git /{h=1; next} /^@@/{h=0; next} !h && /^\+/{print substr($0, 2)}' \
+      | grep -q -i -E -f "$patterns"; then
+      echo "blocked-terms: blocked term in a line added by commit $(git rev-parse --short "$c")" >&2
       found=1
     fi
   done
