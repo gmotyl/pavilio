@@ -167,6 +167,56 @@ describe("blocked-terms", () => {
     expect(run(["--rev", "nope"], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(2);
   });
 
+  it("checks the paths at --rev too", () => {
+    git(["checkout", "-q", "-b", "other"]);
+    commit("acme/b.txt", "clean\n", "add b");
+    const other = git(["rev-parse", "HEAD"]);
+    git(["checkout", "-q", "main"]);
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run(["--rev", other], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("1 tracked path(s)");
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
+  });
+
+  it("fails on a term introduced only by a merge commit", () => {
+    const base = git(["rev-parse", "HEAD"]);
+    git(["checkout", "-q", "-b", "side"]);
+    commit("side.txt", "clean\n", "side work");
+    git(["checkout", "-q", "main"]);
+    commit("main.txt", "clean\n", "main work");
+    // An "evil merge": neither parent holds the line, only the merge itself.
+    git(["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    writeFileSync(join(repo, "evil.txt"), "visit acme.example.com\n");
+    git(["add", "--", "evil.txt"]);
+    git(["commit", "-q", "-m", "merge side"]);
+    const merge = git(["rev-parse", "--short", "HEAD"]);
+    commit("evil.txt", "clean\n", "tidy");
+    // The final tree is clean, so only the range finds it.
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run([`${base}..HEAD`], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`commit ${merge}`);
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
+  });
+
+  it("a malformed list exits 2 without printing it", () => {
+    commit("a.txt", "acme\n");
+    const base = git(["rev-parse", "HEAD~1"]);
+    const terms = { PAVILIO_BLOCKED_TERMS: "example\\.com\nacme(" };
+    for (const r of [
+      runFull([], terms),
+      runFull([`${base}..HEAD`], terms),
+      runFull(["--text"], terms, "acme\n"),
+    ]) {
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("invalid");
+      expect(r.stdout.toLowerCase()).not.toContain("acme");
+      expect(r.stderr.toLowerCase()).not.toContain("acme");
+      expect(r.stderr.toLowerCase()).not.toContain("example");
+    }
+  });
+
   it("--text fails on a matching stdin and ignores the tree", () => {
     // A dirty tree must not leak into --text: stdin decides alone.
     commit("c.txt", "acme\n");

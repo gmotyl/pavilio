@@ -29,7 +29,8 @@
 # Matches are reported as path:line or a commit hash only, never the matched
 # text, so the report cannot leak a term into a public CI log.
 #
-# Exit: 0 clean or no list, 1 a blocked term found, 2 usage / missing list.
+# Exit: 0 clean or no list, 1 a blocked term found, 2 usage / missing or
+# invalid list.
 set -u
 
 require=0
@@ -71,6 +72,15 @@ if [ ! -s "$patterns" ]; then
     exit 2
   fi
   exit 0
+fi
+
+# A pattern grep cannot compile makes every later grep exit 2, which the
+# checks below would read as "no match". Fail closed instead, and keep grep's
+# own message out of the log, since it could quote the list.
+grep -q -i -E -f "$patterns" </dev/null 2>/dev/null
+if [ $? = 2 ]; then
+  echo "blocked-terms: the list has an invalid pattern (not shown, to keep it out of public logs)" >&2
+  exit 2
 fi
 
 # Stdin only: the text is never echoed back.
