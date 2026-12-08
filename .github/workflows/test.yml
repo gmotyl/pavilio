@@ -26,10 +26,12 @@ jobs:
 
       # The commits this run adds, for the leak guard below: the PR's commits, or
       # every commit a push to main brought (github.event.before..HEAD), not just
-      # the tip. When `before` is unusable (a new branch, or a force push whose
-      # old tip was not fetched) it falls back to the pushed commit, and to the
-      # whole history when that has no parent. Event values reach the script
-      # only through env:, never interpolated into it.
+      # the tip. When `before` is unusable (a first push, or a force push whose
+      # old tip was not fetched) it is unknown which commits are new, so the
+      # whole history reachable from HEAD is scanned (`HEAD` as the range:
+      # `git rev-list HEAD` for blocked-terms, `git log HEAD` for gitleaks).
+      # Event values reach the script only through env:, never interpolated
+      # into it.
       - name: Scan range
         env:
           EVENT: ${{ github.event_name }}
@@ -40,8 +42,6 @@ jobs:
             range="origin/$BASE_REF..HEAD"
           elif [ -n "$BEFORE" ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             range="$BEFORE..HEAD"
-          elif git rev-parse --verify --quiet 'HEAD~1^{commit}' >/dev/null; then
-            range="HEAD~1..HEAD"
           else
             range="HEAD"
           fi
