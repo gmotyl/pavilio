@@ -16,10 +16,14 @@
  *   of any `--body-file`/`-F`/`--notes-file`/`--input` file (and `gh api`
  *   `-F key=@file` fields), of a `< file` stdin redirect or a piped `cat file`,
  *   and of `$(cat file)`/`$(< file)` substitutions, goes through
- *   `scripts/git-hooks/blocked-terms --text`. A match → deny. A stdin body
- *   whose source cannot be determined → deny (fail closed, see checkGh).
+ *   `scripts/git-hooks/blocked-terms --text`. A match → deny. `/dev/stdin`,
+ *   `/dev/fd/0` and `/proc/self/fd/0` count as `-`. A stdin body whose source
+ *   cannot be determined, or a `<(…)` process substitution → deny (fail
+ *   closed, see checkGh).
  * - `git push …`: `--no-verify` (or a prefix git accepts for it), or a
  *   core.hooksPath override (`-c`, `--config-env`, `GIT_CONFIG_*`) or `HUSKY=0`
+ *   — on the command, exported earlier in the command line, or inherited by
+ *   this hook — or a `git config core.hooksPath …` earlier in the command line
  *   → deny (the pre-push hook is the backstop those skip). Otherwise every
  *   pushed ref name (CLI refspecs, configured `remote.<name>.push`, `--mirror`)
  *   goes through the same check.
@@ -43,6 +47,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const MATCHER = join(HERE, "..", "..", "scripts", "git-hooks", "blocked-terms");
 const TARGET = "gmotyl/pavilio";
 const GH_TEXT_COMMANDS = new Set(["pr", "issue", "api", "release", "gist"]);
+// Paths that read the process's own stdin, exactly as `-` does.
+const STDIN_PATHS = new Set(["-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]);
 
 const REASON_TEXT =
   "leak-guard: this command would publish a blocked term to gmotyl/pavilio " +
@@ -424,9 +430,15 @@ function checkGh(words, args, env, cwd, fullText) {
   } else {
     files.push(...optionValues(args, "-F", null)); // --body-file / --notes-file
   }
-  files.push(...substitutionFiles(fullText));
-  const parts = [fullText, ...files.map((f) => readIfFile(cwd, f))];
-  if (files.includes("-")) {
+  // `<(cmd)` splits into a bare `<` word (the parenthesis separates commands);
+  // it becomes a /dev/fd path holding another command's output: unknowable.
+  // Any fd other than 0 is the same story.
+  if (files.some((f) => f === "<" || f.startsWith("<(") || (!STDIN_PATHS.has(f) && /^\/(?:dev|proc\/self)\/fd\/\d+$/.test(f)))) {
+    deny(REASON_STDIN);
+  }
+  const sources = [...files.map((f) => (STDIN_PATHS.has(f) ? "-" : f)), ...substitutionFiles(fullText)];
+  const parts = [fullText, ...sources.map((f) => readIfFile(cwd, f))];
+  if (sources.includes("-")) {
     const stdin = stdinText(words, args, cwd);
     // Fail closed on purpose: stdin piped from an arbitrary command (e.g.
     // `git log | gh pr create --body-file -`) is invisible to this hook, and
@@ -466,7 +478,18 @@ function hooksOverridden(env, config) {
   return Object.entries(env).some(([k, v]) => /^GIT_CONFIG_KEY_\d+$/.test(k) && isHooksPath(v));
 }
 
-function checkPush(args, cwd, env, config) {
+/**
+ * True for a `git config` call that writes core.hooksPath: the key as an
+ * argument, minus the read-only and removing forms (`--get*`, `--list`,
+ * `--unset*`, and the `get`/`list`/`unset` subcommands of git ≥ 2.46).
+ */
+function setsHooksPath(args) {
+  if (!args.some((a) => a.toLowerCase() === "core.hookspath")) return false;
+  const readOnly = /^(?:--get|--get-all|--get-regexp|--get-urlmatch|-l|--list|--unset|--unset-all|get|list|unset)$/;
+  return !args.some((a) => readOnly.test(a));
+}
+
+function checkPush(args, cwd, env, config, hooksConfigured) {
   const positional = [];
   let noVerify = false;
   let all = false;
@@ -494,7 +517,7 @@ function checkPush(args, cwd, env, config) {
   const url = /[:/]/.test(remote) ? remote : remoteUrl(cwd, remote, true);
   if (!isTarget(url)) return;
   if (noVerify) deny(REASON_NO_VERIFY);
-  if (hooksOverridden(env, config)) deny(REASON_HOOKS);
+  if (hooksConfigured || hooksOverridden(env, config)) deny(REASON_HOOKS);
 
   const names = [];
   let refspecs = positional.slice(1);
@@ -544,23 +567,37 @@ function parseGit(args, cwd) {
 
 const MAX_SHELL_DEPTH = 4;
 
-function check(command, startCwd, depth = 0) {
+/**
+ * `exported`: variables `export`ed earlier in the command line (a child shell
+ * inherits its parent's). `state.hooksConfigured`: a `git config` call earlier
+ * in the command line wrote core.hooksPath — a file write, so it outlives the
+ * child shell that made it.
+ */
+function check(command, startCwd, depth = 0, inherited = {}, state = { hooksConfigured: false }) {
   let cwd = startCwd;
+  const exported = { ...inherited };
   for (const words of splitCommands(command)) {
     const u = unwrap(words);
     if (u.shell !== undefined) {
-      // `bash -c "<cmd>"`: a command of its own, in a child shell (its cd stays inside).
-      if (depth < MAX_SHELL_DEPTH) check(u.shell, cwd, depth + 1);
+      // `bash -c "<cmd>"`: a command of its own, in a child shell (its cd and
+      // exports stay inside).
+      if (depth < MAX_SHELL_DEPTH) check(u.shell, cwd, depth + 1, { ...exported, ...u.env }, state);
       continue;
     }
     const { env, prog, args } = u;
     if (prog === "cd") {
       cwd = expandPath(cwd, args[0] ?? "~");
+    } else if (prog === "export") {
+      for (const a of args) {
+        if (ASSIGNMENT.test(a)) exported[a.slice(0, a.indexOf("="))] = a.slice(a.indexOf("=") + 1);
+      }
     } else if (prog === "gh") {
       checkGh(words, args, env, cwd, command);
     } else if (prog === "git") {
       const g = parseGit(args, cwd);
-      if (g.sub === "push") checkPush(g.args, g.cwd, env, g.config);
+      // git sees the hook's inherited env, then exports, then command-local values.
+      if (g.sub === "push") checkPush(g.args, g.cwd, { ...process.env, ...exported, ...env }, g.config, state.hooksConfigured);
+      else if (g.sub === "config" && setsHooksPath(g.args)) state.hooksConfigured = true;
     }
   }
 }

@@ -33,6 +33,9 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   // The hook reads these from its own env; the agent shell may export them.
   delete base.GH_REPO;
   delete base.HUSKY;
+  for (const key of Object.keys(base)) {
+    if (/^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(key)) delete base[key];
+  }
   return {
     ...base,
     HOME: join(sandbox, "home"),
@@ -245,6 +248,73 @@ describe("leak-guard hook", () => {
     const reason = expectDeny(run(bash("git log -1 --format=%B | gh pr create --title x --body-file -", pavilio)));
     expect(reason).toContain("--body-file <path>");
     expectAllow(run(bash("git log -1 --format=%B | gh pr create --title x --body-file -", archive)));
+  });
+
+  it("treats /dev/stdin and process substitution like -", () => {
+    writeFileSync(join(pavilio, "notes.md"), `Mentions ${TERM}.\n`);
+    writeFileSync(join(pavilio, "clean.md"), "Nothing to see.\n");
+    // The stdin aliases read the same source `-` does: a redirect, a piped cat.
+    for (const cmd of [
+      "gh pr create --title x --body-file /dev/stdin < notes.md",
+      "gh issue create --title x -F /dev/fd/0 <notes.md",
+      "cat notes.md | gh pr create --title x --body-file /proc/self/fd/0",
+      "gh release create v1 --notes-file /dev/stdin < notes.md",
+      "gh api repos/gmotyl/pavilio/issues -F body=@/dev/stdin < notes.md",
+    ]) {
+      expectDeny(run(bash(cmd, pavilio)));
+    }
+    expectAllow(run(bash("gh pr create --title x --body-file /dev/stdin < clean.md", pavilio)));
+    expectAllow(run(bash("cat clean.md | gh pr create --title x --body-file /dev/fd/0", pavilio)));
+    expectAllow(run(bash("gh pr create --title x --body-file /dev/stdin <<'EOF'\nclean\nEOF", pavilio)));
+    // Undeterminable stdin and process substitution fail closed for pavilio.
+    for (const cmd of [
+      "git log -1 --format=%B | gh pr create --title x --body-file /dev/stdin",
+      "git log -1 --format=%B | gh pr create --title x -F /proc/self/fd/0",
+      "gh pr create --title x --body-file <(git log -1 --format=%B)",
+      "gh pr create --title x --body-file=<(cat clean.md)",
+      "gh issue create --title x -F <(git log -1 --format=%B)",
+    ]) {
+      const reason = expectDeny(run(bash(cmd, pavilio)));
+      expect(reason).toContain("--body-file <path>");
+    }
+    // Another repo is not this hook's business.
+    expectAllow(run(bash("git log -1 --format=%B | gh pr create --title x --body-file /dev/stdin", archive)));
+    expectAllow(run(bash("gh pr create --title x --body-file <(git log -1 --format=%B)", archive)));
+  });
+
+  it("denies hook-disabling env inherited or exported earlier", () => {
+    // Inherited by the hook's own process, as the agent shell would pass it on.
+    for (const extra of [
+      { HUSKY: "0" },
+      { GIT_CONFIG_PARAMETERS: "'core.hooksPath'='/x'" },
+      { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/x" },
+    ]) {
+      const reason = expectDeny(run(bash("git push origin main", pavilio), extra));
+      expect(reason).toContain("core.hooksPath");
+      expectAllow(run(bash("git push origin main", archive), extra));
+    }
+    // A command-local value beats the inherited one.
+    expectAllow(run(bash("HUSKY=1 git push origin main", pavilio), { HUSKY: "0" }));
+    // Exported, or written to git config, earlier in the same command line.
+    for (const cmd of [
+      "export HUSKY=0 && git push origin main",
+      "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x; git push",
+      `export GIT_CONFIG_PARAMETERS="'core.hooksPath'='/x'"\ngit push origin main`,
+      "export HUSKY=0; bash -c 'git push origin main'",
+      "bash -c 'export HUSKY=0; git push origin main'",
+      "git config core.hooksPath /dev/null && git push origin main",
+      `git -C ${pavilio} config --local Core.HooksPath .none; git push`,
+      "git config set core.hooksPath /dev/null && git push",
+    ]) {
+      const reason = expectDeny(run(bash(cmd, pavilio)));
+      expect(reason).toContain("core.hooksPath");
+    }
+    // Controls: other repos, harmless values, read-only config calls.
+    expectAllow(run(bash("export HUSKY=0 && git push origin main", archive)));
+    expectAllow(run(bash("git config core.hooksPath /dev/null && git push origin main", archive)));
+    expectAllow(run(bash("export HUSKY=1 && git push origin main", pavilio)));
+    expectAllow(run(bash("git config --get core.hooksPath; git push origin main", pavilio)));
+    expectAllow(run(bash("git config user.name x && git push origin main", pavilio)));
   });
 
   it("honours an inherited GH_REPO", () => {
