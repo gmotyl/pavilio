@@ -19,6 +19,11 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const base = { ...process.env };
   delete base.PAVILIO_BLOCKED_TERMS;
   delete base.PAVILIO_BLOCKED_TERMS_FILE;
+  // Git exports these into hooks in linked worktrees; inherited, they would
+  // point every fixture git call at the real repository.
+  delete base.GIT_DIR;
+  delete base.GIT_WORK_TREE;
+  delete base.GIT_INDEX_FILE;
   return {
     ...base,
     XDG_CONFIG_HOME: join(sandbox, "config"),
@@ -45,9 +50,14 @@ function commit(path: string, content: string, message = `edit ${path}`) {
   git(["commit", "-q", "-m", message]);
 }
 
-function run(args: string[] = [], extra: Record<string, string> = {}) {
-  const r = spawnSync("bash", [SCRIPT, ...args], { cwd: repo, env: env(extra), encoding: "utf8" });
+function run(args: string[] = [], extra: Record<string, string> = {}, input?: string) {
+  const r = spawnSync("bash", [SCRIPT, ...args], { cwd: repo, env: env(extra), encoding: "utf8", input });
   return { status: r.status, stderr: r.stderr };
+}
+
+function runFull(args: string[], extra: Record<string, string>, input?: string) {
+  const r = spawnSync("bash", [SCRIPT, ...args], { cwd: repo, env: env(extra), encoding: "utf8", input });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 beforeEach(() => {
@@ -118,5 +128,132 @@ describe("blocked-terms", () => {
 
   it("rejects a bad range", () => {
     expect(run(["nope..HEAD"], { PAVILIO_BLOCKED_TERMS: "x" }).status).toBe(2);
+  });
+
+  it("fails on a term added then removed inside the range, naming only the commit", () => {
+    const base = git(["rev-parse", "HEAD"]);
+    commit("notes/a.txt", "ok\nvisit acme.example.com\n", "add notes");
+    const adding = git(["rev-parse", "--short", "HEAD"]);
+    commit("notes/a.txt", "ok\n", "tidy notes");
+    const removing = git(["rev-parse", "--short", "HEAD"]);
+    // The final tree is clean, so only the range finds it.
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run([`${base}..HEAD`], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`commit ${adding}`);
+    expect(r.stderr).not.toContain(removing);
+    expect(r.stderr).not.toContain("notes/a.txt");
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
+  });
+
+  it("fails on a path added then renamed away inside the range", () => {
+    const base = git(["rev-parse", "HEAD"]);
+    // Clean content; the term is only in the intermediate commit's path.
+    commit("acme/x.txt", "clean\n", "add x");
+    const adding = git(["rev-parse", "--short", "HEAD"]);
+    git(["mv", "acme/x.txt", "x.txt"]);
+    git(["commit", "-q", "-m", "move x"]);
+    const moving = git(["rev-parse", "--short", "HEAD"]);
+    // The tip's tree and paths are clean, so only the range finds it.
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run([`${base}..HEAD`], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`blocked term in a path added by commit ${adding}`);
+    expect(r.stderr).not.toContain(moving);
+    // The +++ header is judged as a path, never as an added line.
+    expect(r.stderr).not.toContain("line added");
+    expect(r.stderr).not.toContain("x.txt");
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
+  });
+
+  it("scans the tree at --rev instead of HEAD", () => {
+    git(["checkout", "-q", "-b", "other"]);
+    commit("b.txt", "acme\n", "add b");
+    const other = git(["rev-parse", "HEAD"]);
+    git(["checkout", "-q", "main"]);
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run(["--rev", other], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("b.txt:1");
+    expect(run(["--rev", "nope"], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(2);
+  });
+
+  it("checks the paths at --rev too", () => {
+    git(["checkout", "-q", "-b", "other"]);
+    commit("acme/b.txt", "clean\n", "add b");
+    const other = git(["rev-parse", "HEAD"]);
+    git(["checkout", "-q", "main"]);
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run(["--rev", other], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("1 tracked path(s)");
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
+  });
+
+  it("fails on a term introduced only by a merge commit", () => {
+    const base = git(["rev-parse", "HEAD"]);
+    git(["checkout", "-q", "-b", "side"]);
+    commit("side.txt", "clean\n", "side work");
+    git(["checkout", "-q", "main"]);
+    commit("main.txt", "clean\n", "main work");
+    // An "evil merge": neither parent holds the line, only the merge itself.
+    git(["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    writeFileSync(join(repo, "evil.txt"), "visit acme.example.com\n");
+    git(["add", "--", "evil.txt"]);
+    git(["commit", "-q", "-m", "merge side"]);
+    const merge = git(["rev-parse", "--short", "HEAD"]);
+    commit("evil.txt", "clean\n", "tidy");
+    // The final tree is clean, so only the range finds it.
+    expect(run([], { PAVILIO_BLOCKED_TERMS: "acme" }).status).toBe(0);
+    const r = run([`${base}..HEAD`], { PAVILIO_BLOCKED_TERMS: "acme" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`commit ${merge}`);
+    expect(r.stderr.toLowerCase()).not.toContain("acme");
+  });
+
+  it("a malformed list exits 2 without printing it", () => {
+    commit("a.txt", "acme\n");
+    const base = git(["rev-parse", "HEAD~1"]);
+    const terms = { PAVILIO_BLOCKED_TERMS: "example\\.com\nacme(" };
+    for (const r of [
+      runFull([], terms),
+      runFull([`${base}..HEAD`], terms),
+      runFull(["--text"], terms, "acme\n"),
+    ]) {
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("invalid");
+      expect(r.stdout.toLowerCase()).not.toContain("acme");
+      expect(r.stderr.toLowerCase()).not.toContain("acme");
+      expect(r.stderr.toLowerCase()).not.toContain("example");
+    }
+  });
+
+  it("--text fails on a matching stdin and ignores the tree", () => {
+    // A dirty tree must not leak into --text: stdin decides alone.
+    commit("c.txt", "acme\n");
+    expect(run(["--text"], { PAVILIO_BLOCKED_TERMS: "acme" }, "PR body about ACME\n").status).toBe(1);
+    expect(run(["--text"], { PAVILIO_BLOCKED_TERMS: "acme" }, "a clean PR body\n")).toEqual({ status: 0, stderr: "" });
+  });
+
+  it("--text --require without a list exits 2", () => {
+    expect(run(["--text", "--require"], {}, "anything\n").status).toBe(2);
+    expect(run(["--text"], {}, "acme\n").status).toBe(0);
+  });
+
+  it("never prints the matched term in any mode", () => {
+    const base = git(["rev-parse", "HEAD"]);
+    commit("acme/d.txt", "acme\n", "acme commit");
+    const head = git(["rev-parse", "HEAD"]);
+    const terms = { PAVILIO_BLOCKED_TERMS: "acme" };
+    for (const r of [
+      runFull([], terms),
+      runFull([`${base}..HEAD`], terms),
+      runFull(["--rev", head], terms),
+      runFull(["--text"], terms, "acme\n"),
+    ]) {
+      expect(r.status).toBe(1);
+      expect(r.stdout.toLowerCase()).not.toContain("acme");
+      expect(r.stderr.toLowerCase()).not.toContain("acme");
+    }
   });
 });

@@ -44,7 +44,6 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -53,67 +52,22 @@ import { createInterface } from "node:readline/promises";
 import { main as installKokoro, readSecretLines, withValues, writeSecretLines, fileValue } from "./install-kokoro.mjs";
 import { main as installPocket } from "./install-pocket.mjs";
 import { seedFromEnvironment } from "./seed-omnivoice-voices.mjs";
+import {
+  fail,
+  pruneRegistration,
+  readSettings,
+  writeFileAtomically,
+  writeSettings,
+} from "./lib/claude-settings.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
+
+// This installer's temp-file name beside every config it rewrites atomically.
+const WRITE_OPTIONS = { tmpSuffix: ".install-speech-hook.tmp" };
 
 // HOME first so a test (or a scripted install into another account) can redirect
 // the whole operation; homedir() is the fallback for platforms without HOME.
 const home = process.env.HOME || homedir();
-
-/**
- * A target failure that the walk reports and survives. Thrown instead of
- * exiting: exiting here would take the remaining agents down with it.
- */
-class InstallError extends Error {}
-
-function fail(message) {
-  throw new InstallError(message);
-}
-
-// What a config file this installer had to invent gets. These files accumulate
-// credentials — codex keeps MCP server definitions with plaintext tokens in
-// them — and nothing but the owner's own agent ever reads one, so the group and
-// world bits buy nothing and cost a disclosure. An existing file's mode always
-// wins over this; it is only the no-information case.
-const NEW_CONFIG_MODE = 0o600;
-
-/**
- * Temp file + rename, so an interrupted run cannot truncate a real config.
- *
- * The rename lands a *new* inode, which is why the mode has to be carried over
- * explicitly: without this the user's 0600 config comes back 0644 and every
- * account on the machine can read their API tokens. The mode is stamped on the
- * temp file before the rename rather than on the target after it, so the
- * permissive window never exists at the real path.
- */
-function writeFileAtomically(targetPath, text) {
-  mkdirSync(dirname(targetPath), { recursive: true });
-  // statSync, not existsSync-then-stat: one syscall, and a file that vanishes
-  // between the two would otherwise throw where it should fall back.
-  let mode = NEW_CONFIG_MODE;
-  try {
-    mode = statSync(targetPath).mode & 0o777;
-  } catch {
-    // No existing file to inherit from; the conservative default stands.
-  }
-  const tmpPath = `${targetPath}.install-speech-hook.tmp`;
-  try {
-    // `mode` on the write covers creation (umask still applies to it), chmod
-    // then pins the exact bits — including on a stale temp file we reused.
-    writeFileSync(tmpPath, text, { encoding: "utf8", mode });
-    chmodSync(tmpPath, mode);
-    renameSync(tmpPath, targetPath);
-  } catch (err) {
-    if (existsSync(tmpPath)) {
-      try {
-        unlinkSync(tmpPath);
-      } catch {
-        // Nothing useful to do; the real error is reported below.
-      }
-    }
-    fail(`could not write ${targetPath} (${err.message}).`);
-  }
-}
 
 /* ────────────────────────────── claude ────────────────────────────────────
  * Merges exactly the registrations below into ~/.claude/settings.json and
@@ -124,7 +78,9 @@ function writeFileAtomically(targetPath, text) {
  * These functions are the shipped single-agent installer generalised over a
  * *list* of registrations rather than one; the behaviour for the `Stop` entry
  * is unchanged. `fail()` differs from the original only in that it throws for
- * the walk to report rather than exiting the process outright.
+ * the walk to report rather than exiting the process outright. The settings
+ * read / prune / write helpers live in lib/claude-settings.mjs, shared with
+ * other installers that own Claude Code registrations.
  * ────────────────────────────────────────────────────────────────────────── */
 
 const HOOK_EVENT = "Stop";
@@ -202,58 +158,6 @@ const ACTIVE_CLAUDE_REGISTRATIONS = CLAUDE_REGISTRATIONS.filter(
 const claudeRoot = join(home, ".claude");
 const settingsPath = join(claudeRoot, "settings.json");
 
-function readSettings() {
-  if (!existsSync(settingsPath)) return {};
-  const raw = readFileSync(settingsPath, "utf8");
-  if (raw.trim() === "") return {};
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (err) {
-    fail(
-      `${settingsPath} is not valid JSON (${err.message}). Nothing was written — fix the file and run again.`,
-    );
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    fail(
-      `${settingsPath} does not hold a JSON object. Nothing was written — fix the file and run again.`,
-    );
-  }
-  return parsed;
-}
-
-function isOurs(hook, marker) {
-  return (
-    hook !== null &&
-    typeof hook === "object" &&
-    typeof hook.command === "string" &&
-    hook.command.includes(marker)
-  );
-}
-
-/**
- * Prunes one registration out of `hooks`, in place. Every entry under that
- * event except ours survives, with our command taken out of any entry we share
- * with somebody else. The event key itself disappears only if we emptied it.
- */
-function pruneRegistration(hooks, { event, marker }) {
-  const entries = Array.isArray(hooks[event]) ? hooks[event] : [];
-  const kept = [];
-  for (const entry of entries) {
-    if (entry === null || typeof entry !== "object" || !Array.isArray(entry.hooks)) {
-      kept.push(entry);
-      continue;
-    }
-    const remaining = entry.hooks.filter((hook) => !isOurs(hook, marker));
-    if (remaining.length === entry.hooks.length) kept.push(entry);
-    else if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
-    // An entry left with no commands was the wrapper we added; drop it.
-  }
-
-  if (kept.length > 0) hooks[event] = kept;
-  else if (event in hooks) delete hooks[event];
-}
-
 /** The settings with every registration of ours taken back out. */
 function withoutOurHooks(settings) {
   const hooks = { ...(settings.hooks ?? {}) };
@@ -281,15 +185,11 @@ function withOurHooks(settings) {
   return { ...base, hooks };
 }
 
-function writeSettings(settings) {
-  writeFileAtomically(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
-}
-
 const claudeTarget = {
   name: "claude",
   root: claudeRoot,
   install() {
-    writeSettings(withOurHooks(readSettings()));
+    writeSettings(settingsPath, withOurHooks(readSettings(settingsPath)), WRITE_OPTIONS);
     // One `claude: …` line, then one indented continuation per registration —
     // the per-agent report stays one line per agent.
     return [
@@ -306,7 +206,7 @@ const claudeTarget = {
     if (!existsSync(settingsPath)) {
       return `Nothing to remove — ${settingsPath} does not exist.`;
     }
-    writeSettings(withoutOurHooks(readSettings()));
+    writeSettings(settingsPath, withoutOurHooks(readSettings(settingsPath)), WRITE_OPTIONS);
     return `Removed the speech hooks from ${settingsPath}`;
   },
 };
@@ -438,7 +338,7 @@ function readCodexConfig() {
 }
 
 function writeCodexConfig(text) {
-  writeFileAtomically(codexConfigPath, text);
+  writeFileAtomically(codexConfigPath, text, WRITE_OPTIONS);
 }
 
 const codexTarget = {

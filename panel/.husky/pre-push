@@ -1,25 +1,95 @@
-# The consumer pre-push guard first (scripts/git-hooks/pre-push): cheap, and a
-# no-op in a pavilio clone unless its upstream carries a sync mirror file. Git
-# runs hooks from the work tree root.
-bash scripts/git-hooks/pre-push "$@" || exit 1
+# Runs under `sh -e` (husky), from the work tree root. Git passes the remote's
+# name and url as arguments and one line per pushed ref on stdin:
+#   <local ref> <local sha> <remote ref> <remote sha>
+# Read stdin once, here: nothing below reads it.
+refs=$(cat)
 
-# Blocked terms (employer/client names, internal hosts) from the private list in
-# ~/.config/pavilio/blocked-terms; a no-op for anyone without one. Commit
-# messages are checked for what this push adds over origin/main.
-if git rev-parse --verify --quiet origin/main >/dev/null; then
-  bash scripts/git-hooks/blocked-terms origin/main..HEAD || exit 1
-else
-  bash scripts/git-hooks/blocked-terms || exit 1
+# A push that only deletes refs (every local sha all zeros) publishes nothing:
+# skip every gate. Empty stdin falls through to the normal gate.
+if [ -n "$refs" ]; then
+  updates=0
+  while read -r _lref lsha _rref _rsha; do
+    case "$lsha" in *[!0]*) updates=1 ;; esac
+  done <<EOF
+$refs
+EOF
+  [ "$updates" = 1 ] || exit 0
 fi
 
-pnpm lint && pnpm knip && pnpm test || exit 1
+# The consumer pre-push guard first (scripts/git-hooks/pre-push): cheap, and a
+# no-op in a pavilio clone unless its upstream carries a sync mirror file.
+bash scripts/git-hooks/pre-push "$@" || exit 1
 
 # The slow project (process-driving suites, see panel/vitest.config.ts) runs only
 # when the push touches what those suites execute: shell scripts, the root
-# scripts/ launchers, the speech hooks, git sync, panel-ctl — or the test config
-# itself. server/__tests__/test-projects.contract.test.ts keeps this pattern in
-# step with the slow project's allowlist. With no origin/main to diff against
-# (a fresh clone) it runs the slow project rather than skip it.
-SLOW='(\.sh$|^scripts/|^panel/scripts/|^panel/hooks/|^panel/server/lib/(__tests__/)?(sync(Repo|Role)|trackedFiles|terminal-manager\.close\.integration)|^panel/server/lib/(hostname|machine-id-cli|sync-role-cli)\.ts$|^panel/server/lib/wiki/(cli|__tests__/cli-script\.test)\.ts$|panel-ctl|^panel/server/__tests__/(setup|update|pull|machine-id|consumer-push-guard|blocked-terms|pm|launcher)|^panel/vitest\.config\.ts$|^panel/test-setup\.node\.ts$)'
-base=$(git merge-base origin/main HEAD 2>/dev/null) || { pnpm test:slow; exit $?; }
-if git diff --name-only "$base" HEAD | grep -qE "$SLOW"; then pnpm test:slow; fi
+# scripts/ launchers, the speech hooks, git sync, panel-ctl, this hook — or the
+# test config itself. server/__tests__/test-projects.contract.test.ts keeps this
+# pattern in step with the slow project's allowlist.
+SLOW='(\.sh$|^scripts/|^panel/scripts/|^panel/hooks/|^panel/\.husky/pre-push$|^panel/server/lib/(__tests__/)?(sync(Repo|Role)|trackedFiles|terminal-manager\.close\.integration)|^panel/server/lib/(hostname|machine-id-cli|sync-role-cli)\.ts$|^panel/server/lib/wiki/(cli|__tests__/cli-script\.test)\.ts$|panel-ctl|^panel/server/__tests__/(setup|update|pull|machine-id|consumer-push-guard|blocked-terms|pre-push-hook|pm|launcher)|^panel/vitest\.config\.ts$|^panel/test-setup\.node\.ts$)'
+
+# The leak guard, per pushed ref (not just HEAD): blocked terms (the private
+# list in ~/.config/pavilio/blocked-terms; a no-op without one) over the ref
+# names, the tree at the pushed commit and every commit the push adds, then
+# gitleaks over the same range. The base of a new branch is origin/main — the published history this
+# repository is checked against, whatever the remote is called locally — and the
+# whole history when there is no origin/main (a fresh clone).
+command -v gitleaks >/dev/null 2>&1 && gitleaks=1 || gitleaks=0
+[ "$gitleaks" = 1 ] || echo "pre-push: gitleaks not installed, secrets scan skipped" >&2
+slow=0
+while read -r lref lsha rref rsha; do
+  case "$lsha" in *[!0]*) ;; *) continue ;; esac
+  # The ref name the push creates on the remote is published too (the local
+  # name rides along in reflogs and tracking refs). A deletion never gets here,
+  # so a badly named ref can still be removed.
+  # Exit 2 means the check could not run (unreadable or invalid list): still a
+  # refusal, but not one that blames the ref name.
+  rc=0
+  printf '%s\n%s\n' "$rref" "$lref" | bash scripts/git-hooks/blocked-terms --text || rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "pre-push: the blocked-terms list is unreadable or invalid; refusing to push unchecked ref names" >&2
+    exit 1
+  elif [ "$rc" != 0 ]; then
+    echo "pre-push: refusing a ref name that failed the blocked-terms check" >&2
+    exit 1
+  fi
+  base=""
+  case "$rsha" in
+    *[!0]*) git cat-file -e "$rsha^{commit}" 2>/dev/null && base="$rsha" ;;
+  esac
+  if [ -z "$base" ] && git rev-parse --verify --quiet origin/main >/dev/null </dev/null; then
+    base=origin/main
+  fi
+  if [ -n "$base" ]; then range="$base..$lsha"; else range="$lsha"; fi
+
+  bash scripts/git-hooks/blocked-terms --rev "$lsha" "$range" </dev/null || exit 1
+  # An annotated tag publishes its own message, which no commit scan sees. Scan
+  # the message of every tag object on the way down to the commit (tags nest);
+  # the headers (tagger identity) are skipped, as commit authors are.
+  obj="$lsha"
+  while [ "$(git cat-file -t "$obj" </dev/null)" = tag ]; do
+    if ! git cat-file tag "$obj" </dev/null | sed '1,/^$/d' | bash scripts/git-hooks/blocked-terms --text; then
+      echo "pre-push: refusing tag object $(git rev-parse --short "$obj" </dev/null) (its message failed the blocked-terms check)" >&2
+      exit 1
+    fi
+    obj=$(git cat-file tag "$obj" </dev/null | sed -n '1s/^object //p')
+  done
+  if [ "$gitleaks" = 1 ]; then
+    gitleaks git --no-banner --redact --log-opts="$range" </dev/null || exit 1
+  fi
+
+  # Changed files against the merge base, so commits main gained since the
+  # branch forked do not count. No base at all: run the slow project.
+  if [ -n "$base" ] && mb=$(git merge-base "$base" "$lsha" </dev/null 2>/dev/null); then
+    if git diff --name-only "$mb" "$lsha" </dev/null | grep -qE "$SLOW"; then slow=1; fi
+  else
+    slow=1
+  fi
+done <<EOF
+$refs
+EOF
+
+# The fast run (`pnpm test`) is CI's required `unit` check, not a push gate.
+pnpm lint || exit 1
+pnpm knip || exit 1
+if [ "$slow" = 1 ]; then pnpm test:slow || exit 1; fi
+exit 0

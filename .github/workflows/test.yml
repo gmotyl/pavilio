@@ -1,6 +1,7 @@
 name: Test
 
-# Unit tests + typecheck on every pull request and on pushes to main.
+# Leak guard, typecheck, dead files, unit tests and build on every pull
+# request and on pushes to main.
 on:
   pull_request:
   push:
@@ -23,21 +24,63 @@ jobs:
           # Full history, so the blocked-terms guard can read the PR's commit messages.
           fetch-depth: 0
 
+      # The commits this run adds, for the leak guard below: the PR's commits, or
+      # every commit a push to main brought (github.event.before..HEAD), not just
+      # the tip. When `before` is unusable (a first push, or a force push whose
+      # old tip was not fetched) it is unknown which commits are new, so the
+      # whole history reachable from HEAD is scanned (`HEAD` as the range:
+      # `git rev-list HEAD` for blocked-terms, `git log HEAD` for gitleaks).
+      # Event values reach the script only through env:, never interpolated
+      # into it.
+      - name: Scan range
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            range="origin/$BASE_REF..HEAD"
+          elif [ -n "$BEFORE" ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..HEAD"
+          else
+            range="HEAD"
+          fi
+          echo "SCAN_RANGE=$range" >> "$GITHUB_ENV"
+
       # Employer/client names, internal hosts and people's names must never land
       # here. The list is an Actions secret (a public list would publish the
       # terms); --require turns a missing secret into a failure, except on fork
-      # PRs, which GitHub never hands secrets to.
+      # PRs, which GitHub never hands secrets to. Tree and paths at HEAD, plus
+      # each commit's message, added lines and added paths in the scan range.
       - name: Blocked terms
         env:
           PAVILIO_BLOCKED_TERMS: ${{ secrets.PAVILIO_BLOCKED_TERMS }}
           REQUIRE: ${{ github.event.pull_request.head.repo.fork && 'no' || 'yes' }}
-          RANGE: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '' }}
-        run: bash scripts/git-hooks/blocked-terms ${{ env.REQUIRE == 'yes' && '--require' || '' }} $RANGE
+        run: |
+          args=()
+          if [ "$REQUIRE" = yes ]; then args+=(--require); fi
+          bash scripts/git-hooks/blocked-terms "${args[@]}" "$SCAN_RANGE"
 
+      # The PR title and body are published the moment the PR opens. They reach
+      # the script only through env:, never interpolated into it, so a crafted
+      # title cannot inject shell. An empty body arrives as an empty string.
+      - name: PR text
+        if: github.event_name == 'pull_request'
+        env:
+          PAVILIO_BLOCKED_TERMS: ${{ secrets.PAVILIO_BLOCKED_TERMS }}
+          REQUIRE: ${{ github.event.pull_request.head.repo.fork && 'no' || 'yes' }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          args=(--text)
+          if [ "$REQUIRE" = yes ]; then args+=(--require); fi
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | bash scripts/git-hooks/blocked-terms "${args[@]}"
+
+      # Pinned gitleaks over the same scan range.
       - name: Secrets scan
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
-          ./gitleaks dir . --no-banner --redact
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="$SCAN_RANGE"
 
       # The pnpm version comes from the root package.json "packageManager" field.
       - run: corepack enable
@@ -52,5 +95,12 @@ jobs:
       - name: Typecheck
         run: pnpm lint
 
+      - name: Dead files
+        run: pnpm knip
+
       - name: Unit tests
         run: pnpm test
+
+      # vite build only; it needs no secrets.
+      - name: Build
+        run: pnpm build
