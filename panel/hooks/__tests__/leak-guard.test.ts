@@ -534,6 +534,49 @@ describe("leak-guard hook", () => {
       expectAllow(run(bash(`gh pr create --title x --body "$BODY"`, archive), inherited));
     });
 
+    it("reads body files named through a variable", () => {
+      writeFileSync(join(pavilio, "notes.md"), `Mentions ${TERM}.\n`);
+      writeFileSync(join(pavilio, "clean.md"), "Nothing to see.\n");
+      const inherited = { FILE: "notes.md" };
+      for (const cmd of [
+        `gh pr create --title x --body-file "$FILE"`,
+        "gh issue create --title x -F $FILE",
+        "gh pr create --title x --body-file=${FILE}",
+        "gh api repos/gmotyl/pavilio/issues -F body=@$FILE",
+        `cat "$FILE" | gh pr create --title x --body-file -`,
+        `gh pr create --title x --body "$(cat "$FILE")"`,
+        `gh pr create --title x --body-file - < "$FILE"`,
+      ]) {
+        expectDeny(run(bash(cmd, pavilio), inherited));
+      }
+      // Assigned or exported earlier in the command line; the later value wins.
+      for (const cmd of [
+        `FILE=notes.md; gh pr create --title x --body-file "$FILE"`,
+        `export FILE=notes.md && gh pr create --title x --body-file "$FILE"`,
+        `FILE=clean.md; export FILE=notes.md; gh pr create --title x --body-file "$FILE"`,
+        `export FILE=clean.md; FILE=notes.md; cat "$FILE" | gh pr create --title x --body-file -`,
+      ]) {
+        expectDeny(run(bash(cmd, pavilio), { FILE: "clean.md" }));
+      }
+      // A command-local assignment does not change the expansion of its own words.
+      expectDeny(run(bash(`FILE=clean.md gh pr create --title x --body-file "$FILE"`, pavilio), inherited));
+      // An expansion the hook cannot resolve fails closed.
+      expectDeny(run(bash("gh pr create --title x --body-file ${FILE:-notes.md}", pavilio)));
+      // Controls: a clean file, an unset variable (empty operand), another repo.
+      expectAllow(run(bash(`gh pr create --title x --body-file "$FILE"`, pavilio), { FILE: "clean.md" }));
+      expectAllow(run(bash(`gh pr create --title x --body-file "$FILE"`, pavilio)));
+      expectAllow(run(bash(`gh pr create --title x --body-file "$FILE"`, archive), inherited));
+    });
+
+    it("denies an empty core.hooksPath", () => {
+      // Present but empty is set (git config --get exits 0), unlike a missing key.
+      git(pavilio, ["config", "core.hooksPath", ""]);
+      expect(expectDeny(run(bash("git push origin main", pavilio)))).toContain("pre-push");
+      expectAllow(run(bash("git push origin main", archive)));
+      git(pavilio, ["config", "--unset", "core.hooksPath"]);
+      expectAllow(run(bash("git push origin main", pavilio)));
+    });
+
     it("denies a persisted core.hooksPath without a pre-push hook", () => {
       for (const value of ["/dev/null", ".none", "panel/.husky/_"]) {
         git(pavilio, ["config", "core.hooksPath", value]);

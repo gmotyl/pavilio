@@ -22,7 +22,9 @@
  *   `--body-file`/`-F`/`--notes-file`/`--input` file (and `gh api`
  *   `-F key=@file` fields), of a `< file` stdin redirect or a piped `cat file`,
  *   and of `$(cat file)`/`$(< file)` substitutions, goes through
- *   `scripts/git-hooks/blocked-terms --text`. A match → deny. `/dev/stdin`,
+ *   `scripts/git-hooks/blocked-terms --text`. A match → deny. A file operand's
+ *   `$NAME`/`${NAME}` references are expanded from the shell's variables first
+ *   (unset = empty); any other expansion left in it → deny. `/dev/stdin`,
  *   `/dev/fd/0` and `/proc/self/fd/0` count as `-`. A stdin body whose source
  *   cannot be determined, or a `<(…)` process substitution (as a file or as the
  *   stdin redirect) → deny (fail closed, see checkGh). A file operand with
@@ -35,8 +37,9 @@
  *   this hook — or a `git config core.hooksPath …` earlier in the command line
  *   → deny (the pre-push hook is the backstop those skip). A persisted
  *   core.hooksPath whose directory holds no executable `pre-push` → deny as
- *   well; an unset core.hooksPath passes (a fresh clone without hooks installed
- *   is not blocked; pre-push is then simply absent, as before this hook).
+ *   well, and so does a present-but-empty one; an unset core.hooksPath passes
+ *   (a fresh clone without hooks installed is not blocked; pre-push is then
+ *   simply absent, as before this hook).
  *   Otherwise every pushed ref name (CLI refspecs; configured
  *   `remote.<name>.push`, which enumerates every ref; `--mirror` or
  *   `remote.<name>.mirror`; `push.default=matching` → every branch) goes
@@ -455,7 +458,9 @@ function stdinRedirect(args) {
  * `< <(cmd)` (the process substitution splits into a bare `<` word), a
  * duplicated fd, or another fd path.
  */
-function redirectText(cwd, target) {
+function redirectText(cwd, target, vars) {
+  target = expandOperand(target, vars);
+  if (target === null) return null;
   if (target.startsWith("<") || /^\/(?:dev|proc\/self)\/fd\/\d+$/.test(target) || target === "/dev/stdin") return null;
   return readIfFile(cwd, target);
 }
@@ -465,9 +470,9 @@ function redirectText(cwd, target) {
  * cannot be determined. A heredoc/herestring body is already in the command
  * text; a redirect or a piped `cat file` is read; no stdin source reads nothing.
  */
-function stdinText(words, args, cwd) {
+function stdinText(words, args, cwd, vars) {
   const redirect = stdinRedirect(args);
-  if (redirect !== undefined) return redirectText(cwd, redirect);
+  if (redirect !== undefined) return redirectText(cwd, redirect, vars);
   if (words.heredoc || args.some((a) => a.startsWith("<<<"))) return "";
   const from = words.pipeFrom;
   if (!from) return "";
@@ -477,15 +482,31 @@ function stdinText(words, args, cwd) {
     const redirected = stdinRedirect(u.args);
     const files = u.args.filter((a, i) => !a.startsWith("-") && !a.startsWith("<") && u.args[i - 1] !== "<");
     if (files.length) {
-      const texts = files.map((f) => readIfFile(u.cwd, f));
+      const texts = files.map((f) => {
+        const path = expandOperand(f, vars);
+        return path === null ? null : readIfFile(u.cwd, path);
+      });
       return texts.includes(null) ? null : texts.join("\n");
     }
-    if (redirected !== undefined) return redirectText(u.cwd, redirected);
+    if (redirected !== undefined) return redirectText(u.cwd, redirected, vars);
     return from.heredoc ? "" : null;
   }
   // echo/printf of literal words: the text is in the command already.
   if ((feeder === "echo" || feeder === "printf") && !u.args.some((a) => /[$`]/.test(a))) return "";
   return null;
+}
+
+/**
+ * A file operand with its `$NAME`/`${NAME}` references expanded from `vars`
+ * (the shell's view: unset = empty), or null when another expansion is left
+ * (`${NAME:-x}`, `$1`, `$(…)`): the file it names cannot be known.
+ */
+function expandOperand(word, vars) {
+  const out = word.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g, (_, braced, bare) => {
+    const name = braced ?? bare;
+    return Object.hasOwn(vars, name) && typeof vars[name] === "string" ? vars[name] : "";
+  });
+  return out.includes("$") ? null : out;
 }
 
 /** Values of the `$NAME`/`${NAME}` references in `text`; an unset name is empty. */
@@ -498,10 +519,13 @@ function referencedValues(text, vars) {
 }
 
 /**
- * `env`: the environment gh runs with. `vars`: what `$NAME` expands to in the
- * command line (the shell's variables plus the command's own assignments).
+ * `env`: the environment gh runs with. `vars`: every value a `$NAME` in the
+ * command line could stand for (the shell's variables plus the command's own
+ * assignments), scanned as text. `shellVars`: what `$NAME` expands to in this
+ * command's words (the shell's view, without its own assignments), used to
+ * resolve file operands.
  */
-function checkGh(words, args, env, vars, cwd, fullText) {
+function checkGh(words, args, env, vars, shellVars, cwd, fullText) {
   const sub = args[0];
   if (!GH_TEXT_COMMANDS.has(sub)) return;
 
@@ -518,7 +542,7 @@ function checkGh(words, args, env, vars, cwd, fullText) {
   }
   if (!targeted) return;
 
-  const files = [
+  let files = [
     ...optionValues(args, null, "--body-file"),
     ...optionValues(args, null, "--notes-file"),
     ...optionValues(args, null, "--input"),
@@ -532,16 +556,20 @@ function checkGh(words, args, env, vars, cwd, fullText) {
   } else {
     files.push(...optionValues(args, "-F", null)); // --body-file / --notes-file
   }
+  // `--body-file "$FILE"` reads the file the variable names.
+  files = files.map((f) => expandOperand(f, shellVars));
+  const substituted = substitutionFiles(fullText).map((f) => expandOperand(f, shellVars));
+  if (files.includes(null) || substituted.includes(null)) deny(REASON_SOURCE);
   // `<(cmd)` splits into a bare `<` word (the parenthesis separates commands);
   // it becomes a /dev/fd path holding another command's output: unknowable.
   // Any fd other than 0 is the same story.
   if (files.some((f) => f === "<" || f.startsWith("<(") || (!STDIN_PATHS.has(f) && /^\/(?:dev|proc\/self)\/fd\/\d+$/.test(f)))) {
     deny(REASON_STDIN);
   }
-  const sources = [...files.map((f) => (STDIN_PATHS.has(f) ? "-" : f)), ...substitutionFiles(fullText)];
+  const sources = [...files.map((f) => (STDIN_PATHS.has(f) ? "-" : f)), ...substituted];
   const parts = [fullText, ...referencedValues(fullText, vars), ...sources.map((f) => readIfFile(cwd, f))];
   if (sources.includes("-")) {
-    const stdin = stdinText(words, args, cwd);
+    const stdin = stdinText(words, args, cwd, shellVars);
     // Fail closed on purpose: stdin piped from an arbitrary command (e.g.
     // `git log | gh pr create --body-file -`) is invisible to this hook, and
     // the text would go straight to the public repo. Ask for a file instead.
@@ -644,8 +672,12 @@ function checkPush(g, env, hooksConfigured) {
   // at all (git skips a missing hook silently): `/dev/null`, a removed dir, a
   // worktree where husky never ran. Unset → .git/hooks, left alone: denying
   // there would block every fresh clone that has not installed hooks yet.
+  // Present but empty (`--get` exits 0 with no output) counts as set: git then
+  // looks for hooks in the cwd, which holds no pre-push. Only exit 1 (key
+  // missing) is unset.
   const hooksPath = git(["config", "--get", "core.hooksPath"]);
-  if (hooksPath) {
+  if (hooksPath === "") deny(REASON_HOOKS_MISSING);
+  if (hooksPath !== null) {
     const top = git(["rev-parse", "--show-toplevel"]) ?? cwd;
     if (!isExecutableFile(join(expandPath(top, hooksPath), "pre-push"))) deny(REASON_HOOKS_MISSING);
   }
@@ -747,8 +779,11 @@ function check(command, startCwd, depth = 0, inherited = { ...process.env }, sta
       cwd = expandPath(cwd, args[0] ?? "~");
     } else if (prog === "export") {
       for (const a of args) {
-        if (ASSIGNMENT.test(a)) exported[a.slice(0, a.indexOf("="))] = a.slice(a.indexOf("=") + 1);
-        else if (Object.hasOwn(shellVars, a)) exported[a] = shellVars[a];
+        if (ASSIGNMENT.test(a)) {
+          const name = a.slice(0, a.indexOf("="));
+          exported[name] = a.slice(a.indexOf("=") + 1);
+          delete shellVars[name]; // the exported value is now the shell's one too
+        } else if (Object.hasOwn(shellVars, a)) exported[a] = shellVars[a];
       }
     } else if (prog === "unset") {
       for (const a of args) {
@@ -756,7 +791,8 @@ function check(command, startCwd, depth = 0, inherited = { ...process.env }, sta
         delete shellVars[a];
       }
     } else if (prog === "gh") {
-      checkGh(words, args, env, { ...exported, ...shellVars, ...env }, u.cwd, command);
+      const view = { ...exported, ...shellVars };
+      checkGh(words, args, env, { ...view, ...env }, view, u.cwd, command);
     } else if (prog === "git") {
       const g = parseGit(args, u.cwd);
       if (g.sub === "push") checkPush(g, env, state.hooksConfigured);
