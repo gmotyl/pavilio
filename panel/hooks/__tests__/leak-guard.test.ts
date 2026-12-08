@@ -314,7 +314,7 @@ describe("leak-guard hook", () => {
     expectAllow(run(bash("git config core.hooksPath /dev/null && git push origin main", archive)));
     expectAllow(run(bash("export HUSKY=1 && git push origin main", pavilio)));
     expectAllow(run(bash("git config --get core.hooksPath; git push origin main", pavilio)));
-    expectAllow(run(bash("git config user.name x && git push origin main", pavilio)));
+    expectAllow(run(bash("git config core.autocrlf false && git push origin main", pavilio)));
   });
 
   it("honours an inherited GH_REPO", () => {
