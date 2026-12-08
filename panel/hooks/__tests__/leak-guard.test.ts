@@ -374,6 +374,18 @@ describe("leak-guard hook", () => {
     expectDeny(run(bash("git push --mirror origin", pavilio)));
   });
 
+  it("checks refs of a remote configured as mirror", () => {
+    // remote.<name>.mirror=true makes a plain `git push` push every ref.
+    git(pavilio, ["config", "remote.origin.mirror", "true"]);
+    expectAllow(run(bash("git push", pavilio)));
+    git(pavilio, ["update-ref", `refs/custom/${TERM}-x`, "HEAD"]);
+    expectDeny(run(bash("git push", pavilio)));
+    expectDeny(run(bash("git push origin", pavilio)));
+    // Without the setting only the current (clean) branch goes.
+    git(pavilio, ["config", "--unset", "remote.origin.mirror"]);
+    expectAllow(run(bash("git push", pavilio)));
+  });
+
   it("fails open on a bad payload", () => {
     const bad = run("{not json");
     expectAllow(bad);

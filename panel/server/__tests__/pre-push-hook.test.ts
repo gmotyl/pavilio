@@ -177,6 +177,36 @@ describe("pre-push hook", () => {
     expect(git(["ls-remote", "--heads", remote, "acme-topic"])).toBe("");
   });
 
+  it("refuses a push whose local ref name holds a term", () => {
+    // Only the local branch name holds the term; the remote ref and every
+    // commit are clean.
+    git(["checkout", "-q", "-b", "acme-topic"]);
+    commit("c.txt", "clean\n");
+
+    const r = push(["origin", "acme-topic:refs/heads/topic"]);
+    expect(r.status).not.toBe(0);
+    expect(r.output).toContain("pre-push: refusing a ref name that failed the blocked-terms check");
+    const hookLines = r.output.split("\n").filter((l) => /^(pre-push|blocked-terms):/.test(l));
+    expect(hookLines.join("\n").toLowerCase()).not.toContain("acme");
+    expect(recorded().filter((c) => c.startsWith("pnpm"))).toEqual([]);
+    expect(git(["ls-remote", "--heads", remote, "topic"])).toBe("");
+  });
+
+  it("says the list is unreadable or invalid when the ref-name check cannot run", () => {
+    // An invalid pattern makes blocked-terms exit 2: still a refusal, but not
+    // one that blames the ref name.
+    writeFileSync(join(sandbox, "terms"), "(\n");
+    git(["checkout", "-q", "-b", "topic"]);
+    commit("c.txt", "clean\n");
+
+    const r = push(["origin", "topic"]);
+    expect(r.status).not.toBe(0);
+    expect(r.output).toContain("pre-push: the blocked-terms list is unreadable or invalid");
+    expect(r.output).not.toContain("refusing a ref name that failed");
+    expect(recorded().filter((c) => c.startsWith("pnpm"))).toEqual([]);
+    expect(git(["ls-remote", "--heads", remote, "topic"])).toBe("");
+  });
+
   it("lets a push delete a ref whose name holds a term", () => {
     git(["push", "-q", "--no-verify", "origin", "main:acme-old"]);
 

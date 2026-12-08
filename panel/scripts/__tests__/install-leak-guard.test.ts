@@ -212,6 +212,22 @@ describe("install-leak-guard", () => {
     expect(readdirSync(dirname(target))).toEqual(["claude.json"]);
   });
 
+  it("creates the target directory of a dangling settings symlink", () => {
+    // The link points into a dotfiles dir that does not exist yet: the write
+    // creates it and lands there, leaving the link in place.
+    const target = join(home, "dotfiles", "claude", "settings.json");
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    symlinkSync(join("..", "dotfiles", "claude", "settings.json"), settingsPath);
+
+    const res = run();
+    expect(res.status, res.output).toBe(0);
+
+    expect(lstatSync(settingsPath).isSymbolicLink()).toBe(true);
+    const settings = JSON.parse(readFileSync(target, "utf8")) as Settings;
+    expect(leakGuardCommands(settings)).toEqual([HOOK_COMMAND]);
+    expect(readdirSync(dirname(target))).toEqual(["settings.json"]);
+  });
+
   it("creates the settings file when there is none", () => {
     expect(run().status).toBe(0);
     expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);

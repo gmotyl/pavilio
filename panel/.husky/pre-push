@@ -41,7 +41,14 @@ while read -r lref lsha rref rsha; do
   # The ref name the push creates on the remote is published too (the local
   # name rides along in reflogs and tracking refs). A deletion never gets here,
   # so a badly named ref can still be removed.
-  if ! printf '%s\n%s\n' "$rref" "$lref" | bash scripts/git-hooks/blocked-terms --text; then
+  # Exit 2 means the check could not run (unreadable or invalid list): still a
+  # refusal, but not one that blames the ref name.
+  rc=0
+  printf '%s\n%s\n' "$rref" "$lref" | bash scripts/git-hooks/blocked-terms --text || rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "pre-push: the blocked-terms list is unreadable or invalid; refusing to push unchecked ref names" >&2
+    exit 1
+  elif [ "$rc" != 0 ]; then
     echo "pre-push: refusing a ref name that failed the blocked-terms check" >&2
     exit 1
   fi
