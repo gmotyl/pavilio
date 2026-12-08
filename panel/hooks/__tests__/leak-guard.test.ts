@@ -30,6 +30,9 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   delete base.GIT_DIR;
   delete base.GIT_WORK_TREE;
   delete base.GIT_INDEX_FILE;
+  // The hook reads these from its own env; the agent shell may export them.
+  delete base.GH_REPO;
+  delete base.HUSKY;
   return {
     ...base,
     HOME: join(sandbox, "home"),
@@ -191,6 +194,114 @@ describe("leak-guard hook", () => {
     expectDeny(run(bash("git push", pavilio)));
     expectDeny(run(bash("git push -u origin HEAD", pavilio)));
     expectAllow(run(bash(`git push -u origin feat/${TERM}-fix`, archive)));
+  });
+
+  it("checks env/sudo/path-wrapped gh and git", () => {
+    const body = `--title x --body "${TERM}"`;
+    for (const cmd of [
+      `env GH_PAGER= gh pr create ${body}`,
+      `env -i -u X PATH=/bin ./gh pr create ${body}`,
+      `FOO=1 command gh pr comment 1 --body "${TERM}"`,
+      "sudo -E -u root /usr/bin/git push --no-verify origin main",
+      `nice -n 5 nohup time git push origin feat/${TERM}-x`,
+      "exec git push --no-verify",
+      `bash -c "git push --no-verify origin main"`,
+      `bash -lc 'gh pr create ${body}'`,
+      `bash -o pipefail -c 'git push --no-verify'`,
+    ]) {
+      expectDeny(run(bash(cmd, pavilio)));
+    }
+    // A shell string runs its own cd; the effective cwd follows it.
+    expectDeny(run(bash(`sh -c 'cd ${pavilio} && gh pr create ${body}'`, sandbox)));
+    // Controls: clean wrapped commands, other repos, non-dispatching first words.
+    expectAllow(run(bash("env git push origin main", pavilio)));
+    expectAllow(run(bash("sudo git push --no-verify origin main", archive)));
+    expectAllow(run(bash(`bash -c "gh pr create ${body.replace(/"/g, "'")}"`, archive)));
+    expectAllow(run(bash("echo git push --no-verify", pavilio)));
+    expectAllow(run(bash("/usr/bin/legit push --no-verify", pavilio)));
+  });
+
+  it("reads bodies from stdin redirects and $(cat file)", () => {
+    writeFileSync(join(pavilio, "notes.md"), `Mentions ${TERM}.\n`);
+    writeFileSync(join(pavilio, "clean.md"), "Nothing to see.\n");
+    for (const cmd of [
+      "gh pr create --title x --body-file - < notes.md",
+      "gh issue create --title x -F - <notes.md",
+      `gh pr create --title x --body "$(cat notes.md)"`,
+      `gh pr create --title x --body="$(< notes.md)"`,
+      "gh pr create --title x --body $(cat notes.md)",
+      "cat notes.md | gh pr create --title x --body-file -",
+    ]) {
+      expectDeny(run(bash(cmd, pavilio)));
+    }
+    // Files resolve against the effective cwd, after a cd.
+    expectDeny(run(bash(`cd ${pavilio} && gh pr create --title x --body "$(cat notes.md)"`, sandbox)));
+    // Clean sources and determinable stdin pass.
+    expectAllow(run(bash("gh pr create --title x --body-file - < clean.md", pavilio)));
+    expectAllow(run(bash(`gh pr create --title x --body "$(cat clean.md)"`, pavilio)));
+    expectAllow(run(bash("cat clean.md | gh pr create --title x --body-file -", pavilio)));
+    expectAllow(run(bash("gh pr create --title x --body-file - <<'EOF'\nclean\nEOF", pavilio)));
+    // Stdin from an arbitrary command cannot be checked: fail closed for pavilio.
+    const reason = expectDeny(run(bash("git log -1 --format=%B | gh pr create --title x --body-file -", pavilio)));
+    expect(reason).toContain("--body-file <path>");
+    expectAllow(run(bash("git log -1 --format=%B | gh pr create --title x --body-file -", archive)));
+  });
+
+  it("honours an inherited GH_REPO", () => {
+    const cmd = `gh pr create --title x --body "${TERM}"`;
+    expectDeny(run(bash(cmd, sandbox), { GH_REPO: "gmotyl/pavilio" }));
+    expectDeny(run(bash(cmd, archive), { GH_REPO: "github.com/gmotyl/pavilio" }));
+    // Inherited GH_REPO beats the cwd origin…
+    expectAllow(run(bash(cmd, pavilio), { GH_REPO: "gmotyl/pavilio-archive" }));
+    // …and loses to -R and a command-local GH_REPO.
+    expectAllow(run(bash(`${cmd} -R example/other`, sandbox), { GH_REPO: "gmotyl/pavilio" }));
+    expectAllow(run(bash(`GH_REPO=example/other ${cmd}`, sandbox), { GH_REPO: "gmotyl/pavilio" }));
+  });
+
+  it("denies hooksPath overrides and HUSKY=0 on pavilio pushes", () => {
+    for (const cmd of [
+      "git -c core.hooksPath=/dev/null push origin main",
+      "git -c Core.HooksPath= push",
+      "git -c core.hookspath push origin main",
+      "git --config-env=core.hooksPath=HP push origin main",
+      "git --config-env core.hooksPath=HP push origin main",
+      "HUSKY=0 git push origin main",
+      "env HUSKY=0 git push",
+      `GIT_CONFIG_PARAMETERS="'core.hooksPath'='/x'" git push origin main`,
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git push",
+    ]) {
+      const reason = expectDeny(run(bash(cmd, pavilio)));
+      expect(reason).toContain("core.hooksPath");
+    }
+    expectAllow(run(bash("git -c core.hooksPath=/dev/null push origin main", archive)));
+    expectAllow(run(bash("HUSKY=0 git push origin main", archive)));
+    expectAllow(run(bash("git -c user.name=x push origin main", pavilio)));
+    expectAllow(run(bash("HUSKY=1 git push origin main", pavilio)));
+  });
+
+  it("checks configured push refspecs and mirror refs", () => {
+    // Current branch is clean; another local branch holds the term.
+    git(pavilio, ["branch", `feat/${TERM}-x`]);
+    expectAllow(run(bash("git push", pavilio)));
+    git(pavilio, ["config", "remote.origin.push", "refs/heads/*:refs/heads/*"]);
+    expectDeny(run(bash("git push", pavilio)));
+    expectDeny(run(bash("git push origin", pavilio)));
+    // A configured destination can hold the term on its own.
+    git(pavilio, ["branch", "-D", `feat/${TERM}-x`]);
+    git(pavilio, ["config", "--replace-all", "remote.origin.push", `refs/heads/main:refs/heads/${TERM}`]);
+    expectDeny(run(bash("git push", pavilio)));
+    // Configured tag refspecs pull in tag names.
+    git(pavilio, ["config", "--replace-all", "remote.origin.push", "refs/tags/*:refs/tags/*"]);
+    expectAllow(run(bash("git push", pavilio)));
+    git(pavilio, ["tag", `v1-${TERM}`]);
+    expectDeny(run(bash("git push", pavilio)));
+    git(pavilio, ["tag", "-d", `v1-${TERM}`]);
+    git(pavilio, ["config", "--unset-all", "remote.origin.push"]);
+    // --mirror pushes every ref, not only branches.
+    expectAllow(run(bash("git push --mirror", pavilio)));
+    git(pavilio, ["update-ref", `refs/custom/${TERM}-x`, "HEAD"]);
+    expectDeny(run(bash("git push --mirror", pavilio)));
+    expectDeny(run(bash("git push --mirror origin", pavilio)));
   });
 
   it("fails open on a bad payload", () => {
