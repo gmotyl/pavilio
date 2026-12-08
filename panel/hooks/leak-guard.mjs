@@ -5,28 +5,43 @@
  *
  * Reads the hook payload as JSON on stdin and looks at `tool_input.command`.
  * Only commands whose target is gmotyl/pavilio are checked — through `-R/--repo`
- * (or a command-local or inherited `GH_REPO`), an explicit push URL, or the
- * effective cwd's remote URL. Common wrappers (`env`, `sudo`, `command`, `nice`,
- * `nohup`, `time`, `exec`, a path to the binary) are stripped first, and
- * `bash -c`/`sh -c` strings are checked as commands of their own.
+ * (or a command-local, exported or inherited `GH_REPO`), an explicit push URL,
+ * or the effective cwd's remote URL. Common wrappers (`env`, `sudo`, `command`,
+ * `nice`, `nohup`, `time`, `exec`, by basename) are stripped first, tracking
+ * what they do to the environment and cwd: `env NAME=v`, `env -u NAME`,
+ * `env -i`, `env -S "<string>"`, `env -C dir`, `sudo -D dir`. `bash -c`/`sh -c`
+ * strings are checked as commands of their own, up to MAX_SHELL_DEPTH levels;
+ * deeper than that, a string that mentions `gh` or `git … push` is denied (its
+ * target is unknown there) and anything else passes.
  * Every other repository passes untouched: employer repos legitimately contain
  * the blocked terms.
  *
- * - `gh pr|issue|api|release|gist …`: the whole command text, plus the content
- *   of any `--body-file`/`-F`/`--notes-file`/`--input` file (and `gh api`
+ * - `gh pr|issue|api|release|gist …`: the whole command text, the values of
+ *   the `$NAME`/`${NAME}` variables it references (from the effective env, the
+ *   command's exports and assignments; unset = empty), plus the content of any
+ *   `--body-file`/`-F`/`--notes-file`/`--input` file (and `gh api`
  *   `-F key=@file` fields), of a `< file` stdin redirect or a piped `cat file`,
  *   and of `$(cat file)`/`$(< file)` substitutions, goes through
  *   `scripts/git-hooks/blocked-terms --text`. A match → deny. `/dev/stdin`,
  *   `/dev/fd/0` and `/proc/self/fd/0` count as `-`. A stdin body whose source
- *   cannot be determined, or a `<(…)` process substitution → deny (fail
- *   closed, see checkGh).
+ *   cannot be determined, or a `<(…)` process substitution (as a file or as the
+ *   stdin redirect) → deny (fail closed, see checkGh). A file operand with
+ *   glob characters (`*?[`, `{a,b}`) is expanded against the effective cwd with
+ *   `fs.globSync` (no match → the literal name, as bash does); on a Node
+ *   without `fs.globSync` such an operand fails closed.
  * - `git push …`: `--no-verify` (or a prefix git accepts for it), or a
  *   core.hooksPath override (`-c`, `--config-env`, `GIT_CONFIG_*`) or `HUSKY=0`
  *   — on the command, exported earlier in the command line, or inherited by
  *   this hook — or a `git config core.hooksPath …` earlier in the command line
- *   → deny (the pre-push hook is the backstop those skip). Otherwise every
- *   pushed ref name (CLI refspecs, configured `remote.<name>.push`, `--mirror`)
- *   goes through the same check.
+ *   → deny (the pre-push hook is the backstop those skip). A persisted
+ *   core.hooksPath whose directory holds no executable `pre-push` → deny as
+ *   well; an unset core.hooksPath passes (a fresh clone without hooks installed
+ *   is not blocked; pre-push is then simply absent, as before this hook).
+ *   Otherwise every pushed ref name (CLI refspecs; configured
+ *   `remote.<name>.push`, which enumerates every ref; `--mirror` or
+ *   `remote.<name>.mirror`; `push.default=matching` → every branch) goes
+ *   through the same check. The command's `-c`/`--config-env`/`--git-dir`
+ *   options and effective env apply to every config lookup.
  *
  * Deny = one JSON object on stdout with `permissionDecision: "deny"`. Allow =
  * exit 0 with no stdout. The reason never quotes the term, and nothing this
@@ -37,7 +52,8 @@
  * guard the publication; a crashing hook must not block every Bash call.
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +76,14 @@ const REASON_NO_VERIFY =
   "leak-guard: pre-push guards pavilio pushes; run it without --no-verify.";
 const REASON_HOOKS =
   "leak-guard: pre-push guards pavilio pushes; run it without overriding core.hooksPath or setting HUSKY=0.";
+const REASON_HOOKS_MISSING =
+  "leak-guard: core.hooksPath points at a directory without an executable pre-push hook, " +
+  "so this pavilio push would go unchecked. Install the hooks (bash scripts/install-git-hooks) or fix core.hooksPath.";
+const REASON_DEPTH =
+  "leak-guard: gh/git push nested too deeply in shell strings to check for gmotyl/pavilio. Run it directly.";
+const REASON_SOURCE =
+  "leak-guard: this command reads text whose source cannot be checked for gmotyl/pavilio. " +
+  "Write the text to a file and pass --body-file <path>.";
 const REASON_STDIN =
   "leak-guard: this command reads its body from stdin, which cannot be checked " +
   "for gmotyl/pavilio. Write the text to a file and pass --body-file <path>.";
@@ -206,8 +230,12 @@ function splitCommands(src) {
 
 // ---------------------------------------------------------------- git helpers
 
-function gitOut(cwd, args) {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+/**
+ * `git -C cwd <args>` → trimmed stdout, or null on failure. `env` is the
+ * environment the user's git would see (GIT_CONFIG_*, GIT_DIR, …).
+ */
+function gitOut(cwd, args, env = process.env) {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
@@ -219,14 +247,6 @@ function repoSlug(value) {
 }
 
 const isTarget = (value) => repoSlug(value) === TARGET;
-
-function remoteUrl(cwd, remote, push) {
-  return gitOut(cwd, ["remote", "get-url", ...(push ? ["--push"] : []), remote]);
-}
-
-function currentBranch(cwd) {
-  return gitOut(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-}
 
 function expandPath(cwd, p) {
   if (p === "~") return homedir();
@@ -275,39 +295,65 @@ const WRAPPERS = {
   time: new Set(["-f", "--format", "-o", "--output"]),
   exec: new Set(["-a"]),
 };
+// Wrapper → its options that change the working directory of the command.
+const CHDIR = { env: new Set(["-C", "--chdir"]), sudo: new Set(["-D", "--chdir"]) };
 
 const basename = (w) => (w.includes("/") ? w.slice(w.lastIndexOf("/") + 1) : w);
 
 /**
  * Strip env assignments and wrappers off a simple command: `FOO=1 env -i
- * sudo -E /usr/bin/git push` → { env, prog: "git", args: ["push"] }. A
+ * sudo -E /usr/bin/git push` → { env, clear, cwd, prog: "git", args: ["push"] }.
+ * `env` maps assigned names to values and removed ones (`env -u`) to
+ * undefined; `clear` is set by `env -i`; `cwd` follows `env -C`/`sudo -D`.
+ * `env -S "<string>"` is split into words and parsed in place. A
  * `bash -c "<cmd>"` yields { shell: "<cmd>" } for the caller to recurse into.
  */
-function unwrap(words) {
+function unwrap(input, cwd) {
+  const words = [...input];
   const env = {};
+  let clear = false;
   let i = 0;
   for (;;) {
     for (; i < words.length && ASSIGNMENT.test(words[i]); i++) {
       const eq = words[i].indexOf("=");
       env[words[i].slice(0, eq)] = words[i].slice(eq + 1);
     }
-    const w = words[i];
-    if (w === undefined || !Object.hasOwn(WRAPPERS, w)) break;
+    const name = words[i] === undefined ? undefined : basename(words[i]);
+    if (name === undefined || !Object.hasOwn(WRAPPERS, name)) break;
     // `command -v git` only looks the name up.
-    if (w === "command" && /^-[a-zA-Z]*[vV]/.test(words[i + 1] ?? "")) return { env, prog: undefined, args: [] };
-    const withValue = WRAPPERS[w];
+    if (name === "command" && /^-[a-zA-Z]*[vV]/.test(words[i + 1] ?? "")) return { env, clear, cwd, prog: undefined, args: [] };
+    const withValue = WRAPPERS[name];
     for (i++; i < words.length && words[i].startsWith("-"); i++) {
-      if (words[i] === "--") {
+      const a = words[i];
+      if (a === "--") {
         i++;
         break;
       }
-      if (withValue.has(words[i])) i++;
+      // `--opt=value`, `-Xvalue`, or `-X value` / `--opt value`.
+      let key = a;
+      let value;
+      const eq = a.indexOf("=");
+      if (a.startsWith("--") && eq !== -1) [key, value] = [a.slice(0, eq), a.slice(eq + 1)];
+      else if (!a.startsWith("--") && a.length > 2 && withValue.has(a.slice(0, 2))) [key, value] = [a.slice(0, 2), a.slice(2)];
+      else if (withValue.has(a)) value = words[++i];
+      if (name === "env") {
+        if (key === "-" || key === "-i" || key === "--ignore-environment") {
+          clear = true;
+          for (const k of Object.keys(env)) delete env[k];
+        } else if ((key === "-u" || key === "--unset") && value !== undefined) {
+          env[value] = undefined;
+        } else if ((key === "-S" || key === "--split-string") && value !== undefined) {
+          // The string's words take the place of the option, as env does.
+          words.splice(i + 1, 0, ...splitCommands(value).flat());
+        }
+      }
+      if (CHDIR[name]?.has(key) && value !== undefined) cwd = expandPath(cwd, value);
     }
   }
   const raw = words[i];
   const args = words.slice(i + 1);
   const base = raw === undefined ? undefined : basename(raw);
-  if (base === "gh" || base === "git") return { env, prog: base, args };
+  if (base === "gh" || base === "git") return { env, clear, cwd, prog: base, args };
   if (base && SHELLS.has(base)) {
     let cFlag = false;
     for (let j = 0; j < args.length; j++) {
@@ -315,12 +361,22 @@ function unwrap(words) {
       if (a === "-o" || a === "+o") j++;
       else if (/^-[a-zA-Z]+$/.test(a)) cFlag ||= a.includes("c");
       else if (!a.startsWith("-") && !a.startsWith("+")) {
-        if (cFlag) return { env, shell: a };
+        if (cFlag) return { env, clear, cwd, shell: a };
         break; // a script file: not ours to read
       }
     }
   }
-  return { env, prog: raw, args };
+  return { env, clear, cwd, prog: raw, args };
+}
+
+/** The environment a command runs with: `base` changed by its assignments, `env -u` and `env -i`. */
+function applyEnv(base, u) {
+  const out = u.clear ? {} : { ...base };
+  for (const [k, v] of Object.entries(u.env)) {
+    if (v === undefined) delete out[k];
+    else out[k] = v;
+  }
+  return out;
 }
 
 /** Value of an option given as `-x v`, `--long v`, `--long=v` or `-xv`. */
@@ -339,13 +395,32 @@ function optionValues(args, short, long) {
   return out;
 }
 
-function readIfFile(cwd, p) {
-  if (!p || p === "-") return ""; // stdin: resolved separately by stdinText
+function readOne(path) {
   try {
-    return readFileSync(expandPath(cwd, p), "utf8");
+    return readFileSync(path, "utf8");
   } catch {
     return ""; // gh will fail on it anyway; nothing to publish
   }
+}
+
+// `*`, `?`, `[` or a `{a,b}` brace list: bash expands the operand.
+const GLOB = /[*?[]|\{[^{}]*,[^{}]*\}/;
+
+/**
+ * Text of a file operand, "" for stdin (resolved separately by stdinText), or
+ * null when it cannot be determined. A glob operand is expanded against `cwd`
+ * with fs.globSync (Node ≥ 22); with no match bash passes the literal word, so
+ * the literal file is read. Without fs.globSync a glob operand fails closed.
+ */
+function readIfFile(cwd, p) {
+  if (!p || p === "-") return "";
+  const path = expandPath(cwd, p);
+  if (GLOB.test(p)) {
+    if (typeof fs.globSync !== "function") return null;
+    const matches = fs.globSync(path);
+    if (matches.length) return matches.map(readOne).join("\n");
+  }
+  return readOne(path);
 }
 
 /** Files a `$(cat f …)` or `$(< f)` substitution anywhere in `text` reads. */
@@ -367,11 +442,22 @@ function substitutionFiles(text) {
 /** The `< file` stdin redirect among a command's words, if any. */
 function stdinRedirect(args) {
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "<" || args[i] === "0<") return args[i + 1];
+    if (args[i] === "<" || args[i] === "0<") return args[i + 1] ?? "<";
+    if (/^0?<&/.test(args[i])) return "<&"; // a duplicated fd: unknowable
     const m = /^0?<([^<(&].*)$/.exec(args[i]);
     if (m) return m[1];
   }
   return undefined;
+}
+
+/**
+ * Text a stdin redirect target supplies, or null when it cannot be known:
+ * `< <(cmd)` (the process substitution splits into a bare `<` word), a
+ * duplicated fd, or another fd path.
+ */
+function redirectText(cwd, target) {
+  if (target.startsWith("<") || /^\/(?:dev|proc\/self)\/fd\/\d+$/.test(target) || target === "/dev/stdin") return null;
+  return readIfFile(cwd, target);
 }
 
 /**
@@ -381,17 +467,20 @@ function stdinRedirect(args) {
  */
 function stdinText(words, args, cwd) {
   const redirect = stdinRedirect(args);
-  if (redirect !== undefined) return readIfFile(cwd, redirect);
+  if (redirect !== undefined) return redirectText(cwd, redirect);
   if (words.heredoc || args.some((a) => a.startsWith("<<<"))) return "";
   const from = words.pipeFrom;
   if (!from) return "";
-  const u = unwrap(from);
+  const u = unwrap(from, cwd);
   const feeder = u.prog === undefined ? undefined : basename(u.prog);
   if (feeder === "cat") {
     const redirected = stdinRedirect(u.args);
     const files = u.args.filter((a, i) => !a.startsWith("-") && !a.startsWith("<") && u.args[i - 1] !== "<");
-    if (files.length) return files.map((f) => readIfFile(cwd, f)).join("\n");
-    if (redirected !== undefined) return readIfFile(cwd, redirected);
+    if (files.length) {
+      const texts = files.map((f) => readIfFile(u.cwd, f));
+      return texts.includes(null) ? null : texts.join("\n");
+    }
+    if (redirected !== undefined) return redirectText(u.cwd, redirected);
     return from.heredoc ? "" : null;
   }
   // echo/printf of literal words: the text is in the command already.
@@ -399,20 +488,33 @@ function stdinText(words, args, cwd) {
   return null;
 }
 
-function checkGh(words, args, env, cwd, fullText) {
+/** Values of the `$NAME`/`${NAME}` references in `text`; an unset name is empty. */
+function referencedValues(text, vars) {
+  const out = [];
+  for (const m of text.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    if (Object.hasOwn(vars, m[1]) && typeof vars[m[1]] === "string") out.push(vars[m[1]]);
+  }
+  return out;
+}
+
+/**
+ * `env`: the environment gh runs with. `vars`: what `$NAME` expands to in the
+ * command line (the shell's variables plus the command's own assignments).
+ */
+function checkGh(words, args, env, vars, cwd, fullText) {
   const sub = args[0];
   if (!GH_TEXT_COMMANDS.has(sub)) return;
 
-  // Target: -R/--repo beats a command-local GH_REPO beats an inherited GH_REPO
-  // beats a `gh api repos/<o>/<n>/…` path beats cwd.
-  const repoFlag = optionValues(args, "-R", "--repo").at(-1) ?? env.GH_REPO ?? (process.env.GH_REPO || undefined);
+  // Target: -R/--repo beats GH_REPO (command-local, exported or inherited,
+  // minus `env -u`/`env -i`) beats a `gh api repos/<o>/<n>/…` path beats cwd.
+  const repoFlag = optionValues(args, "-R", "--repo").at(-1) ?? (env.GH_REPO || undefined);
   let targeted;
   if (repoFlag) targeted = isTarget(repoFlag);
   else {
     const apiPath = sub === "api" ? args.slice(1).find((a) => /^\/?repos\//.test(a)) : undefined;
     const m = apiPath && /^\/?repos\/([^/]+)\/([^/?]+)/.exec(apiPath);
     if (m && !m[1].includes("{")) targeted = isTarget(`${m[1]}/${m[2]}`);
-    else targeted = isTarget(remoteUrl(cwd, "origin", false));
+    else targeted = isTarget(gitOut(cwd, ["remote", "get-url", "origin"], env));
   }
   if (!targeted) return;
 
@@ -437,7 +539,7 @@ function checkGh(words, args, env, cwd, fullText) {
     deny(REASON_STDIN);
   }
   const sources = [...files.map((f) => (STDIN_PATHS.has(f) ? "-" : f)), ...substitutionFiles(fullText)];
-  const parts = [fullText, ...sources.map((f) => readIfFile(cwd, f))];
+  const parts = [fullText, ...referencedValues(fullText, vars), ...sources.map((f) => readIfFile(cwd, f))];
   if (sources.includes("-")) {
     const stdin = stdinText(words, args, cwd);
     // Fail closed on purpose: stdin piped from an arbitrary command (e.g.
@@ -446,17 +548,8 @@ function checkGh(words, args, env, cwd, fullText) {
     if (stdin === null) deny(REASON_STDIN);
     parts.push(stdin);
   }
+  if (parts.includes(null)) deny(REASON_SOURCE);
   if (holdsTerm(parts.join("\n"))) deny(REASON_TEXT);
-}
-
-function defaultRemote(cwd) {
-  const branch = currentBranch(cwd);
-  return (
-    (branch && gitOut(cwd, ["config", `branch.${branch}.pushRemote`])) ||
-    gitOut(cwd, ["config", "remote.pushDefault"]) ||
-    (branch && gitOut(cwd, ["config", `branch.${branch}.remote`])) ||
-    "origin"
-  );
 }
 
 const PUSH_OPTS_WITH_VALUE = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
@@ -478,6 +571,15 @@ function hooksOverridden(env, config) {
   return Object.entries(env).some(([k, v]) => /^GIT_CONFIG_KEY_\d+$/.test(k) && isHooksPath(v));
 }
 
+function isExecutableFile(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * True for a `git config` call that writes core.hooksPath: the key as an
  * argument, minus the read-only and removing forms (`--get*`, `--list`,
@@ -489,7 +591,15 @@ function setsHooksPath(args) {
   return !args.some((a) => readOnly.test(a));
 }
 
-function checkPush(args, cwd, env, config, hooksConfigured) {
+/**
+ * `g`: the parsed `git` call (cwd, config entries, the global options to
+ * replay on every lookup, push args). `env`: the environment it runs with.
+ */
+function checkPush(g, env, hooksConfigured) {
+  const { cwd, config, args } = g;
+  // Every lookup sees what the push will see: its -c/--config-env/--git-dir and env.
+  const git = (a) => gitOut(cwd, [...g.globals, ...a], env);
+  const currentBranch = () => git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   const positional = [];
   let noVerify = false;
   let all = false;
@@ -513,90 +623,143 @@ function checkPush(args, cwd, env, config, hooksConfigured) {
     } else if (a === "--") positional.push(...args.slice(i + 1)), (i = args.length);
     else if (!a.startsWith("-")) positional.push(a);
   }
-  const remote = positional[0] ?? repoOpt ?? defaultRemote(cwd);
-  const url = /[:/]/.test(remote) ? remote : remoteUrl(cwd, remote, true);
+  let remote = positional[0] ?? repoOpt;
+  if (remote === undefined) {
+    const branch = currentBranch();
+    remote =
+      (branch && git(["config", `branch.${branch}.pushRemote`])) ||
+      git(["config", "remote.pushDefault"]) ||
+      (branch && git(["config", `branch.${branch}.remote`])) ||
+      "origin";
+  }
+  // A lookup the command's own options break (e.g. `--config-env` naming an
+  // unset variable) falls back to the plain one: an unresolved target must
+  // not skip the checks below.
+  const urlArgs = ["remote", "get-url", "--push", remote];
+  const url = /[:/]/.test(remote) ? remote : (git(urlArgs) ?? gitOut(cwd, urlArgs));
   if (!isTarget(url)) return;
   if (noVerify) deny(REASON_NO_VERIFY);
   if (hooksConfigured || hooksOverridden(env, config)) deny(REASON_HOOKS);
+  // A persisted core.hooksPath whose directory has no pre-push runs no guard
+  // at all (git skips a missing hook silently): `/dev/null`, a removed dir, a
+  // worktree where husky never ran. Unset → .git/hooks, left alone: denying
+  // there would block every fresh clone that has not installed hooks yet.
+  const hooksPath = git(["config", "--get", "core.hooksPath"]);
+  if (hooksPath) {
+    const top = git(["rev-parse", "--show-toplevel"]) ?? cwd;
+    if (!isExecutableFile(join(expandPath(top, hooksPath), "pre-push"))) deny(REASON_HOOKS_MISSING);
+  }
 
   const names = [];
   let refspecs = positional.slice(1);
+  let everyRef = mirror;
   const isName = !/[:/]/.test(remote);
-  if (isName && gitOut(cwd, ["config", "--type=bool", `remote.${remote}.mirror`]) === "true") mirror = true;
-  if (refspecs.length === 0 && !all && !tags && !mirror) {
-    // Configured push refspecs replace the default; be conservative and check
-    // every branch they could match (and every tag if they mention tags), plus
-    // the refspec text itself, whose destination side can name a ref too.
-    const configured = isName ? gitOut(cwd, ["config", "--get-all", `remote.${remote}.push`]) : null;
+  if (isName && git(["config", "--type=bool", `remote.${remote}.mirror`]) === "true") everyRef = true;
+  if (refspecs.length === 0 && !all && !tags && !everyRef) {
+    // Configured push refspecs replace the default. Their sources may be
+    // wildcards over any namespace (`refs/custom/*:refs/heads/topic-*`), so be
+    // conservative: check every ref name, plus the refspec text itself, whose
+    // destination side can name a ref too.
+    const configured = isName ? git(["config", "--get-all", `remote.${remote}.push`]) : null;
+    const pushDefault = git(["config", "push.default"]);
     if (configured) {
       refspecs = configured.split("\n");
+      everyRef = true;
+    } else if (pushDefault === "matching") {
+      // Matching pushes the branches both sides have: a subset of local ones.
       all = true;
-      if (/tags/.test(configured)) tags = true;
     } else {
-      const branch = currentBranch(cwd);
+      const branch = currentBranch();
       if (branch) names.push(branch);
+      // upstream pushes to the configured merge ref, whatever its name.
+      if (branch && (pushDefault === "upstream" || pushDefault === "tracking")) {
+        names.push(git(["config", `branch.${branch}.merge`]) ?? "");
+      }
     }
   }
   for (const spec of refspecs) {
     for (const side of spec.replace(/^\+/, "").split(":")) {
       if (side === "HEAD" || side === "@") {
-        const branch = currentBranch(cwd);
+        const branch = currentBranch();
         if (branch) names.push(branch);
       } else if (side) names.push(side);
     }
   }
-  if (mirror) names.push(gitOut(cwd, ["for-each-ref", "--format=%(refname)"]) ?? "");
-  if (all) names.push(gitOut(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]) ?? "");
-  if (tags || followTags) names.push(gitOut(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/tags"]) ?? "");
+  if (everyRef) names.push(git(["for-each-ref", "--format=%(refname)"]) ?? "");
+  if (all) names.push(git(["for-each-ref", "--format=%(refname:short)", "refs/heads"]) ?? "");
+  if (tags || followTags) names.push(git(["for-each-ref", "--format=%(refname:short)", "refs/tags"]) ?? "");
   if (names.length && holdsTerm(names.join("\n"))) deny(REASON_REF);
 }
 
-/** `git [-C dir] [-c k=v] … <sub> args` → { cwd, config, sub, args }. */
+/**
+ * `git [-C dir] [-c k=v] … <sub> args` → { cwd, config, globals, sub, args }.
+ * `config`: the `-c`/`--config-env` entries (`key[=value]`); `globals`: every
+ * global option but `-C`, replayed on the hook's own git lookups.
+ */
 function parseGit(args, cwd) {
-  const config = []; // `-c` and `--config-env` entries, `key[=value]`
+  const config = [];
+  const globals = [];
   let i = 0;
   for (; i < args.length && args[i].startsWith("-"); i++) {
     const a = args[i];
     if (a === "-C") cwd = expandPath(cwd, args[++i] ?? ".");
-    else if (a === "-c" || a === "--config-env") config.push(args[++i] ?? "");
-    else if (a.startsWith("--config-env=")) config.push(a.slice("--config-env=".length));
-    else if (a === "--git-dir" || a === "--work-tree" || a === "--namespace") i++;
+    else if (a === "-c" || a === "--config-env") {
+      config.push(args[++i] ?? "");
+      globals.push(a, args[i] ?? "");
+    } else if (a.startsWith("--config-env=")) {
+      config.push(a.slice("--config-env=".length));
+      globals.push(a);
+    } else if (a === "--git-dir" || a === "--work-tree" || a === "--namespace") {
+      globals.push(a, args[++i] ?? "");
+    } else if (/^--(?:git-dir|work-tree|namespace)=/.test(a)) globals.push(a);
   }
-  return { cwd, config, sub: args[i], args: args.slice(i + 1) };
+  return { cwd, config, globals, sub: args[i], args: args.slice(i + 1) };
 }
 
 const MAX_SHELL_DEPTH = 4;
 
 /**
- * `exported`: variables `export`ed earlier in the command line (a child shell
- * inherits its parent's). `state.hooksConfigured`: a `git config` call earlier
- * in the command line wrote core.hooksPath — a file write, so it outlives the
- * child shell that made it.
+ * `inherited`: the environment the shell running `command` starts with (the
+ * hook's own env at the top, a parent's exports in a child shell).
+ * `state.hooksConfigured`: a `git config` call earlier in the command line
+ * wrote core.hooksPath — a file write, so it outlives the child shell that made it.
  */
-function check(command, startCwd, depth = 0, inherited = {}, state = { hooksConfigured: false }) {
+function check(command, startCwd, depth = 0, inherited = { ...process.env }, state = { hooksConfigured: false }) {
   let cwd = startCwd;
   const exported = { ...inherited };
+  const shellVars = {}; // `NAME=value` on its own: expands in this shell, not exported
   for (const words of splitCommands(command)) {
-    const u = unwrap(words);
+    const u = unwrap(words, cwd);
+    const env = applyEnv(exported, u);
     if (u.shell !== undefined) {
       // `bash -c "<cmd>"`: a command of its own, in a child shell (its cd and
       // exports stay inside).
-      if (depth < MAX_SHELL_DEPTH) check(u.shell, cwd, depth + 1, { ...exported, ...u.env }, state);
+      if (depth < MAX_SHELL_DEPTH) check(u.shell, u.cwd, depth + 1, env, state);
+      // Too deep to follow: the target is unknown here, so fail closed, but
+      // only for text that could publish at all.
+      else if (/\bgh\b|\bgit\b[\s\S]*\bpush\b/.test(u.shell)) deny(REASON_DEPTH);
       continue;
     }
-    const { env, prog, args } = u;
-    if (prog === "cd") {
+    const { prog, args } = u;
+    if (prog === undefined) {
+      if (!u.clear) for (const [k, v] of Object.entries(u.env)) if (v !== undefined) shellVars[k] = v;
+    } else if (prog === "cd") {
       cwd = expandPath(cwd, args[0] ?? "~");
     } else if (prog === "export") {
       for (const a of args) {
         if (ASSIGNMENT.test(a)) exported[a.slice(0, a.indexOf("="))] = a.slice(a.indexOf("=") + 1);
+        else if (Object.hasOwn(shellVars, a)) exported[a] = shellVars[a];
+      }
+    } else if (prog === "unset") {
+      for (const a of args) {
+        delete exported[a];
+        delete shellVars[a];
       }
     } else if (prog === "gh") {
-      checkGh(words, args, env, cwd, command);
+      checkGh(words, args, env, { ...exported, ...shellVars, ...env }, u.cwd, command);
     } else if (prog === "git") {
-      const g = parseGit(args, cwd);
-      // git sees the hook's inherited env, then exports, then command-local values.
-      if (g.sub === "push") checkPush(g.args, g.cwd, { ...process.env, ...exported, ...env }, g.config, state.hooksConfigured);
+      const g = parseGit(args, u.cwd);
+      if (g.sub === "push") checkPush(g, env, state.hooksConfigured);
       else if (g.sub === "config" && setsHooksPath(g.args)) state.hooksConfigured = true;
     }
   }

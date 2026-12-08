@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -408,5 +408,201 @@ describe("leak-guard hook", () => {
     });
     expectAllow(read);
     expect(read.stderr).toBe("");
+  });
+
+  describe("round-2 parser bypasses", () => {
+    /** Single-quote `s` for a shell. */
+    const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+    const nest = (cmd: string, levels: number) => {
+      let out = cmd;
+      for (let i = 0; i < levels; i++) out = `bash -c ${q(out)}`;
+      return out;
+    };
+
+    it("keeps ordinary commands allowed", () => {
+      writeFileSync(join(pavilio, "notes.md"), "Nothing to see.\n");
+      // Also with the normal husky hooksPath in place.
+      for (const hooks of [false, true]) {
+        if (hooks) {
+          mkdirSync(join(pavilio, "panel", ".husky", "_"), { recursive: true });
+          writeFileSync(join(pavilio, "panel", ".husky", "_", "pre-push"), "#!/bin/sh\n");
+          chmodSync(join(pavilio, "panel", ".husky", "_", "pre-push"), 0o755);
+          git(pavilio, ["config", "core.hooksPath", "panel/.husky/_"]);
+        }
+        for (const cmd of [
+          "git push",
+          "git push origin main",
+          "gh pr view 1",
+          "gh pr create --body-file notes.md",
+          "echo ok | gh pr comment --body-file -",
+          `env -S "git push origin main"`,
+          "/usr/bin/env HUSKY=1 git push origin main",
+        ]) {
+          expectAllow(run(bash(cmd, pavilio)));
+        }
+      }
+    });
+
+    it("tracks env assignments, -S strings and wrapper basenames", () => {
+      for (const cmd of [
+        "/usr/bin/env HUSKY=0 git push origin main",
+        "env -u X HUSKY=0 git push",
+        "env -i PATH=/usr/bin HUSKY=0 git push origin main",
+        `env -S "HUSKY=0 git push origin main"`,
+        `/usr/bin/env --split-string='HUSKY=0 git push'`,
+      ]) {
+        const reason = expectDeny(run(bash(cmd, pavilio)));
+        expect(reason).toContain("core.hooksPath");
+      }
+      for (const cmd of ["/usr/bin/sudo git push --no-verify origin main", `env -S 'git push --no-verify origin main'`]) {
+        expect(expectDeny(run(bash(cmd, pavilio)))).toContain("without --no-verify");
+      }
+      expectAllow(run(bash("/usr/bin/env HUSKY=0 git push origin main", archive)));
+    });
+
+    it("follows env -C and sudo -D into the target", () => {
+      for (const cmd of [
+        `env -C ${pavilio} git push --no-verify origin main`,
+        `env --chdir=${pavilio} git push --no-verify`,
+        `sudo -D ${pavilio} git push --no-verify origin main`,
+        `sudo --chdir=${pavilio} git push --no-verify`,
+      ]) {
+        expectDeny(run(bash(cmd, sandbox)));
+      }
+      expectDeny(run(bash(`env -C ${pavilio} gh pr create --title x --body "${TERM}"`, sandbox)));
+      // The other way round: out of the pavilio clone into another repo.
+      expectAllow(run(bash(`env -C ${archive} git push --no-verify origin main`, pavilio)));
+      expectAllow(run(bash(`sudo -D ${archive} gh pr create --title x --body "${TERM}"`, pavilio)));
+    });
+
+    it("drops GH_REPO removed by env -u, env -i or unset", () => {
+      const body = `gh pr create --title x --body "${TERM}"`;
+      for (const cmd of [`env -u GH_REPO ${body}`, `env --unset=GH_REPO ${body}`, `env -i PATH=/usr/bin ${body}`, `unset GH_REPO; ${body}`]) {
+        expectDeny(run(bash(cmd, pavilio), { GH_REPO: "example/other" }));
+      }
+      // Removing an inherited pavilio GH_REPO falls back to the cwd repo.
+      expectAllow(run(bash(`env -u GH_REPO ${body}`, archive), { GH_REPO: "gmotyl/pavilio" }));
+      expectDeny(run(bash(body, archive), { GH_REPO: "gmotyl/pavilio" }));
+    });
+
+    it("fails closed on stdin from process substitution", () => {
+      writeFileSync(join(pavilio, "clean.md"), "Nothing to see.\n");
+      for (const cmd of [
+        "gh pr create --title x --body-file - < <(git log -1 --format=%B)",
+        "gh pr create --title x --body-file /dev/stdin 0< <(cat clean.md)",
+        "cat < <(git log -1 --format=%B) | gh pr create --title x --body-file -",
+        "gh pr create --title x --body-file - <&3",
+      ]) {
+        expect(expectDeny(run(bash(cmd, pavilio)))).toContain("--body-file <path>");
+      }
+      expectAllow(run(bash("gh pr create --title x --body-file - < <(git log -1 --format=%B)", archive)));
+    });
+
+    it("expands glob operands against the effective cwd", () => {
+      mkdirSync(join(pavilio, "docs"));
+      writeFileSync(join(pavilio, "docs", "a.md"), "Nothing to see.\n");
+      writeFileSync(join(pavilio, "docs", "b.md"), `Mentions ${TERM}.\n`);
+      for (const cmd of [
+        "cat docs/*.md | gh pr create --title x --body-file -",
+        "cat docs/{a,b}.md | gh pr create --title x --body-file -",
+        "cat docs/[ab].md | gh pr create --title x --body-file -",
+        "gh pr create --title x --body-file docs/b?md",
+        `gh pr create --title x --body "$(cat docs/*.md)"`,
+        `cd docs && cat *.md | gh pr create --title x --body-file -`,
+      ]) {
+        expect(expectDeny(run(bash(cmd, pavilio)))).not.toContain("--body-file <path>");
+      }
+      expectAllow(run(bash("cat docs/a*.md | gh pr create --title x --body-file -", pavilio)));
+      expectAllow(run(bash("cat docs/*.txt | gh pr create --title x --body-file -", pavilio)));
+      expectAllow(run(bash("cat docs/*.md | gh pr create --title x --body-file -", archive)));
+    });
+
+    it("scans the values of referenced variables", () => {
+      const inherited = { BODY: `about ${TERM}` };
+      for (const cmd of [
+        `gh pr create --title x --body "$BODY"`,
+        "gh pr create --title x --body ${BODY}",
+        "gh issue comment 1 --body=$BODY",
+      ]) {
+        expectDeny(run(bash(cmd, pavilio), inherited));
+      }
+      // Exported or assigned earlier in the command line, from another variable.
+      expectDeny(run(bash(`export NOTE="$BODY"; gh pr create --title x --body "$NOTE"`, pavilio), inherited));
+      expectDeny(run(bash(`gh pr create --title x --body "$BODY"`, sandbox), { ...inherited, GH_REPO: "gmotyl/pavilio" }));
+      // Unset or unreferenced variables add nothing.
+      expectAllow(run(bash(`gh pr create --title x --body "$UNSET_X"`, pavilio), { OTHER: TERM }));
+      expectAllow(run(bash(`gh pr create --title x --body "$BODY"`, archive), inherited));
+    });
+
+    it("denies a persisted core.hooksPath without a pre-push hook", () => {
+      for (const value of ["/dev/null", ".none", "panel/.husky/_"]) {
+        git(pavilio, ["config", "core.hooksPath", value]);
+        expect(expectDeny(run(bash("git push origin main", pavilio)))).toContain("pre-push");
+        expectAllow(run(bash("git push origin main", archive)));
+      }
+      // A hook that exists but cannot run guards nothing either.
+      const hooks = join(pavilio, "panel", ".husky", "_");
+      mkdirSync(hooks, { recursive: true });
+      writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\n");
+      chmodSync(join(hooks, "pre-push"), 0o644);
+      expectDeny(run(bash("git push origin main", pavilio)));
+      chmodSync(join(hooks, "pre-push"), 0o755);
+      expectAllow(run(bash("git push origin main", pavilio)));
+      // Relative to the top of the working tree, wherever the push runs.
+      expectAllow(run(bash("cd panel && git push origin main", pavilio)));
+      // An absolute directory with an executable pre-push passes too.
+      git(pavilio, ["config", "core.hooksPath", hooks]);
+      expectAllow(run(bash("git push origin main", pavilio)));
+    });
+
+    it("applies -c config to mirror, pushurl and push.default", () => {
+      git(pavilio, ["update-ref", `refs/custom/${TERM}-x`, "HEAD"]);
+      expectDeny(run(bash("git -c remote.origin.mirror=true push origin", pavilio)));
+      expectDeny(run(bash("git -c remote.origin.mirror push", pavilio)));
+      git(pavilio, ["update-ref", "-d", `refs/custom/${TERM}-x`]);
+      expectAllow(run(bash("git -c remote.origin.mirror=true push origin", pavilio)));
+      // A push URL set on the command line makes another clone's push a pavilio one.
+      const reason = expectDeny(
+        run(bash("git -c remote.origin.pushurl=https://github.com/gmotyl/pavilio push --no-verify origin main", archive)),
+      );
+      expect(reason).toContain("without --no-verify");
+    });
+
+    it("checks every branch under push.default=matching and the upstream name", () => {
+      git(pavilio, ["branch", `feat/${TERM}-x`]);
+      expectAllow(run(bash("git push", pavilio)));
+      expectDeny(run(bash("git -c push.default=matching push", pavilio)));
+      expectDeny(run(bash("git -c push.default=matching push origin", pavilio)));
+      git(pavilio, ["config", "push.default", "matching"]);
+      expectDeny(run(bash("git push", pavilio)));
+      expectAllow(run(bash("git push", archive)));
+      git(pavilio, ["config", "--unset", "push.default"]);
+      git(pavilio, ["branch", "-D", `feat/${TERM}-x`]);
+      // upstream pushes to the merge ref, whose name can differ.
+      git(pavilio, ["config", "branch.main.remote", "origin"]);
+      git(pavilio, ["config", "branch.main.merge", `refs/heads/${TERM}`]);
+      expectDeny(run(bash("git -c push.default=upstream push", pavilio)));
+    });
+
+    it("enumerates every ref for configured wildcard push refspecs", () => {
+      git(pavilio, ["config", "remote.origin.push", "refs/custom/*:refs/heads/topic-*"]);
+      git(pavilio, ["update-ref", "refs/custom/clean", "HEAD"]);
+      expectAllow(run(bash("git push", pavilio)));
+      git(pavilio, ["update-ref", `refs/custom/${TERM}-x`, "HEAD"]);
+      expectDeny(run(bash("git push", pavilio)));
+      expectDeny(run(bash("git push origin", pavilio)));
+    });
+
+    it("denies gh or git push nested past the shell depth limit", () => {
+      // Within the limit the nested command is checked as usual.
+      expectAllow(run(bash(nest("git push origin main", 4), pavilio)));
+      expect(expectDeny(run(bash(nest("git push --no-verify origin main", 4), pavilio)))).toContain("without --no-verify");
+      // Past it the target is unknown: fail closed for gh and git push only.
+      for (const inner of ["git push origin main", "gh pr view 1"]) {
+        expect(expectDeny(run(bash(nest(inner, 5), sandbox)))).toContain("nested");
+      }
+      expectAllow(run(bash(nest("git status", 5), pavilio)));
+      expectAllow(run(bash(nest("ls", 5), pavilio)));
+    });
   });
 });
