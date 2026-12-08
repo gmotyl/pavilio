@@ -54,7 +54,10 @@ function resolveWriteTarget(targetPath) {
   try {
     return realpathSync(targetPath);
   } catch {
-    return resolve(dirname(targetPath), readlinkSync(targetPath));
+    // A relative target is resolved by the OS from the link's real directory,
+    // so a symlinked parent (~/.claude -> dotfiles/claude) must be followed
+    // first; the lexical parent would put `..` somewhere else.
+    return resolve(realpathSync(dirname(targetPath)), readlinkSync(targetPath));
   }
 }
 

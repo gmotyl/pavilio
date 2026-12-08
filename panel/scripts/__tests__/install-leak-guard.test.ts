@@ -228,6 +228,27 @@ describe("install-leak-guard", () => {
     expect(readdirSync(dirname(target))).toEqual(["settings.json"]);
   });
 
+  it("resolves a dangling relative link against the real parent directory", () => {
+    // ~/.claude is itself a link into dotfiles, and settings.json inside it
+    // points one level up from there. The OS resolves `..` from the real
+    // directory (dotfiles/), not from the link's lexical parent (home/).
+    const realClaudeDir = join(home, "dotfiles", "claude");
+    mkdirSync(realClaudeDir, { recursive: true });
+    symlinkSync(realClaudeDir, join(home, ".claude"));
+    symlinkSync(join("..", "config", "settings.json"), settingsPath);
+    const target = join(home, "dotfiles", "config", "settings.json");
+
+    const res = run();
+    expect(res.status, res.output).toBe(0);
+
+    expect(lstatSync(settingsPath).isSymbolicLink()).toBe(true);
+    const settings = JSON.parse(readFileSync(target, "utf8")) as Settings;
+    expect(leakGuardCommands(settings)).toEqual([HOOK_COMMAND]);
+    // Read through the link: the OS lands on the same file.
+    expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);
+    expect(existsSync(join(home, "config"))).toBe(false);
+  });
+
   it("creates the settings file when there is none", () => {
     expect(run().status).toBe(0);
     expect(leakGuardCommands(readSettings())).toEqual([HOOK_COMMAND]);
