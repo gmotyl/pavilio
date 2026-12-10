@@ -8,12 +8,17 @@ import { resolveProjectRoot } from "../lib/discovery.js";
 import { isPathUnder, sniffMockup } from "../lib/mockup-import.js";
 import { validateProjectName } from "../lib/projectName.js";
 import { requireProject } from "./mockups.js";
+import type { MarkPutResponse } from "../../shared/api/projects/mark.js";
+import type { ProjectsErrorResponse } from "../../shared/api/projects/projects.js";
 
 /**
  * A project's mark image: one `mark.<ext>` file in its notes folder
  * (`projects/<name>/`), which `project.mark = "image:mark.<ext>"` points at.
  */
 const router = Router();
+
+/** A handler's response: the route's contract type, or an error answer. */
+type Res<T> = Response<T | ProjectsErrorResponse>;
 
 export const MARK_MAX_BYTES = 256 * 1024;
 
@@ -85,7 +90,7 @@ async function removeMarks(dir: string, keep?: MarkExt): Promise<void> {
   );
 }
 
-router.put("/:project/mark", requireProject, receiveImage, async (req, res) => {
+router.put("/:project/mark", requireProject, receiveImage, async (req, res: Res<MarkPutResponse>) => {
   const dir = projectDir(req);
   if (!dir) return res.status(400).json({ error: "Invalid project" });
   const file = req.file;
@@ -123,7 +128,8 @@ router.put("/:project/mark", requireProject, receiveImage, async (req, res) => {
 
 // Reads also resolve an archived project (`archived/<name>/`), which the
 // Archive page still draws with its mark; writes stay live-only.
-router.get("/:project/mark", async (req, res) => {
+// Success is the image file itself (sendFile), so only the error answers are typed.
+router.get("/:project/mark", async (req, res: Res<never>) => {
   const project = req.params.project as string;
   const invalid = validateProjectName(project);
   if (invalid) return res.status(400).json({ error: invalid });
@@ -144,7 +150,7 @@ router.get("/:project/mark", async (req, res) => {
   res.status(404).json({ error: "No mark image" });
 });
 
-router.delete("/:project/mark", requireProject, async (req, res) => {
+router.delete("/:project/mark", requireProject, async (req, res: Res<void>) => {
   const dir = projectDir(req);
   if (!dir) return res.status(400).json({ error: "Invalid project" });
   try {

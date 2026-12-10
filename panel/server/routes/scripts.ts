@@ -1,10 +1,12 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { execFile, type ExecException } from "child_process";
 import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { join, resolve, sep } from "path";
 import { getConfig } from "../config.js";
 import { gitSafeEnv } from "../lib/gitEnv.js";
 import { expandHome } from "../lib/paths.js";
+import type { ProjectsErrorResponse } from "../../shared/api/projects/projects.js";
+import type { RunScriptResponse } from "../../shared/api/projects/scripts.js";
 
 // Keep in sync with panel/src/features/projects/useWorkspaceScripts.ts
 export interface ScriptEntry {
@@ -188,7 +190,7 @@ router.get("/scripts", (_req, res) => {
   res.json(loadScriptsConfig(workspaceRoot));
 });
 
-router.post("/projects/:name/scripts/:id/run", async (req, res) => {
+router.post("/projects/:name/scripts/:id/run", async (req, res: Response<RunScriptResponse | ProjectsErrorResponse>) => {
   const { projectsDir } = getConfig();
   const workspaceRoot = resolve(projectsDir, "..");
   const { name, id } = req.params;
