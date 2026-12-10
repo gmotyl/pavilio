@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
 import type { ProjectKind } from "../../../shared/projects/kind";
+import { ApiError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 
 export interface RepoEntry {
   name: string;
@@ -54,9 +56,14 @@ export function useProjects() {
   const applied = useRef(0);
   const fetchProjects = async () => {
     const id = ++issued.current;
-    const res = await fetch("/api/projects");
-    if (!res.ok) return;
-    const body = await res.json();
+    let body: Project[];
+    try {
+      body = await projectsApi.list();
+    } catch (e) {
+      // An error status keeps the last list; anything else still rejects.
+      if (e instanceof ApiError) return;
+      throw e;
+    }
     if (id < applied.current) return;
     applied.current = id;
     setProjects(body);

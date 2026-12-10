@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
-
-const DEFAULT_USERS_URL = "/api/projects/default-terminal-users";
+import { ApiError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 
 const EMPTY: Record<string, string> = Object.freeze({});
 
@@ -34,13 +34,11 @@ function getSnapshot(): Record<string, string> {
 
 async function load(): Promise<void> {
   try {
-    const res = await fetch(DEFAULT_USERS_URL);
-    if (!res.ok) return;
-    const body = (await res.json()) as { users?: Record<string, string> };
+    const body = await projectsApi.defaultTerminalUsers();
     publish(body.users ?? EMPTY);
   } catch {
-    // Offline or a dead server: an empty map is a fine resting state, and
-    // the next reload retries. No polling, no retry loop.
+    // An error status, offline or a dead server: an empty map is a fine
+    // resting state, and the next reload retries. No polling, no retry loop.
   }
 }
 
@@ -99,24 +97,13 @@ async function setDefaultUser(
   };
 
   publish({ ...defaultUsers, [project]: username });
-  let res: Response;
   try {
-    res = await fetch(
-      `/api/projects/${encodeURIComponent(project)}/default-terminal-user`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username }),
-      },
-    );
+    await projectsApi.setDefaultTerminalUser(project, { username });
   } catch (err) {
     rollback();
-    throw err;
-  }
-  if (!res.ok) {
-    rollback();
+    if (!(err instanceof ApiError)) throw err;
     throw new Error(
-      `Failed to set default terminal user for ${project} (${res.status})`,
+      `Failed to set default terminal user for ${project} (${err.status})`,
     );
   }
 }

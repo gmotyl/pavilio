@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ApiError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import {
   isValidProjectSlug,
   slugifyProjectTitle,
@@ -39,7 +41,7 @@ function slugError(slug: string): string | null {
 /**
  * The "new" dialog behind the **new** button on the Projects and Research
  * headers: a Project / Research switch, a Title with its live folder slug, a
- * Topic for research, and every `POST /api/projects` answer handled in place.
+ * Topic for research, and every `projectsApi.create` answer handled in place.
  */
 export default function NewProjectDialog({ initialKind, onClose, restore }: Props) {
   const navigate = useNavigate();
@@ -78,23 +80,29 @@ export default function NewProjectDialog({ initialKind, onClose, restore }: Prop
     setBusy(true);
     setFailure(null);
     try {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
+      let created;
+      try {
+        created = await projectsApi.create(
           kind === "research" ? { title, kind, topic: topic.trim() } : { title, kind },
-        ),
-      });
-      const body = await res.json().catch(() => null);
-      if (res.status === 201 && typeof body?.name === "string") {
-        open(body.name);
+        );
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        // 409 names the live or archived project holding the name; any other
+        // status shows the server's `error`.
+        const body = e.body as { reason?: unknown; name?: string; error?: string } | null;
+        if (e.status === 409 && (body?.reason === "exists" || body?.reason === "archived")) {
+          setFailure({ kind: body.reason, name: body.name ?? slug });
+        } else {
+          setFailure({ kind: "error", message: body?.error ?? `Create failed (${e.status})` });
+        }
         return;
       }
-      if (res.status === 409 && (body?.reason === "exists" || body?.reason === "archived")) {
-        setFailure({ kind: body.reason, name: body.name ?? slug });
-      } else {
-        setFailure({ kind: "error", message: body?.error ?? `Create failed (${res.status})` });
+      // The server answers 201 with the new name.
+      if (typeof created?.name === "string") {
+        open(created.name);
+        return;
       }
+      setFailure({ kind: "error", message: "Create failed" });
     } catch (e) {
       setFailure({ kind: "error", message: e instanceof Error ? e.message : "Create failed" });
     } finally {

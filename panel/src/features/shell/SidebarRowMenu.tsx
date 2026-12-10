@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import { useIsMobile } from "./useIsMobile";
 import { refreshProjects } from "../projects/useProjects";
 import { alerts } from "../alerts/store";
@@ -160,9 +162,10 @@ type MenuState =
   | { kind: "project"; project: string; group: string | null; x: number; y: number }
   | { kind: "group"; group: string; toggle: () => void; x: number; y: number };
 
-async function failure(res: Response): Promise<string> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  return body.error ?? `HTTP ${res.status}`;
+/** An alert's detail: the server's `error` for a refused request, else the thrown error. */
+function failure(err: unknown): string {
+  if (err instanceof ApiError) return bodyError(err.body) ?? `HTTP ${err.status}`;
+  return String(err);
 }
 
 /**
@@ -228,44 +231,28 @@ export function useSidebarRowMenu({
   const setGroup = async (project: string, group: string | null) => {
     close();
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(project)}/group`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ group }),
-      });
-      if (!res.ok) {
-        alerts.error(`Could not regroup ${project}`, { detail: await failure(res) });
-        return;
-      }
+      await projectsApi.setGroup(project, { group });
       refreshProjects();
     } catch (err) {
-      alerts.error(`Could not regroup ${project}`, { detail: String(err) });
+      alerts.error(`Could not regroup ${project}`, { detail: failure(err) });
     }
   };
 
   const rename = async (from: string, to: string) => {
     if (from === to) return;
     try {
-      const res = await fetch("/api/projects/groups/rename", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to }),
-      });
-      if (res.status === 409) {
+      await projectsApi.renameGroup({ from, to });
+      refreshProjects();
+      setOrder(renameGroupInOrder(order, from, to));
+      setCollapsed(renameGroupCollapsed(collapsed, from, to));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
         alerts.error(`A group named “${to}” already exists`, {
           detail: `Pick another name for ${from}, or move its projects into ${to}.`,
         });
         return;
       }
-      if (!res.ok) {
-        alerts.error(`Could not rename ${from}`, { detail: await failure(res) });
-        return;
-      }
-      refreshProjects();
-      setOrder(renameGroupInOrder(order, from, to));
-      setCollapsed(renameGroupCollapsed(collapsed, from, to));
-    } catch (err) {
-      alerts.error(`Could not rename ${from}`, { detail: String(err) });
+      alerts.error(`Could not rename ${from}`, { detail: failure(err) });
     }
   };
 

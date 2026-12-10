@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import { alerts } from "../alerts/store";
 import {
   MOCKUP_MAX_BYTES,
@@ -58,11 +60,7 @@ function basename(name: string) {
  */
 async function fetchServerDate(project: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/mockups/today`, {
-      signal,
-    });
-    if (!res.ok) return null;
-    const date = ((await res.json()) as { date?: unknown }).date;
+    const date: unknown = (await projectsApi.mockupsToday(project, { signal })).date;
     return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
   } catch {
     return null;
@@ -160,14 +158,9 @@ export function useMockupImport({
     inspectAbort.current = controller;
     const body = new FormData();
     for (const { r } of inspected) body.append("files", r.file);
-    fetch(`/api/projects/${encodeURIComponent(project)}/mockups/inspect`, {
-      method: "POST",
-      body,
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok || controller.signal.aborted) return;
-        const data = (await res.json()) as { files?: { externalCount: number }[] };
+    projectsApi
+      .inspectMockups(project, body, { signal: controller.signal })
+      .then((data) => {
         if (controller.signal.aborted) return;
         const counts = base.map(() => 0);
         inspected.forEach(({ i }, k) => {
@@ -223,16 +216,17 @@ export function useMockupImport({
         body.append("files", r.file);
         body.append("slugs", slug);
       }
-      const res = await fetch(
-        `/api/projects/${encodeURIComponent(project)}/mockups/import`,
-        { method: "POST", body },
-      );
-      const data = (await res.json().catch(() => ({}))) as {
-        files?: ImportResult[];
-        error?: string;
-      };
-      if (!res.ok || !Array.isArray(data.files)) {
-        alerts.error("Mockup import failed", { detail: data.error ?? `HTTP ${res.status}` });
+      let data: { files?: ImportResult[]; error?: string };
+      try {
+        data = await projectsApi.importMockups(project, body);
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        alerts.error("Mockup import failed", { detail: bodyError(e.body) ?? `HTTP ${e.status}` });
+        return;
+      }
+      if (!Array.isArray(data?.files)) {
+        // A 2xx without a file list (the server always sends one).
+        alerts.error("Mockup import failed", { detail: data?.error ?? "Unexpected answer" });
         return;
       }
       const failed = data.files.filter((f) => !f.ok);

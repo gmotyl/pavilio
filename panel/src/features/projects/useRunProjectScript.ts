@@ -1,4 +1,6 @@
 import { useCallback, useState } from "react";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import { alerts } from "../alerts/store";
 import type { ScriptEntry } from "./useWorkspaceScripts";
 
@@ -15,16 +17,15 @@ export function useRunProjectScript(projectName: string) {
     async (entry: ScriptEntry) => {
       setPending(entry.id);
       try {
-        const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectName)}/scripts/${encodeURIComponent(entry.id)}/run`,
-          { method: "POST" },
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          alerts.error(
-            `${entry.label} failed: ${data?.error ?? `HTTP ${res.status}`}`,
-          );
-        } else if (data?.ok) {
+        let data;
+        try {
+          data = await projectsApi.runScript(projectName, entry.id);
+        } catch (e) {
+          if (!(e instanceof ApiError)) throw e;
+          alerts.error(`${entry.label} failed: ${bodyError(e.body) ?? `HTTP ${e.status}`}`);
+          return;
+        }
+        if (data?.ok) {
           alerts.success(
             data.matched ? `${entry.label}: ${data.matched}` : `${entry.label} done`,
           );
