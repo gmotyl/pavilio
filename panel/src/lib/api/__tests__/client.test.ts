@@ -124,6 +124,17 @@ describe("api client core", () => {
     await expect(apiGet("/api/x")).rejects.toMatchObject({ status: 502, body: "", message: "HTTP 502" });
   });
 
+  it("a non-2xx answer whose body read fails still throws ApiError with its status", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      text: () => Promise.reject(new TypeError("body stream already read")),
+    });
+    const err = await apiGet("/api/x").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 503, body: "", message: "HTTP 503" });
+  });
+
   it("statusMessage and bodyError read an ApiError the way call sites did", () => {
     const err = new ApiError(404, { error: "missing", code: "x" }, "missing");
     expect(statusMessage(err)).toBe("HTTP 404");

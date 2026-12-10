@@ -60,7 +60,6 @@ export function dropStyle(edge: Edge | undefined, dragging = false): CSSProperti
   return {};
 }
 
-/** The order the tree currently shows, as a fully explicit SidebarOrder. */
 /**
  * A refused move's alert detail: the response body as sent (express sends
  * `JSON.stringify` output, so a JSON body re-serialises to the same text),
@@ -71,6 +70,7 @@ function rawBody(err: ApiError): string {
   return text || `HTTP ${err.status}`;
 }
 
+/** The order the tree currently shows, as a fully explicit SidebarOrder. */
 function orderOf(tree: SidebarNode[]): SidebarOrder {
   const groups = groupMap<string[]>();
   const top = tree.map((n) => {

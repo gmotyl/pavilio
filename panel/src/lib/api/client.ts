@@ -54,7 +54,8 @@ async function errorBody(res: Response): Promise<[unknown, string]> {
       .then(() => res.json())
       .catch(() => "");
   } else {
-    const text = await res.text();
+    // A failed body read (aborted stream, already consumed) still reports the status.
+    const text = await res.text().catch(() => "");
     body = text;
     try {
       body = JSON.parse(text);
