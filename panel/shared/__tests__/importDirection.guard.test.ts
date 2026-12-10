@@ -45,7 +45,12 @@ function productionFiles(dir: string): string[] {
 /** `file → specifier` for every violation in the real `shared/` tree. */
 function offenders(): string[] {
   expect(existsSync(SHARED)).toBe(true);
-  return productionFiles(SHARED).flatMap((file) =>
+  const files = productionFiles(SHARED);
+  // A walk that matched nothing would make this a test that can only pass.
+  expect(files.map((file) => relative(SHARED, file).split("\\").join("/"))).toContain(
+    "projects/slug.ts",
+  );
+  return files.flatMap((file) =>
     violations(file, readFileSync(file, "utf8")).map(
       (specifier) => `${relative(PANEL, file).split("\\").join("/")} → ${specifier}`,
     ),
