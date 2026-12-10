@@ -29,8 +29,12 @@
 
 set -u
 
-# The lowest Node the panel's dependencies (and this workspace's tooling) run on.
+# The lowest Node the panel's dependencies (and this workspace's tooling) run on:
+# 22.13, the first 22.x that ESLint 10 accepts. Keep in step with the `engines`
+# field of panel/package.json.
 MIN_NODE_MAJOR=22
+MIN_NODE_MINOR=13
+MIN_NODE="$MIN_NODE_MAJOR.$MIN_NODE_MINOR"
 
 # The name suggested when a remote has to be moved out of `upstream`'s way. Any
 # free name converges; this one only has to make the advice pasteable.
@@ -175,7 +179,7 @@ run_sub() {
 # its assignments to $PM / $PM_CMD / $NODE_BIN_DIR in this shell.
 if ! pm_resolve 2>/dev/null; then
   if ! pm_have_node; then
-    echo "No Node.js found — install Node.js $MIN_NODE_MAJOR or newer (https://nodejs.org), then rerun." >&2
+    echo "No Node.js found — install Node.js $MIN_NODE or newer (https://nodejs.org), then rerun." >&2
     step_fail "toolchain" "pnpm bootstrap"
     exit 1
   fi
@@ -183,15 +187,21 @@ fi
 
 node_version="$(node --version 2>/dev/null)"
 node_major="${node_version#v}"
+node_minor="${node_major#*.}"
 node_major="${node_major%%.*}"
+node_minor="${node_minor%%.*}"
 case "$node_major" in
   '' | *[!0-9]*) node_major=0 ;;
 esac
+case "$node_minor" in
+  '' | *[!0-9]*) node_minor=0 ;;
+esac
 
-if [ "$node_major" -lt "$MIN_NODE_MAJOR" ]; then
+if [ "$node_major" -lt "$MIN_NODE_MAJOR" ] ||
+  { [ "$node_major" -eq "$MIN_NODE_MAJOR" ] && [ "$node_minor" -lt "$MIN_NODE_MINOR" ]; }; then
   # Before anything is installed, built or seeded: an install under an old node
   # half-succeeds and then fails somewhere far less legible than here.
-  echo "Node ${node_version:-(unknown)} is too old — Pavilio needs Node.js $MIN_NODE_MAJOR or newer." >&2
+  echo "Node ${node_version:-(unknown)} is too old — Pavilio needs Node.js $MIN_NODE or newer." >&2
   step_fail "toolchain" "pnpm bootstrap"
   exit 1
 fi

@@ -408,6 +408,18 @@ describe("scripts/bootstrap", () => {
     expect(existsSync(join(repo, ".projects.local.md"))).toBe(false);
   });
 
+  it("refuses node 22 below 22.13, the minimum ESLint 10 runs on", () => {
+    writeNodeStub("v22.12.0");
+    clearCalls();
+
+    const { status, stdout, output } = run(["--yes"]);
+
+    expect(status).toBe(1);
+    expect(output).toContain("22.13");
+    expect(failureCommands(stdout)).toEqual(["pnpm bootstrap"]);
+    expect(countRecordedTool("pnpm")).toBe(0);
+  });
+
   it("chooses corepack pnpm when pnpm is absent, and says so", () => {
     // No pnpm on PATH, but corepack — which ships with node below 25 — can
     // provide one. npm is on PATH too, and must stay untouched.

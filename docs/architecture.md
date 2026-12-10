@@ -8,7 +8,7 @@ and the project data they all work on.
 A workspace is one git repository with the framework at its root and your own
 data under `projects/`:
 
-- **`panel/`** — the local web panel, one Node process (Node 22 or newer) serving
+- **`panel/`** — the local web panel, one Node process (Node 22.13 or newer) serving
   both the API and the UI on one port (3010 by default):
   - `panel/server/` — the Express API: `routes/` (one router per area — projects,
     files, git, terminals, speech, time, …), `lib/` (discovery, the file index, the

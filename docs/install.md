@@ -41,7 +41,7 @@ all — that is what the Windows launcher calls.
 `pnpm bootstrap` is idempotent — re-run it whenever you like. It never overwrites
 a file you own and never adds a remote twice. In one pass it:
 
-1. **toolchain** — finds `node` (**Node 22 or newer** is required) and picks
+1. **toolchain** — finds `node` (**Node 22.13 or newer** is required) and picks
    `pnpm`, or `corepack pnpm` when pnpm is not on `PATH` — pnpm is the only
    package manager pavilio uses. It
    records the interpreter's directory in `scripts/start-panel-windows.local.env`,
@@ -72,7 +72,7 @@ and scripts).
 
 ### macOS
 
-Install Node 22 or newer and make `pnpm` available — `corepack enable` (Corepack
+Install Node 22.13 or newer and make `pnpm` available — `corepack enable` (Corepack
 ships with Node up to 24 and then provides the pnpm version pinned in
 `package.json`) or install pnpm itself. Then run the three commands above, and
 that is the whole install — the Windows shortcut step reports
