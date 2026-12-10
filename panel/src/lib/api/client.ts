@@ -38,7 +38,8 @@ async function handle<T>(res: Response): Promise<T> {
 }
 
 export async function apiGet<T>(url: string, init?: { signal?: AbortSignal }): Promise<T> {
-  return handle<T>(await fetch(url, { signal: init?.signal }));
+  // Forward an init only when one is given, so a plain GET stays `fetch(url)`.
+  return handle<T>(await (init ? fetch(url, { signal: init.signal }) : fetch(url)));
 }
 
 export async function apiPost<T>(
@@ -46,7 +47,8 @@ export async function apiPost<T>(
   body?: unknown | FormData,
   init?: { method?: Method; signal?: AbortSignal },
 ): Promise<T> {
-  const request: RequestInit = { method: init?.method ?? "POST", signal: init?.signal };
+  const request: RequestInit = { method: init?.method ?? "POST" };
+  if (init?.signal) request.signal = init.signal;
   if (body instanceof FormData) {
     // Let the browser set the multipart boundary.
     request.body = body;

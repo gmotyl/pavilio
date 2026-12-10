@@ -65,6 +65,26 @@ describe("api client core", () => {
     expect(lastInit().signal).toBe(controller.signal);
   });
 
+  it("apiGet forwards the signal", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    const controller = new AbortController();
+    await apiGet("/api/x", { signal: controller.signal });
+    expect(lastInit().signal).toBe(controller.signal);
+  });
+
+  it("apiGet without init calls fetch with the URL only", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await apiGet("/api/x");
+    expect(fetchMock.mock.calls[0]).toEqual(["/api/x"]);
+  });
+
+  it("apiPost without a body or signal sends only the method", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await apiPost("/api/x");
+    expect(fetchMock.mock.calls[0]).toEqual(["/api/x", { method: "POST" }]);
+    expect(Object.keys(lastInit())).toEqual(["method"]);
+  });
+
   it("apiPost sends JSON with a content-type header", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
     await expect(apiPost("/api/x", { name: "a" })).resolves.toEqual({ ok: true });
