@@ -109,3 +109,46 @@ export function listOf<T>(entry: (value: unknown) => T | null): PreferenceCodec<
     },
   };
 }
+
+/** A number codec that pulls any stored value into [min, max]. */
+export function clampedNum(min: number, max: number): PreferenceCodec<number> {
+  return {
+    parse: (raw) => Math.min(max, Math.max(min, num.parse(raw))),
+    serialize: num.serialize,
+  };
+}
+
+/**
+ * A number that must lie in `[min, max]`. Unlike `clampedNum`, a value outside
+ * the range is not pulled to the nearest bound: it throws, so the store falls
+ * back to the declared default — a hand-edited 500 is a mistake, not "as much
+ * as possible".
+ */
+export function boundedNum(min: number, max: number): PreferenceCodec<number> {
+  return {
+    parse(raw) {
+      const value = num.parse(raw);
+      if (value < min || value > max) throw new Error(`out of range ${min}–${max}: ${raw}`);
+      return value;
+    },
+    serialize: num.serialize,
+  };
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isFilled(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** The string-valued entries of `value`, built by `fromEntries` so a `__proto__` key stays an entry. */
+export function stringEntries(value: Record<string, unknown>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
+}
+
+export const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
