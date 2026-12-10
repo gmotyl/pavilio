@@ -115,7 +115,7 @@ export function TerminalsPage() {
       onSetDrawerOpen={setDrawerOpen}
       terminalHandlesRef={terminalHandlesRef}
       onCreateTerminal={() => {
-        /* global view: create inside a project */
+        /* Cross-project view: terminals are created inside a project. */
       }}
       onNavTo={(path) => navigate(path)}
       onReorder={reorder}
