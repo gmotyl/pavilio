@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
-import type { RemoteBranch } from "./branchTypes";
+import type { RemoteBranch } from "../../../shared/api/git";
 
 export type { RemoteBranch };
 

@@ -1,7 +1,7 @@
 import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search } from "lucide-react";
-import type { RemoteBranch } from "./branchTypes";
+import type { RemoteBranch } from "../../../shared/api/git";
 
 const POPOVER_WIDTH = 320;
 const GUTTER = 8;
