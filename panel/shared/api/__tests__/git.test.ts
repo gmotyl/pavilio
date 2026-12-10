@@ -70,12 +70,14 @@ describe("git request schemas", () => {
     it("PushRequest keeps the push route's accept/reject set and messages", () => {
       // `req.body || {}`: no body at all pushes the workspace repo.
       expectAccepts(PushRequest, [undefined, {}, { repo: "/srv/repo" }, { repo: "" }]);
-      expect(PushRequest.safeParse({ repo: 1 }).success).toBe(false);
+      expectRejects(PushRequest, [{ repo: 1 }, { repo: null }], "repo must be a string");
+      expectRejects(PushRequest, [null, [], "x", 1], "request body must be an object");
     });
 
     it("FetchRequest keeps the fetch route's accept/reject set and messages", () => {
       expectAccepts(FetchRequest, [undefined, {}, { repo: "/srv/repo" }, { repo: "" }]);
-      expect(FetchRequest.safeParse({ repo: 1 }).success).toBe(false);
+      expectRejects(FetchRequest, [{ repo: 1 }, { repo: null }], "repo must be a string");
+      expectRejects(FetchRequest, [null, [], "x", 1], "request body must be an object");
     });
 
     it("CloneRequest keeps the clone route's accept/reject set and messages", () => {
@@ -109,7 +111,7 @@ describe("git request schemas", () => {
       expectRejects(CheckoutRequest, [undefined, {}, [], { branch: "" }, { branch: 1 }, { branch: null }], "branch parameter required");
       expectRejects(
         CheckoutRequest,
-        [{ branch: "--orphan=x" }, { branch: "-b" }, { branch: "a\0b" }, { branch: "-x", track: true }],
+        [{ branch: "--orphan=x" }, { branch: "-b" }, { branch: "a\0b" }, { branch: "-x", track: true }, { branch: "-x", repo: 1 }],
         (body) => `invalid branch: ${body.branch}`,
       );
     });
