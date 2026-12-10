@@ -11,16 +11,17 @@ import { specifiersOf } from "../../../../test-support/importSpecifiers";
  *
  * The walk covers every production file under `features/speech/` (anything in
  * `__tests__/` or named `*.test.*` is exempt) and reads its imports from the
- * TypeScript syntax tree (`test-support/importSpecifiers`): static imports, re-exports, side-effect imports,
- * dynamic `import()` with a string or template literal (a template's static
- * prefix is what gets resolved), `require()`, `import x = require()` and type
- * positions such as `typeof import("…")`. A specifier is taken at the value it
- * evaluates to, so escapes are resolved, and text that only looks like an
- * import (inside a string, a comment or a regex literal) is not one. `import
- * type` counts: a type-only import is still a dependency on terminal's module,
- * and moving a type across the boundary is part of the decoupling. Specifiers
- * computed at runtime (a variable passed to `import()`) are out of reach of a
- * source scan and are not covered.
+ * TypeScript syntax tree (`test-support/importSpecifiers`): static imports,
+ * re-exports, side-effect imports, dynamic `import()` with a string or
+ * template literal (a template's static prefix is what gets resolved),
+ * `require()`, `import x = require()` and type positions such as
+ * `typeof import("…")`. A specifier is taken at the value it evaluates to, so
+ * escapes are resolved, and text that only looks like an import (inside a
+ * string, a comment or a regex literal) is not one. `import type` counts: a
+ * type-only import is still a dependency on terminal's module, and moving a
+ * type across the boundary is part of the decoupling. Specifiers computed at
+ * runtime (a variable passed to `import()`) are out of reach of a source scan
+ * and are not covered.
  */
 const SPEECH = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TERMINAL = join(SPEECH, "..", "terminal");
