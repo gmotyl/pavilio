@@ -387,16 +387,21 @@ describe("/api/speech/page-cache", () => {
     for (const call of calls) expect((await call).status).toBe(401);
     expect(readdirSync(dir)).not.toContain("speech-cache");
 
-    // The production file mounts the router after the global auth gates.
+    // The production file mounts the router after the global auth gates: the
+    // speech prefix file mounts it, and that file only runs through the one
+    // `mountApiRoutes` call, which sits after both gates.
     const here = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(resolve(here, "../../panel-server.ts"), "utf8");
     const gate = /app\s*\.\s*use\s*\(\s*authMiddleware\s*\)/.exec(source);
     const mobileGate = /app\s*\.\s*use\s*\(\s*mobileAuthMiddleware\s*\)/.exec(source);
-    const mount = /app\s*\.\s*use\s*\(\s*["']\/api\/speech\/page-cache["']\s*,\s*createPageCacheRouter\s*\(/.exec(source);
+    const apiMount = /mountApiRoutes\s*\(\s*app\s*,/.exec(source);
+    const prefixSource = readFileSync(resolve(here, "../speech.routes.ts"), "utf8");
+    const mount = /app\s*\.\s*use\s*\(\s*["']\/api\/speech\/page-cache["']\s*,\s*createPageCacheRouter\s*\(/.exec(prefixSource);
     expect(gate, "the global authMiddleware mount").not.toBeNull();
     expect(mobileGate, "the global mobileAuthMiddleware mount").not.toBeNull();
+    expect(apiMount, "the mountApiRoutes call").not.toBeNull();
     expect(mount, "the page-cache router mount").not.toBeNull();
-    expect(mount!.index).toBeGreaterThan(gate!.index);
-    expect(mount!.index).toBeGreaterThan(mobileGate!.index);
+    expect(apiMount!.index).toBeGreaterThan(gate!.index);
+    expect(apiMount!.index).toBeGreaterThan(mobileGate!.index);
   });
 });

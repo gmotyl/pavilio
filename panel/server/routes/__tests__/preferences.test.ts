@@ -516,8 +516,9 @@ describe("boot wiring", () => {
     expect(listenAt).toBeGreaterThan(-1);
     expect(loadAt).toBeLessThan(listenAt);
     // And the router is mounted under `/api`, where `/api/preferences.js` can
-    // actually reach it.
-    expect(source).toMatch(
+    // actually reach it: by its prefix file, run through `mountApiRoutes`.
+    expect(source).toMatch(/\bmountApiRoutes\s*\(\s*app\s*,/);
+    expect(readFileSync(join(SERVER_DIR, "routes/preferences.routes.ts"), "utf8")).toMatch(
       /app\s*\.\s*use\s*\(\s*["']\/api["']\s*,\s*preferencesRouter\s*\)/,
     );
   });

@@ -334,15 +334,22 @@ describe("/api/speech engines and keys", () => {
     const source = readFileSync(resolve(here, "../../panel-server.ts"), "utf8");
     const gate = /app\s*\.\s*use\s*\(\s*authMiddleware\s*\)/.exec(source);
     const mobileGate = /app\s*\.\s*use\s*\(\s*mobileAuthMiddleware\s*\)/.exec(source);
+    // The router is mounted by the speech prefix file, which only runs through
+    // the one `mountApiRoutes` call; that call hands it the server's objects.
+    const apiMount = /mountApiRoutes\s*\(\s*app\s*,\s*\{([\s\S]*?)\}\s*\)/.exec(source);
+    const prefixSource = readFileSync(resolve(here, "../speech.routes.ts"), "utf8");
     const mount =
-      /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*createSpeechEnginesRouter\s*\(\s*\{\s*holder\s*:\s*ttsHolder\s*,\s*catalog\s*:\s*openaiCatalog\s*\}\s*\)\s*\)/.exec(
-        source,
+      /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*createSpeechEnginesRouter\s*\(\s*\{\s*holder\s*:\s*ctx\.ttsHolder\s*,\s*catalog\s*:\s*ctx\.openaiCatalog\s*\}\s*\)\s*\)/.exec(
+        prefixSource,
       );
     expect(gate, "the global authMiddleware mount").not.toBeNull();
     expect(mobileGate, "the global mobileAuthMiddleware mount").not.toBeNull();
+    expect(apiMount, "the mountApiRoutes call").not.toBeNull();
+    expect(apiMount![1]).toMatch(/(^|[\s,{])ttsHolder\s*(,|$)/);
+    expect(apiMount![1]).toMatch(/(^|[\s,{])openaiCatalog\s*(,|$)/);
     expect(mount, "the speech engines router mount").not.toBeNull();
-    expect(mount!.index).toBeGreaterThan(gate!.index);
-    expect(mount!.index).toBeGreaterThan(mobileGate!.index);
+    expect(apiMount!.index).toBeGreaterThan(gate!.index);
+    expect(apiMount!.index).toBeGreaterThan(mobileGate!.index);
   });
 
   it("status comes from engineStatus", async () => {

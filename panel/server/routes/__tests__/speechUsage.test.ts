@@ -148,17 +148,23 @@ describe("/api/speech/usage", () => {
     const parser = /app\s*\.\s*use\s*\(\s*express\s*\.\s*json\s*\(\s*\)\s*\)/.exec(source);
     const mobileGate = /app\s*\.\s*use\s*\(\s*mobileAuthMiddleware\s*\)/.exec(source);
     const gate = /app\s*\.\s*use\s*\(\s*authMiddleware\s*\)/.exec(source);
+    // The router is mounted by the speech prefix file, which only runs through
+    // the one `mountApiRoutes` call; that call hands it the server's store.
+    const apiMount = /mountApiRoutes\s*\(\s*app\s*,\s*\{([\s\S]*?)\}\s*\)/.exec(source);
+    const prefixSource = readFileSync(resolve(here, "../speech.routes.ts"), "utf8");
     const mount =
-      /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*createSpeechUsageRouter\s*\(\s*\{\s*store\s*:\s*usageStore\s*\}\s*\)\s*\)/.exec(
-        source,
+      /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*createSpeechUsageRouter\s*\(\s*\{\s*store\s*:\s*ctx\.usageStore\s*\}\s*\)\s*\)/.exec(
+        prefixSource,
       );
     expect(parser, "the global express.json() mount").not.toBeNull();
     expect(mobileGate, "the global mobileAuthMiddleware mount").not.toBeNull();
     expect(gate, "the global authMiddleware mount").not.toBeNull();
+    expect(apiMount, "the mountApiRoutes call").not.toBeNull();
+    expect(apiMount![1]).toMatch(/(^|[\s,{])usageStore\s*(,|$)/);
     expect(mount, "the speech usage router mount").not.toBeNull();
-    expect(mount!.index).toBeGreaterThan(parser!.index);
-    expect(mount!.index).toBeGreaterThan(mobileGate!.index);
-    expect(mount!.index).toBeGreaterThan(gate!.index);
+    expect(apiMount!.index).toBeGreaterThan(parser!.index);
+    expect(apiMount!.index).toBeGreaterThan(mobileGate!.index);
+    expect(apiMount!.index).toBeGreaterThan(gate!.index);
 
     // One store for the server: the relay's counting and the browser's reports
     // share its record chain.
