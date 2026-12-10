@@ -13,8 +13,6 @@ export function readGroup(data: Record<string, unknown>): string | null {
   return trimmed ? trimmed : null;
 }
 
-export { GROUP_NAME_MAX, parseGroupName } from "../../../shared/projects/group-name";
-
 /** The project's `group` from its `PROJECT.md` frontmatter; missing project or card → null. */
 export function projectGroup(projectsDir: string, project: string): string | null {
   const dir = projectCardDir(projectsDir, project);

@@ -1,7 +1,8 @@
 import { type Response, Router } from "express";
 import { join, resolve } from "path";
 import { getConfig } from "../config.js";
-import { isLiveProject, linkedRepos, readRepos, type RepoEntry } from "../lib/discovery.js";
+import type { RepoEntry } from "../../shared/api/projects/projects.js";
+import { isLiveProject, linkedRepos, readRepos } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
 import { createForgeResolver, type ResolvedForge } from "../lib/prs/forge.js";
 import { createGitHubGhProvider } from "../lib/prs/github-gh.js";

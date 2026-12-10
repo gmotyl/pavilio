@@ -15,7 +15,6 @@ import {
   findProject,
   resolveProjectRoot,
   resolvesInsideProjectsDir,
-  type RepoEntry,
 } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
 import { getConfig } from "../config.js";
@@ -58,6 +57,7 @@ import {
   type ProjectsErrorResponse,
   type ProjectsListResponse,
   type RenameGroupResponse,
+  type RepoEntry,
   type SetGroupResponse,
   type SpecFile,
   type WikiResponse,
