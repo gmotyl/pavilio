@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { specifiersOf } from "../../test-support/importSpecifiers";
+import { COMPUTED_SPECIFIER, specifiersOf } from "../../test-support/importSpecifiers";
 
 /**
  * `shared/` is compiled by both the browser and the panel server, so it may
@@ -11,8 +11,10 @@ import { specifiersOf } from "../../test-support/importSpecifiers";
  * package (or a `zod/…` subpath); every other specifier is a violation:
  * anything relative or absolute that resolves outside `shared/` (`src/`,
  * `server/`, …), node built-ins (`fs`, `node:path`) and every other package.
- * `import type` counts the same as a value import. Files in `__tests__/` or
- * named `*.test.*` are exempt.
+ * `import type` counts the same as a value import, and a specifier computed at
+ * runtime (reported by the reader as `<computed>`) is a violation, since the
+ * scan cannot tell where it leads. Files in `__tests__/` or named `*.test.*`
+ * are exempt.
  */
 const SHARED = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PANEL = join(SHARED, "..");
@@ -106,6 +108,21 @@ describe("shared/ import direction", () => {
     expect(violations(fake, source).sort()).toEqual(
       ["@types/zod", "express", "react", "zodiac"].sort(),
     );
+  });
+
+  it("shared: a computed import fails the guard", () => {
+    const source = [
+      'const where = "../../server/lib/c";',
+      "const a = await import(where);",
+      "const b = require(where);",
+      "const c = await import(`${where}/d`);",
+    ].join("\n");
+
+    expect(violations(fake, source)).toEqual([
+      COMPUTED_SPECIFIER,
+      COMPUTED_SPECIFIER,
+      COMPUTED_SPECIFIER,
+    ]);
   });
 
   it("shared: zod and sibling imports pass", () => {

@@ -10,16 +10,26 @@ import ts from "typescript";
  * such as `typeof import("…")`. `import type` is included. A specifier is
  * taken at the value it evaluates to, so escapes are resolved, and text that
  * only looks like an import (inside a string, a comment or a regex literal) is
- * not one. Specifiers computed at runtime (a variable passed to `import()`) are
- * out of reach of a source scan and are not covered.
+ * not one.
+ *
+ * A specifier computed at runtime cannot be resolved by a source scan, so it
+ * is reported as {@link COMPUTED_SPECIFIER} instead of being dropped: an
+ * `import()`/`require()` whose argument is not a literal (a variable, a call,
+ * a concatenation) and a template whose static prefix is empty
+ * (`` import(`${x}/y`) ``). A template with a non-empty prefix is still
+ * reported as that prefix, which a guard resolves like any relative or bare
+ * specifier. A guard that matches specifiers by path (relative ones only)
+ * ignores the marker; a guard that allows a closed set of specifiers rejects it.
  */
 
-/** The string a module-specifier node evaluates to, or a template's static prefix. */
-function specifierText(node: ts.Node | undefined): string | undefined {
-  if (node === undefined) return undefined;
+/** Stands in for a specifier computed at runtime, which no source scan can resolve. */
+export const COMPUTED_SPECIFIER = "<computed>";
+
+/** The string a module-specifier node evaluates to, a template's static prefix, or the computed marker. */
+function specifierText(node: ts.Node): string {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isTemplateExpression(node)) return node.head.text;
-  return undefined;
+  if (ts.isTemplateExpression(node) && node.head.text !== "") return node.head.text;
+  return COMPUTED_SPECIFIER;
 }
 
 /** Every module specifier `source` (a file at `file`) depends on, read from its syntax tree. */
@@ -28,8 +38,7 @@ export function specifiersOf(file: string, source: string): string[] {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
   const found: string[] = [];
   const add = (node: ts.Node | undefined) => {
-    const text = specifierText(node);
-    if (text !== undefined) found.push(text);
+    if (node !== undefined) found.push(specifierText(node));
   };
 
   const visit = (node: ts.Node) => {
