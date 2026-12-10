@@ -24,6 +24,11 @@ import systemRouter from "../system.js";
 import preferencesRouter from "../preferences.js";
 import activityLedRouter from "../activityLed.js";
 import speechRouter from "../speech.js";
+import { createSpeechEnginesRouter } from "../speechEngines.js";
+import { createSpeechVoicesRouter } from "../speechVoices.js";
+import { createSpeechUsageRouter } from "../speechUsage.js";
+import { createPageCacheRouter } from "../pageCache.js";
+import { createAnswerCacheRouter } from "../answerCache.js";
 import scriptsRouter from "../scripts.js";
 
 /**
@@ -118,6 +123,17 @@ const STUB_CTX: ApiRoutesContext = {
   hostname: "routes-test-host",
 };
 
+/**
+ * A router's route table as sorted `<METHODS> <path>` entries — what tells
+ * two fresh routers from different factories apart when identity cannot.
+ */
+function routeFingerprint(router: unknown): string[] {
+  const stack = (router as { stack?: RouterLayer[] }).stack ?? [];
+  return stack
+    .flatMap((layer) => (layer.route ? [mountPathOf(layer, [])] : []))
+    .sort();
+}
+
 function mountedApp(): Express {
   const app = express();
   mountApiRoutes(app, STUB_CTX);
@@ -148,8 +164,10 @@ describe("mountApiRoutes", () => {
       .map((layer) => layer.handle);
     // One entry per `use` layer, in EXPECTED_MOUNTS order. Static routers are
     // pinned by identity; the speech factories build a fresh router per call,
-    // so those slots are pinned by a route path only that factory registers.
-    const slots: Array<{ name: string; router: unknown } | { name: string; routePath: string }> = [
+    // so those slots are pinned by the full route table of a router the same
+    // factory builds — page-cache and answer-cache both register `/`, so a
+    // single shared path would not tell them apart.
+    const slots: Array<{ name: string; router: unknown } | { name: string; factory: () => unknown }> = [
       { name: "auth-mobile", router: authMobileRouter },
       { name: "mobile-access", router: mobileAccessRouter },
       { name: "mockups", router: mockupsRouter },
@@ -172,24 +190,36 @@ describe("mountApiRoutes", () => {
       { name: "preferences", router: preferencesRouter },
       { name: "activity-led", router: activityLedRouter },
       { name: "speech", router: speechRouter },
-      { name: "speech engines", routePath: "/engines" },
-      { name: "speech voices", routePath: "/pocket/voices" },
-      { name: "speech usage", routePath: "/usage" },
-      { name: "page-cache", routePath: "/:page/:unit" },
-      // The answer cache's only route is `/`, which the page cache has too;
-      // the mount path (checked above) already tells those two apart.
-      { name: "answer-cache", routePath: "/" },
+      {
+        name: "speech engines",
+        factory: () => createSpeechEnginesRouter({ holder: STUB_CTX.ttsHolder, catalog: STUB_CTX.openaiCatalog }),
+      },
+      {
+        name: "speech voices",
+        factory: () =>
+          createSpeechVoicesRouter({
+            catalog: STUB_CTX.openaiCatalog,
+            baseUrl: STUB_CTX.openaiBaseUrl,
+            workspaceRoot: STUB_CTX.workspaceRoot,
+            holder: STUB_CTX.ttsHolder,
+          }),
+      },
+      { name: "speech usage", factory: () => createSpeechUsageRouter({ store: STUB_CTX.usageStore }) },
+      { name: "page-cache", factory: () => createPageCacheRouter() },
+      { name: "answer-cache", factory: () => createAnswerCacheRouter({ cache: STUB_CTX.answerCache }) },
       { name: "scripts", router: scriptsRouter },
     ];
+    // The fingerprints must be distinct, or a swap between two factory slots
+    // would go unnoticed.
+    const fingerprints = slots.flatMap((slot) => ("factory" in slot ? [routeFingerprint(slot.factory()).join("|")] : []));
+    expect(new Set(fingerprints).size).toBe(fingerprints.length);
     expect(useHandles).toHaveLength(slots.length);
     slots.forEach((slot, i) => {
       if ("router" in slot) {
         expect(useHandles[i], `slot ${i} (${slot.name})`).toBe(slot.router);
         return;
       }
-      const stack = (useHandles[i] as { stack?: RouterLayer[] }).stack ?? [];
-      const paths = stack.flatMap((layer) => (layer.route ? [layer.route.path] : []));
-      expect(paths, `slot ${i} (${slot.name})`).toContain(slot.routePath);
+      expect(routeFingerprint(useHandles[i]), `slot ${i} (${slot.name})`).toEqual(routeFingerprint(slot.factory()));
     });
   });
 });

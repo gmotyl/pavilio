@@ -350,6 +350,8 @@ describe("/api/speech engines and keys", () => {
     expect(mount, "the speech engines router mount").not.toBeNull();
     expect(apiMount!.index).toBeGreaterThan(gate!.index);
     expect(apiMount!.index).toBeGreaterThan(mobileGate!.index);
+    // ...and that is the only mount: none straight in panel-server.ts.
+    expect(source, "a direct engines mount in panel-server.ts").not.toMatch(/createSpeechEnginesRouter\s*\(/);
   });
 
   it("status comes from engineStatus", async () => {

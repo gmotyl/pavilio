@@ -327,6 +327,8 @@ describe("/api/speech/openai/voices", () => {
     expect(apiMount![1]).toMatch(/(^|[\s,{])openaiBaseUrl\s*(,|$)/);
     expect(mount, "the speech voices router mount").not.toBeNull();
     expect(apiMount!.index).toBeGreaterThan(gate!.index);
+    // ...and that is the only mount: none straight in panel-server.ts.
+    expect(source, "a direct voices mount in panel-server.ts").not.toMatch(/createSpeechVoicesRouter\s*\(/);
   });
 });
 

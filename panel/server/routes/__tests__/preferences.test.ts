@@ -521,6 +521,8 @@ describe("boot wiring", () => {
     expect(readFileSync(join(SERVER_DIR, "routes/preferences.routes.ts"), "utf8")).toMatch(
       /app\s*\.\s*use\s*\(\s*["']\/api["']\s*,\s*preferencesRouter\s*\)/,
     );
+    // ...and that is the only mount: none straight in panel-server.ts.
+    expect(source, "a direct preferences router mount in panel-server.ts").not.toMatch(/\bpreferencesRouter\b/);
   });
 
   it.each(startPanelEntries())(

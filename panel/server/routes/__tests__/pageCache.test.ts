@@ -403,5 +403,9 @@ describe("/api/speech/page-cache", () => {
     expect(mount, "the page-cache router mount").not.toBeNull();
     expect(apiMount!.index).toBeGreaterThan(gate!.index);
     expect(apiMount!.index).toBeGreaterThan(mobileGate!.index);
+    // ...and that is the only mount: none straight in panel-server.ts, where
+    // it could land ahead of the gates.
+    expect(source, "a direct page-cache mount in panel-server.ts").not.toMatch(/createPageCacheRouter\s*\(/);
+    expect(source, "a direct page-cache mount in panel-server.ts").not.toMatch(/["']\/api\/speech\/page-cache["']/);
   });
 });

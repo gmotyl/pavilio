@@ -165,6 +165,8 @@ describe("/api/speech/usage", () => {
     expect(apiMount!.index).toBeGreaterThan(parser!.index);
     expect(apiMount!.index).toBeGreaterThan(mobileGate!.index);
     expect(apiMount!.index).toBeGreaterThan(gate!.index);
+    // ...and that is the only mount: none straight in panel-server.ts.
+    expect(source, "a direct usage mount in panel-server.ts").not.toMatch(/createSpeechUsageRouter\s*\(/);
 
     // One store for the server: the relay's counting and the browser's reports
     // share its record chain.
