@@ -342,10 +342,14 @@ describe("POST /api/speech/utterance", () => {
     const tooLargeAt = serverSource.search(/entity\.too\.large/);
     expect(tooLargeAt).toBeGreaterThan(first.at);
 
-    // And the router itself still mounts after its parser.
-    const routerAt = serverSource.search(
+    // And the router itself still mounts after its parser: its prefix file
+    // mounts it, and that file only runs through the `mountApiRoutes` call.
+    const routerAt = serverSource.search(/\bmountApiRoutes\s*\(\s*app\s*,/);
+    expect(routerAt).toBeGreaterThan(first.at);
+    expect(readFileSync(resolve(here, "../speech.routes.ts"), "utf8")).toMatch(
       /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*speechRouter\s*\)/,
     );
-    expect(routerAt).toBeGreaterThan(first.at);
+    // ...and that is the only mount: none straight in panel-server.ts.
+    expect(serverSource, "a direct speech router mount in panel-server.ts").not.toMatch(/\bspeechRouter\b/);
   });
 });

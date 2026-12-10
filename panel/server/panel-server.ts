@@ -23,44 +23,18 @@ import {
 } from "./lib/auth.js";
 import { loadAuthState } from "./lib/mobile-auth.js";
 import { mobileAuthMiddleware } from "./middleware/mobile-auth.js";
-import authMobileRouter from "./routes/auth-mobile.js";
-import mobileAccessRouter from "./routes/mobile-access.js";
-import projectsRouter from "./routes/projects.js";
-import mockupsRouter from "./routes/mockups.js";
-import markRouter from "./routes/mark.js";
-import qaRouter from "./routes/qa.js";
+import { mountApiRoutes } from "./routes/index.js";
 import { rebuildIndex } from "./lib/file-index.js";
-import filesRouter from "./routes/files.js";
-import gitRouter from "./routes/git.js";
-import prsRouter from "./routes/prs.js";
-import codeRouter from "./routes/code.js";
-import agentsRouter from "./routes/agents.js";
-import searchRouter from "./routes/search.js";
-import imagesRouter from "./routes/images.js";
-import agentSettingsRouter from "./routes/agent-settings.js";
-import terminalRouter from "./routes/terminal.js";
-import scriptsRouter from "./routes/scripts.js";
-import { mountTimeRoutes } from "./routes/time.js";
-import autoSyncRouter from "./routes/auto-sync.js";
-import systemRouter from "./routes/system.js";
-import speechRouter, { MAX_UTTERANCE_BYTES } from "./routes/speech.js";
+import { MAX_UTTERANCE_BYTES } from "./routes/speech.js";
 import { createTtsHandler } from "./routes/tts.js";
 import { createTtsHolder, isHttpUrl } from "./lib/speech/ttsHolder.js";
 import { createOpenaiCatalog } from "./lib/speech/openaiCatalog.js";
 import { resolveKey } from "./lib/speech/secrets.js";
-import { createSpeechEnginesRouter } from "./routes/speechEngines.js";
 import { listWorkspaceVoiceInfo } from "./lib/speech/workspaceVoices.js";
-import { createSpeechVoicesRouter } from "./routes/speechVoices.js";
-import { createSpeechUsageRouter } from "./routes/speechUsage.js";
 import { createUsageStore } from "./lib/speech/usage-store.js";
-import { createPageCacheRouter } from "./routes/pageCache.js";
-import { createAnswerCacheRouter, runStartupSweep } from "./routes/answerCache.js";
+import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
-import archiveRouter from "./routes/archive.js";
-import preferencesRouter from "./routes/preferences.js";
-import activityLedRouter from "./routes/activityLed.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
-import skillsRouter from "./routes/skills.js";
 import { machineId } from "./lib/hostname.js";
 import { autoSyncSettings } from "./lib/autoSyncConfig.js";
 import { startScheduler } from "./lib/autoSyncScheduler.js";
@@ -268,39 +242,16 @@ export async function startPanel(
   app.get("/api/auth/status", statusHandler);
   app.use(authMiddleware);
 
-  app.use("/api/auth", authMobileRouter);
-  app.use("/api/mobile-access", mobileAccessRouter);
-
-  app.use("/api/projects", mockupsRouter);
-  app.use("/api/projects", markRouter);
-  app.use("/api/projects", qaRouter);
-  app.use("/api/projects", projectsRouter);
-  app.use("/api/files", filesRouter);
-  app.use("/api/skills", skillsRouter);
-  app.use("/api/git", gitRouter);
-  app.use("/api/prs", prsRouter);
-  app.use("/api/code", codeRouter);
-  app.use("/api/agents", agentsRouter);
-  app.use("/api/search", searchRouter);
-  app.use("/api/images", imagesRouter);
-  app.use("/api/agent-settings", agentSettingsRouter);
-  app.use("/api/terminal", terminalRouter);
-  app.use("/api/auto-sync", autoSyncRouter);
-  app.use("/api/archive", archiveRouter);
-  app.use("/api/system", systemRouter);
-  app.use("/api", preferencesRouter);
-  app.use("/api", activityLedRouter);
-  app.use("/api/speech", speechRouter);
-  app.use("/api/speech", createSpeechEnginesRouter({ holder: ttsHolder, catalog: openaiCatalog }));
-  // The OmniVoice server's voices (list, clone, delete, sample) and the workspace voice copy.
-  app.use("/api/speech", createSpeechVoicesRouter({ catalog: openaiCatalog, baseUrl: openaiBaseUrl, workspaceRoot, holder: ttsHolder }));
-  app.use("/api/speech", createSpeechUsageRouter({ store: usageStore }));
-  // Page audio cache under ~/.pavilio/speech-cache; parses its own raw PUT bodies.
-  app.use("/api/speech/page-cache", createPageCacheRouter());
-  // Answer audio under ~/.pavilio/speech-cache/answers, which the page cache's wipe leaves alone.
-  app.use("/api/speech/answer-cache", createAnswerCacheRouter({ cache: answerCache }));
-  app.use("/api", scriptsRouter);
-  mountTimeRoutes(app, { projectsDir: getConfig().projectsDir, hostname: machineId() });
+  mountApiRoutes(app, {
+    ttsHolder,
+    openaiCatalog,
+    openaiBaseUrl,
+    usageStore,
+    answerCache,
+    workspaceRoot,
+    projectsDir: getConfig().projectsDir,
+    hostname: machineId(),
+  });
 
   await mountFrontend(app);
 

@@ -313,13 +313,22 @@ describe("/api/speech/openai/voices", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(resolve(here, "../../panel-server.ts"), "utf8");
     const gate = /app\s*\.\s*use\s*\(\s*authMiddleware\s*\)/.exec(source);
+    // The router is mounted by the speech prefix file, which only runs through
+    // the one `mountApiRoutes` call; that call hands it the server's catalog.
+    const apiMount = /mountApiRoutes\s*\(\s*app\s*,\s*\{([\s\S]*?)\}\s*\)/.exec(source);
+    const prefixSource = readFileSync(resolve(here, "../speech.routes.ts"), "utf8");
     const mount =
-      /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*createSpeechVoicesRouter\s*\(\s*\{\s*catalog\s*:\s*openaiCatalog\s*,\s*baseUrl\s*:\s*openaiBaseUrl\s*,[^}]*\}\s*\)\s*\)/.exec(
-        source,
+      /app\s*\.\s*use\s*\(\s*["']\/api\/speech["']\s*,\s*createSpeechVoicesRouter\s*\(\s*\{\s*catalog\s*:\s*ctx\.openaiCatalog\s*,\s*baseUrl\s*:\s*ctx\.openaiBaseUrl\s*,[^}]*\}\s*\)\s*\)/.exec(
+        prefixSource,
       );
     expect(gate).not.toBeNull();
+    expect(apiMount, "the mountApiRoutes call").not.toBeNull();
+    expect(apiMount![1]).toMatch(/(^|[\s,{])openaiCatalog\s*(,|$)/);
+    expect(apiMount![1]).toMatch(/(^|[\s,{])openaiBaseUrl\s*(,|$)/);
     expect(mount, "the speech voices router mount").not.toBeNull();
-    expect(mount!.index).toBeGreaterThan(gate!.index);
+    expect(apiMount!.index).toBeGreaterThan(gate!.index);
+    // ...and that is the only mount: none straight in panel-server.ts.
+    expect(source, "a direct voices mount in panel-server.ts").not.toMatch(/createSpeechVoicesRouter\s*\(/);
   });
 });
 
