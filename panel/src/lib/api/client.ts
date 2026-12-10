@@ -44,8 +44,16 @@ async function handle<T>(res: Response, as: "json" | "text" = "json"): Promise<T
 
 /** The error body (parsed JSON, else the text) and the message it carries. */
 async function errorBody(res: Response): Promise<[unknown, string]> {
-  let body: unknown = "";
-  try {
+  let body: unknown;
+  if (typeof res.text !== "function") {
+    // Stub-shaped responses only: hand-rolled test fetch stubs often offer
+    // `json()` but no `text()`. A real Response always has `text()`, so this
+    // branch never runs in the browser. A stub with no readable body still
+    // reports the status.
+    body = await Promise.resolve()
+      .then(() => res.json())
+      .catch(() => "");
+  } else {
     const text = await res.text();
     body = text;
     try {
@@ -53,12 +61,6 @@ async function errorBody(res: Response): Promise<[unknown, string]> {
     } catch {
       // Not JSON: keep the text as the body.
     }
-  } catch {
-    // No readable text (a Response-like offering only `json()`, as hand-rolled
-    // fetch stubs do): take its JSON. An unreadable body still reports the status.
-    body = await Promise.resolve()
-      .then(() => res.json())
-      .catch(() => "");
   }
   return [body, bodyError(body) || `HTTP ${res.status}`];
 }

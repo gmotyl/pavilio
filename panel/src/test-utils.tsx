@@ -26,8 +26,8 @@ type FetchMap = Record<string, unknown>;
 
 /**
  * Stub `fetch` from a map of URL substrings to JSON bodies. When several keys
- * occur in a URL the longest one wins, so "/api/git/branch" never answers a
- * "/api/git/branches" request whatever order the keys are written in.
+ * occur in a URL the longest one wins, so the key for `gitApi.branch` never
+ * answers a `gitApi.branches` request whatever order the keys are written in.
  */
 export function mockFetchResponses(map: FetchMap) {
   const patterns = Object.keys(map).sort((a, b) => b.length - a.length);

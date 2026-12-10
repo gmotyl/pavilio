@@ -27,6 +27,8 @@ describe("gitApi", () => {
     const cases: [() => Promise<unknown>, string][] = [
       [() => gitApi.status(), "/api/git/status"],
       [() => gitApi.status(REPO), `/api/git/status?repo=${R}`],
+      // An empty repo is the workspace repo: the param is dropped, not sent empty.
+      [() => gitApi.status(""), "/api/git/status"],
       [() => gitApi.branch(REPO), `/api/git/branch?repo=${R}`],
       [() => gitApi.suggestMessage(REPO), `/api/git/suggest-message?repo=${R}`],
       [() => gitApi.branches(), "/api/git/branches"],
