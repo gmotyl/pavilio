@@ -15,10 +15,10 @@ function fakeRes() {
   return res;
 }
 
-function call(body: unknown) {
+function call(body: unknown, schema: z.ZodType = Body) {
   const res = fakeRes();
   const req = { body } as Request;
-  const result = parseBody(Body, req, res as unknown as Response);
+  const result = parseBody(schema, req, res as unknown as Response);
   return { result, res };
 }
 
@@ -46,5 +46,30 @@ describe("parseBody", () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledTimes(1);
     expect(res.json.mock.calls[0][0]).toEqual({ error: expect.any(String) });
+  });
+
+  it("returns the schema's parsed output, not the raw body", () => {
+    const { result, res } = call({}, z.object({ n: z.number().default(1) }));
+
+    expect(result).toEqual({ n: 1 });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it("reports the first issue's message when several fields are invalid", () => {
+    const Two = z.object({ a: z.string({ error: "A" }), b: z.string({ error: "B" }) });
+    const { result, res } = call({}, Two);
+
+    expect(result).toBeNull();
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: "A" });
+  });
+
+  it("lets the schema reject an undefined body instead of defaulting it to {}", () => {
+    const { result, res } = call(undefined, z.object({ a: z.string().optional() }));
+
+    expect(result).toBeNull();
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledTimes(1);
   });
 });
