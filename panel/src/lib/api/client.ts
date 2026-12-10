@@ -19,27 +19,60 @@ export class ApiError extends Error {
 
 type Method = "POST" | "PUT" | "PATCH" | "DELETE";
 
-async function handle<T>(res: Response): Promise<T> {
-  if (res.ok) {
-    if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
-  }
-  const text = await res.text();
-  let body: unknown = text;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    // Not JSON: keep the text as the body.
-  }
-  const error =
-    body !== null && typeof body === "object" && "error" in body ? body.error : undefined;
-  const message = typeof error === "string" && error ? error : `HTTP ${res.status}`;
-  throw new ApiError(res.status, body, message);
+/** The `error` field of an error body, when it is a string. */
+export function bodyError(body: unknown): string | undefined {
+  const error = body !== null && typeof body === "object" && "error" in body ? body.error : undefined;
+  return typeof error === "string" ? error : undefined;
 }
 
+/**
+ * `HTTP <status>` for an `ApiError`, otherwise the error's own message: what
+ * call sites showed before the core read the server's `error` field.
+ */
+export function statusMessage(e: unknown): string {
+  if (e instanceof ApiError) return `HTTP ${e.status}`;
+  return e instanceof Error ? e.message : String(e);
+}
+
+async function handle<T>(res: Response, as: "json" | "text" = "json"): Promise<T> {
+  if (res.ok) {
+    if (res.status === 204) return undefined as T;
+    return (as === "text" ? await res.text() : await res.json()) as T;
+  }
+  throw new ApiError(res.status, ...(await errorBody(res)));
+}
+
+/** The error body (parsed JSON, else the text) and the message it carries. */
+async function errorBody(res: Response): Promise<[unknown, string]> {
+  let body: unknown = "";
+  try {
+    const text = await res.text();
+    body = text;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // Not JSON: keep the text as the body.
+    }
+  } catch {
+    // No readable text (a Response-like offering only `json()`, as hand-rolled
+    // fetch stubs do): take its JSON. An unreadable body still reports the status.
+    body = await Promise.resolve()
+      .then(() => res.json())
+      .catch(() => "");
+  }
+  return [body, bodyError(body) || `HTTP ${res.status}`];
+}
+
+// Forward an init only when one is given, so a plain GET stays `fetch(url)`.
+const get = (url: string, init?: { signal?: AbortSignal }) => (init ? fetch(url, { signal: init.signal }) : fetch(url));
+
 export async function apiGet<T>(url: string, init?: { signal?: AbortSignal }): Promise<T> {
-  // Forward an init only when one is given, so a plain GET stays `fetch(url)`.
-  return handle<T>(await (init ? fetch(url, { signal: init.signal }) : fetch(url)));
+  return handle<T>(await get(url, init));
+}
+
+/** `apiGet` for endpoints answering plain text (file contents, diffs). */
+export async function apiGetText(url: string, init?: { signal?: AbortSignal }): Promise<string> {
+  return handle<string>(await get(url, init), "text");
 }
 
 export async function apiPost<T>(

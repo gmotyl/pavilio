@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { statusMessage } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 
 export interface Commit {
   sha: string;
@@ -13,8 +15,6 @@ export interface CommitFile {
   path: string;
 }
 
-const repoQs = (repo?: string) => (repo ? `&repo=${encodeURIComponent(repo)}` : "");
-
 export type GitLog =
   | { status: "loading" }
   | { status: "error"; error: string }
@@ -26,14 +26,11 @@ export function useGitLog(repo?: string, limit = 30, attempt = 0): GitLog {
   useEffect(() => {
     let cancelled = false;
     setLog({ status: "loading" });
-    fetch(`/api/git/log?limit=${limit}${repoQs(repo)}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as Commit[];
-      })
+    gitApi
+      .log(limit, repo)
       .then(
         (commits) => !cancelled && setLog({ status: "ready", commits }),
-        (e: unknown) => !cancelled && setLog({ status: "error", error: e instanceof Error ? e.message : String(e) }),
+        (e: unknown) => !cancelled && setLog({ status: "error", error: statusMessage(e) }),
       );
     return () => {
       cancelled = true;
@@ -51,14 +48,11 @@ export function useCommitFiles(repo: string | undefined, sha: string | null, att
   useEffect(() => {
     if (!sha || !key) return;
     let cancelled = false;
-    fetch(`/api/git/commit-files?sha=${sha}${repoQs(repo)}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as CommitFile[];
-      })
+    gitApi
+      .commitFiles(sha, repo)
       .then(
         (files) => !cancelled && setGot({ key, files }),
-        (e: unknown) => !cancelled && setGot({ key, files: NONE, error: e instanceof Error ? e.message : String(e) }),
+        (e: unknown) => !cancelled && setGot({ key, files: NONE, error: statusMessage(e) }),
       );
     return () => {
       cancelled = true;

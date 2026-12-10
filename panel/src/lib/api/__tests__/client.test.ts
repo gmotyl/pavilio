@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { ApiError, apiGet, apiPost } from "../client";
+import { ApiError, apiGet, apiGetText, apiPost, bodyError, statusMessage } from "../client";
 
 const fetchMock = vi.fn();
 
@@ -108,5 +108,30 @@ describe("api client core", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await expect(apiPost("/api/x", undefined, { method: "DELETE" })).resolves.toBeUndefined();
     expect(lastInit().method).toBe("DELETE");
+  });
+
+  it("apiGetText resolves the body as text and throws ApiError on non-2xx", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("not { json"));
+    await expect(apiGetText("/api/x")).resolves.toBe("not { json");
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: "file too large", size: 9 }, 413));
+    await expect(apiGetText("/api/x")).rejects.toMatchObject({ status: 413, body: { error: "file too large", size: 9 } });
+  });
+
+  it("a non-2xx answer offering only json() still yields its body", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ error: "push rejected" }) });
+    await expect(apiGet("/api/x")).rejects.toMatchObject({ status: 500, body: { error: "push rejected" }, message: "push rejected" });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 502 });
+    await expect(apiGet("/api/x")).rejects.toMatchObject({ status: 502, body: "", message: "HTTP 502" });
+  });
+
+  it("statusMessage and bodyError read an ApiError the way call sites did", () => {
+    const err = new ApiError(404, { error: "missing", code: "x" }, "missing");
+    expect(statusMessage(err)).toBe("HTTP 404");
+    expect(statusMessage(new TypeError("Failed to fetch"))).toBe("Failed to fetch");
+    expect(statusMessage("plain")).toBe("plain");
+    expect(bodyError(err.body)).toBe("missing");
+    expect(bodyError({ error: 1 })).toBeUndefined();
+    expect(bodyError("text")).toBeUndefined();
+    expect(bodyError(null)).toBeUndefined();
   });
 });

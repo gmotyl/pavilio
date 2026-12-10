@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
-import type { RemoteBranch } from "../../../shared/api/git";
+import type { BranchesResponse, RemoteBranch } from "../../../shared/api/git";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 
 export type { RemoteBranch };
 
@@ -48,9 +50,8 @@ export function useBranches(root: string | null) {
     if (r !== rootRef.current) return;
     const mine = ++seq.current;
     try {
-      const res = await fetch(`/api/git/branches?repo=${encodeURIComponent(r)}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      // A failed listing stays silent: last-good branches remain.
+      const data: BranchesResponse = await gitApi.branches(r);
       if (mine <= applied.current || rootRef.current !== r) return;
       applied.current = mine;
       setListing({ root: r, current: data.current ?? null, local: data.local ?? [], remote: data.remote ?? [] });
@@ -80,13 +81,10 @@ export function useBranches(root: string | null) {
       // ones are dropped.
       const cutoff = seq.current;
       try {
-        const res = await fetch("/api/git/fetch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ repo: r }),
+        await gitApi.fetch({ repo: r }).catch((e: unknown) => {
+          // The server's `error`, or a generic line when it sent none.
+          throw e instanceof ApiError ? new Error(bodyError(e.body) || "Fetch failed") : e;
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.error || "Fetch failed");
         lastFetch.set(r, Date.now());
         // Listings issued before the fetch read pre-fetch refs: drop them even if
         // the re-list below fails. Unrelated failures still keep last-good data.

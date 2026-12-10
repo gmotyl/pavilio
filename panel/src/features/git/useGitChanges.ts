@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 import { useWebSocket } from "../realtime/useWebSocket";
 
 export interface GitFile {
@@ -6,21 +8,19 @@ export interface GitFile {
   path: string;
 }
 
-const post = (url: string, body: unknown) =>
-  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-
-/** POST that throws the server's `error` on a non-2xx answer. */
-async function mutate(url: string, body: unknown, fallback: string): Promise<void> {
-  const res = await post(url, body);
-  if (res.ok) return;
-  const data = await res.json().catch(() => ({}));
-  throw new Error(data?.error || fallback);
+/** A git mutation that throws the server's `error` (or `fallback`) on a non-2xx answer. */
+async function mutate(send: () => Promise<unknown>, fallback: string): Promise<void> {
+  try {
+    await send();
+  } catch (e) {
+    throw e instanceof ApiError ? new Error(bodyError(e.body) || fallback) : e;
+  }
 }
 
 /**
  * Working-tree changes of one repo plus the stage / commit / push / checkout
  * actions on it. `repo` undefined targets the workspace repo. `branches: false`
- * skips the flat `/api/git/branches` list, for callers listing branches elsewhere.
+ * skips the flat `gitApi.branches` list, for callers listing branches elsewhere.
  */
 export function useGitChanges(repo?: string, { branches: listBranches = true }: { branches?: boolean } = {}) {
   const [files, setFiles] = useState<GitFile[]>([]);
@@ -47,16 +47,19 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
     }
   };
 
-  const qs = repo ? `?repo=${encodeURIComponent(repo)}` : "";
-
   const refresh = async () => {
-    const [statusRes, branchRes, suggestRes] = await Promise.all([
-      fetch(`/api/git/status${qs}`),
-      fetch(`/api/git/branch${qs}`),
-      fetch(`/api/git/suggest-message${qs}`),
-    ]);
     // Shape-checked: the Code view mounts this with every checkout, so an odd answer must not throw.
-    const [status, head, suggest] = await Promise.all([statusRes, branchRes, suggestRes].map((r) => (r.ok ? r.json().catch(() => null) : null)));
+    // A non-2xx or unparsable answer reads as `null`; a network failure still rejects the refresh.
+    const orNull = (p: Promise<unknown>) =>
+      p.catch((e: unknown) => {
+        if (e instanceof ApiError || e instanceof SyntaxError) return null;
+        throw e;
+      });
+    const [status, head, suggest] = (await Promise.all([gitApi.status(repo), gitApi.branch(repo), gitApi.suggestMessage(repo)].map(orNull))) as [
+      unknown,
+      { branch?: unknown } | null,
+      { suggestion?: unknown } | null,
+    ];
     if (Array.isArray(status)) setFiles(status);
     if (typeof head?.branch === "string") setBranch(head.branch);
     if (typeof suggest?.suggestion === "string") setSuggestion(suggest.suggestion);
@@ -65,8 +68,7 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
   const fetchBranches = async () => {
     if (!listBranches) return;
     try {
-      const res = await fetch(`/api/git/branches${qs}`);
-      if (res.ok) setBranches((await res.json()).branches);
+      setBranches((await gitApi.branches(repo)).branches);
     } catch {}
   };
 
@@ -79,21 +81,24 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
           async () => {
             setCheckoutError("");
             try {
-              const res = await post("/api/git/checkout", {
-                branch: target,
-                repo,
-                ...(opts?.track ? { track: true } : {}),
-              });
-              const data = await res.json();
-              if (res.ok) {
-                setBranch(data.branch);
-                // A stage/commit/push error belongs to the branch just left.
-                setActionError("");
-                await refresh();
-                await fetchBranches();
-              } else {
-                setCheckoutError(data.error);
+              let data;
+              try {
+                data = await gitApi.checkout({
+                  branch: target,
+                  repo,
+                  ...(opts?.track ? { track: true } : {}),
+                });
+              } catch (e) {
+                // A refused checkout shows the server's `error` as is.
+                if (!(e instanceof ApiError) || typeof e.body !== "object") throw e;
+                setCheckoutError(bodyError(e.body) ?? "");
+                return;
               }
+              setBranch(data.branch);
+              // A stage/commit/push error belongs to the branch just left.
+              setActionError("");
+              await refresh();
+              await fetchBranches();
             } catch (e: any) {
               setCheckoutError(e.message || "Checkout failed");
             }
@@ -131,7 +136,7 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
       async () => {
         setActionError("");
         try {
-          await mutate("/api/git/stage", { files: paths, repo }, "Stage failed");
+          await mutate(() => gitApi.stage({ files: paths, repo }), "Stage failed");
           setSelected(new Set());
         } catch (e: any) {
           setActionError(e.message || "Stage failed");
@@ -152,7 +157,7 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
       async () => {
         setActionError("");
         try {
-          await mutate("/api/git/commit", { message: commitMsg, repo }, "Commit failed");
+          await mutate(() => gitApi.commit({ message: commitMsg, repo }), "Commit failed");
         } catch (e: any) {
           setActionError(e.message || "Commit failed");
           return false;
@@ -161,7 +166,7 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
         if (push) {
           setLoading("pushing");
           try {
-            await mutate("/api/git/push", { repo }, "Push failed");
+            await mutate(() => gitApi.push({ repo }), "Push failed");
           } catch (e: any) {
             setActionError(e.message || "Push failed");
           }

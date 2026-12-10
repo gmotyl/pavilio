@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ApiError, statusMessage } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
+import type { ChangedResponse, DiffResponse } from "../../../shared/api/git";
 import FileSearch, { type OpenRequest } from "./FileSearch";
 import FileTree, { type TreeFile } from "./FileTree";
 import { useBranches } from "../git/useBranches";
@@ -29,23 +32,8 @@ type Loaded = { path: string } & (
   | { tooLarge: true; size?: number; binary?: false }
 );
 
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly res: Response,
-  ) {
-    super(`HTTP ${status}`);
-  }
-}
-
-async function request(url: string): Promise<Response> {
-  const res = await fetch(url);
-  if (!res.ok) throw new HttpError(res.status, res);
-  return res;
-}
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const q = encodeURIComponent;
+// A failed read shows `HTTP <status>`, not the server's `error`.
+const message = statusMessage;
 
 // FileViewer knows three statuses; untracked reads as new, renamed as modified.
 const viewerStatus = (s: TreeFile["status"]) => (s === "?" || s === "A" ? "A" : s === "D" ? "D" : s ? "M" : null);
@@ -153,8 +141,9 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
   useEffect(() => {
     let cancelled = false;
     // No reset to null here: a refresh after a commit keeps the tree in place.
-    request(`/api/git/tree?repo=${q(root)}`)
-      .then(async (res) => ((await res.json()) as { files?: TreeFile[] } | null)?.files ?? [])
+    gitApi
+      .tree(root)
+      .then((tree): TreeFile[] => (tree as { files?: TreeFile[] } | null)?.files ?? [])
       .then((list) => !cancelled && setFiles(list))
       .catch((e: unknown) => !cancelled && setFiles({ error: message(e) }));
     return () => {
@@ -166,16 +155,14 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
     if (!cmp) return;
     let cancelled = false;
     const base = cmp;
-    const resolve = async (ref: string) => ((await (await request(`/api/git/resolve?repo=${q(root)}&ref=${q(ref)}`)).json()) as { sha: string }).sha;
+    const resolve = async (ref: string) => (await gitApi.resolve(root, ref)).sha;
     // Pinned first: a checkout or commit mid-compare must not mix two versions of a file.
     (async () => {
       const [baseSha, headSha] = await Promise.all([resolve(base), resolve("HEAD")]);
       // HEAD's files with base...HEAD statuses; deletions are absent at HEAD so they are appended.
       const [atHead, changed] = await Promise.all([
-        request(`/api/git/tree?repo=${q(root)}&ref=${headSha}`).then(async (res) => ((await res.json()) as { files?: TreeFile[] } | null)?.files ?? []),
-        request(`/api/git/changed?repo=${q(root)}&base=${baseSha}&head=${headSha}`).then(
-          async (res) => ((await res.json()) as { path: string; status: string; add: number; del: number }[] | null) ?? [],
-        ),
+        gitApi.tree(root, headSha).then((tree): TreeFile[] => (tree as { files?: TreeFile[] } | null)?.files ?? []),
+        gitApi.changed(root, baseSha, headSha).then((changed) => (changed as ChangedResponse | null) ?? []),
       ]);
       const byPath = new Map(changed.map((c) => [c.path, { ...c, status: treeStatus(c.status) }]));
       const merged: TreeFile[] = atHead.map((f) => byPath.get(f.path) ?? { path: f.path, status: null });
@@ -217,11 +204,11 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
     if (cmp && !commit && !pin) return;
     (async (): Promise<Loaded> => {
       let diff: string | undefined;
-      if (commit) diff = ((await (await request(`/api/git/diff?sha=${commit.sha}&file=${q(path)}&repo=${q(root)}`)).json()) as { diff?: string } | null)?.diff;
-      else if (pin && status) diff = await (await request(`/api/git/diff-ref?repo=${q(root)}&base=${pin.base}&head=${pin.head}&path=${q(path)}`)).text();
+      if (commit) diff = ((await gitApi.diff({ sha: commit.sha, file: path, repo: root })) as DiffResponse | null)?.diff;
+      else if (pin && status) diff = await gitApi.diffRef(root, pin.base, pin.head, path);
       // Against HEAD so staged edits count as uncommitted too.
       else if (status) {
-        const head = (await (await request(`/api/git/diff?file=${q(path)}&repo=${q(root)}&against=HEAD`)).json()) as { diff?: string; tooLarge?: boolean; size?: number; binary?: boolean } | null;
+        const head = (await gitApi.diff({ file: path, repo: root, against: "HEAD" })) as DiffResponse | null;
         // Untracked past the diff cap or binary: reading it whole would stall or fail anyway.
         if (head?.tooLarge) return { path, tooLarge: true, size: head.size };
         if (head?.binary) return { path, binary: true };
@@ -229,13 +216,13 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
       }
       if (status === "D") return { path, diff };
       try {
-        const content = await (await request(`/api/git/file?repo=${q(root)}${ref ? `&ref=${q(ref)}` : ""}&path=${q(path)}`)).text();
+        const content = await gitApi.file(path, { repo: root, ref: ref || undefined });
         return { path, diff, content };
       } catch (e) {
-        if (e instanceof HttpError && e.status === 415) return { path, binary: true };
+        if (e instanceof ApiError && e.status === 415) return { path, binary: true };
         // A patch in hand outranks the whole file (huge file, submodule pointer): Diff still shows it.
-        if (diff && e instanceof HttpError && (e.status === 413 || e.status === 404)) return { path, diff };
-        if (e instanceof HttpError && e.status === 413) return { path, tooLarge: true, size: await tooLargeSize(e.res) };
+        if (diff && e instanceof ApiError && (e.status === 413 || e.status === 404)) return { path, diff };
+        if (e instanceof ApiError && e.status === 413) return { path, tooLarge: true, size: tooLargeSize(e.body) };
         throw e;
       }
     })()
@@ -440,8 +427,8 @@ function useDetachedHead(root: string, detached: boolean, files: unknown): strin
   useEffect(() => {
     if (!detached) return;
     let cancelled = false;
-    fetch(`/api/git/resolve?repo=${q(root)}&ref=HEAD`)
-      .then((res) => (res.ok ? res.json() : null))
+    gitApi
+      .resolve(root, "HEAD")
       .then((data: { sha?: unknown } | null) => {
         if (!cancelled && typeof data?.sha === "string") setHead(data.sha);
       })
