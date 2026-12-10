@@ -75,7 +75,7 @@ export * from "./research.preferences";
 export * from "./activityLed.preferences";
 
 /**
- * Every row of design.md's portability table is now declared below.
+ * Every row of design.md's portability table is declared in the slice files.
  *
  * Two of them used to be listed here as deliberately absent — a declaration
  * with no writer is dead weight — and both have since landed. "Pane widths"
