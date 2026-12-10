@@ -23,7 +23,21 @@
  * features, so pulling a feature module in at runtime would invert that — and
  * would close a cycle the moment those features start reading the registry.
  */
-import { bool, json, listOf, num, oneOf, optionalStr, str } from "./codecs";
+import {
+  bool,
+  boundedNum,
+  clampedNum,
+  isFilled,
+  isRecord,
+  json,
+  listOf,
+  num,
+  oneOf,
+  optionalStr,
+  str,
+  stringEntries,
+  strings,
+} from "./codecs";
 import { PROJECT_COLOR_HEX_RE, parseProjectMark } from "../features/projects/projectIdentity";
 import { definePreference, type PreferenceCodec, type PreferenceDef } from "./types";
 
@@ -61,49 +75,6 @@ export interface TerminalLauncher {
 
 /** The language a PR story is written in; English unless the user picks Polish. */
 export type StoryLanguage = "en" | "pl";
-
-/** A number codec that pulls any stored value into [min, max]. */
-function clampedNum(min: number, max: number): PreferenceCodec<number> {
-  return {
-    parse: (raw) => Math.min(max, Math.max(min, num.parse(raw))),
-    serialize: num.serialize,
-  };
-}
-
-/**
- * A number that must lie in `[min, max]`. Unlike `clampedNum`, a value outside
- * the range is not pulled to the nearest bound: it throws, so the store falls
- * back to the declared default — a hand-edited 500 is a mistake, not "as much
- * as possible".
- */
-function boundedNum(min: number, max: number): PreferenceCodec<number> {
-  return {
-    parse(raw) {
-      const value = num.parse(raw);
-      if (value < min || value > max) throw new Error(`out of range ${min}–${max}: ${raw}`);
-      return value;
-    },
-    serialize: num.serialize,
-  };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isFilled(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "";
-}
-
-/** The string-valued entries of `value`, built by `fromEntries` so a `__proto__` key stays an entry. */
-function stringEntries(value: Record<string, unknown>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  );
-}
-
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
 /** Not an object → throw (default); malformed entries are dropped, the rest kept. */
 const sidebarOrderCodec: PreferenceCodec<SidebarOrder> = {
