@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   isValidProjectSlug,
   slugifyProjectTitle,
-} from "../../../server/lib/projects/slug";
+} from "../../../shared/projects/slug";
 import { refreshProjects } from "./useProjects";
 
 /** What the panel creates; `knowledge` is never offered (the workspace has exactly one). */

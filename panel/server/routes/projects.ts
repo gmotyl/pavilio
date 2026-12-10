@@ -25,14 +25,14 @@ import { getAllDefaultUsers, setDefaultUser } from "../lib/project-default-user.
 import { listOsUsers } from "../lib/os-users.js";
 import { buildWikiTree } from "../lib/wiki/tree.js";
 import { scaffoldProject } from "../lib/projects/scaffold.js";
-import { isValidProjectSlug, slugifyProjectTitle } from "../lib/projects/slug.js";
+import { isValidProjectSlug, slugifyProjectTitle } from "../../shared/projects/slug.js";
 import { localISODate } from "../lib/dateLocal.js";
 import { parseGroupName, readGroup, rewriteGroup } from "../lib/projects/group.js";
 import { projectKind } from "../lib/projects/kind.js";
 import { splitFrontmatter } from "../lib/projects/frontmatter.js";
 import { commitPaths } from "../lib/projects/commitPaths.js";
 
-export type { WikiTree, WikiPageInfo, WikiPageGroup } from "../lib/wiki/tree.js";
+export type { WikiTree, WikiPageInfo, WikiPageGroup } from "../../shared/wiki/tree-types.js";
 
 const router = Router();
 

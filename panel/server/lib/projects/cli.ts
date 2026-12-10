@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 
 import { localISODate } from "../dateLocal";
 import { GROUP_NAME_MAX, parseGroupName } from "./group";
-import { PROJECT_KINDS, type ProjectKind } from "./kind";
+import { PROJECT_KINDS, type ProjectKind } from "../../../shared/projects/kind";
 import { scaffoldProject } from "./scaffold";
 import { ensureSpikeRepo } from "./spikeRepo";
 import { loadSpikesRoot } from "./spikesRoot";

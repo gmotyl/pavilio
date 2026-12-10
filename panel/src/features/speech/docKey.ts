@@ -25,7 +25,7 @@ export function isDocSpeechKey(key: string): boolean {
  * The directory under PROJECTS an archived project moves into, so its pages'
  * keys read `doc:archived/<project>/…`. Mirrors the server's `archivedRoot`
  * (`panel/server/lib/discovery.ts`); `archived` is also a reserved slug
- * (`panel/server/lib/projects/slug.ts`), so no live project carries the name.
+ * (`panel/shared/projects/slug.ts`), so no live project carries the name.
  */
 const ARCHIVED_DIR = "archived";
 

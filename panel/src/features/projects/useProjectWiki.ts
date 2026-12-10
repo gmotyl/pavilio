@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
-import type { WikiPageInfo, WikiTree } from "../../../server/lib/wiki/tree";
+import type { WikiPageInfo, WikiTree } from "../../../shared/wiki/tree-types";
 
 export type { WikiPageInfo, WikiTree };
 

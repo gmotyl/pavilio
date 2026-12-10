@@ -6,7 +6,8 @@ import { expandHome } from "./paths.js";
 import { isProjectDir } from "./project-dir.js";
 import type { Forge } from "./prs/provider.js";
 import { projectGroup } from "./projects/group.js";
-import { projectKind, type ProjectKind } from "./projects/kind.js";
+import type { ProjectKind } from "../../shared/projects/kind.js";
+import { projectKind } from "./projects/kind.js";
 
 export interface RepoEntry {
   name: string;

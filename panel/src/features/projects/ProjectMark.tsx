@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
-import type { ProjectKind } from "../../../server/lib/projects/kind";
+import type { ProjectKind } from "../../../shared/projects/kind";
 import { preferences } from "../../preferences/declarations";
 import { readPreference, subscribePreference } from "../../preferences/store";
 import { isPreferenceScope } from "../../preferences/types";

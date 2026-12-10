@@ -31,7 +31,7 @@ import { preferences } from "../../preferences/declarations";
 import { readPreference, writePreference } from "../../preferences/store";
 import { isPreferenceScope } from "../../preferences/types";
 import { usePreference } from "../../preferences/usePreference";
-import type { ProjectKind } from "../../../server/lib/projects/kind";
+import type { ProjectKind } from "../../../shared/projects/kind";
 import GitSummary from "../git/GitSummary";
 import { MobileAccessModal } from "../mobile-access/MobileAccessModal";
 import { LanAccessModal } from "../lan-access/LanAccessModal";

@@ -7,8 +7,8 @@ import { KNOWLEDGE_PROJECT, knowledgeTargetsIn } from "../wiki/harvest";
 import { renderIndexes } from "../wiki/index-md";
 import { WIKI_GITIGNORE_LINES } from "../wiki/lock";
 import { GROUP_NAME_MAX, parseGroupName, rewriteGroup } from "./group";
-import type { ProjectKind } from "./kind";
-import { isValidProjectSlug } from "./slug";
+import type { ProjectKind } from "../../../shared/projects/kind";
+import { isValidProjectSlug } from "../../../shared/projects/slug";
 
 /**
  * The project scaffold: the deterministic skeleton of a new project, the same for every entry

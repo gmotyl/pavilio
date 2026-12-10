@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
-import type { ProjectKind } from "../../../server/lib/projects/kind";
+import type { ProjectKind } from "../../../shared/projects/kind";
 
 export interface RepoEntry {
   name: string;
