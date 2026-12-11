@@ -420,6 +420,28 @@ describe("scripts/bootstrap", () => {
     expect(countRecordedTool("pnpm")).toBe(0);
   });
 
+  it("refuses a 22.13.0 prerelease, which predates the stable 22.13.0 ESLint requires", () => {
+    writeNodeStub("v22.13.0-rc.1");
+    clearCalls();
+
+    const { status, stdout, output } = run(["--yes"]);
+
+    expect(status).toBe(1);
+    expect(output).toContain("22.13");
+    expect(failureCommands(stdout)).toEqual(["pnpm bootstrap"]);
+    expect(countRecordedTool("pnpm")).toBe(0);
+  });
+
+  it("accepts the stable 22.13.0 minimum", () => {
+    writeNodeStub("v22.13.0");
+    clearCalls();
+
+    const { status, stdout } = run(["--yes"]);
+
+    expect(status).toBe(0);
+    expect(failureCommands(stdout)).toEqual([]);
+  });
+
   it("chooses corepack pnpm when pnpm is absent, and says so", () => {
     // No pnpm on PATH, but corepack — which ships with node below 25 — can
     // provide one. npm is on PATH too, and must stay untouched.

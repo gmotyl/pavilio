@@ -196,9 +196,17 @@ esac
 case "$node_minor" in
   '' | *[!0-9]*) node_minor=0 ;;
 esac
+# A prerelease of the minimum itself (v22.13.0-rc.1) predates the stable
+# 22.13.0 that ESLint's `^22.13.0` asks for, so it is too old as well. Every
+# other prerelease is either below the minimum already or above 22.13.0.
+node_prerelease_of_min=no
+case "$node_version" in
+  "v$MIN_NODE_MAJOR.$MIN_NODE_MINOR.0-"*) node_prerelease_of_min=yes ;;
+esac
 
 if [ "$node_major" -lt "$MIN_NODE_MAJOR" ] ||
-  { [ "$node_major" -eq "$MIN_NODE_MAJOR" ] && [ "$node_minor" -lt "$MIN_NODE_MINOR" ]; }; then
+  { [ "$node_major" -eq "$MIN_NODE_MAJOR" ] && [ "$node_minor" -lt "$MIN_NODE_MINOR" ]; } ||
+  [ "$node_prerelease_of_min" = yes ]; then
   # Before anything is installed, built or seeded: an install under an old node
   # half-succeeds and then fails somewhere far less legible than here.
   echo "Node ${node_version:-(unknown)} is too old — Pavilio needs Node.js $MIN_NODE or newer." >&2
