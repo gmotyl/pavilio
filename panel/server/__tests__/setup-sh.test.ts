@@ -438,6 +438,32 @@ describe("scripts/bootstrap", () => {
     },
   );
 
+  // ESLint 10's `^20.19.0 || ^22.13.0 || >=24` has a hole at 23: every stable
+  // Node 23 is outside it, however far above 22.13 its version number is.
+  it.each(["v23.0.0", "v23.11.0"])("refuses Node %s, outside ESLint 10's range", (version) => {
+    writeNodeStub(version);
+    clearCalls();
+
+    const { status, stdout, output } = run(["--yes"]);
+
+    expect(status).toBe(1);
+    expect(output).toContain("Node 23 is not supported");
+    expect(output).toContain("22.13");
+    expect(output).toContain("24");
+    expect(failureCommands(stdout)).toEqual(["pnpm bootstrap"]);
+    expect(countRecordedTool("pnpm")).toBe(0);
+  });
+
+  it("accepts stable Node 24.0.0", () => {
+    writeNodeStub("v24.0.0");
+    clearCalls();
+
+    const { status, stdout } = run(["--yes"]);
+
+    expect(status).toBe(0);
+    expect(failureCommands(stdout)).toEqual([]);
+  });
+
   it("accepts the stable 22.13.0 minimum", () => {
     writeNodeStub("v22.13.0");
     clearCalls();
