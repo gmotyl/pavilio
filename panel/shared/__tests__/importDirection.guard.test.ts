@@ -138,6 +138,26 @@ describe("shared/ import direction", () => {
     expect(violations(fake, source)).toEqual([COMPUTED_SPECIFIER, COMPUTED_SPECIFIER]);
   });
 
+  it("shared: a wrapped literal import is read through its wrappers", () => {
+    // Parentheses, `as`, `satisfies`, `!`, `<T>` and the comma operator do not
+    // change which string reaches import()/require(), so the literal is judged
+    // by its path rather than rejected as computed.
+    const allowed = [
+      'const a = await import(("./sib"));',
+      'const b = await import(("./sib" as string));',
+      'const c = require(("./sib" satisfies string)!);',
+      'const d = await import(<string>("./sib"));',
+      'const e = await import((0, "./sib"));',
+    ].join("\n");
+    expect(violations(fake, allowed)).toEqual([]);
+
+    const escaping = [
+      "const f = await import((`../../server/lib/f`));",
+      'const g = require((("../../server/lib/g" as string)));',
+    ].join("\n");
+    expect(violations(fake, escaping)).toEqual(["../../server/lib/f", "../../server/lib/g"]);
+  });
+
   it("shared: zod and sibling imports pass", () => {
     const source = [
       'import { z } from "zod";',

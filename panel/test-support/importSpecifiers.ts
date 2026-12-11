@@ -8,7 +8,9 @@ import ts from "typescript";
  * `import()` with a string or template literal (a template's static prefix is
  * what gets returned), `require()`, `import x = require()` and type positions
  * such as `typeof import("…")`. `import type` is included. A specifier is
- * taken at the value it evaluates to, so escapes are resolved, and text that
+ * taken at the value it evaluates to, so escapes are resolved, wrappers that
+ * pass a value through (parentheses, `as`, `satisfies`, `!`, `<T>x`, the comma
+ * operator) are seen through before the argument is classified, and text that
  * only looks like an import (inside a string, a comment or a regex literal) is
  * not one.
  *
@@ -34,8 +36,36 @@ interface SpecifierOptions {
   templates?: "prefix" | "computed";
 }
 
+/**
+ * The expression whose value `node` evaluates to, with every wrapper that
+ * passes a value through unchanged removed: parentheses, `as`, `satisfies`,
+ * `!`, `<T>x` and the comma operator (which yields its right operand).
+ */
+function unwrapValue(node: ts.Node): ts.Node {
+  let current = node;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current) ||
+      ts.isTypeAssertionExpression(current)
+    ) {
+      current = current.expression;
+    } else if (
+      ts.isBinaryExpression(current) &&
+      current.operatorToken.kind === ts.SyntaxKind.CommaToken
+    ) {
+      current = current.right;
+    } else {
+      return current;
+    }
+  }
+}
+
 /** The string a module-specifier node evaluates to, a template's static prefix, or the computed marker. */
-function specifierText(node: ts.Node, templates: "prefix" | "computed"): string {
+function specifierText(raw: ts.Node, templates: "prefix" | "computed"): string {
+  const node = unwrapValue(raw);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (templates === "prefix" && ts.isTemplateExpression(node) && node.head.text !== "") {
     return node.head.text;
