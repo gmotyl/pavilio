@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { specifiersOf } from "../../../../test-support/importSpecifiers";
 
 /**
  * The dependency between speech and terminal runs one way: `features/terminal`
@@ -11,58 +11,20 @@ import { describe, expect, it } from "vitest";
  *
  * The walk covers every production file under `features/speech/` (anything in
  * `__tests__/` or named `*.test.*` is exempt) and reads its imports from the
- * TypeScript syntax tree: static imports, re-exports, side-effect imports,
- * dynamic `import()` with a string or template literal (a template's static
- * prefix is what gets resolved), `require()`, `import x = require()` and type
- * positions such as `typeof import("…")`. A specifier is taken at the value it
- * evaluates to, so escapes are resolved, and text that only looks like an
- * import (inside a string, a comment or a regex literal) is not one. `import
- * type` counts: a type-only import is still a dependency on terminal's module,
- * and moving a type across the boundary is part of the decoupling. Specifiers
- * computed at runtime (a variable passed to `import()`) are out of reach of a
- * source scan and are not covered.
+ * TypeScript syntax tree (`test-support/importSpecifiers`): static imports,
+ * re-exports, side-effect imports, dynamic `import()` with a string or
+ * template literal (a template's static prefix is what gets resolved),
+ * `require()`, `import x = require()` and type positions such as
+ * `typeof import("…")`. A specifier is taken at the value it evaluates to, so
+ * escapes are resolved, and text that only looks like an import (inside a
+ * string, a comment or a regex literal) is not one. `import type` counts: a
+ * type-only import is still a dependency on terminal's module, and moving a
+ * type across the boundary is part of the decoupling. Specifiers computed at
+ * runtime (a variable passed to `import()`) are out of reach of a source scan
+ * and are not covered.
  */
 const SPEECH = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TERMINAL = join(SPEECH, "..", "terminal");
-
-/** The string a module-specifier node evaluates to, or a template's static prefix. */
-function specifierText(node: ts.Node | undefined): string | undefined {
-  if (node === undefined) return undefined;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isTemplateExpression(node)) return node.head.text;
-  return undefined;
-}
-
-/** Every module specifier `source` (a file at `file`) depends on, read from its syntax tree. */
-function specifiersOf(file: string, source: string): string[] {
-  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
-  const found: string[] = [];
-  const add = (node: ts.Node | undefined) => {
-    const text = specifierText(node);
-    if (text !== undefined) found.push(text);
-  };
-
-  const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      add(node.moduleSpecifier);
-    } else if (
-      ts.isImportEqualsDeclaration(node) &&
-      ts.isExternalModuleReference(node.moduleReference)
-    ) {
-      add(node.moduleReference.expression);
-    } else if (ts.isCallExpression(node)) {
-      const isImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
-      if (isImport || isRequire) add(node.arguments[0]);
-    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
-      add(node.argument.literal);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(tree);
-  return found;
-}
 
 function isUnderTerminal(resolved: string): boolean {
   const rel = relative(TERMINAL, resolved);

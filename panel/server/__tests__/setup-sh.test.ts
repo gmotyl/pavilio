@@ -408,6 +408,72 @@ describe("scripts/bootstrap", () => {
     expect(existsSync(join(repo, ".projects.local.md"))).toBe(false);
   });
 
+  it("refuses node 22 below 22.13, the minimum ESLint 10 runs on", () => {
+    writeNodeStub("v22.12.0");
+    clearCalls();
+
+    const { status, stdout, output } = run(["--yes"]);
+
+    expect(status).toBe(1);
+    expect(output).toContain("22.13");
+    expect(failureCommands(stdout)).toEqual(["pnpm bootstrap"]);
+    expect(countRecordedTool("pnpm")).toBe(0);
+  });
+
+  // ESLint 10's `^20.19.0 || ^22.13.0 || >=24` excludes every prerelease, so a
+  // prerelease is refused even when its version number is above the minimum.
+  it.each(["v22.13.0-rc.1", "v22.14.0-rc.1", "v24.1.0-nightly20250101abcdef"])(
+    "refuses the Node prerelease %s and asks for a stable release",
+    (version) => {
+      writeNodeStub(version);
+      clearCalls();
+
+      const { status, stdout, output } = run(["--yes"]);
+
+      expect(status).toBe(1);
+      expect(output).toContain("stable");
+      expect(output).toContain("22.13");
+      expect(failureCommands(stdout)).toEqual(["pnpm bootstrap"]);
+      expect(countRecordedTool("pnpm")).toBe(0);
+    },
+  );
+
+  // ESLint 10's `^20.19.0 || ^22.13.0 || >=24` has a hole at 23: every stable
+  // Node 23 is outside it, however far above 22.13 its version number is.
+  it.each(["v23.0.0", "v23.11.0"])("refuses Node %s, outside ESLint 10's range", (version) => {
+    writeNodeStub(version);
+    clearCalls();
+
+    const { status, stdout, output } = run(["--yes"]);
+
+    expect(status).toBe(1);
+    expect(output).toContain("Node 23 is not supported");
+    expect(output).toContain("22.13");
+    expect(output).toContain("24");
+    expect(failureCommands(stdout)).toEqual(["pnpm bootstrap"]);
+    expect(countRecordedTool("pnpm")).toBe(0);
+  });
+
+  it("accepts stable Node 24.0.0", () => {
+    writeNodeStub("v24.0.0");
+    clearCalls();
+
+    const { status, stdout } = run(["--yes"]);
+
+    expect(status).toBe(0);
+    expect(failureCommands(stdout)).toEqual([]);
+  });
+
+  it("accepts the stable 22.13.0 minimum", () => {
+    writeNodeStub("v22.13.0");
+    clearCalls();
+
+    const { status, stdout } = run(["--yes"]);
+
+    expect(status).toBe(0);
+    expect(failureCommands(stdout)).toEqual([]);
+  });
+
   it("chooses corepack pnpm when pnpm is absent, and says so", () => {
     // No pnpm on PATH, but corepack — which ships with node below 25 — can
     // provide one. npm is on PATH too, and must stay untouched.

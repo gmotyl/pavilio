@@ -1,3 +1,5 @@
+import { ApiError, bodyError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import { refreshFileIndex, type FileEntry } from "../explorer/useFileIndex";
 import { useFileDragSource, useFileDropTarget } from "../explorer/useFileDrag";
 import FileRow, { type FileRowDelete } from "./FileRow";
@@ -105,7 +107,7 @@ export interface SectionRow {
 }
 
 /**
- * The path, relative to `qa/`, that `DELETE /api/projects/:p/qa/*` removes for
+ * The path, relative to `qa/`, that `projectsApi.deleteQa` removes for
  * this row: the story/review file, or a run row's whole `runs/<run>` folder.
  * The row must sit exactly at `<project>/qa/{stories,reviews}/<file>` or
  * `<project>/qa/runs/<run>/run.md` — a nested `qa/x/reviews/a.md` would
@@ -140,14 +142,11 @@ function qaDeleteControl(
     name: path,
     confirmLabel: row.kind === "run" ? "Delete run?" : "Delete?",
     run: async () => {
-      const url = `/api/projects/${encodeURIComponent(projectName)}/qa/${path
-        .split("/")
-        .map(encodeURIComponent)
-        .join("/")}`;
-      const res = await fetch(url, { method: "DELETE" });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `Delete failed (${res.status})`);
+      try {
+        await projectsApi.deleteQa(projectName, path);
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        throw new Error(bodyError(e.body) ?? `Delete failed (${e.status})`);
       }
       refreshFileIndex();
       onDeleted(`${projectName}/qa/${path}`);

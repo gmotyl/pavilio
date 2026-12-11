@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
+import { ApiError } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 import type { GrepResult } from "../search/grep";
 
 const DEBOUNCE_MS = 250;
 const MIN_QUERY = 2;
 
-/** `/api/git/grep` in one repo or worktree; `files` narrows it to those paths, else the whole tree. */
+/** `gitApi.grep` in one repo or worktree; `files` narrows it to those paths, else the whole tree. */
 export async function grepRepo(repo: string, query: string, opts: { files?: string[]; signal?: AbortSignal } = {}): Promise<GrepResult[]> {
-  const files = opts.files ? `&files=${encodeURIComponent(opts.files.join(","))}` : "";
-  const res = await fetch(`/api/git/grep?q=${encodeURIComponent(query)}&repo=${encodeURIComponent(repo)}${files}`, {
-    signal: opts.signal,
-  });
-  if (!res.ok) return [];
-  const results = (await res.json()) as GrepResult[] | null;
+  let results: GrepResult[] | null;
+  try {
+    results = await gitApi.grep(repo, query, opts);
+  } catch (e) {
+    // A failed search finds nothing; network errors and aborts still reject.
+    if (e instanceof ApiError) return [];
+    throw e;
+  }
   return Array.isArray(results) ? results.map((r) => ({ ...r, project: repo })) : [];
 }
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { scaffoldProject } from "../scaffold";
+import { scaffoldProject } from "../../../server/lib/projects/scaffold";
 import { isValidProjectSlug, slugifyProjectTitle } from "../slug";
 
 describe("slugifyProjectTitle", () => {

@@ -71,6 +71,7 @@ export default defineConfig({
             "server/**/*.test.ts",
             "scripts/**/__tests__/**/*.test.ts",
             "hooks/**/__tests__/**/*.test.ts",
+            "shared/**/__tests__/**/*.test.ts",
           ],
           exclude: [...configDefaults.exclude, ...SLOW_SUITES],
         },

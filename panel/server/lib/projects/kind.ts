@@ -1,11 +1,9 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 
+import { PROJECT_KINDS, type ProjectKind } from "../../../shared/projects/kind";
 import { isProjectDir } from "../project-dir";
 import { splitFrontmatter } from "./frontmatter";
-
-export const PROJECT_KINDS = ["project", "research", "knowledge"] as const;
-export type ProjectKind = (typeof PROJECT_KINDS)[number];
 
 /**
  * The dir holding the project's `PROJECT.md`: `<projectsDir>/<project>` when active, else

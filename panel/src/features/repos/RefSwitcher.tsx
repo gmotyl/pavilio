@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 import { refreshProjects, type RepoEntry } from "../projects/useProjects";
 import "./Code.css";
 
@@ -11,14 +13,10 @@ export interface Worktree {
 /** Each present repo's checkouts, main first; a failed listing falls back to the main checkout alone. */
 export type WorktreeMap = Record<string, Worktree[]>;
 
-const q = encodeURIComponent;
-
 async function listWorktrees(repo: RepoEntry): Promise<Worktree[]> {
   const fallback = [{ path: repo.path, head: "", branch: null }];
   try {
-    const res = await fetch(`/api/git/worktrees?repo=${q(repo.path)}`);
-    if (!res.ok) return fallback;
-    const list = (await res.json()) as Worktree[] | null;
+    const list: Worktree[] | null = await gitApi.worktrees(repo.path);
     return Array.isArray(list) && list.length ? list : fallback;
   } catch {
     return fallback;
@@ -148,8 +146,8 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
     if (!pathsKey) return;
     let cancelled = false;
     for (const path of pathsKey.split("\0")) {
-      fetch(`/api/git/status?repo=${q(path)}`)
-        .then((res) => (res.ok ? res.json() : null))
+      gitApi
+        .status(path)
         .then((list: unknown) => {
           if (!cancelled && Array.isArray(list)) setDirty((d) => ({ ...d, [path]: list.length }));
         })
@@ -166,8 +164,8 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
   useEffect(() => {
     if (!open || !root || !canCompare) return;
     let cancelled = false;
-    fetch(`/api/git/branches?repo=${q(root)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    gitApi
+      .branches(root)
       .then((data: { branches?: unknown } | null) => {
         if (!cancelled && Array.isArray(data?.branches))
           setListed({ root, branches: data.branches.filter((b): b is string => typeof b === "string") });
@@ -191,14 +189,10 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
     setCloning((c) => ({ ...c, [key]: "busy" }));
     let error = "";
     try {
-      const res = await fetch("/api/git/clone", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project, repo: name, path }),
-      });
-      if (!res.ok) error = ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${res.status}`;
+      await gitApi.clone({ project, repo: name, path });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      if (e instanceof ApiError) error = bodyError(e.body) ?? `HTTP ${e.status}`;
+      else error = e instanceof Error ? e.message : String(e);
     }
     if (!error) await refreshProjects();
     setCloning(({ [key]: _, ...rest }) => (error ? { ...rest, [key]: { error } } : rest));

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
-import type { WikiPageInfo, WikiTree } from "../../../server/lib/wiki/tree";
+import type { WikiPageInfo, WikiTree } from "../../../shared/wiki/tree-types";
+import { projectsApi } from "../../lib/api/projects";
 
 export type { WikiPageInfo, WikiTree };
 
 /**
- * The wiki tab's tree (`GET /api/projects/:name/wiki`). Every path in it is
+ * The wiki tab's tree (`projectsApi.wiki`). Every path in it is
  * project-relative with `.md` (`wiki/concepts/x.md`). Refreshes when a file
  * under the project's `wiki/` changes, so pages an ingest writes appear live.
  */
@@ -28,12 +29,8 @@ export function useProjectWiki(projectName: string) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectName)}/wiki`);
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `HTTP ${res.status}`);
-      }
-      const tree = (await res.json()) as WikiTree;
+      // An error status rejects with the body's `error`, else `HTTP <status>`.
+      const tree = await projectsApi.wiki(projectName);
       if (current()) setData(tree);
     } catch (e) {
       if (current()) setError(e instanceof Error ? e.message : String(e));

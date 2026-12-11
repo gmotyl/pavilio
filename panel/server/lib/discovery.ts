@@ -1,36 +1,13 @@
 import { readdirSync, existsSync, readFileSync, statSync, realpathSync } from "fs";
 import { join, relative, isAbsolute, sep, resolve } from "path";
 import { getConfig } from "../config.js";
-import { parseOpenSpecConfig, type OpenSpecConfig } from "./openspec.js";
+import { parseOpenSpecConfig } from "./openspec.js";
 import { expandHome } from "./paths.js";
 import { isProjectDir } from "./project-dir.js";
 import type { Forge } from "./prs/provider.js";
 import { projectGroup } from "./projects/group.js";
-import { projectKind, type ProjectKind } from "./projects/kind.js";
-
-export interface RepoEntry {
-  name: string;
-  path: string; // exactly as written in repos.json
-  present: boolean; // the expanded path is a directory on this machine, re-derived on every read
-  cloneable?: boolean; // repos.json names a remote; the URL itself never leaves the server
-  openspec?: OpenSpecConfig;
-  forge?: Forge; // explicit forge override; only "github" | "gitlab" survive parsing
-}
-
-export interface Project {
-  name: string;
-  path: string;
-  hasIndex: boolean;
-  hasNotes: boolean;
-  hasProgress: boolean;
-  hasPlans: boolean;
-  hasWiki: boolean; // `<project>/wiki/` is a directory — gates the wiki tab
-  latestProgressDate: string | null;
-  kind: ProjectKind; // `kind` from PROJECT.md frontmatter, default `project`
-  group: string | null; // `group` from PROJECT.md frontmatter, trimmed; null when absent
-  lastActivity: string | null; // YYYY-MM-DD — later of newest progress file and newest wiki log entry
-  repos: RepoEntry[];
-}
+import type { Project, RepoEntry } from "../../shared/api/projects/projects.js";
+import { projectKind } from "./projects/kind.js";
 
 // A wiki log entry heading: `## YYYY-MM-DD HH:MM <op> ...`, or with the date bracketed
 // (`## [YYYY-MM-DD] harvest`, which the harvest reader also accepts). Undated `##` headings don't count.

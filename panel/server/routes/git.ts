@@ -9,8 +9,50 @@ import { broadcast } from "../watcher.js";
 import { isLiveProject, readLinkedRepos, readRepos } from "../lib/discovery.js";
 import { gitSafeEnv } from "../lib/gitEnv.js";
 import { expandHome } from "../lib/paths.js";
+import { parseBody } from "../lib/api/parse-body.js";
+import {
+  CheckoutRequest,
+  CloneRequest,
+  CommitRequest,
+  FetchRequest,
+  PushRequest,
+  StageRequest,
+  type BranchesResponse,
+  type BranchResponse,
+  type ChangedFile,
+  type ChangedResponse,
+  type CheckoutResponse,
+  type CloneResponse,
+  type CommitFile,
+  type CommitFilesResponse,
+  type CommitResponse,
+  type DiffRefResponse,
+  type DiffResponse,
+  type FetchResponse,
+  type FileResponse,
+  type GitErrorResponse,
+  type GrepMatch,
+  type GrepResponse,
+  type LogCommit,
+  type LogResponse,
+  type PushResponse,
+  type RemoteBranch,
+  type ResolveResponse,
+  type StageResponse,
+  type StatusEntry,
+  type StatusResponse,
+  type SuggestMessageResponse,
+  type TreeEntry,
+  type TreeResponse,
+  type TreeStatus,
+  type Worktree,
+  type WorktreesResponse,
+} from "../../shared/api/git.js";
 
 const router = Router();
+
+/** A handler's response: the route's contract type, or an error answer. */
+type Res<T> = Response<T | GitErrorResponse>;
 
 function quoteShellArg(value: string): string {
   return `"${value.replace(/["\\$`]/g, "\\$&")}"`;
@@ -293,8 +335,6 @@ function sendText(res: Response, buf: Buffer): void {
   res.type("text/plain; charset=utf-8").send(buf.toString("utf-8"));
 }
 
-type TreeStatus = "M" | "A" | "D" | "R" | "?" | null;
-
 function porcelainStatus(xy: string): TreeStatus {
   if (xy === "??") return "?";
   // Unmerged (UD/DU/AU/UA/UU/AA) keeps a copy on disk; only DD is gone from both sides.
@@ -376,8 +416,6 @@ async function untrackedCounts(root: string, path: string, budget: CountBudget):
   }
 }
 
-type TreeEntry = { path: string; status: TreeStatus } & Partial<Counts>;
-
 async function workingTreeFiles(root: string): Promise<TreeEntry[]> {
   const status = new Map<string, TreeStatus>();
   const entries = splitZ(await gitArgv(["status", "--porcelain=v1", "-z", "-uall"], root));
@@ -409,7 +447,7 @@ async function workingTreeFiles(root: string): Promise<TreeEntry[]> {
 }
 
 // A ref pinned to its commit sha, so a multi-read view reads one fixed version
-router.get("/resolve", async (req, res) => {
+router.get("/resolve", async (req, res: Res<ResolveResponse>) => {
   try {
     const root = await repoToplevel(queryString(req.query.repo));
     res.json({ sha: await resolveCommit(requireQuery(req.query.ref, "ref"), root) });
@@ -419,7 +457,7 @@ router.get("/resolve", async (req, res) => {
 });
 
 // Files at a ref, or the working tree (incl. untracked, .gitignore honoured) with status
-router.get("/tree", async (req, res) => {
+router.get("/tree", async (req, res: Res<TreeResponse>) => {
   try {
     const root = await repoToplevel(queryString(req.query.repo));
     const ref = queryString(req.query.ref);
@@ -436,7 +474,7 @@ router.get("/tree", async (req, res) => {
 });
 
 // File content at a ref, or from disk; binary answers 415
-router.get("/file", async (req, res) => {
+router.get("/file", async (req, res: Res<FileResponse>) => {
   try {
     const path = repoRelativePath(requireQuery(req.query.path, "path"));
     const root = await repoToplevel(queryString(req.query.repo));
@@ -475,7 +513,7 @@ router.get("/file", async (req, res) => {
 });
 
 // Unified diff of one path, base...head (since divergence)
-router.get("/diff-ref", async (req, res) => {
+router.get("/diff-ref", async (req, res: Res<DiffRefResponse>) => {
   try {
     const path = repoRelativePath(requireQuery(req.query.path, "path"));
     const root = await repoToplevel(queryString(req.query.repo));
@@ -518,14 +556,14 @@ async function pathDiff(root: string, path: string, revs: string[]): Promise<str
 }
 
 // Changed files base...head with name-status and numstat (binary counts as 0/0)
-router.get("/changed", async (req, res) => {
+router.get("/changed", async (req, res: Res<ChangedResponse>) => {
   try {
     const root = await repoToplevel(queryString(req.query.repo));
     const base = await resolveCommit(requireQuery(req.query.base, "base"), root);
     const head = await resolveCommit(requireQuery(req.query.head, "head"), root);
     const from = await mergeBase(base, head, root);
 
-    const files: { path: string; status: "M" | "A" | "D" | "R"; add: number; del: number }[] = [];
+    const files: ChangedFile[] = [];
     const ns = splitZ(await gitArgv(["diff", "-z", "-M", "--name-status", from, head], root));
     for (let i = 0; i < ns.length; ) {
       const code = ns[i++].charAt(0);
@@ -544,7 +582,7 @@ router.get("/changed", async (req, res) => {
 });
 
 // Git status
-router.get("/status", async (req, res) => {
+router.get("/status", async (req, res: Res<StatusResponse>) => {
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
@@ -552,10 +590,10 @@ router.get("/status", async (req, res) => {
     // without it a new dir arrives as a single "?? dir/" entry. -z gives
     // literal (unquoted) paths and the rename source as its own entry.
     const entries = splitZ(await gitArgv(["status", "--porcelain=v1", "-z", "-uall"], cwd));
-    const files: { status: string; path: string; from?: string }[] = [];
+    const files: StatusEntry[] = [];
     for (let i = 0; i < entries.length; i++) {
       const xy = entries[i].slice(0, 2);
-      const file: { status: string; path: string; from?: string } = { status: xy.trim(), path: entries[i].slice(3) };
+      const file: StatusEntry = { status: xy.trim(), path: entries[i].slice(3) };
       if (xy.includes("R") || xy.includes("C")) file.from = entries[++i];
       files.push(file);
     }
@@ -568,10 +606,8 @@ router.get("/status", async (req, res) => {
 // Larger untracked files get a marker instead of a synthesized diff.
 const UNTRACKED_DIFF_MAX_BYTES = 1024 * 1024;
 
-type HeadDiff = { diff: string; tooLarge?: true; size?: number; binary?: true };
-
 /** Working tree vs HEAD (staged + unstaged); untracked files as a synthesized add. */
-async function diffAgainstHead(file: string, repo?: string): Promise<HeadDiff> {
+async function diffAgainstHead(file: string, repo?: string): Promise<DiffResponse> {
   const path = repoRelativePath(file);
   const root = await repoToplevel(repo);
   const base = await headOrEmptyTree(root);
@@ -606,7 +642,7 @@ async function commitParent(sha: string, root: string): Promise<string> {
 }
 
 // Diff for a specific file (working tree or specific commit); against=HEAD includes staged changes
-router.get("/diff", async (req, res) => {
+router.get("/diff", async (req, res: Res<DiffResponse>) => {
   try {
     const file = req.query.file as string;
     const sha = queryString(req.query.sha);
@@ -642,7 +678,7 @@ function unbornHead(repo?: string): boolean {
   return ok("rev-parse --git-dir") && !ok("rev-parse --verify -q HEAD");
 }
 
-router.get("/log", (req, res) => {
+router.get("/log", (req, res: Res<LogResponse>) => {
   try {
     const repo = req.query.repo as string | undefined;
     const limit = parseInt(req.query.limit as string) || 30;
@@ -658,7 +694,7 @@ router.get("/log", (req, res) => {
       .trim()
       .split("\n")
       .filter(Boolean)
-      .map((line) => {
+      .map((line): LogCommit => {
         const [sha, shortSha, message, author, date] = line.split("\x1f");
         return { sha, shortSha, message, author, date };
       });
@@ -669,7 +705,7 @@ router.get("/log", (req, res) => {
 });
 
 // Files changed in a specific commit
-router.get("/commit-files", async (req, res) => {
+router.get("/commit-files", async (req, res: Res<CommitFilesResponse>) => {
   try {
     const repo = req.query.repo as string | undefined;
     const root = await repoToplevel(repo);
@@ -677,7 +713,7 @@ router.get("/commit-files", async (req, res) => {
     // Against the first parent, as /diff does: a merge lists what it brought in, not nothing.
     // -z: literal paths, not core.quotePath-escaped ones the blob/diff reads cannot open.
     const ns = splitZ(await gitArgv(["diff-tree", "-z", "-r", "--name-status", await commitParent(sha, root), sha], root));
-    const files: { status: string; path: string }[] = [];
+    const files: CommitFile[] = [];
     for (let i = 0; i + 1 < ns.length; i += 2) files.push({ status: ns[i].charAt(0), path: ns[i + 1] });
     res.json(files);
   } catch (e: any) {
@@ -689,11 +725,11 @@ router.get("/commit-files", async (req, res) => {
 const WRITE_TIMEOUT_MS = 0;
 
 // Stage files
-router.post("/stage", async (req, res) => {
+router.post("/stage", async (req, res: Res<StageResponse>) => {
   try {
-    const { files, repo } = req.body;
-    if (!Array.isArray(files) || !files.every((f) => typeof f === "string" && f !== "" && !f.includes("\0")))
-      return res.status(400).json({ error: "files array required" });
+    const body = parseBody(StageRequest, req, res);
+    if (!body) return;
+    const { files, repo } = body;
     // Checked once up front: an empty batch spawns no git, yet a missing repo
     // must still answer repo-missing rather than "staged: 0".
     const cwd = getRepoRoot(repo);
@@ -707,11 +743,11 @@ router.post("/stage", async (req, res) => {
 });
 
 // Commit
-router.post("/commit", async (req, res) => {
+router.post("/commit", async (req, res: Res<CommitResponse>) => {
   try {
-    const { message, repo } = req.body;
-    if (typeof message !== "string" || !message || message.includes("\0"))
-      return res.status(400).json({ error: "message required" });
+    const body = parseBody(CommitRequest, req, res);
+    if (!body) return;
+    const { message, repo } = body;
     const cwd = getRepoRoot(repo);
     assertRepoDirectory(cwd);
     await gitArgv(["commit", "-m", message], cwd, WRITE_TIMEOUT_MS);
@@ -723,10 +759,11 @@ router.post("/commit", async (req, res) => {
 });
 
 // Push
-router.post("/push", (req, res) => {
+router.post("/push", (req, res: Res<PushResponse>) => {
   try {
-    const { repo } = req.body || {};
-    git("push", repo);
+    const body = parseBody(PushRequest, req, res);
+    if (body === null) return;
+    git("push", body?.repo);
     broadcast({ type: "git-change" });
     res.json({ ok: true });
   } catch (e: any) {
@@ -772,10 +809,11 @@ async function fetchAll(cwd: string): Promise<number> {
 }
 
 // Fetch: refresh every remote's tracking refs. With no remote configured git exits 0, so that is a no-op.
-router.post("/fetch", async (req, res) => {
+router.post("/fetch", async (req, res: Res<FetchResponse>) => {
   try {
-    const { repo } = req.body || {};
-    const cwd = getRepoRoot(repo);
+    const body = parseBody(FetchRequest, req, res);
+    if (body === null) return;
+    const cwd = getRepoRoot(body?.repo);
     assertRepoDirectory(cwd);
     const key = resolve(cwd);
     let run = fetching.get(key);
@@ -850,11 +888,11 @@ function cloneCause(e: any): string | undefined {
  * `{ project, repo, path }`; URL and target both come from that single validated entry,
  * so no caller-chosen URL or path is cloned.
  */
-router.post("/clone", async (req, res) => {
+router.post("/clone", async (req, res: Res<CloneResponse>) => {
   try {
-    const { project, repo, path } = req.body || {};
-    if ([project, repo, path].some((v) => typeof v !== "string" || !v))
-      return res.status(400).json({ error: "project, repo and path required" });
+    const body = parseBody(CloneRequest, req, res);
+    if (!body) return;
+    const { project, repo, path } = body;
     const { projectsDir } = getConfig();
     if (!isLiveProject(projectsDir, project)) return res.status(404).json({ error: `unknown project: ${project}` });
     const hits = readLinkedRepos(join(projectsDir, project), project).filter((r) => r.entry.name === repo && r.entry.path === path);
@@ -876,7 +914,7 @@ router.post("/clone", async (req, res) => {
       const created = await mkdir(parent, { recursive: true });
       // Cloned privately next to the target and renamed into place, so a failure never leaves a half-made checkout.
       let staging: string | undefined;
-      let failure: { status: number; body: object } | undefined;
+      let failure: { status: number; body: GitErrorResponse } | undefined;
       // Which step threw: git itself (502) or this disk staging/publishing (500).
       let inGit = false;
       try {
@@ -922,7 +960,7 @@ router.post("/clone", async (req, res) => {
 });
 
 // Branch info
-router.get("/branch", async (req, res) => {
+router.get("/branch", async (req, res: Res<BranchResponse>) => {
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
@@ -933,7 +971,7 @@ router.get("/branch", async (req, res) => {
 });
 
 // Grep within repo files — scoped to specific paths
-router.get("/grep", async (req, res) => {
+router.get("/grep", async (req, res: Res<GrepResponse>) => {
   try {
     const q = queryString(req.query.q);
     const repo = req.query.repo as string | undefined;
@@ -957,7 +995,7 @@ router.get("/grep", async (req, res) => {
       throw e;
     }
     // -z: `path\0line\0text`, path verbatim (no quoting, colons stay literal).
-    const byFile = new Map<string, { line: number; text: string }[]>();
+    const byFile = new Map<string, GrepMatch[]>();
     for (const line of raw.split("\n").filter(Boolean)) {
       const [path, lineNum, ...rest] = line.split("\0");
       if (!path || !/^\d+$/.test(lineNum ?? "")) continue;
@@ -1038,13 +1076,11 @@ async function currentBranch(cwd: string): Promise<string> {
   return full.startsWith("refs/heads/") ? full.slice("refs/heads/".length) : full;
 }
 
-router.post("/checkout", async (req, res) => {
-  const { branch, repo, track } = req.body ?? {};
-  if (typeof branch !== "string" || !branch)
-    return res.status(400).json({ error: "branch parameter required" });
-  // A leading `-` would be parsed as an option (e.g. --orphan).
-  if (branch.startsWith("-") || branch.includes("\0"))
-    return res.status(400).json({ error: `invalid branch: ${branch}` });
+router.post("/checkout", async (req, res: Res<CheckoutResponse>) => {
+  // Rejects a leading `-` (parsed as an option, e.g. --orphan) and a NUL.
+  const body = parseBody(CheckoutRequest, req, res);
+  if (!body) return;
+  const { branch, repo, track } = body;
   // Check the repo before the checkout try: a missing repo is a 404 and any
   // other stat failure (EACCES, ELOOP) a 500, never a 409 checkout conflict.
   try {
@@ -1069,13 +1105,13 @@ router.post("/checkout", async (req, res) => {
 });
 
 // List worktrees
-router.get("/worktrees", (req, res) => {
+router.get("/worktrees", (req, res: Res<WorktreesResponse>) => {
   try {
     const repo = req.query.repo as string | undefined;
     const raw = git("worktree list --porcelain", repo);
     // Parse porcelain output into [{path, head, branch}]
-    const worktrees: { path: string; head: string; branch: string | null }[] = [];
-    let current: Partial<{ path: string; head: string; branch: string | null }> = {};
+    const worktrees: Worktree[] = [];
+    let current: Partial<Worktree> = {};
     for (const line of raw.split("\n")) {
       if (line.startsWith("worktree ")) {
         if (current.path) worktrees.push({ path: current.path, head: current.head ?? "", branch: current.branch ?? null });
@@ -1102,13 +1138,6 @@ router.get("/worktrees", (req, res) => {
   }
 });
 
-/** A remote-tracking branch: `ref` = `origin/feat/b`, `remote` = `origin`, `name` = `feat/b`. */
-interface RemoteBranch {
-  ref: string;
-  remote: string;
-  name: string;
-}
-
 /**
  * Local heads, and remote branches without a local twin (symbolic refs such as origin/HEAD dropped).
  * `lstrip=2`, not `short`: `short` prefixes `heads/` or `remotes/` when a tag shares the name.
@@ -1129,7 +1158,7 @@ async function listLocalAndRemote(cwd: string): Promise<{ local: string[]; remot
 }
 
 // List branches
-router.get("/branches", async (req, res) => {
+router.get("/branches", async (req, res: Res<BranchesResponse>) => {
   try {
     const repo = req.query.repo as string | undefined;
     const raw = git("branch -a --format='%(refname:short)'", repo);
@@ -1148,7 +1177,7 @@ router.get("/branches", async (req, res) => {
 });
 
 // Suggest commit message based on changed files
-router.get("/suggest-message", (req, res) => {
+router.get("/suggest-message", (req, res: Res<SuggestMessageResponse>) => {
   try {
     const repo = req.query.repo as string | undefined;
     const status = git("status --porcelain -uall", repo);

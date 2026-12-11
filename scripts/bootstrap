@@ -29,8 +29,14 @@
 
 set -u
 
-# The lowest Node the panel's dependencies (and this workspace's tooling) run on.
+# The Node the panel's dependencies (and this workspace's tooling) run on:
+# stable 22.13+ (22.x) or 24+, the part of ESLint 10's
+# `^20.19.0 || ^22.13.0 || >=24` at or above 22. Node 23 falls in the gap.
+# Keep in step with the `engines` field of panel/package.json.
 MIN_NODE_MAJOR=22
+MIN_NODE_MINOR=13
+UNSUPPORTED_NODE_MAJOR=23
+SUPPORTED_NODE="Node.js 22 (22.13 or newer) or Node.js 24+"
 
 # The name suggested when a remote has to be moved out of `upstream`'s way. Any
 # free name converges; this one only has to make the advice pasteable.
@@ -175,7 +181,7 @@ run_sub() {
 # its assignments to $PM / $PM_CMD / $NODE_BIN_DIR in this shell.
 if ! pm_resolve 2>/dev/null; then
   if ! pm_have_node; then
-    echo "No Node.js found — install Node.js $MIN_NODE_MAJOR or newer (https://nodejs.org), then rerun." >&2
+    echo "No Node.js found — install $SUPPORTED_NODE (https://nodejs.org), then rerun." >&2
     step_fail "toolchain" "pnpm bootstrap"
     exit 1
   fi
@@ -183,15 +189,37 @@ fi
 
 node_version="$(node --version 2>/dev/null)"
 node_major="${node_version#v}"
+node_minor="${node_major#*.}"
 node_major="${node_major%%.*}"
+node_minor="${node_minor%%.*}"
 case "$node_major" in
   '' | *[!0-9]*) node_major=0 ;;
 esac
-
-if [ "$node_major" -lt "$MIN_NODE_MAJOR" ]; then
+case "$node_minor" in
+  '' | *[!0-9]*) node_minor=0 ;;
+esac
+if [ "$node_major" -lt "$MIN_NODE_MAJOR" ] ||
+  { [ "$node_major" -eq "$MIN_NODE_MAJOR" ] && [ "$node_minor" -lt "$MIN_NODE_MINOR" ]; }; then
   # Before anything is installed, built or seeded: an install under an old node
   # half-succeeds and then fails somewhere far less legible than here.
-  echo "Node ${node_version:-(unknown)} is too old — Pavilio needs Node.js $MIN_NODE_MAJOR or newer." >&2
+  echo "Node ${node_version:-(unknown)} is too old — Pavilio needs $SUPPORTED_NODE." >&2
+  step_fail "toolchain" "pnpm bootstrap"
+  exit 1
+fi
+
+# ESLint 10 declares `^20.19.0 || ^22.13.0 || >=24`, and semver ranges exclude
+# every prerelease — v22.14.0-rc.1 or a v24 nightly is refused as well.
+case "$node_version" in
+  *-*)
+    echo "Node $node_version is a prerelease — Pavilio needs a stable $SUPPORTED_NODE." >&2
+    step_fail "toolchain" "pnpm bootstrap"
+    exit 1
+    ;;
+esac
+
+# Every Node 23 is outside that range, however far above 22.13 it is.
+if [ "$node_major" -eq "$UNSUPPORTED_NODE_MAJOR" ]; then
+  echo "Node $node_version: Node 23 is not supported; use Node 22.13+ or 24+." >&2
   step_fail "toolchain" "pnpm bootstrap"
   exit 1
 fi

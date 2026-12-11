@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import {
   readFileSync,
   existsSync,
@@ -15,7 +15,6 @@ import {
   findProject,
   resolveProjectRoot,
   resolvesInsideProjectsDir,
-  type RepoEntry,
 } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
 import { getConfig } from "../config.js";
@@ -25,16 +24,51 @@ import { getAllDefaultUsers, setDefaultUser } from "../lib/project-default-user.
 import { listOsUsers } from "../lib/os-users.js";
 import { buildWikiTree } from "../lib/wiki/tree.js";
 import { scaffoldProject } from "../lib/projects/scaffold.js";
-import { isValidProjectSlug, slugifyProjectTitle } from "../lib/projects/slug.js";
+import { slugifyProjectTitle } from "../../shared/projects/slug.js";
 import { localISODate } from "../lib/dateLocal.js";
-import { parseGroupName, readGroup, rewriteGroup } from "../lib/projects/group.js";
+import { readGroup, rewriteGroup } from "../lib/projects/group.js";
 import { projectKind } from "../lib/projects/kind.js";
 import { splitFrontmatter } from "../lib/projects/frontmatter.js";
 import { commitPaths } from "../lib/projects/commitPaths.js";
+import { parseBody } from "../lib/api/parse-body.js";
+import {
+  CreateProjectRequest,
+  DefaultTerminalUserRequest,
+  RenameGroupRequest,
+  SetGroupRequest,
+  type AdrFile,
+  type ChangeRecord,
+  type ContextFile,
+  type ContextResponse,
+  type ContextSource,
+  type CreateProjectConflict,
+  type CreateProjectResponse,
+  type DefaultTerminalUserResponse,
+  type DefaultTerminalUsersResponse,
+  type FileReadResponse,
+  type InvalidOpenSpecSource,
+  type LivingSpecFile,
+  type OpenSpecSource,
+  type PlanArtifact,
+  type PlanFile,
+  type PlanSource,
+  type PlansTreeResponse,
+  type ProjectDetailResponse,
+  type ProjectsErrorResponse,
+  type ProjectsListResponse,
+  type RenameGroupResponse,
+  type RepoEntry,
+  type SetGroupResponse,
+  type SpecFile,
+  type WikiResponse,
+} from "../../shared/api/projects/projects.js";
 
-export type { WikiTree, WikiPageInfo, WikiPageGroup } from "../lib/wiki/tree.js";
+export type { WikiTree, WikiPageInfo, WikiPageGroup } from "../../shared/wiki/tree-types.js";
 
 const router = Router();
+
+/** A handler's response: the route's contract type, or an error answer. */
+type Res<T> = Response<T | ProjectsErrorResponse>;
 
 /** Cross-platform: forward slashes only in API responses. */
 function toPosix(p: string): string {
@@ -60,47 +94,6 @@ function projectDirFor(projectsDir: string, name: string): string | null {
   const found = resolveProjectRoot(projectsDir, name);
   if (found) return join(found.root, name);
   return resolvesInsideProjectsDir(projectsDir, direct) ? direct : null;
-}
-
-interface ContextSource {
-  id: string;
-  label: string;
-  absoluteRoot: string;
-}
-interface ContextFile {
-  source: string;
-  filename: string;
-  absolutePath: string;
-  modified: number;
-  /** Forward-slash path relative to projectsDir when source is "project"; null otherwise. */
-  relativeToProjectsDir: string | null;
-}
-interface AdrFile {
-  source: string;
-  filename: string;
-  absolutePath: string;
-  modified: number;
-  adrNumber: number | null;
-  slug: string;
-  /** Forward-slash path relative to projectsDir when source is "project"; null otherwise. */
-  relativeToProjectsDir: string | null;
-}
-/** Living spec (current behavior of a feature area) under <root>/specs/. */
-type SpecFile = ContextFile;
-
-interface PlanFile {
-  source: string;
-  filename: string;
-  absolutePath: string;
-  modified: number;
-  /** Forward-slash path relative to projectsDir when the file lives under it; null otherwise. */
-  relativeToProjectsDir: string | null;
-}
-interface PlanSource {
-  id: string;
-  label: string;
-  absoluteRoot: string;
-  files: PlanFile[];
 }
 
 const ADR_FILE_RE = /^(\d{1,4})-([\w-]+)\.md$/i;
@@ -388,64 +381,6 @@ function worktreeSources(
   return out;
 }
 
-interface PlanArtifact {
-  /** proposal | design | tasks | spec (spec = a change's delta spec for a capability). */
-  kind: "proposal" | "design" | "tasks" | "spec";
-  /** Capability name for delta specs; null for proposal/design/tasks. */
-  capability: string | null;
-  filename: string;
-  absolutePath: string;
-  modified: number;
-  relativeToProjectsDir: string | null;
-}
-interface ChangeRecord {
-  /** Stable change identifier — the change directory name (shared across sources). */
-  changeId: string;
-  /** The owning source id, for UI grouping. */
-  source: string;
-  /** active = under changes/; archived = under changes/archive/. */
-  status: "active" | "archived";
-  /** YYYY-MM-DD prefix of an archived change dir, when present; null otherwise. */
-  archiveDate: string | null;
-  artifacts: PlanArtifact[];
-}
-interface OpenSpecSource {
-  id: string;
-  label: string;
-  kind: "openspec";
-  mode: "native" | "store";
-  openspecDir: string;
-  changes: ChangeRecord[];
-  /**
-   * Set when repos.json configures this source but `openspecDir` does not exist.
-   * An empty configured tree is normal (nothing written yet) and stays hidden; a
-   * missing one is almost always a wrong `openspec.root`, so it is surfaced
-   * rather than rendered as "no changes".
-   */
-  missing?: true;
-}
-/**
- * A repos.json `openspec` config the server refused to resolve (unknown mode, or
- * a root escaping its repository/project). Carries no path to read — only what
- * was configured and why it was rejected.
- */
-interface InvalidOpenSpecSource {
-  id: string;
-  label: string;
-  kind: "openspec-error";
-  configuredRoot: string | null;
-  message: string;
-}
-/** A living capability spec under `<openspec>/specs/<capability>/spec.md`. */
-interface LivingSpecFile {
-  source: string;
-  capability: string;
-  filename: string;
-  absolutePath: string;
-  modified: number;
-  relativeToProjectsDir: string | null;
-}
-
 /** Read the known Markdown artifacts of one change directory. */
 function readChangeArtifacts(changeDir: string, projectsDir: string): PlanArtifact[] {
   const out: PlanArtifact[] = [];
@@ -633,7 +568,7 @@ export function isContextPathAllowed(
 
 // Literal path, registered ahead of every `/:name/...` pattern so it can never be
 // read as a project named "default-terminal-users".
-router.get("/default-terminal-users", (_req, res) => {
+router.get("/default-terminal-users", (_req, res: Res<DefaultTerminalUsersResponse>) => {
   const names = discoverProjects().map((p) => p.name);
   const users = getAllDefaultUsers(names);
   res.json({ users });
@@ -641,19 +576,21 @@ router.get("/default-terminal-users", (_req, res) => {
 
 // Live project first, then `archived/<name>` — the project view's fallback when the name is
 // missing from the live list. Registered after the literal `/default-terminal-users`.
-router.get("/:name", (req, res) => {
+router.get("/:name", (req, res: Res<ProjectDetailResponse>) => {
   const project = findProject(req.params.name);
   if (!project) return res.status(404).json({ error: "Project not found" });
   res.json(project);
 });
 
-router.put("/:name/default-terminal-user", (req, res) => {
+router.put("/:name/default-terminal-user", (req, res: Res<DefaultTerminalUserResponse>) => {
   // Existence comes from discovery — same source `GET /` uses —
   // so a traversal-shaped name is rejected here instead of reaching the store.
   if (!discoverProjects().some((p) => p.name === req.params.name)) {
     return res.status(404).json({ error: "Project not found" });
   }
-  const username = typeof req.body?.username === "string" ? req.body.username : "";
+  const body = parseBody(DefaultTerminalUserRequest, req, res);
+  if (!body) return;
+  const { username } = body;
   if (!listOsUsers().some((u) => u.username === username)) {
     return res.status(400).json({ error: "Unknown OS user" });
   }
@@ -665,7 +602,7 @@ router.put("/:name/default-terminal-user", (req, res) => {
   res.json({ ok: true });
 });
 
-router.get("/:name/context", (req, res) => {
+router.get("/:name/context", (req, res: Res<ContextResponse>) => {
   const { projectsDir } = getConfig();
   const projectDir = projectDirFor(projectsDir, req.params.name);
   if (!projectDir) return res.status(404).json({ error: "Project not found" });
@@ -707,7 +644,7 @@ router.get("/:name/context", (req, res) => {
   });
 });
 
-router.get("/:name/context/read", (req, res) => {
+router.get("/:name/context/read", (req, res: Res<FileReadResponse>) => {
   const { projectsDir } = getConfig();
   const projectDir = projectDirFor(projectsDir, req.params.name);
   if (!projectDir) return res.status(404).json({ error: "Project not found" });
@@ -728,7 +665,7 @@ router.get("/:name/context/read", (req, res) => {
   res.json({ absolutePath: absPath, content });
 });
 
-router.get("/:name/plans-tree", (req, res) => {
+router.get("/:name/plans-tree", (req, res: Res<PlansTreeResponse>) => {
   const { projectsDir } = getConfig();
   const projectDir = projectDirFor(projectsDir, req.params.name);
   if (!projectDir) return res.status(404).json({ error: "Project not found" });
@@ -788,7 +725,7 @@ router.get("/:name/plans-tree", (req, res) => {
   res.json({ project: req.params.name, sources });
 });
 
-router.get("/:name/plans/read", (req, res) => {
+router.get("/:name/plans/read", (req, res: Res<FileReadResponse>) => {
   const { projectsDir } = getConfig();
   const projectDir = projectDirFor(projectsDir, req.params.name);
   if (!projectDir) return res.status(404).json({ error: "Project not found" });
@@ -817,7 +754,7 @@ router.get("/:name/plans/read", (req, res) => {
 
 // Wiki tab payload: the section tree with per-page chips, backlinks and source pages. All paths
 // in the response are project-relative with `.md` (`wiki/concepts/x.md`).
-router.get("/:name/wiki", (req, res) => {
+router.get("/:name/wiki", (req, res: Res<WikiResponse>) => {
   const { projectsDir } = getConfig();
   const projectDir = resolve(projectsDir, req.params.name);
   if (!isPathUnder(projectDir, projectsDir) || dirname(projectDir) !== resolve(projectsDir)) {
@@ -864,15 +801,11 @@ function writeAndCommit(edits: [string, string][], message: string): void {
   }
 }
 
-// undefined = invalid: not a string/null, contains a line break, or longer than 64 chars.
-const groupName = parseGroupName;
-
 // Literal path; a project can never be named "groups" + "/rename" as `/:name` takes one segment.
-router.post("/groups/rename", (req, res) => {
-  const from = groupName(req.body?.from);
-  const to = groupName(req.body?.to);
-  if (!from || !to)
-    return res.status(400).json({ error: "from and to must be non-empty single-line strings of at most 64 chars" });
+router.post("/groups/rename", (req, res: Res<RenameGroupResponse>) => {
+  const body = parseBody(RenameGroupRequest, req, res);
+  if (!body) return;
+  const { from, to } = body;
   const { projectsDir } = getConfig();
   const members: string[] = [];
   const groups = new Set<string>();
@@ -899,9 +832,10 @@ router.post("/groups/rename", (req, res) => {
   res.json({ renamed: members });
 });
 
-router.put("/:name/group", (req, res) => {
-  const group = groupName(req.body?.group);
-  if (group === undefined) return res.status(400).json({ error: "group must be null or a single-line string of at most 64 chars" });
+router.put("/:name/group", (req, res: Res<SetGroupResponse>) => {
+  const body = parseBody(SetGroupRequest, req, res);
+  if (!body) return;
+  const { group } = body;
   const card = liveCard(req.params.name);
   if (!card) return res.status(404).json({ error: "Project not found" });
   // A knowledge wiki's group is what makes it the global (`knowledge`) or one group's harvest
@@ -921,23 +855,19 @@ router.put("/:name/group", (req, res) => {
   res.json({ group });
 });
 
-router.get("/", (_req, res) => {
+router.get("/", (_req, res: Res<ProjectsListResponse>) => {
   const projects = discoverProjects();
   res.json(projects);
 });
 
 // Create from the panel: the same skeleton `scripts/project new` writes, scaffolded in-process.
 // `knowledge` is not offered — the workspace has exactly one, made by the CLI.
-router.post("/", (req, res) => {
-  const { title, kind, topic } = (req.body ?? {}) as { title?: unknown; kind?: unknown; topic?: unknown };
-  if (typeof title !== "string") return res.status(400).json({ error: "title must be a string" });
-  if (kind !== "project" && kind !== "research") {
-    return res.status(400).json({ error: 'kind must be "project" or "research"' });
-  }
-  if (topic !== undefined && typeof topic !== "string") return res.status(400).json({ error: "topic must be a string" });
+router.post("/", (req, res: Res<CreateProjectResponse | CreateProjectConflict>) => {
+  // The schema also rejects a title with no valid slug and a research project without a topic.
+  const body = parseBody(CreateProjectRequest, req, res);
+  if (!body) return;
+  const { title, kind, topic } = body;
   const name = slugifyProjectTitle(title);
-  if (!isValidProjectSlug(name)) return res.status(400).json({ error: `no valid project name from title ${JSON.stringify(title)}` });
-  if (kind === "research" && !topic?.trim()) return res.status(400).json({ error: "a topic is required for research projects" });
 
   const { projectsDir } = getConfig();
   // Any existing folder is taken, card or not: unlike the CLI, the panel never fills in a notes dir.

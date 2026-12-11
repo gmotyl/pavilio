@@ -15,8 +15,18 @@ import {
   mockupFileName,
   sniffMockup,
 } from "../lib/mockup-import.js";
+import type {
+  MockupImportResponse,
+  MockupImportResult,
+  MockupInspectResponse,
+  MockupTodayResponse,
+} from "../../shared/api/projects/mockups.js";
+import type { ProjectsErrorResponse } from "../../shared/api/projects/projects.js";
 
 const router = Router();
+
+/** A handler's response: the route's contract type, or an error answer. */
+type Res<T> = Response<T | ProjectsErrorResponse>;
 
 const MAX_FILES = 50;
 const MAX_SUFFIX = 1000;
@@ -130,13 +140,6 @@ function slugList(body: unknown): string[] {
   return typeof raw === "string" ? [raw] : [];
 }
 
-interface ImportResult {
-  name: string;
-  relativePath: string;
-  ok: boolean;
-  error?: string;
-}
-
 /** A failure whose message is safe to show the client (no server paths). */
 class ImportError extends Error {}
 
@@ -162,7 +165,7 @@ async function writeUnique(
   throw new ImportError("Too many files with this name");
 }
 
-router.post("/:project/mockups/import", requireProject, receiveFiles, async (req, res) => {
+router.post("/:project/mockups/import", requireProject, receiveFiles, async (req, res: Res<MockupImportResponse>) => {
   const project = req.params.project as string;
   const { projectsDir } = getConfig();
   const projectDir = resolve(projectsDir, project);
@@ -174,7 +177,7 @@ router.post("/:project/mockups/import", requireProject, receiveFiles, async (req
   const files = uploadedFiles(req);
   const slugs = slugList(req.body);
   const date = localISODate();
-  const results: ImportResult[] = [];
+  const results: MockupImportResult[] = [];
   let wrote = false;
 
   // Created lazily (only once a file passes), then resolved through symlinks:
@@ -229,11 +232,11 @@ router.post("/:project/mockups/import", requireProject, receiveFiles, async (req
  * The date every import is prefixed with today — the server's local day, which
  * the dialog shows instead of the browser's (they differ across time zones).
  */
-router.get("/:project/mockups/today", requireProject, (_req, res) => {
+router.get("/:project/mockups/today", requireProject, (_req, res: Res<MockupTodayResponse>) => {
   res.json({ date: localISODate() });
 });
 
-router.post("/:project/mockups/inspect", requireProject, receiveFiles, (req, res) => {
+router.post("/:project/mockups/inspect", requireProject, receiveFiles, (req, res: Res<MockupInspectResponse>) => {
   const files = uploadedFiles(req).map((file) => ({
     name: file.originalname,
     externalCount: file.tooLarge ? 0 : countExternalResources(file.originalname, file.buffer),

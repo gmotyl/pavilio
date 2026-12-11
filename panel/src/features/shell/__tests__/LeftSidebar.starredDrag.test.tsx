@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { SessionMeta } from "../../terminal/useTerminalSessions";
-import type { ProjectKind } from "../../../../server/lib/projects/kind";
+import type { ProjectKind } from "../../../../shared/projects/kind";
 
 /**
  * Starred rows reorder by dragging, with the Projects tree's grip, faded row

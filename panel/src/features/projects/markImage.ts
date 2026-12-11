@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
 
+import { ApiError, bodyError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import { type RealtimeFrame, subscribeRealtime } from "../realtime/channel";
 
 /**
- * A project's mark image on the server (`PUT|GET|DELETE /api/projects/:p/mark`).
+ * A project's mark image on the server (`projectsApi.markUrl`: GET, plus
+ * `projectsApi.uploadMark` / `projectsApi.deleteMark`).
  *
  * The `?v=<hash>` cache-buster lives here, in memory, and nowhere else: the
  * PUT answers with the content hash and this tab remembers it, so a replaced
@@ -52,13 +55,10 @@ function subscribe(cb: () => void): () => void {
   };
 }
 
-function markUrl(project: string): string {
-  return `/api/projects/${encodeURIComponent(project)}/mark`;
-}
-
 /** The `<img>` source for a project's stored mark image. */
 export function markImageSrc(project: string, hash?: string): string {
-  return hash ? `${markUrl(project)}?v=${encodeURIComponent(hash)}` : markUrl(project);
+  const url = projectsApi.markUrl(project);
+  return hash ? `${url}?v=${encodeURIComponent(hash)}` : url;
 }
 
 export function rememberMarkHash(project: string, hash: string): void {
@@ -94,15 +94,26 @@ export function markImageProblem(file: File): string | null {
 export async function uploadMarkImage(project: string, file: File): Promise<string> {
   const body = new FormData();
   body.append("image", file);
-  const res = await fetch(markUrl(project), { method: "PUT", body });
-  const data = (await res.json().catch(() => ({}))) as { mark?: string; hash?: string; error?: string };
-  if (!res.ok || !data.mark) throw new Error(data.error ?? `Upload failed (${res.status})`);
+  let data: { mark?: string; hash?: string; error?: string } | null;
+  try {
+    data = await projectsApi.uploadMark(project, body);
+  } catch (e) {
+    if (e instanceof ApiError) throw new Error(bodyError(e.body) ?? `Upload failed (${e.status})`);
+    throw e;
+  }
+  // A 2xx without a mark (the server always sends one).
+  if (!data?.mark) throw new Error(data?.error ?? "Upload failed");
   if (data.hash) rememberMarkHash(project, data.hash);
   return data.mark;
 }
 
 /** Remove the project's mark image (idempotent on the server). */
 export async function deleteMarkImage(project: string): Promise<void> {
-  const res = await fetch(markUrl(project), { method: "DELETE" });
-  if (!res.ok && res.status !== 404) throw new Error(`Delete failed (${res.status})`);
+  try {
+    await projectsApi.deleteMark(project);
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    // 404: already gone.
+    if (e.status !== 404) throw new Error(`Delete failed (${e.status})`);
+  }
 }

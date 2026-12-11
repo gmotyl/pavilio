@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useWebSocket } from "../realtime/useWebSocket";
+import { projectsApi } from "../../lib/api/projects";
 
 export interface PlanFile {
   source: string;
@@ -98,12 +99,8 @@ export function usePlansTree(projectName: string | undefined) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectName)}/plans-tree`);
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `HTTP ${res.status}`);
-      }
-      setData(await res.json());
+      // An error status rejects with the body's `error`, else `HTTP <status>`.
+      setData(await projectsApi.plansTree(projectName));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -127,12 +124,5 @@ export async function fetchPlanFile(
   projectName: string,
   absolutePath: string,
 ): Promise<{ content: string }> {
-  const res = await fetch(
-    `/api/projects/${encodeURIComponent(projectName)}/plans/read?path=${encodeURIComponent(absolutePath)}`,
-  );
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `HTTP ${res.status}`);
-  }
-  return res.json();
+  return projectsApi.planFile(projectName, absolutePath);
 }

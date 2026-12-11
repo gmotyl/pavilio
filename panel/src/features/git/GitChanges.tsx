@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import FileViewer, { type FileViewerProps } from "../repos/viewer/FileViewer";
 import { tooLargeMessage, tooLargeSize } from "../repos/tooLarge";
+import { ApiError } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 import BranchPicker from "./BranchPicker";
 import CopyIconButton from "../shell/CopyIconButton";
 import FileChangeList from "./FileChangeList";
@@ -126,24 +128,25 @@ export default function GitChanges({
     setActiveDiff(path);
     onOpenFileChange?.(path);
     setDiffLoading(true);
-    const repoQ = repo ? `&repo=${encodeURIComponent(repo)}` : "";
     const status = files.find((f) => f.path === path)?.status;
     const deleted = viewerStatus(status) === "D";
     type Read = { content?: string; refused?: { status: number; size?: number } };
     const [diff, read] = await Promise.all([
-      fetch(`/api/git/diff?file=${encodeURIComponent(path)}${repoQ}`)
-        .then(async (res) => (res.ok ? ((await res.json()).diff as string) : ""))
+      gitApi
+        .diff({ file: path, repo })
+        .then((d) => d.diff)
         .catch(() => ""),
       // The whole file feeds Code mode; binary (415) and oversized (413) files fall back to the diff alone.
       deleted
         ? ({} as Read)
-        : fetch(`/api/git/file?path=${encodeURIComponent(path)}${repoQ}`)
-            .then(async (res): Promise<Read> => {
-              if (res.ok) return { content: await res.text() };
-              if (res.status === 413) return { refused: { status: 413, size: await tooLargeSize(res) } };
-              return res.status === 415 ? { refused: { status: 415 } } : {};
-            })
-            .catch((): Read => ({})),
+        : gitApi
+            .file(path, { repo })
+            .then((content): Read => ({ content }))
+            .catch((e: unknown): Read => {
+              if (!(e instanceof ApiError)) return {};
+              if (e.status === 413) return { refused: { status: 413, size: tooLargeSize(e.body) } };
+              return e.status === 415 ? { refused: { status: 415 } } : {};
+            }),
     ]);
     // A later click wins over a slower earlier response.
     if (seq !== openSeq.current) return;

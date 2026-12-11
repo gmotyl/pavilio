@@ -5,7 +5,7 @@ import { join, relative, resolve, sep } from "path";
 import { isProjectDir } from "../project-dir";
 import { projectGroup } from "../projects/group";
 import { projectKind } from "../projects/kind";
-import { slugifyProjectTitle } from "../projects/slug";
+import { slugifyProjectTitle } from "../../../shared/projects/slug";
 import { readActiveProjects, readArchivedProjects } from "../registry";
 import { extractWikiLinks, parseWikiLink } from "./wikilinks";
 

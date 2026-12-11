@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ApiError, apiGet, apiPost, statusMessage } from "../../lib/api/client";
+import { gitApi } from "../../lib/api/git";
 import type { ChecksState, ReviewComment } from "../../../server/lib/prs/provider";
 import FileTree, { type TreeFile } from "./FileTree";
 import PrDescription, { prSpeechKey } from "./PrDescription";
@@ -49,22 +51,8 @@ type Fetched = { path: string } & (
  */
 type Loaded = Fetched & { head: string; base: string };
 
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly res: Response,
-  ) {
-    super(`HTTP ${status}`);
-  }
-}
-
-async function request(url: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(url, init);
-  if (!res.ok) throw new HttpError(res.status, res);
-  return res;
-}
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// A failed read shows `HTTP <status>`, not the server's `error`.
+const message = statusMessage;
 const q = encodeURIComponent;
 
 const CHECKS: Partial<Record<ChecksState, [string, string]>> = {
@@ -137,22 +125,20 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     setDescription((d) => (typeof d === "string" ? d : null));
     let answered = false;
     (async () => {
-      const res = await request("/api/prs/open", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ repo: pr.repoPath, number: pr.number }),
+      const { head, base, body } = await apiPost<{ head: string; base: string; body?: string }>("/api/prs/open", {
+        repo: pr.repoPath,
+        number: pr.number,
       });
-      const { head, base, body } = (await res.json()) as { head: string; base: string; body?: string };
       // Unmounted for another PR: skip the follow-up request.
       if (cancelled) return;
       answered = true;
       setDescription(body ?? "");
       stage = "changed";
-      const changed = (await (await request(`/api/git/changed?repo=${q(pr.repoPath)}&base=${q(base)}&head=${q(head)}`)).json()) as ChangedFile[];
+      const changed = (await gitApi.changed(pr.repoPath, base, head)) as ChangedFile[];
       if (!cancelled) setOpened({ status: "ready", head, base, changed });
     })().catch(async (e: unknown) => {
       // No merge base: a shallow clone missing history; re-opening deepens it, a plain retry would not.
-      const code = e instanceof HttpError ? ((await e.res.json().catch(() => null)) as { code?: string } | null)?.code : undefined;
+      const code = e instanceof ApiError ? (e.body as { code?: string } | null)?.code : undefined;
       if (cancelled) return;
       setOpened({ status: "error", stage: code === "no-merge-base" ? "history" : stage, error: message(e) });
       if (!answered) setDescription((d) => (typeof d === "string" ? d : { failed: true }));
@@ -166,8 +152,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   useEffect(() => {
     let cancelled = false;
     setComments(null);
-    request(`/api/prs/comments?repo=${q(pr.repoPath)}&number=${pr.number}`)
-      .then(async (res) => (await res.json()) as ReviewComment[])
+    apiGet<ReviewComment[]>(`/api/prs/comments?repo=${q(pr.repoPath)}&number=${pr.number}`)
       .then((list) => !cancelled && setComments(list))
       .catch((e: unknown) => !cancelled && setComments({ error: message(e) }));
     return () => {
@@ -195,8 +180,9 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     const at = ready.head;
     // The SHA `open` resolved, not the PR ref: another tab re-opening the PR
     // moves the ref, and the review must stay on one revision.
-    request(`/api/git/tree?repo=${q(pr.repoPath)}&ref=${q(ready.head)}`)
-      .then(async (res) => ((await res.json()) as { files: TreeFile[] }).files)
+    gitApi
+      .tree(pr.repoPath, ready.head)
+      .then((tree) => (tree as { files: TreeFile[] }).files)
       .then((files) => !cancelled && setListed({ head: at, files }))
       .catch((e: unknown) => !cancelled && setListed({ head: at, files: { error: message(e) } }));
     return () => {
@@ -237,21 +223,21 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     const at = { head: ready.head, base: ready.base };
     (async (): Promise<Fetched> => {
       const diff = change
-        ? await (await request(`/api/git/diff-ref?repo=${q(pr.repoPath)}&base=${q(ready.base)}&head=${q(ready.head)}&path=${q(path)}`)).text()
+        ? await gitApi.diffRef(pr.repoPath, ready.base, ready.head, path)
         : undefined;
       if (change?.status === "D") return { path, diff };
       try {
-        const content = await (await request(`/api/git/file?repo=${q(pr.repoPath)}&ref=${q(ready.head)}&path=${q(path)}`)).text();
+        const content = await gitApi.file(path, { repo: pr.repoPath, ref: ready.head });
         return { path, diff, content };
       } catch (e) {
-        if (!(e instanceof HttpError)) throw e;
+        if (!(e instanceof ApiError)) throw e;
         if (e.status === 415) return { path, binary: true };
         // A patch already in hand outranks the whole file (huge file, submodule pointer): only Code mode is lost.
         if (diff && (e.status === 413 || e.status === 404)) {
           const why = e.status === 413 ? "too large to load" : "not a readable file at the PR head";
           return { path, diff, codeNote: `The whole file is ${why}; Diff shows the changes.` };
         }
-        if (e.status === 413) return { path, tooLarge: true, size: await tooLargeSize(e.res) };
+        if (e.status === 413) return { path, tooLarge: true, size: tooLargeSize(e.body) };
         throw e;
       }
     })()

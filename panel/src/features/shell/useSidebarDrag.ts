@@ -5,6 +5,8 @@ import type {
   MouseEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
+import { ApiError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import { alerts } from "../alerts/store";
 import { refreshProjects } from "../projects/useProjects";
 import {
@@ -56,6 +58,16 @@ export function dropStyle(edge: Edge | undefined, dragging = false): CSSProperti
       background: "color-mix(in srgb, var(--accent) 8%, transparent)",
     };
   return {};
+}
+
+/**
+ * A refused move's alert detail: the response body as sent (express sends
+ * `JSON.stringify` output, so a JSON body re-serialises to the same text),
+ * else `HTTP <status>`.
+ */
+function rawBody(err: ApiError): string {
+  const text = typeof err.body === "string" ? err.body : JSON.stringify(err.body);
+  return text || `HTTP ${err.status}`;
 }
 
 /** The order the tree currently shows, as a fully explicit SidebarOrder. */
@@ -206,16 +218,11 @@ export function useSidebarDrag({
       const { project, group } = result.group;
       setPending({ order: result.order, project, group });
       try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(project)}/group`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ group }),
-        });
-        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+        await projectsApi.setGroup(project, { group });
       } catch (err) {
         if (mounted.current && seq === dropSeq.current) setPending(null);
         alerts.error(`Could not move ${project}`, {
-          detail: err instanceof Error ? err.message : String(err),
+          detail: err instanceof ApiError ? rawBody(err) : err instanceof Error ? err.message : String(err),
           project,
         });
         return;

@@ -1,10 +1,12 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import type { Stats } from "fs";
 import { lstat, realpath, rm, stat } from "fs/promises";
 import { join, resolve } from "path";
 import { getConfig } from "../config.js";
 import { rebuildIndex } from "../lib/file-index.js";
 import { requireProject } from "./mockups.js";
+import type { ProjectsErrorResponse } from "../../shared/api/projects/projects.js";
+import type { QaDeleteResponse } from "../../shared/api/projects/qa.js";
 
 /**
  * Delete one QA artifact of a project: a story or review file, or a whole run
@@ -37,7 +39,7 @@ function parseShape(parts: string[]): Shape | null {
   return null;
 }
 
-router.delete("/:project/qa/*path", requireProject, async (req, res) => {
+router.delete("/:project/qa/*path", requireProject, async (req, res: Response<QaDeleteResponse | ProjectsErrorResponse>) => {
   const raw = req.params.path as string | string[];
   const parts = Array.isArray(raw) ? raw : raw.split("/");
   const shape = parseShape(parts);

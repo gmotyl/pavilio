@@ -1,3 +1,4 @@
+import { gitApi } from "../../lib/api/git";
 import { subscribeRealtime } from "../realtime/channel";
 import { subscribeActivityTransitions } from "../terminal/useTerminalActivityChannel";
 
@@ -11,7 +12,7 @@ export interface GitStatusSnapshot {
 }
 
 /**
- * One tab-wide `/api/git/status` reader shared by every `useGitStatus()` consumer.
+ * One tab-wide `gitApi.status()` reader shared by every `useGitStatus()` consumer.
  * Mounted per component, each consumer used to fetch on its own and again on every
  * activity event while a session sat in `attention`, so the sidebar flooded the
  * network. Here triggers are edges only (a realtime frame, a transition *into*
@@ -44,16 +45,13 @@ async function load(): Promise<void> {
   const gen = generation;
   inFlight = true;
   try {
-    const res = await fetch("/api/git/status");
-    if (res.ok) {
-      const files = (await res.json()) as GitFile[];
-      if (gen === generation) {
-        snapshot = { files };
-        notify();
-      }
+    const files: GitFile[] = await gitApi.status();
+    if (gen === generation) {
+      snapshot = { files };
+      notify();
     }
   } catch {
-    // Keep the previous snapshot; the next trigger retries.
+    // A failed read keeps the previous snapshot; the next trigger retries.
   } finally {
     if (gen === generation) {
       inFlight = false;

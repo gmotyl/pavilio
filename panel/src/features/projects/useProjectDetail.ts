@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "../../lib/api/client";
+import { projectsApi } from "../../lib/api/projects";
 import type { Project } from "./useProjects";
 
-/** `GET /api/projects/:name`: a live project, or an archived one with its date. */
+/** `projectsApi.detail`: a live project, or an archived one with its date. */
 export type ProjectDetail = Project & { archived: boolean; archivedAt?: string };
 
 /** How long a failed lookup waits before asking again. */
@@ -49,12 +51,16 @@ export function useProjectDetail(name: string | undefined, isListed: boolean) {
       setResolved({ name, detail: null, failed: true });
       retry = setTimeout(() => setVersion((v) => v + 1), DETAIL_RETRY_MS);
     };
-    fetch(`/api/projects/${encodeURIComponent(name)}`)
-      .then(async (res) => {
-        if (res.status === 404) return { found: false as const };
-        if (!res.ok) return null;
-        return { found: true as const, data: (await res.json()) as ProjectDetail | null };
-      })
+    projectsApi
+      .detail(name)
+      .then(
+        (data) => ({ found: true as const, data: data as ProjectDetail | null }),
+        (e: unknown) => {
+          if (!(e instanceof ApiError)) throw e;
+          if (e.status === 404) return { found: false as const };
+          return null;
+        },
+      )
       .then((answer) => {
         if (cancelled) return;
         if (answer === null) return fail();

@@ -1,6 +1,6 @@
 name: Test
 
-# Leak guard, typecheck, dead files, unit tests and build on every pull
+# Leak guard, lint (type check plus ESLint), dead files, unit tests and build on every pull
 # request and on pushes to main.
 on:
   pull_request:
@@ -92,7 +92,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Typecheck
+      - name: Lint
         run: pnpm lint
 
       - name: Dead files
