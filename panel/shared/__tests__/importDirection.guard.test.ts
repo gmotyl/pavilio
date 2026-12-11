@@ -12,8 +12,9 @@ import { COMPUTED_SPECIFIER, specifiersOf } from "../../test-support/importSpeci
  * anything relative or absolute that resolves outside `shared/` (`src/`,
  * `server/`, …), node built-ins (`fs`, `node:path`) and every other package.
  * `import type` counts the same as a value import, and a specifier computed at
- * runtime (reported by the reader as `<computed>`) is a violation, since the
- * scan cannot tell where it leads. Files in `__tests__/` or named `*.test.*`
+ * runtime (reported by the reader as `<computed>`, including every template
+ * with a substitution) is a violation, since the scan cannot tell where it
+ * leads. Files in `__tests__/` or named `*.test.*`
  * are exempt.
  */
 const SHARED = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,7 +33,7 @@ function isAllowed(file: string, specifier: string): boolean {
 
 /** The specifiers in `source` (a file at `file`) that a `shared/` file may not import. */
 function violations(file: string, source: string): string[] {
-  return specifiersOf(file, source).filter((specifier) => !isAllowed(file, specifier));
+  return specifiersOf(file, source, { templates: "computed" }).filter((specifier) => !isAllowed(file, specifier));
 }
 
 function productionFiles(dir: string): string[] {
@@ -123,6 +124,18 @@ describe("shared/ import direction", () => {
       COMPUTED_SPECIFIER,
       COMPUTED_SPECIFIER,
     ]);
+  });
+
+  it("shared: an interpolated template import fails the guard", () => {
+    // A static prefix that resolves inside shared/ says nothing about where the
+    // substitution leads (`./${x}` may be `../../server/...`).
+    const source = [
+      'const x = "../../server/lib/c";',
+      "const a = await import(`./${x}`);",
+      "const b = require(`../shared/${x}`);",
+    ].join("\n");
+
+    expect(violations(fake, source)).toEqual([COMPUTED_SPECIFIER, COMPUTED_SPECIFIER]);
   });
 
   it("shared: zod and sibling imports pass", () => {

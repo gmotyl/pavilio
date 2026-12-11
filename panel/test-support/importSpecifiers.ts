@@ -16,29 +16,44 @@ import ts from "typescript";
  * is reported as {@link COMPUTED_SPECIFIER} instead of being dropped: an
  * `import()`/`require()` whose argument is not a literal (a variable, a call,
  * a concatenation) and a template whose static prefix is empty
- * (`` import(`${x}/y`) ``). A template with a non-empty prefix is still
- * reported as that prefix, which a guard resolves like any relative or bare
- * specifier. A guard that matches specifiers by path (relative ones only)
- * ignores the marker; a guard that allows a closed set of specifiers rejects it.
+ * (`` import(`${x}/y`) ``). By default a template with a non-empty prefix is
+ * still reported as that prefix, which a guard resolves like any relative or
+ * bare specifier. A guard that allows a closed set of specifiers must pass
+ * `{ templates: "computed" }`, so every template with a substitution is
+ * reported as the marker: a prefix such as `./` that resolves inside the
+ * allowed set says nothing about where the substitution leads. A guard that
+ * matches specifiers by path (relative ones only) ignores the marker; a guard
+ * that allows a closed set of specifiers rejects it.
  */
 
 /** Stands in for a specifier computed at runtime, which no source scan can resolve. */
 export const COMPUTED_SPECIFIER = "<computed>";
 
+/** How a template literal with substitutions is reported: its static prefix, or always the computed marker. */
+interface SpecifierOptions {
+  templates?: "prefix" | "computed";
+}
+
 /** The string a module-specifier node evaluates to, a template's static prefix, or the computed marker. */
-function specifierText(node: ts.Node): string {
+function specifierText(node: ts.Node, templates: "prefix" | "computed"): string {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isTemplateExpression(node) && node.head.text !== "") return node.head.text;
+  if (templates === "prefix" && ts.isTemplateExpression(node) && node.head.text !== "") {
+    return node.head.text;
+  }
   return COMPUTED_SPECIFIER;
 }
 
 /** Every module specifier `source` (a file at `file`) depends on, read from its syntax tree. */
-export function specifiersOf(file: string, source: string): string[] {
+export function specifiersOf(
+  file: string,
+  source: string,
+  { templates = "prefix" }: SpecifierOptions = {},
+): string[] {
   const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
   const found: string[] = [];
   const add = (node: ts.Node | undefined) => {
-    if (node !== undefined) found.push(specifierText(node));
+    if (node !== undefined) found.push(specifierText(node, templates));
   };
 
   const visit = (node: ts.Node) => {
