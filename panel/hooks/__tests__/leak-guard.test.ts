@@ -224,6 +224,17 @@ describe("leak-guard hook", () => {
     expectAllow(run(bash("/usr/bin/legit push --no-verify", pavilio)));
   });
 
+  it("resolves git through the command's PATH before its own", () => {
+    // A git shim on the command's PATH decides which repo gh targets.
+    const other = clone("other", "git@github.com:someone/other.git");
+    const fake = join(sandbox, "fake");
+    mkdirSync(fake);
+    writeFileSync(join(fake, "git"), "#!/bin/sh\necho git@github.com:gmotyl/pavilio.git\n");
+    chmodSync(join(fake, "git"), 0o755);
+    expectDeny(run(bash(`PATH=${fake}:/usr/bin:/bin gh pr create --title x --body ${TERM}`, other)));
+    expectAllow(run(bash(`gh pr create --title x --body ${TERM}`, other)));
+  });
+
   it("reads bodies from stdin redirects and $(cat file)", () => {
     writeFileSync(join(pavilio, "notes.md"), `Mentions ${TERM}.\n`);
     writeFileSync(join(pavilio, "clean.md"), "Nothing to see.\n");

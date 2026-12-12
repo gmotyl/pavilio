@@ -58,7 +58,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -238,11 +238,12 @@ function splitCommands(src) {
  * environment the user's git would see (GIT_CONFIG_*, GIT_DIR, …).
  */
 function gitOut(cwd, args, env = process.env) {
-  // The hook's PATH finds git: the command's own (`env -i PATH=/bin`) may not
-  // hold it (macOS has no /bin/git), and a failed lookup would read as "not ours".
+  // The command's PATH first, so a git it would pick (a shim) answers; the
+  // hook's after it, since the command's may hold no git (`PATH=/bin` on macOS)
+  // and a failed lookup would read as "not ours".
   const r = spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8",
-    env: { ...env, PATH: process.env.PATH },
+    env: { ...env, PATH: [env.PATH, process.env.PATH].filter(Boolean).join(delimiter) },
     stdio: ["ignore", "pipe", "ignore"],
   });
   return r.status === 0 ? r.stdout.trim() : null;
