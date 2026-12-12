@@ -19,6 +19,37 @@ export interface LauncherPillsProps {
   send: (data: string) => boolean;
 }
 
+/*
+ * The launchers, which fill the row until the cell has spoken — where the
+ * scrubber sits afterwards, and taking its place in the flex line: `1 1 auto`,
+ * so the pills occupy the rail rather than huddling beside the arm switch.
+ *
+ * It SCROLLS rather than wraps. The row is a fixed 56px, spent at mount so a
+ * first utterance resizes nothing; a wrapping strip would grow that row on a
+ * narrow cell with six launchers configured, which is the one thing the row
+ * exists not to do. `scrollbar-width: none` because the strip is 44px tall and
+ * a scrollbar inside it would eat the pills — important, because index.css's
+ * unlayered `* { scrollbar-width: thin }` outranks any plain utility.
+ */
+const STRIP = "flex items-center gap-1.5 h-11 flex-auto min-w-0 overflow-x-auto [scrollbar-width:none]!";
+
+/*
+ * One pill per configured launcher: the name, over the bar's own ground. Sized
+ * from the text rather than the 44px square the transport buttons use — a
+ * launcher is read before it is pressed, and a name under a 44px square would
+ * be unreadable. `flex: 0 0 auto` keeps a long list scrolling instead of
+ * squeezing every pill into an ellipsis.
+ *
+ * Every pill is live: the launchers on a cell that has not launched, and the
+ * single `start` pill that stands in their place once one has. Nothing renders
+ * a disabled one, so the hover lift needs no `:not([disabled])` guard.
+ */
+const PILL =
+  'font-[family-name:"JetBrains_Mono",monospace] text-[11px] leading-none py-[7px] px-3 flex-none ' +
+  "border border-(--border-subtle) rounded-[999px] bg-(--bg-elevated) text-(--text-secondary) cursor-pointer " +
+  "whitespace-nowrap transition-[color,background,border-color] duration-200 ease-[ease] " +
+  "[&:hover]:bg-(--bg-hover) [&:hover]:border-(--border-strong) [&:hover]:text-(--text-primary)";
+
 /** The workspace command that loads a project's context into a fresh agent. */
 const SESSION_START = "pavilio-session-start";
 
@@ -202,7 +233,7 @@ function runCommand(
  * so nothing has to be guessed from a pill's state.
  *
  * The row does not shrink when it swaps: the pills and the start pill share the
- * `.speech-bar-launchers` strip, whose height is fixed, inside a row of a fixed
+ * launcher strip, whose height is fixed, inside a row of a fixed
  * 56px spent at mount so that no box moves under a running TUI.
  *
  * Commands go out through `submitToPty`, which writes the command and then the
@@ -220,7 +251,7 @@ export function LauncherPills({ sessionId, send }: LauncherPillsProps) {
   const launched = useLauncherUsed(sessionId);
 
   return (
-    <div className="speech-bar-launchers" data-testid={`speech-bar-launchers-${sessionId}`}>
+    <div className={STRIP} data-testid={`speech-bar-launchers-${sessionId}`}>
       {launched ? (
         <button
           type="button"
@@ -230,7 +261,7 @@ export function LauncherPills({ sessionId, send }: LauncherPillsProps) {
           // tooltip would also have to be composed in render, which is the one
           // place this row has no live answer to compose it from.
           data-testid={`speech-bar-start-${sessionId}`}
-          className="speech-bar-launch"
+          className={PILL}
           onClick={() =>
             void sessionStartCommand(sessionId).then((command) =>
               runCommand(sessionId, send, command),
@@ -252,7 +283,7 @@ export function LauncherPills({ sessionId, send }: LauncherPillsProps) {
             // what a pill will run before running it.
             title={entry.command}
             data-testid={`speech-bar-launch-${sessionId}-${index}`}
-            className="speech-bar-launch"
+            className={PILL}
             // The row is marked launched by the command LANDING, not by the
             // click. A refused pill leaves a cell with no agent in it, and a
             // row that swapped anyway would claim one had started, take the

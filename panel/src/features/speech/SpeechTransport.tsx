@@ -1,5 +1,6 @@
 import { Pause, Play } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { PRIMARY_BUTTON, SILENT_PHONE_HIDDEN } from "./rowClasses";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
 import type { CellSpeechState, SpeechUnit } from "./types";
 import type { SpeechProgress } from "./useSpeechPlayer";
@@ -43,7 +44,7 @@ export interface SpeechTransportProps {
   /**
    * Rendered between the play/pause button and the underline. The cell bar puts
    * its `next` control and a separator here, so the row's DOM order — and the
-   * stylesheet and tests keyed on it — is unchanged by the extraction.
+   * layout and tests keyed on it — is unchanged by the extraction.
    */
   between?: ReactNode;
   /**
@@ -53,6 +54,42 @@ export interface SpeechTransportProps {
    */
   hintUnit?: number | null;
 }
+
+const PRIMARY = `${PRIMARY_BUTTON} ${SILENT_PHONE_HIDDEN}`;
+
+/*
+ * The buffering underline: a 4px read-out of the units, no gaps, not a
+ * control. Blocks are equal and sit flush so a fully buffered answer reads as
+ * one continuous green line.
+ *
+ * Out of flow, along the row's bottom edge: the underline sits BENEATH the
+ * buttons, as in the mockup, and takes no width from them. Inline it was a
+ * 60px-minimum flex item, which put the row's fixed content at ~410px and
+ * clipped the eye off a 360px phone. The row's own padding (6px+) is deeper
+ * than the 4px line, so it never touches a button.
+ *
+ * ...but not before the key has spoken (`data-empty`): no units, no segments,
+ * nothing to draw — and the launcher pills share the line. Gone rather than a
+ * bare 4px rail. The row is a fixed 56px either way.
+ */
+const SCRUB =
+  "absolute left-0 right-0 bottom-0 flex items-stretch gap-0 h-1 p-0 bg-(--bg-elevated) data-[empty=1]:hidden " +
+  SILENT_PHONE_HIDDEN;
+
+/*
+ * One block per speech unit. The axis is UNITS, not seconds: a response is
+ * many synthesized files. Colours: ready/played soft green, playing full green,
+ * warming red (synthesis in flight), cold dark (nothing requested). No cursor,
+ * no outline except the hint, no radius: the blocks are not clickable and must
+ * tile flush. The hint (`PlayFromHere`'s hovered block) is an outline, not a
+ * border, so the block keeps its width.
+ */
+const SEG =
+  "h-full bg-[#0b0b0d] " +
+  "data-[segment=played]:bg-[color-mix(in_srgb,var(--speech-seg)_45%,transparent)] " +
+  "data-[segment=ready]:bg-[color-mix(in_srgb,var(--speech-seg)_45%,transparent)] " +
+  "data-[segment=warming]:bg-(--red) data-[segment=cold]:bg-[#0b0b0d] data-[segment=playing]:bg-(--speech-seg) " +
+  "data-hint:outline data-hint:outline-(--accent) data-hint:outline-offset-1";
 
 /**
  * A monotonic counter, and the whole of the transport's cache snapshot.
@@ -117,7 +154,7 @@ function transportIntent(state: CellSpeechState): "speak" | "pause" | "resume" |
  * `between` slot.
  *
  * Returns a fragment, not a wrapper: the two controls sit directly in the
- * host's flex row, which is what the `.speech-bar-*` stylesheet expects.
+ * host's flex row, which is what the row's layout expects.
  *
  * The underline is a read-out, not a control: N equal blocks, one per unit,
  * coloured by `segmentStateFor` (what is buffered, what plays, what is being
@@ -188,7 +225,7 @@ export function SpeechTransport({
         // caps what the header does not.
         data-pulse={pulse ? "1" : "0"}
         data-pending={pending ? "1" : "0"}
-        className="speech-bar-btn speech-bar-primary"
+        className={PRIMARY}
         // Genuinely `disabled` when nothing has ever been under the cursor, and
         // only then. `empty` is not "on its way" — no press can put anything
         // there — so the control is taken out of the tab order too, rather than
@@ -217,16 +254,13 @@ export function SpeechTransport({
       {between}
 
       <div
-        className="speech-bar-scrub"
+        className={SCRUB}
         data-testid={`speech-bar-scrubber-${id}`}
         // Nothing to draw, so nothing to keep the rail for. The strip is
         // `flex: 1` and carries a `min-width` wide enough to be a scrubber; on
         // a silent key it has no segments, and holding that width would be a
-        // blank gap taking the space anything beside it is for. The stylesheet
-        // collapses it on this attribute — see
-        // `.speech-bar-scrub[data-empty="1"]`, and
-        // `SpeechControlBar.alwaysTransport.test.tsx`, which measures what the
-        // line can be squeezed to in both states.
+        // blank gap taking the space anything beside it is for. `SCRUB`
+        // collapses it on this attribute.
         data-empty={silent ? "1" : undefined}
         // A visual read-out, hidden from assistive tech: announcing it would
         // mean one item per unit, and an answer runs to fifteen of them.
@@ -247,7 +281,7 @@ export function SpeechTransport({
               data-testid={`speech-bar-segment-${id}-${index}`}
               data-segment={segment}
               data-hint={index === hintUnit ? "1" : undefined}
-              className="speech-bar-seg"
+              className={SEG}
               // Equal blocks: the axis is units, whatever their lengths.
               style={{ width: `${100 / units.length}%` }}
             />

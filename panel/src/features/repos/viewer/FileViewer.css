@@ -302,8 +302,8 @@ td.fv-s-empty {
   color: var(--text-secondary);
 }
 .fv-cmplay:hover:not([data-speech]) { background: var(--bg-hover); color: var(--text-primary); }
-/* A comment's run wears the speech row's colours (`.speech-bar-primary[data-speech]` in
-   index.css): green while it plays or is held, red while it waits on synthesis. */
+/* A comment's run wears the speech row's colours (`LIT_LOOK` in CommentMarker.tsx):
+   green while it plays or is held, red while it waits on synthesis. */
 .fv-cmplay[data-speech]:hover { filter: brightness(1.15); }
 .fv-cmmsg { padding: 8px 12px 10px; }
 .fv-cmmsg + .fv-cmmsg { border-top: 1px solid var(--border-subtle); }

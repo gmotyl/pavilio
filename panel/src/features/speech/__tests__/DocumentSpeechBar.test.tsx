@@ -159,7 +159,8 @@ describe("DocumentSpeechBar", () => {
     // No ⏮ ⏭ on a page.
     expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
     expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();
-    expect(document.querySelector(".speech-bar-answer-step")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Previous answer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next answer" })).toBeNull();
 
     fireEvent.click(next);
     expect(stub.host!.onNextUnit).toHaveBeenCalledWith(KEY);
@@ -172,7 +173,7 @@ describe("DocumentSpeechBar", () => {
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(6) });
 
     const bar = screen.getByTestId(`document-speech-bar-${KEY}`);
-    const row = bar.querySelector(".speech-bar-row")!;
+    const row = bar.firstElementChild!;
     expect(row).not.toBeNull();
     const order = [
       cacheToggle()!,
@@ -216,7 +217,7 @@ describe("DocumentSpeechBar", () => {
     cache.share = { cached: 4, bytes: 212 * 1024 };
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(6) });
 
-    const row = screen.getByTestId(`document-speech-bar-${KEY}`).querySelector(".speech-bar-row")!;
+    const row = screen.getByTestId(`document-speech-bar-${KEY}`).firstElementChild!;
     const order = [
       cacheToggle()!,
       screen.getByTestId(`speech-bar-playpause-${KEY}`),
@@ -280,7 +281,7 @@ describe("DocumentSpeechBar", () => {
     const blocks = [0, 1, 2].map((index) => screen.getByTestId(`speech-bar-segment-${KEY}-${index}`));
     expect(blocks.map((block) => block.getAttribute("data-segment"))[0]).toBe("playing");
     for (const block of blocks) expect(Number.parseFloat(block.style.width)).toBeCloseTo(100 / 3, 1);
-    expect(screen.getByTestId(`speech-bar-scrubber-${KEY}`)).toHaveClass("speech-bar-scrub");
+    expect(screen.getByTestId(`speech-bar-scrubber-${KEY}`)).toHaveAttribute("aria-hidden", "true");
 
     // Tapping a block does nothing: no jump, and the play control is not touched.
     fireEvent.click(blocks[2]);

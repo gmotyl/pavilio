@@ -405,7 +405,6 @@ describe("CommentMarker", () => {
     const button = screen.getByTestId("comment-play-991");
     expect(button).toHaveAccessibleName(label);
     expect(button).toHaveAttribute("data-icon", icon);
-    expect(button).toHaveClass("speech-bar-primary");
     if (lit) expect(button).toHaveAttribute("data-speech", lit);
     else expect(button).not.toHaveAttribute("data-speech");
     // Only its own key: the other comment and the thread stay idle.

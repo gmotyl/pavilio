@@ -312,8 +312,11 @@ export function SpeakingToolbar({
   // (`PageSpeechRowHost`): there it sticks to the top of the scrolled page and
   // spans its width. Without a host it unfolds under the buttons, as before.
   const rowHost = usePageSpeechRowHost();
+  // Inline, `width: 0; min-width: 100%` spans the action row without ever
+  // widening it. In the host the row is a plain block: that toolbar-fitting
+  // width would only cap it.
   const row = open ? (
-    <div className="viewer-speech-bar">
+    <div className={rowHost ? "w-auto min-w-0" : "w-0 min-w-full"}>
       <DocumentSpeechBar docKey={speech.key} hintUnit={hintUnit} />
     </div>
   ) : null;

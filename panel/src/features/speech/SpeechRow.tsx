@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, SkipBack, SkipForward } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { RateButton } from "./RateButton";
+import { ROW_BUTTON, SILENT_PHONE_HIDDEN, UNIT_STEP_BUTTON } from "./rowClasses";
 import { SpeechTransport } from "./SpeechTransport";
 import type { GridSpeech } from "./types";
 
@@ -67,15 +68,90 @@ export interface SpeechRowProps {
   pending?: boolean;
   /**
    * Whether an answer pane sits under the row (`data-answer-open`): the
-   * stylesheet drops the hairline against the terminal on it. Cell only.
+   * row drops the hairline against the terminal on it. Cell only.
    */
   answerOpen?: boolean;
-  /** The cell has never spoken (state `empty`): `data-silent="1"` on `.speech-bar`. Cell only. */
+  /** The cell has never spoken (state `empty`): `data-silent="1"` on the row root. Cell only. */
   silent?: boolean;
+  /** The row's ground: the cell's dark rail over the terminal, or the page's card. Defaults to `cell`. */
+  surface?: "cell" | "page";
 }
 
+/*
+ * Speech control bar — layout A of
+ * `projects/pavilio/mockups/2026-09-14-speech-control-bar-options.html`: one
+ * 56px rail with 44px tap targets, sitting between the cell header and the
+ * xterm.
+ *
+ * IN FLOW, and that is not a style choice either. `TerminalView` runs
+ * `new ResizeObserver(() => inst.fit())` with no coalescing, and `inst.fit()`
+ * refreshes the terminal AND sends a PTY resize even when nothing changed. The
+ * bar used to float over the xterm to keep that from firing when a control
+ * appeared. Its height is now RESERVED FROM MOUNT instead, which cuts the same
+ * chain at its first link: the observed box is settled before the cell has
+ * spoken, so no arrival can change it. The one remaining trigger is the user's
+ * own hide toggle, which `TerminalView` answers with a single deliberate fit.
+ *
+ * The card chrome goes with the overlay. Nothing sits behind an in-flow row to
+ * blur, and a floating panel's radius and drop shadow would draw an edge where
+ * there is now a seam. What separates the row from the terminal is ground
+ * colour — `--speech-surface`, against the xterm's own #1a1b26 — with
+ * one hairline for the seam itself.
+ *
+ * Tokens are the panel's own (index.css `:root`) rather than the mockup's
+ * literals; the one exception is the green, which is the Tokyo-Night #9ece6a
+ * the speak control and the activity LED already share.
+ *
+ * `@container`: the row's compaction keys off THIS box, not the viewport: a
+ * tile in a many-column grid is far narrower than the screen and its cell
+ * clips (`overflow-hidden`), so a viewport query would leave a 160-400px tile
+ * wearing the 424px desktop row and cut the eye off. Inline-size only: the
+ * width never depends on the row's content, which is what makes it safe.
+ *
+ * `data-[answer-open=1]`: the hairline is the row's seam against the XTERM;
+ * the pane is absolutely positioned at the terminal area's `top: 0`, which is
+ * that very edge, and it paints the row's own ground. So with the pane open
+ * the line is not a seam between two surfaces — it is a break drawn across the
+ * middle of one. The COLOUR goes, not the border: `border-bottom: 0` would take
+ * a pixel out of the row's height every time the pane opened, and the terminal
+ * wrapper under it would change size — the uncoalesced `ResizeObserver` in
+ * `TerminalView` answers that with `inst.fit()` and a PTY resize, which is the
+ * chain the whole in-flow row exists to avoid. Transparent keeps the box
+ * exactly where it was and lets the row's background paint through, because a
+ * background fills the border box.
+ */
+const CELL_ROOT =
+  "group/bar flex-none @container bg-(--speech-surface) border-b border-b-(--border-strong) data-[answer-open=1]:border-b-transparent";
+
+/*
+ * The document speech bar under a viewer's action row. The cell's dark
+ * ground and xterm seam mean nothing on a page, so here the bar is a surface
+ * card in the panel's own tokens, and its buttons hover to `--bg-hover`.
+ */
+const PAGE_ROOT =
+  "group/bar flex-none @container bg-(--bg-surface) border border-(--border-subtle) rounded-lg [--speech-btn-hover:var(--bg-hover)]";
+
+/*
+ * Compact row, 350-409px: 8 x 40 buttons + 7 gaps x 2 + 8 padding = 342px (the
+ * separators are hidden below 424px and the underline is out of flow), so
+ * everything stays. Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on
+ * the answer pane replaces them and the unit steps (◀ ▶) remain.
+ */
+const ROW = "relative flex items-center gap-1.5 px-2 py-1.5 h-14 @max-[410px]:gap-0.5 @max-[410px]:px-1";
+
+const ANSWER_STEP = `${ROW_BUTTON} @max-[350px]:hidden ${SILENT_PHONE_HIDDEN}`;
+const UNIT_STEP = `${UNIT_STEP_BUTTON} ${SILENT_PHONE_HIDDEN}`;
+
+/*
+ * The two separators are 1px items that each add a gap: with them the row's
+ * fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
+ * clip the eye. Below 424px the buttons' own gaps do the separating (the
+ * mockup draws none).
+ */
+const SEP = `w-px h-[22px] flex-none bg-(--border-subtle) @max-[424px]:hidden ${SILENT_PHONE_HIDDEN}`;
+
 /**
- * The one speech row: `.speech-bar` / `.speech-bar-row`, the gesture isolation
+ * The one speech row: the root and its flex row, the gesture isolation
  * that keeps a press on the row from reaching a draggable/focusing container,
  * and the transport + scrubber read from the host by `speechKey`.
  *
@@ -100,6 +176,7 @@ export function SpeechRow({
   pending,
   answerOpen,
   silent,
+  surface = "cell",
 }: SpeechRowProps) {
   const state = speech.stateFor(speechKey);
   const units = speech.unitsFor(speechKey);
@@ -120,10 +197,10 @@ export function SpeechRow({
 
   return (
     <div
-      className="speech-bar"
+      className={surface === "page" ? PAGE_ROOT : CELL_ROOT}
       data-testid={`${testIdPrefix}-${speechKey}`}
       data-answer-open={answerOpen === undefined ? undefined : answerOpen ? "1" : "0"}
-      // Present or absent, never "0": the stylesheet keys on presence, and a
+      // Present or absent, never "0": the row keys on presence, and a
       // page row (which never passes it) must not match by accident.
       data-silent={silent ? "1" : undefined}
       // A cell header is `draggable` and a cell root focuses on click, so every
@@ -136,10 +213,10 @@ export function SpeechRow({
         e.stopPropagation();
       }}
     >
-      <div className="speech-bar-row">
+      <div className={ROW}>
         {lead}
 
-        <span className="speech-bar-sep" data-sep="" />
+        <span className={SEP} data-sep="" />
 
         {stepControls?.onPrevious ? (
           <button
@@ -147,7 +224,7 @@ export function SpeechRow({
             title="Previous answer"
             aria-label="Previous answer"
             data-testid={`${testIdPrefix}-previous-${speechKey}`}
-            className="speech-bar-btn speech-bar-answer-step"
+            className={ANSWER_STEP}
             disabled={!stepControls.canPrevious}
             onClick={stepControls.onPrevious}
           >
@@ -178,7 +255,7 @@ export function SpeechRow({
                 title="Previous unit"
                 aria-label="Previous unit"
                 data-testid={`${testIdPrefix}-prev-unit-${speechKey}`}
-                className="speech-bar-btn speech-bar-unit-step"
+                className={UNIT_STEP}
                 disabled={!stepControls.canPrevUnit}
                 onClick={stepControls.onPrevUnit}
               >
@@ -195,7 +272,7 @@ export function SpeechRow({
                   aria-label="Next unit"
                   data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
                   data-loading={loadingNext ? "true" : undefined}
-                  className="speech-bar-btn speech-bar-unit-step"
+                  className={UNIT_STEP}
                   disabled={!stepControls.canNextUnit}
                   onClick={stepControls.onNextUnit}
                 >
@@ -208,7 +285,7 @@ export function SpeechRow({
                     title="Next answer"
                     aria-label="Next answer"
                     data-testid={`${testIdPrefix}-next-${speechKey}`}
-                    className="speech-bar-btn speech-bar-answer-step"
+                    className={ANSWER_STEP}
                     disabled={!stepControls.canNext}
                     onClick={stepControls.onNext}
                   >
@@ -216,7 +293,7 @@ export function SpeechRow({
                   </button>
                 ) : null}
 
-                <span className="speech-bar-sep" data-sep="" />
+                <span className={SEP} data-sep="" />
               </>
             ) : undefined
           }

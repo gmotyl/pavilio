@@ -740,7 +740,7 @@ describe("send", () => {
         // the pane box itself is transparent behind a faded body — rather than
         // the field's well, which is what keeps the composer reading as one box
         // inside the surface instead of three stacked strips.
-        const surface = cssRule(".speech-bar").match(/background:\s*([^;]+)/)?.[1].trim();
+        const surface = cssRule(":root").match(/--speech-surface:\s*([^;]+)/)?.[1].trim();
         // Vacuity guard: an undeclared ground would make the matches below vacuous.
         expect(surface).toBeTruthy();
         expect(cssRule(".answer-pane-hint")).toMatch(

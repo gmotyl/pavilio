@@ -62,7 +62,16 @@ export function PageSpeechRowHost({ top }: { top?: string }) {
     [register],
   );
   const style: CSSProperties | undefined = top ? { top } : undefined;
+  // A block child of the viewer's scrolled content, so it sticks to the top of
+  // the scroll area and is as wide as the page. Painted on the page's ground,
+  // above the page text and the ▶ layer (`.play-from-here` is z-index 1).
+  // Empty — the page not playing — it has no height.
   return (
-    <div ref={ref} data-testid="page-speech-row-host" className="page-speech-row-host" style={style} />
+    <div
+      ref={ref}
+      data-testid="page-speech-row-host"
+      className="sticky top-0 z-20 bg-(--bg-base) not-empty:pb-2"
+      style={style}
+    />
   );
 }

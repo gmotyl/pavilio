@@ -75,7 +75,7 @@ describe("SpeechRow", () => {
       />,
     );
 
-    const row = screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row");
+    const row = screen.getByTestId(`speech-bar-${KEY}`).firstElementChild;
     expect(row).not.toBeNull();
     const order = [
       "lead",
@@ -87,7 +87,7 @@ describe("SpeechRow", () => {
     for (const el of order) expect(row!.contains(el)).toBe(true);
     // The lead is set off from the transport by the row's own separator.
     const afterLead = screen.getByTestId("lead").nextElementSibling;
-    expect(afterLead?.classList.contains("speech-bar-sep")).toBe(true);
+    expect(afterLead?.hasAttribute("data-sep")).toBe(true);
     expect(afterLead?.parentElement).toBe(row);
     for (let i = 1; i < order.length; i += 1) {
       // DOCUMENT_POSITION_FOLLOWING: the later id sits after the earlier one.
@@ -168,7 +168,7 @@ describe("SpeechRow", () => {
       />,
     );
 
-    const row = screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row")!;
+    const row = screen.getByTestId(`speech-bar-${KEY}`).firstElementChild!;
     const els = [
       `speech-bar-autoplay-${KEY}`,
       `speech-bar-playpause-${KEY}`,
@@ -203,7 +203,7 @@ describe("SpeechRow", () => {
     );
 
     const bar = screen.getByTestId(`speech-bar-${KEY}`);
-    const row = bar.querySelector(".speech-bar-row");
+    const row = bar.firstElementChild;
     expect(row).not.toBeNull();
     const ids = [
       `speech-bar-autoplay-${KEY}`,
@@ -237,8 +237,9 @@ describe("SpeechRow", () => {
     // The row markup lives in `SpeechRow` alone; the cell bar only fills slots.
     const here = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(join(here, "..", "..", "terminal", "SpeechControlBar.tsx"), "utf8");
-    expect(source).not.toMatch(/className="speech-bar-row"/);
-    expect(source).not.toMatch(/className="speech-bar"/);
+    // Neither the row's root (the `group/bar` container) nor its separators.
+    expect(source).not.toMatch(/group\/bar/);
+    expect(source).not.toMatch(/data-sep/);
   });
 });
 
@@ -298,7 +299,7 @@ describe("unit step controls on the cell row", () => {
     }
     renderCell({ progress: at(1) });
 
-    const row = screen.getByTestId(`speech-bar-${KEY}`).querySelector(".speech-bar-row")!;
+    const row = screen.getByTestId(`speech-bar-${KEY}`).firstElementChild!;
     const ids = [
       `speech-bar-autoplay-${KEY}`,
       `speech-bar-previous-${KEY}`,

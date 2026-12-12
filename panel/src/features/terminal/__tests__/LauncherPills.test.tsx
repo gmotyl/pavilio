@@ -18,7 +18,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 
-import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { SpeechControlBar } from "../SpeechControlBar";
 import { __resetPtySubmitForTests } from "../ptySubmit";
 import {
@@ -472,21 +471,6 @@ describe("LauncherPills", () => {
       await user.click(screen.getAllByRole("button", { name: "codex" })[0]);
       await expectRan(sendB, "codex");
       await expectRan(sendA, "claude");
-    });
-
-    it("lifts every pill under the pointer, with no disabled state to withhold it from", () => {
-      // jsdom loads no stylesheet, so `getComputedStyle` would answer for a
-      // rule it never saw. `cssRule` reads the declaration block out of
-      // `index.css`, throws when the selector matches nothing, and refuses to
-      // guess when it matches more than one — which is what keeps a rename
-      // from turning this into an assertion about nothing.
-      expect(cssRule(".speech-bar-launch:hover")).toMatch(/background/);
-
-      // Nothing renders a disabled pill any more, so the guard the hover rule
-      // used to carry and the greyed rule it guarded against are both gone —
-      // a dead selector left behind would be a promise the markup cannot keep.
-      expect(() => cssRule(".speech-bar-launch:hover:not([disabled])")).toThrow(/no rule/);
-      expect(() => cssRule(".speech-bar-launch[disabled]")).toThrow(/no rule/);
     });
   });
 });
