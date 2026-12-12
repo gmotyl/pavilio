@@ -102,9 +102,19 @@ function playIntent(state: CellSpeechState): PlayIntent {
   if (state === "paused") return "resume";
   return "play";
 }
-/** The states the control wears the transport's colours for (`.speech-bar-primary[data-speech]`); idle stays neutral. */
+/** The states the control wears the transport's colours for (`LIT_LOOK`); idle stays neutral. */
 const LIT: ReadonlySet<CellSpeechState> = new Set(["preparing", "stalled", "speaking", "paused"]);
 const WAITING: ReadonlySet<CellSpeechState> = new Set(["preparing", "stalled"]);
+/**
+ * The transport's play colours (`PRIMARY_BUTTON` in the speech row), per `data-speech`: green while it
+ * plays or is held, red while it waits on synthesis. Important because `.fv-cmplay`'s ink is an
+ * unlayered rule in FileViewer.css, which outranks any utility that is not.
+ */
+const LIT_LOOK =
+  "data-[speech=speaking]:text-[#9ece6a]! data-[speech=speaking]:bg-(--green-dim) " +
+  "data-[speech=paused]:text-[#9ece6a]! data-[speech=paused]:bg-(--green-dim) " +
+  "data-[speech=preparing]:text-(--red)! data-[speech=preparing]:bg-(--red-dim) " +
+  "data-[speech=stalled]:text-(--red)! data-[speech=stalled]:bg-(--red-dim)";
 const VERB: Record<PlayIntent, string> = { play: "Play", pause: "Pause", resume: "Resume" };
 
 const ChatIcon = () => (
@@ -353,7 +363,7 @@ export default function CommentMarker({ thread, speechKey, viewer, forge }: Prop
                   // "Play all comments on line L"; a one-comment thread's lone Play names that comment.
                   const c = control(threadKey, n >= 2 ? `all comments on line ${line}` : `comment by ${who(comments[0])}`, playAll);
                   return (
-                    <button type="button" data-testid="comment-play-thread" className="fv-cmplay fv-cmplay-all speech-bar-primary" aria-label={c.label} title={c.label} {...c.props}>
+                    <button type="button" data-testid="comment-play-thread" className={`fv-cmplay fv-cmplay-all ${LIT_LOOK}`} aria-label={c.label} title={c.label} {...c.props}>
                       {c.icon}
                       {c.intent === "play" ? (n >= 2 ? "Play all" : "Play") : VERB[c.intent]}
                     </button>
@@ -378,7 +388,7 @@ export default function CommentMarker({ thread, speechKey, viewer, forge }: Prop
                             (() => {
                               const p = control(commentKey(i), `comment by ${who(c)}`, () => playOne(i));
                               return (
-                                <button type="button" data-testid={`comment-play-${c.id}`} className="fv-cmplay speech-bar-primary" aria-label={p.label} title={p.label} {...p.props}>
+                                <button type="button" data-testid={`comment-play-${c.id}`} className={`fv-cmplay ${LIT_LOOK}`} aria-label={p.label} title={p.label} {...p.props}>
                                   {p.icon}
                                 </button>
                               );

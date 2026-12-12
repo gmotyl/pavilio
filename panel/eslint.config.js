@@ -1,9 +1,14 @@
 import tseslint from "typescript-eslint";
 
 /**
- * ESLint carries one rule: client production code may not `fetch` a migrated route family
- * directly; it goes through that family's typed client in `src/lib/api/`. No recommended presets,
- * so ESLint reports nothing else. Migrating another family adds it to FAMILIES.
+ * ESLint carries `no-restricted-syntax` only, no recommended presets, for two gates on client
+ * production code:
+ * - raw fetch: a migrated route family goes through its typed client in `src/lib/api/`.
+ *   Migrating another family adds it to FAMILIES.
+ * - style gate: no stylesheet import outside `main.tsx`, and no `style` object of literals only;
+ *   static look is Tailwind utilities. Existing hits are frozen in eslint-suppressions.json; a fixed
+ *   site must leave it via `eslint --prune-suppressions`, or `pnpm lint` fails.
+ * A later block setting the rule replaces its whole selector list, so each scope lists all of its own.
  */
 const FAMILIES = [
   { family: "git", client: "gitApi" },
@@ -25,6 +30,33 @@ const rawFetch = FAMILIES.flatMap(({ family, client }) => {
   ];
 });
 
+const cssImport = [
+  {
+    // `.css` alone or with a Vite query suffix (`?inline`, `?url`, `?raw`).
+    selector: "ImportDeclaration[source.value=/\\.css($|\\?)/]",
+    message: "Style with Tailwind utilities; index.css is imported once by main.tsx.",
+  },
+];
+
+// Flags an object with no runtime value: every property value is a literal (string, number,
+// negated number, template without expressions) and there is no spread. esquery 1.7 cannot chain
+// two child steps inside `:has` (`> Property > X` never matches), so the value is tested through
+// attribute paths on the Property.
+const staticValue =
+  '[value.type="Literal"], [value.type="TemplateLiteral"][value.expressions.length=0], ' +
+  '[value.type="UnaryExpression"][value.argument.type="Literal"]';
+const staticStyle = [
+  {
+    selector:
+      'JSXAttribute[name.name="style"] > JSXExpressionContainer > ObjectExpression' +
+      `:not(:has(> Property:not(${staticValue}), > SpreadElement))`,
+    message: "Static style belongs in Tailwind utilities.",
+  },
+];
+
+const TESTS = ["**/__tests__/**", "**/*.test.*"];
+const restrict = (...lists) => ({ "no-restricted-syntax": ["error", ...lists.flat()] });
+
 // The client already carries `eslint-disable-next-line react-hooks/exhaustive-deps` comments from
 // editors that run that plugin. ESLint fails on a directive naming an unknown rule, so the rule is
 // declared here as a no-op; the plugin itself is not part of this config.
@@ -38,11 +70,17 @@ export default [
   { ignores: ["dist/**", "**/*.{js,mjs,cjs}"] },
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/lib/api/**", "**/__tests__/**", "**/*.test.*"],
+    ignores: TESTS,
     languageOptions: { parser: tseslint.parser },
     plugins: { "react-hooks": reactHooksPlaceholder },
     // Those directives disable a rule that never runs here, so they are always "unused".
     linterOptions: { reportUnusedDisableDirectives: "off" },
-    rules: { "no-restricted-syntax": ["error", ...rawFetch] },
+    rules: restrict(rawFetch, cssImport, staticStyle),
   },
+  // The family clients are where the raw fetch lives.
+  { files: ["src/lib/api/**"], ignores: TESTS, rules: restrict(cssImport, staticStyle) },
+  // The shared test harness loads index.css and sizes containers inline, like tests do.
+  { files: ["src/test/**"], rules: restrict(rawFetch) },
+  // The one place index.css enters.
+  { files: ["src/main.tsx"], rules: restrict(rawFetch, staticStyle) },
 ];

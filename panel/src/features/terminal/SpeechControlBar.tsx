@@ -2,6 +2,7 @@ import { Crosshair, Eye, Radio, Volume2 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { setAnswerPaneOpen } from "./answerPaneState";
 import { SpeechRow } from "../speech/SpeechRow";
+import { EYE_OPEN_LOOK, ROW_BUTTON, SPEECH_MODE_LOOKS, TRAIL } from "../speech/rowClasses";
 import { LauncherPills } from "./LauncherPills";
 import { noteRetryUtterance } from "./answerRetry";
 import {
@@ -51,13 +52,32 @@ export interface SpeechControlBarProps {
  * the mode the cell is in AND what the next click does — the cycle is only
  * learnable from the control itself. Three states are not a switch, so the
  * control is a plain button reporting `data-speech-mode` rather than
- * `aria-checked`; the stylesheet dims the `off` glyph and greens the other two.
+ * `aria-checked`; `SPEECH_MODE_LOOKS` dims the `off` glyph and greens the other two.
  */
 const SPEECH_MODE_CONTROL: Record<SpeechMode, { Icon: typeof Radio; label: string }> = {
   off: { Icon: Radio, label: "Speech off — arm this cell" },
   armed: { Icon: Crosshair, label: "Armed — preloading; click for autoplay" },
   autoplay: { Icon: Volume2, label: "Autoplay — click to turn off" },
 };
+
+const MODE_BUTTON = `${ROW_BUTTON} ${SPEECH_MODE_LOOKS}`;
+const EYE_BUTTON = `${ROW_BUTTON} ${EYE_OPEN_LOOK}`;
+
+/** The eye and the answers waiting behind this one: the pill's containing block on phones, a flex pair wider. */
+const EYE_WRAP = `relative flex items-center gap-1.5 flex-none ${TRAIL}`;
+
+/*
+ * From 768px a pill beside the eye. Below 768px the SAME element is a badge on
+ * the eye's top-right corner — CSS only, so the markup, the test id and the
+ * count never move. It is taken out of flow, so the row loses nothing to it.
+ */
+const QUEUE_PILL =
+  'font-[family-name:"JetBrains_Mono",monospace] text-[12px] px-[7px] py-px rounded-[9px] ' +
+  "bg-(--bg-elevated) text-(--text-secondary) whitespace-nowrap flex-none " +
+  "@max-[768px]:absolute @max-[768px]:top-px @max-[768px]:right-0 @max-[768px]:min-w-4 @max-[768px]:h-4 " +
+  "@max-[768px]:px-1 @max-[768px]:py-0 @max-[768px]:rounded-[8px] @max-[768px]:bg-(--speech-seg) " +
+  "@max-[768px]:text-[#10200a] @max-[768px]:font-[ui-sans-serif,system-ui,sans-serif] @max-[768px]:text-[10px] " +
+  "@max-[768px]:font-bold @max-[768px]:leading-[16px] @max-[768px]:text-center @max-[768px]:pointer-events-none";
 
 /**
  * The cell's speech transport: layout **A** of
@@ -91,8 +111,8 @@ const SPEECH_MODE_CONTROL: Record<SpeechMode, { Icon: typeof Radio; label: strin
  * pills the row carries while the cell's state is `empty`. They share the line
  * with the strip rather than replacing it, and the scrubber yields them the
  * rail while it has nothing to draw. See the JSX, `LauncherPills.test.tsx` and
- * `SpeechControlBar.alwaysTransport.test.tsx`, which measures the row's height
- * and the floor of its flex line in both states against the real stylesheet.
+ * `SpeechControlBar.surface.layout.test.tsx`, which measures the row's height
+ * and its fit in both states in a real browser.
  *
  * ## Why the scrubber is segmented
  *
@@ -367,16 +387,16 @@ export function SpeechControlBar({
       project={projectOfSession(sessionId) ?? undefined}
       testIdPrefix="speech-bar"
       // The pane's state, on the row, because the SEAM between them is the
-      // row's to draw. `.speech-bar` carries a hairline against the terminal;
+      // row's to draw. The row carries a hairline against the terminal;
       // with the pane open there is no terminal under that edge — the pane's
       // own ground is — and the line reads as a break across one surface. The
-      // stylesheet takes it out on this attribute. Told here rather than
+      // row takes it out on this attribute. Told here rather than
       // derived there: the pane is a sibling mounted by `TerminalView`, so no
       // selector can reach from the row to it.
       answerOpen={answerOpen}
       // The same one-directional `empty`, on the row: the phone layout reflows
       // a cell that has never spoken, and only the row's own root is in reach
-      // of the stylesheet.
+      // of every control it hides.
       silent={silent}
       lead={
         <button
@@ -385,7 +405,7 @@ export function SpeechControlBar({
           aria-label={modeControl.label}
           data-testid={`speech-bar-autoplay-${sessionId}`}
           data-speech-mode={mode}
-          className="speech-bar-btn"
+          className={MODE_BUTTON}
           onClick={() => speech.cycleSpeechMode(sessionId)}
         >
           <modeControl.Icon size={17} />
@@ -432,7 +452,7 @@ export function SpeechControlBar({
       // `speechPulse` says whether the cell is asking (only `ready` is) — not
       // a second rule computed here. The header speak control exists only
       // while a cell speaks, so this button is where a ready answer announces
-      // itself; `index.css` animates it with the header's own pulse rule, for
+      // itself; it pulses with the header's own keyframes, for
       // ten seconds. Then it stops: a 56px rail directly above the terminal
       // that pulses forever reads as a nag over the work. The cap narrows
       // where the derivation is read, never what it means.
@@ -479,9 +499,9 @@ export function SpeechControlBar({
       trail={
         // One wrapper, one `+N` element: a pill beside the eye from 768px, a
         // badge pinned to the eye's corner below — the switch is CSS alone.
-        <span className="speech-bar-eye-wrap">
+        <span className={EYE_WRAP}>
           {queue.pending.length > 0 ? (
-            <span className="speech-bar-pill" data-testid={`speech-bar-queue-${sessionId}`}>
+            <span className={QUEUE_PILL} data-testid={`speech-bar-queue-${sessionId}`}>
               +{queue.pending.length}
             </span>
           ) : null}
@@ -496,10 +516,9 @@ export function SpeechControlBar({
             aria-label={eyeLabel}
             aria-pressed={answerOpen}
             data-testid={`speech-bar-eye-${sessionId}`}
-            // Open borrows the armed toggle's fill — `index.css` styles the
-            // two attributes in one rule.
+            // Open borrows the autoplay toggle's look (`EYE_OPEN_LOOK`).
             data-open={answerOpen ? "1" : "0"}
-            className="speech-bar-btn"
+            className={EYE_BUTTON}
             onClick={onToggleAnswer}
           >
             <Eye size={17} />

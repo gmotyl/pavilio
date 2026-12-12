@@ -1,0 +1,144 @@
+/**
+ * The speech row's shared utility lists: every component that puts a control
+ * on the row (`SpeechRow`, `SpeechTransport`, `RateButton`, the cell and page
+ * adapters) composes these, so the row has one look per kind of control.
+ *
+ * Precedence between utilities on one element is carried by selector
+ * specificity, not class order: a state variant (`data-[…]:`, `disabled:`)
+ * outranks the base, and the hover arm — `[&:hover:not([disabled])]`, three
+ * parts — outranks the state colours, so a hovered armed or playing button
+ * lifts to the hover ink like any other. Plain `[&:hover]` rather than
+ * `hover:`, whose `(hover: hover)` gate would drop the lift after a tap.
+ */
+
+/**
+ * A phone cell that has never spoken (`data-silent` on the row root, set until
+ * the first answer) shows only the mode switch, the launcher strip and the eye.
+ * The mode switch stays because it is the only control that arms autoplay for
+ * the first answer, and a new cell starts `off`. The transport is all disabled
+ * at that point, yet its fixed 40-44px buttons claim the line first, and the
+ * strip — `min-width: 0` so it scrolls instead of growing the row — is squeezed
+ * to nothing: the pills you need before a first answer are the ones you cannot
+ * see. Hiding the transport hands the strip the line; the first answer drops
+ * the attribute and the full row returns. The row keeps its 56px, so a cell
+ * resizes nothing either way. A viewport query, not the bar's container: the
+ * squeeze is a phone problem, and a narrow tile on a desktop keeps the row it
+ * has always had.
+ *
+ * Worn by every row child except the mode switch, the launchers and the eye.
+ */
+export const SILENT_PHONE_HIDDEN = "max-md:group-data-[silent=1]/bar:hidden";
+
+/** Sized from the row: 44px squares, 40px once the row is compact (see `ROW`). */
+const SQUARE =
+  "w-11 h-11 @max-[410px]:w-10 @max-[410px]:h-10 flex-none grid place-items-center border-none rounded-lg cursor-pointer " +
+  "transition-[color,background] duration-200 ease-[ease]";
+
+/*
+ * Dimmed, but still THERE. 0.32 composited the glyph to `rgb(66,65,68)` over
+ * the row's #17171d — 1.76:1, well under the 3:1 WCAG asks of a non-text
+ * control — which made "disabled" render as "absent" and falsified the row's
+ * own rule, that disabled says *not yet* where hiding said *never*. It was a
+ * faint smudge on a monitor and nothing at all on a phone: the transport
+ * arrows read as gone on mobile, and at 390x844 they were laid out exactly
+ * where the desktop puts them, unclipped, and merely disabled.
+ *
+ * 0.6 puts the glyph at 3.13:1. The state is still obviously the weaker one —
+ * enabled is 6.43:1 — and it keeps its two other signals, no hover response
+ * and `cursor: default`. `speechBarDisabledContrast.layout.test.tsx` pins both
+ * halves, so a later nudge in either direction has to argue with a number.
+ */
+const DISABLED = "disabled:opacity-60 disabled:cursor-default";
+
+/**
+ * A row button: transparent until hovered. The hover fill is the row's
+ * `--speech-btn-hover` when it sets one (the page row's card), else a white
+ * wash over the cell's dark ground.
+ */
+export const ROW_BUTTON =
+  `${SQUARE} ${DISABLED} bg-transparent text-(--text-secondary) ` +
+  "[&:hover:not([disabled])]:bg-[var(--speech-btn-hover,rgba(255,255,255,0.06))] " +
+  "[&:hover:not([disabled])]:text-(--text-primary)";
+
+/*
+ * ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one
+ * dimming rule (opacity 0.6) and drops to the neutral secondary ink: a button
+ * with no neighbour is "nothing there", never an alarm, so it is neither green
+ * nor the warming red. Its own hover keeps the green glyph on a green wash, on
+ * the page row too.
+ *
+ * ▶ while the next unit is still synthesizing (`data-loading`): the buffering
+ * underline's red, so the user sees the jump is not available yet. Still
+ * clickable. Disabled wins (`enabled:`): "nothing there" is never an alarm.
+ * The hover ink skips a loading button so the red survives a pointer.
+ */
+export const UNIT_STEP_BUTTON =
+  `${SQUARE} ${DISABLED} bg-transparent text-(--speech-seg) disabled:text-(--text-secondary) ` +
+  "[&:hover:not([disabled])]:bg-[color-mix(in_srgb,var(--speech-seg)_14%,transparent)] " +
+  "[&:hover:not([disabled]):not([data-loading=true])]:text-(--speech-seg) " +
+  "data-[loading=true]:enabled:text-(--red)";
+
+/*
+ * The primary control borrows the speak button's colour channel wholesale —
+ * green for "something here is unheard", red for "blocked on synthesis" — so
+ * the bar and the header never disagree about where the audio is.
+ *
+ * A reply still on its way (`data-pending`), after the user pressed the
+ * transport and took the pane's body back to the text. A ring rather than a
+ * fill or a pulse: the fill is already spoken for by the colour channel, and
+ * the pulse by `data-pulse` — this has to be legible ON TOP of whichever of
+ * those the button is wearing, so it takes the one channel neither uses.
+ *
+ * The pulse is the header speak control's (`.terminal-speak` in index.css):
+ * one keyframes, one timing, `--animate-speech-pulse`. It stops under
+ * `prefers-reduced-motion`, as the header's does.
+ */
+export const PRIMARY_BUTTON =
+  `${ROW_BUTTON} ` +
+  "data-[speech=ready]:text-[#9ece6a] data-[speech=ready]:bg-(--green-dim) " +
+  "data-[speech=speaking]:text-[#9ece6a] data-[speech=speaking]:bg-(--green-dim) " +
+  "data-[speech=paused]:text-[#9ece6a] data-[speech=paused]:bg-(--green-dim) " +
+  "data-[speech=heard]:text-[#9ece6a] data-[speech=heard]:bg-(--green-dim) " +
+  "data-[speech=preparing]:text-(--red) data-[speech=preparing]:bg-(--red-dim) " +
+  "data-[speech=stalled]:text-(--red) data-[speech=stalled]:bg-(--red-dim) " +
+  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)] " +
+  "data-[pulse=1]:animate-speech-pulse data-[pulse=0]:animate-none motion-reduce:data-[pulse=1]:animate-none";
+
+/*
+ * Toggle looks, one per state. `off` dims only the glyph, at the disabled
+ * floor's 0.6 (3.13:1) so it reads as "nothing happening here" without reading
+ * as unclickable — the button keeps its hover fill and pointer, and a hover
+ * lifts the glyph back. `armed` takes the green ink alone: the cell is
+ * preloading, not speaking. `autoplay` is the green plus a fill. The eye, while
+ * the answer pane is open, wears that pressed state too. The page row's cache
+ * toggle borrows two of these: `off` dims like a cell with speech off, `on`
+ * takes the armed green ink.
+ */
+export const SPEECH_MODE_LOOKS =
+  "data-[speech-mode=off]:[&_svg]:opacity-60 data-[speech-mode=off]:[&_svg]:transition-opacity " +
+  "data-[speech-mode=off]:[&_svg]:duration-200 data-[speech-mode=off]:[&_svg]:ease-[ease] " +
+  "data-[speech-mode=off]:[&:hover_svg]:opacity-100 " +
+  "data-[speech-mode=armed]:text-[#9ece6a] " +
+  "data-[speech-mode=autoplay]:text-[#9ece6a] data-[speech-mode=autoplay]:bg-[rgba(158,206,106,0.16)]";
+
+const PAGE_CACHE_LOOKS =
+  "data-[page-cache=off]:[&_svg]:opacity-60 data-[page-cache=off]:[&_svg]:transition-opacity " +
+  "data-[page-cache=off]:[&_svg]:duration-200 data-[page-cache=off]:[&_svg]:ease-[ease] " +
+  "data-[page-cache=off]:[&:hover_svg]:opacity-100 " +
+  "data-[page-cache=on]:text-[#9ece6a]";
+
+export const EYE_OPEN_LOOK = "data-[open=1]:text-[#9ece6a] data-[open=1]:bg-[rgba(158,206,106,0.16)]";
+
+/*
+ * The trail — the cell's eye wrapper, the page's clear-cache icon — sits at
+ * the row's right edge. The underline used to be the in-flow flex-grow item
+ * that pushed it there; out of flow it pushes nothing, so the trail takes the
+ * free space as an auto margin. Only the trail: the rate button never does,
+ * so it stays beside the transport in every state. Where the row is full
+ * (compact tiles) there is no free space and this is a no-op.
+ */
+export const TRAIL = "ml-auto";
+
+/** The page row's lead (the cache toggle) and trail (the clear-cache icon). */
+export const PAGE_LEAD_BUTTON = `${ROW_BUTTON} ${PAGE_CACHE_LOOKS}`;
+export const PAGE_TRAIL_BUTTON = `${ROW_BUTTON} ${TRAIL}`;

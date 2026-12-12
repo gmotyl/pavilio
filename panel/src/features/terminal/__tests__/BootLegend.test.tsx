@@ -54,8 +54,8 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 
-import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { prepare } from "../../speech/prepare";
+import { CONTROL_CENTRE_Y, CONTROL_SIZE, CONTROL_TOP } from "./bootLegend.fixture";
 import type { GridSpeech, SpeechUnit, Utterance } from "../../speech/types";
 import { emptyUtteranceQueue, type UtteranceQueue } from "../../speech/utteranceQueue";
 import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
@@ -267,15 +267,12 @@ function stylesheetWithReducedMotionOn(): string {
  * has nothing to read. This hands it a plausible cell: the overlay is the
  * cell, `inset: 0`, and the two named controls sit in the row at its top.
  *
- * `top: 6` and `height: 44` are the row's own numbers: `.speech-bar-row` is
- * 56px tall with `padding: 6px 8px` and `align-items: center`, and
- * `.speech-bar-btn` is a 44px square — 6 + 44 + 6 = 56. A control's centre is
- * therefore 28px down, which one of the tests below re-derives from the
- * stylesheet rather than trusting this comment.
+ * `top: 6` and `height: 44` are the row's own numbers: the speech row is
+ * 56px tall with `padding: 6px 8px` and `align-items: center`, and a row
+ * button is a 44px square — 6 + 44 + 6 = 56. A control's centre is therefore
+ * 28px down; `SpeechControlBar.surface.layout.test.tsx` measures the real
+ * row's controls against these same constants (`bootLegend.fixture.ts`).
  */
-const CONTROL_TOP = 6;
-const CONTROL_SIZE = 44;
-const CONTROL_CENTRE_Y = CONTROL_TOP + CONTROL_SIZE / 2;
 function stubLayout(cellWidth: number, cellHeight = 400): void {
   const box = (left: number, top: number, width: number, height: number): DOMRect =>
     ({
@@ -786,36 +783,6 @@ describe("the boot legend", () => {
         // ...and it runs UP from the box into the row, not down.
         expect(start.y).toBeGreaterThan(end.y);
       }
-    } finally {
-      drop();
-    }
-  });
-
-  it("the row's own numbers are what the leader arithmetic assumes", () => {
-    // The drift guard for the comment the geometry reasons from. Preflight
-    // makes every box `border-box`, so `.speech-bar-row`'s 56px is the WHOLE
-    // row, padding included — a control centred in it is 28px down, and the
-    // bar's hairline is below the row rather than inside it.
-    const drop = injectStylesheet();
-    try {
-      openLegend(720);
-      const barRow = row().querySelector(".speech-bar-row") as HTMLElement;
-      const style = getComputedStyle(barRow);
-      const control = getComputedStyle(eye());
-
-      // The proof that the padding is INSIDE the declared height, which is
-      // where the old "56px of row plus its hairline" went wrong: the row's own
-      // 56 is already its 6px padding, its 44px control and its 6px padding.
-      expect(px(style.height)).toBe(
-        px(style.paddingTop) + px(control.height) + px(style.paddingBottom),
-      );
-      // ...so a control centred in it sits at half of that.
-      expect(px(style.height) / 2).toBe(CONTROL_CENTRE_Y);
-
-      // And the hairline is the BAR's, below the row rather than inside it —
-      // read as a declaration because jsdom computes no shorthand carrying a
-      // `var()`, and there is no cascade question here to get wrong.
-      expect(cssRule(".speech-bar")).toMatch(/border-bottom:\s*1px solid/);
     } finally {
       drop();
     }

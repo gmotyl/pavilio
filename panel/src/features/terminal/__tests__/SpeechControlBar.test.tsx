@@ -17,8 +17,6 @@
  * `TerminalView.speechRow.test.tsx` carries the rest of that contract; what
  * stays here is the bar's own root element.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
@@ -247,34 +245,6 @@ async function settleTerminal(): Promise<void> {
   });
 }
 
-// Walked at test time, exactly as `CellSpeakButton.test.tsx` walks it:
-// `src/features/terminal/__tests__` → `src/index.css`. Comments are stripped
-// first — the stylesheet documents every rule, and a comment sitting in front
-// of one would otherwise be read as part of its selector list.
-const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8").replace(
-  /\/\*[\s\S]*?\*\//g,
-  "",
-);
-
-/**
- * The declarations the stylesheet makes for one exact selector, in cascade
- * order. Flat blocks only; `@keyframes` bodies match as their own inner blocks
- * and are simply never selected, because no frame is spelled `.speech-bar`.
- */
-function declarationsOf(selector: string): Record<string, string> {
-  const merged: Record<string, string> = {};
-  for (const [, selectorList, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const matches = selectorList.split(",").some((one) => one.trim() === selector);
-    if (!matches) continue;
-    for (const declaration of body.split(";")) {
-      const at = declaration.indexOf(":");
-      if (at === -1) continue;
-      merged[declaration.slice(0, at).trim()] = declaration.slice(at + 1).trim();
-    }
-  }
-  return merged;
-}
-
 beforeEach(() => {
   // Fake clock, still advancing in real time so `waitFor` polls as before;
   // settleTerminal steps it instead of sleeping.
@@ -348,31 +318,10 @@ describe("SpeechControlBar", () => {
     expect(observedContainer.contains(screen.getByTestId("speech-bar-cell-a"))).toBe(false);
   });
 
-  // -------------------------------------------------------------------------
-  // The row's out-of-flow-ness lived in the stylesheet, and jsdom applies no
-  // stylesheet: `getComputedStyle` here reports the user-agent value and would
-  // pass whatever `.speech-bar` says. So the claim is asserted ON THE RULE —
-  // `src/index.css` is read and its declarations parsed, exactly as
-  // `CellSpeakButton.test.tsx` asserts the colour channel. This proves what the
-  // stylesheet declares, NOT what a browser paints.
-  // -------------------------------------------------------------------------
-  it("places the row before the terminal container, not over it", () => {
-    const declarations = declarationsOf(".speech-bar");
-
-    // The rule has to exist — an empty object would make every assertion below
-    // vacuously true.
-    expect(Object.keys(declarations).length).toBeGreaterThan(0);
-    // Out of the overlay stack: in flow, and in nobody's stacking order.
-    expect(declarations.position).not.toBe("absolute");
-    expect(declarations["z-index"]).toBeUndefined();
-  });
-
-  // The other half of "in flow": the row draws one hairline for its seam, and
-  // with the pane open that seam is not there to draw. Same discipline as the
-  // test above — the rule is parsed out of `src/index.css`, because
-  // `getComputedStyle` in jsdom reports the user-agent value and would pass
-  // over a stylesheet that says nothing at all.
-  it("drops the row's hairline while the answer pane is open, and keeps it while it is closed", () => {
+  // The row's place in flow, its hairline and the underline's paint are
+  // measured in `SpeechControlBar.surface.layout.test.tsx`; here, the state the
+  // row is told about the pane rides on it, and it FLIPS.
+  it("reports the open pane on the row", () => {
     const speech = speechWith();
     const view = render(
       <SpeechControlBar
@@ -383,14 +332,6 @@ describe("SpeechControlBar", () => {
         speech={speech}
       />,
     );
-
-    // Closed, the line is the row's seam against the terminal and it stays.
-    const base = declarationsOf(".speech-bar");
-    expect(base["border-bottom"]).toMatch(/^1px\s+solid\s+\S/);
-
-    // The state the stylesheet keys on rides on the row, and it FLIPS — a
-    // constant here would leave the rule below matching nothing, or matching
-    // always.
     expect(screen.getByTestId("speech-bar-cell-a")).toHaveAttribute("data-answer-open", "0");
     view.rerender(
       <SpeechControlBar
@@ -401,25 +342,7 @@ describe("SpeechControlBar", () => {
         speech={speech}
       />,
     );
-    const bar = screen.getByTestId("speech-bar-cell-a");
-    expect(bar).toHaveAttribute("data-answer-open", "1");
-
-    // The open rule exists, and it REACHES this element: a selector aimed at an
-    // attribute nobody renders would pass every assertion below on thin air.
-    const OPEN = '.speech-bar[data-answer-open="1"]';
-    expect(bar.matches(OPEN)).toBe(true);
-    const open = declarationsOf(OPEN);
-    expect(Object.keys(open).length).toBeGreaterThan(0);
-
-    // The line goes...
-    expect(open["border-bottom-color"]).toBe("transparent");
-
-    // ...and nothing else does. The 1px stays in the box, so opening the pane
-    // moves no edge and provokes no fit — see the rule's own note.
-    expect(open["border-bottom"]).toBeUndefined();
-    expect(open["border-bottom-width"]).toBeUndefined();
-    expect(open["border-bottom-style"]).toBeUndefined();
-    expect(open.border).toBeUndefined();
+    expect(screen.getByTestId("speech-bar-cell-a")).toHaveAttribute("data-answer-open", "1");
   });
 
   it("underline has one equal-width block per unit", () => {
@@ -1035,8 +958,6 @@ describe("SpeechControlBar", () => {
     expect(speech.onPause).not.toHaveBeenCalled();
     expect(speech.onResume).not.toHaveBeenCalled();
     expect(speech.onSpeak).not.toHaveBeenCalled();
-    // Not clickable to the eye either.
-    expect(declarationsOf(".speech-bar-seg").cursor).toBeUndefined();
   });
 
   it("underline blocks carry the five segment states", () => {
@@ -1062,26 +983,9 @@ describe("SpeechControlBar", () => {
       "cold",
       "played",
     ]);
-    // Each state paints the colour the mockup specifies: played/ready soft
-    // green, playing full green, warming red, cold dark.
-    const colourOf = (state: string): string => {
-      const rule = declarationsOf(`.speech-bar-seg[data-segment="${state}"]`);
-      return (rule.background ?? rule["background-color"] ?? "").replace(/\s+/g, " ");
-    };
-    const full = colourOf("playing");
-    expect(full).toBe("var(--speech-seg)");
-    expect(colourOf("warming")).toBe("var(--red)");
-    expect(colourOf("cold")).toBe("#0b0b0d");
-    for (const soft of [colourOf("ready"), colourOf("played")]) {
-      expect(soft).toMatch(/^color-mix\(.*var\(--speech-seg\).*\)$/);
-      expect(soft).not.toBe(full);
-    }
-    // Soft is a partial mix, not the full colour in disguise.
-    expect(colourOf("ready")).toMatch(/var\(--speech-seg\) (?:[1-9]|[1-8]\d|9[0-4])(?:\.\d+)?%/);
-    expect(colourOf("played")).toBe(colourOf("ready"));
   });
 
-  it("a fully buffered underline has no gaps between blocks", () => {
+  it("a fully buffered underline's blocks tile the strip", () => {
     const all = units(200, 200, 200);
     for (const unit of all) warm.add(unit.text);
     const speech = speechWith({
@@ -1097,19 +1001,6 @@ describe("SpeechControlBar", () => {
     // Blocks tile the strip exactly...
     const total = [0, 1, 2].reduce((sum, index) => sum + widthOf("cell-a", index), 0);
     expect(total).toBeCloseTo(100, 1);
-    // ...and the stylesheet puts nothing between them: no gap, no padding,
-    // no radius or outline that would cut the line into dashes. A 4px line.
-    const strip = declarationsOf(".speech-bar-scrub");
-    expect(strip.gap ?? "0").toMatch(/^0(px)?$/);
-    expect(strip.padding ?? "0").toMatch(/^0(px)?( 0(px)?)*$/);
-    expect(strip.height).toBe("4px");
-    const block = declarationsOf(".speech-bar-seg");
-    expect(block["border-radius"] ?? "0").toMatch(/^0(px)?$/);
-    expect(block["box-shadow"]).toBeUndefined();
-    expect(block.margin).toBeUndefined();
-    for (const state of ["ready", "played"]) {
-      expect(declarationsOf(`.speech-bar-seg[data-segment="${state}"]`)["box-shadow"]).toBeUndefined();
-    }
   });
 
   it("a cell with no utterance carries the transport, disabled", () => {

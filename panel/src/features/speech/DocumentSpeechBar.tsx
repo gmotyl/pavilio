@@ -5,19 +5,13 @@ import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { formatBytes } from "./formatBytes";
 import { clearPage, loadPageList, pageCachedShare, subscribePageCache } from "./pageCache";
+import { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } from "./rowClasses";
 import { SpeechRow } from "./SpeechRow";
 import { usePageSpeech, usePanelSpeech } from "./SpeechHostProvider";
 import { useUnitSteps } from "./useUnitSteps";
 import { usePocketVoicesSnapshot } from "./usePocketVoices";
 import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
 import { projectOfDocVoice, voiceForDocKey } from "./voices";
-
-const LABEL_STYLE = {
-  fontSize: 12,
-  color: "var(--text-muted)",
-  whiteSpace: "nowrap",
-  flex: "0 0 auto",
-} as const;
 
 /**
  * The page cache toggle's label per state: it names the state AND what a click
@@ -136,6 +130,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
       voice={voice}
       project={projectOfDocVoice(docKey)}
       testIdPrefix="document-speech-bar"
+      surface="page"
       hintUnit={hintUnit}
       stepControls={unitSteps}
       lead={
@@ -147,7 +142,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
           data-testid={`speech-bar-page-cache-${docKey}`}
           // Styled with the cell's speech-mode looks: on is green, off dimmed.
           data-page-cache={cacheState}
-          className="speech-bar-btn"
+          className={PAGE_LEAD_BUTTON}
           onClick={() => setCacheEnabled((enabled) => !enabled)}
         >
           <HardDrive size={17} />
@@ -155,7 +150,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
       }
       middleExtra={
         units.length > 0 ? (
-          <span data-testid={`speech-bar-cached-${docKey}`} style={LABEL_STYLE}>
+          <span data-testid={`speech-bar-cached-${docKey}`} className="text-[12px] text-(--text-muted) whitespace-nowrap flex-none">
             {cached > 0
               ? `${cached} of ${units.length} cached · ${formatBytes(bytes)}`
               : clearFailed
@@ -170,7 +165,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
           title="Clear this page's cached audio"
           aria-label="Clear this page's cached audio"
           data-testid={`speech-bar-clear-cache-${docKey}`}
-          className="speech-bar-btn"
+          className={PAGE_TRAIL_BUTTON}
           disabled={clearing || nothingToClear}
           onClick={() => void clearCache()}
         >

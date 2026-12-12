@@ -1033,9 +1033,10 @@ describe("rendering", () => {
       };
 
       it("paints the pane on the speech surface, not the terminal ground", () => {
-        // Quoted from the row's own rule rather than repeated as a literal, so
-        // the two grounds cannot drift apart without this failing.
-        const row = background(".speech-bar");
+        // Quoted from the token the row paints with (`--speech-surface`, held to
+        // the row by `SpeechControlBar.surface.layout.test.tsx`) rather than
+        // repeated as a literal, so the two grounds cannot drift apart.
+        const row = cssRule(":root").match(/--speech-surface:\s*([^;]+)/)?.[1].trim() ?? null;
         expect(row).not.toBeNull();
         // The stylesheet leaves the pane transparent, so a body faded by the
         // project's answer opacity shows the terminal through it; at the

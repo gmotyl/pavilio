@@ -1,6 +1,7 @@
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { nextRatePreset, rateFor, setProjectRate } from "./rate";
+import { ROW_BUTTON, SILENT_PHONE_HIDDEN } from "./rowClasses";
 
 /** `1.0×`-style label: one decimal, so 1 reads `1.0×` and 1.3 reads `1.3×`. */
 export function rateLabel(rate: number): string {
@@ -24,8 +25,7 @@ export function RateButton({ project, testId }: { project: string; testId?: stri
       title={name}
       aria-label={name}
       data-testid={testId ?? `speech-bar-rate-${project}`}
-      className="speech-bar-btn speech-bar-rate"
-      style={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+      className={`${ROW_BUTTON} ${SILENT_PHONE_HIDDEN} text-[12px] tabular-nums`}
       onClick={() => setProjectRate(project, nextRatePreset(rate))}
     >
       {label}

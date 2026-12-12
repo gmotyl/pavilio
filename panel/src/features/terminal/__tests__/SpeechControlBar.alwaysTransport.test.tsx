@@ -21,22 +21,16 @@
  * open. The transport is DISABLED until the first answer, because reasons one
  * and two still hold — and "disabled" says *not yet* where hiding said *never*.
  *
- * ## Why the height is measured rather than reasoned about
+ * ## Where the height is measured
  *
  * The row is in flow and reserved from mount precisely so its height never
  * changes: `TerminalView` runs an uncoalesced `ResizeObserver(() =>
  * inst.fit())`, and `fit()` SIGWINCHes the PTY unconditionally, on top of an
  * unfixed codex resize bug. Putting the pills and the strip in the same line
- * is exactly the kind of change that grows a row, so the claim is measured:
- * the real `src/index.css` is put in the document and `getComputedStyle` is
- * asked, on the real rendered elements, in both states. jsdom lays nothing
- * out, so what this proves is the CASCADE — the height the row resolves to and
- * the floor its flex line can be squeezed to — not what a browser paints. That
- * is the same discipline `SpeechControlBar.test.tsx` uses for the row's
- * position and its hairline.
+ * is exactly the kind of change that grows a row, so the claim is measured in
+ * real Chromium — `SpeechControlBar.surface.layout.test.tsx` holds the row's
+ * height across the first answer and its fit on a narrow tile.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -179,58 +173,6 @@ const pillLabels = (): string[] =>
   screen
     .queryAllByTestId(new RegExp(`^speech-bar-launch-${SESSION}-\\d+$`))
     .map((pill) => pill.textContent ?? "");
-
-// ---------------------------------------------------------------------------
-// The measurement rig. The real stylesheet goes into the document, so the
-// selectors that decide the row's size are the shipped ones and the elements
-// they match are the rendered ones.
-// ---------------------------------------------------------------------------
-
-const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8");
-
-function useRealStylesheet(): () => void {
-  const style = document.createElement("style");
-  style.textContent = css;
-  document.head.append(style);
-  return () => style.remove();
-}
-
-/** A computed length in px, as a number. `auto` and the unset case are null. */
-function px(value: string): number | null {
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-/**
- * The narrowest the row's flex line can be squeezed to, in px.
- *
- * A child that cannot shrink (`flex-shrink: 0`) contributes its own width; one
- * that can contributes its `min-width`, which is the floor a flex item is
- * allowed to be pressed to. Add the gaps between them and the row's own
- * padding and the result is the width below which the line stops fitting —
- * which is the only honest spelling of "nothing overflows" available without a
- * layout engine.
- */
-function minimumRowWidth(row: HTMLElement): number {
-  const rowStyle = getComputedStyle(row);
-  const children = [...row.children] as HTMLElement[];
-  const gap = px(rowStyle.gap) ?? 0;
-  const padding = (px(rowStyle.paddingLeft) ?? 0) + (px(rowStyle.paddingRight) ?? 0);
-
-  const content = children.reduce((sum, child) => {
-    const style = getComputedStyle(child);
-    if (style.display === "none") return sum;
-    const floor =
-      (px(style.flexShrink) ?? 1) === 0 ? (px(style.width) ?? 0) : (px(style.minWidth) ?? 0);
-    return sum + floor;
-  }, 0);
-
-  const gaps = Math.max(children.filter((c) => getComputedStyle(c).display !== "none").length - 1, 0);
-  return content + gaps * gap + padding;
-}
-
-const rowOf = (): HTMLElement =>
-  screen.getByTestId(`speech-bar-${SESSION}`).querySelector(".speech-bar-row") as HTMLElement;
 
 beforeEach(() => {
   // Fake clock, still advancing in real time so `waitFor` polls as before;
@@ -432,106 +374,5 @@ describe("the bar always carries the eye and the transport", () => {
     });
     expect(screen.queryByTestId(`answer-pane-${SESSION}`)).not.toBeNull();
     expect(screen.queryByTestId(`answer-pane-waiting-${SESSION}`)).toBeInTheDocument();
-  });
-
-  /**
-   * The hard constraint. The row is a fixed rail spent at mount; carrying the
-   * pills AND the strip must not grow it, and must not push the line wider
-   * than it already goes once the cell has spoken.
-   */
-  describe("the row does not grow to hold both", () => {
-    let dropStylesheet: () => void;
-
-    beforeEach(() => {
-      dropStylesheet = useRealStylesheet();
-    });
-
-    afterEach(() => {
-      dropStylesheet();
-    });
-
-    /**
-     * Nothing in the row's flex line is taller than the row's content box.
-     *
-     * `.speech-bar-row` is 56px with `padding: 6px 8px`, and Tailwind's
-     * preflight — `index.css` line 3 is `@import "tailwindcss"` — sets
-     * `box-sizing: border-box` on everything, so that 56 INCLUDES the padding
-     * and the content box is 56 - 6 - 6 = 44px, one `.speech-bar-btn` tall.
-     *
-     * DEFENDS THE EMPTY STATE. This loop used to live at the end of the test
-     * below and therefore ran only AFTER the rerender into the spoken row — so
-     * a 60x60 child injected into the EMPTY row left all nine tests in this
-     * file green. The empty row is the one this branch changed: it now carries
-     * the launcher pills AND a disabled transport on the same rail, which is
-     * precisely where a child that does not fit would be introduced.
-     */
-    function expectNothingTallerThanTheContentBox(): void {
-      const contentHeight = 56 - 6 - 6;
-      for (const child of [...rowOf().children] as HTMLElement[]) {
-        const height = px(getComputedStyle(child).height);
-        if (height === null) continue;
-        expect(height).toBeLessThanOrEqual(contentHeight);
-      }
-    }
-
-    it("the row's height is the same before and after the first answer", () => {
-      const view = renderBar(speechWith());
-      const empty = getComputedStyle(rowOf());
-      const emptyHeight = empty.height;
-
-      // The rule reached this element at all — a stylesheet that failed to
-      // parse would report the user-agent value and pass on thin air.
-      expect(emptyHeight).toBe("56px");
-      // And the line cannot wrap onto a second one, which is the only other
-      // way a fixed-height row grows its content past its box.
-      expect(empty.flexWrap).toBe("nowrap");
-      // No child of the EMPTY row can push the height from inside — asked
-      // here, before anything is swapped out, and again after the rerender.
-      expectNothingTallerThanTheContentBox();
-
-      view.rerender(
-        <SpeechControlBar
-          sessionId={SESSION}
-          speech={spokenSpeech()}
-          answerOpen={false}
-          onToggleAnswer={noop}
-          send={noSend}
-        />,
-      );
-
-      const spoken = getComputedStyle(rowOf());
-      expect(spoken.height).toBe(emptyHeight);
-      expect(spoken.flexWrap).toBe("nowrap");
-
-      // ...and the same of the spoken row, whose children are not the same
-      // boxes: the scrubber has segments now and the pills are gone.
-      expectNothingTallerThanTheContentBox();
-    });
-
-    it("the empty row's line is no wider than the one the cell already carries", () => {
-      const view = renderBar(speechWith());
-      const withPills = minimumRowWidth(rowOf());
-
-      view.rerender(
-        <SpeechControlBar
-          sessionId={SESSION}
-          speech={spokenSpeech()}
-          answerOpen={false}
-          onToggleAnswer={noop}
-          send={noSend}
-        />,
-      );
-      const withScrubber = minimumRowWidth(rowOf());
-
-      // The floor is a real number, not an accident of everything computing
-      // to zero: the fixed controls alone are 44px each.
-      expect(withPills).toBeGreaterThan(44);
-      // The empty row carries one more box than the spoken one, and squeezes
-      // no wider: the pills and the collapsed scrubber both floor at zero, so
-      // what is left is the same fixed rail the cell lives with once it has
-      // answered. A narrow cell is therefore no worse off before the first
-      // answer than after it.
-      expect(withPills).toBeLessThanOrEqual(withScrubber);
-    });
   });
 });

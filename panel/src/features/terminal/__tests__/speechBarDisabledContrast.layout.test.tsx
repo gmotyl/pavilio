@@ -4,7 +4,7 @@
  * The row's own rule says the transport is disabled rather than hidden before
  * the first answer, and says why in as many words: *"Disabled says **not yet**
  * where hiding said **never**."* That sentence has been false in the rendering
- * since the row was built. `.speech-bar-btn[disabled]` is `opacity: 0.32`, and
+ * since the row was built. A disabled row button was `opacity: 0.32`, and
  * over the row's `#17171d` the glyph composites to `rgb(66,65,68)` — a contrast
  * ratio of 1.76:1 against its own background.
  *
@@ -19,42 +19,33 @@
  * Disabled still reads as disabled: the enabled glyph is 6.43:1, and the state
  * keeps its other two signals — no hover response, and `cursor: default`.
  *
- * ## What this proves, and what it does not
+ * ## What this proves
  *
- * jsdom lays nothing out and composites nothing, so this is the CASCADE and the
- * arithmetic, in the same discipline `SpeechControlBar.alwaysTransport.test.tsx`
- * uses for the row's height: the shipped `src/index.css` goes into the document
- * and `getComputedStyle` is asked on real elements. It cannot prove what a
- * screen paints. It can prove that the two numbers a painter would combine are
- * not the two that produced 1.76:1.
- *
- * `color` comes back from jsdom as the literal `var(--text-secondary)` — it
- * resolves custom properties on the element that DECLARES them, not through a
- * `var()` in a longhand — so the token is read off `:root` and substituted
- * here. That substitution is the one hand-done step, and it is the same one the
- * browser makes.
+ * Measured in real Chromium on the rendered row: the glyph's colour and
+ * opacity on a disabled and an enabled control, and the row's ground, all as
+ * the browser computes them. The composite is the one hand-done step — the
+ * same blend the painter makes.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { renderAtWidth } from "../../../test/layoutHarness";
+import { makeSpeech } from "../../speech/__tests__/speech.harness";
 
-const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8");
+vi.mock("../terminalInstances", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../terminalInstances")>()),
+  acquireTerminal: () => {
+    throw new Error("the row must not acquire a terminal");
+  },
+  releaseTerminal: () => {},
+  sendDismiss: () => {},
+  THEME: new Proxy({}, { get: () => "#000000" }),
+  followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
+}));
+
+const { SpeechControlBar } = await import("../SpeechControlBar");
 
 /** WCAG 2.1 SC 1.4.11, non-text contrast. */
 const UI_CONTRAST_FLOOR = 3;
-
-let stylesheet: HTMLStyleElement;
-
-beforeEach(() => {
-  stylesheet = document.createElement("style");
-  stylesheet.textContent = css;
-  document.head.append(stylesheet);
-});
-
-afterEach(() => {
-  stylesheet.remove();
-  document.body.replaceChildren();
-});
 
 type Rgb = [number, number, number];
 
@@ -87,30 +78,35 @@ const contrast = (a: Rgb, b: Rgb): number => {
 const composite = (fg: Rgb, bg: Rgb, alpha: number): Rgb =>
   fg.map((c, i) => c * alpha + bg[i] * (1 - alpha)) as Rgb;
 
-/** The row and one control inside it, styled by the shipped sheet. */
-function renderControl(disabled: boolean): { glyph: Rgb; row: Rgb; alpha: number } {
-  const bar = document.createElement("div");
-  bar.className = "speech-bar";
-  const button = document.createElement("button");
-  button.className = "speech-bar-btn";
-  if (disabled) button.setAttribute("disabled", "");
-  bar.append(button);
-  document.body.append(bar);
-
+/**
+ * A silent cell's row: its answer steps are disabled, its eye is enabled, and
+ * both are plain row buttons in the secondary ink.
+ */
+async function renderControl(disabled: boolean): Promise<{ glyph: Rgb; row: Rgb; alpha: number }> {
+  cleanup();
+  await renderAtWidth(
+    <SpeechControlBar
+      sessionId="cell-a"
+      answerOpen={false}
+      onToggleAnswer={() => {}}
+      send={() => true}
+      speech={makeSpeech()}
+    />,
+    { viewport: 1280 },
+  );
+  const button = screen.getByTestId(disabled ? "speech-bar-previous-cell-a" : "speech-bar-eye-cell-a");
+  expect((button as HTMLButtonElement).disabled).toBe(disabled);
   const buttonStyle = getComputedStyle(button);
-  // See the note on this file: jsdom hands `var(--text-secondary)` back
-  // unresolved from a longhand, so the token is read where it is declared.
-  const token = getComputedStyle(document.documentElement).getPropertyValue("--text-secondary");
   return {
-    glyph: parseRgb(token),
-    row: parseRgb(getComputedStyle(bar).backgroundColor),
+    glyph: parseRgb(buttonStyle.color),
+    row: parseRgb(getComputedStyle(screen.getByTestId("speech-bar-cell-a")).backgroundColor),
     alpha: Number(buttonStyle.opacity),
   };
 }
 
 describe("a disabled control on the speech row stays visible", () => {
-  it("clears the non-text contrast floor against the row it sits on", () => {
-    const { glyph, row, alpha } = renderControl(true);
+  it("clears the non-text contrast floor against the row it sits on", async () => {
+    const { glyph, row, alpha } = await renderControl(true);
 
     // The state IS dimmed — this is not a test that deletes the distinction.
     expect(alpha).toBeLessThan(1);
@@ -119,9 +115,9 @@ describe("a disabled control on the speech row stays visible", () => {
     expect(contrast(painted, row)).toBeGreaterThanOrEqual(UI_CONTRAST_FLOOR);
   });
 
-  it("still reads as weaker than an enabled control", () => {
-    const disabled = renderControl(true);
-    const enabled = renderControl(false);
+  it("still reads as weaker than an enabled control", async () => {
+    const disabled = await renderControl(true);
+    const enabled = await renderControl(false);
 
     // "Disabled says not yet" needs BOTH halves: legible, and legibly less.
     // Without this a fix could satisfy the floor by simply deleting the dim.

@@ -39,6 +39,7 @@ vi.mock("../../speech/synth", async (importOriginal) => ({
 
 const { SpeechControlBar } = await import("../SpeechControlBar");
 const { SpeechRow } = await import("../../speech/SpeechRow");
+const { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } = await import("../../speech/rowClasses");
 
 const KEY = "cell-a";
 
@@ -373,9 +374,9 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
         project="alpha"
         testIdPrefix="document-speech-bar"
         stepControls={{ onPrevUnit: () => {}, onNextUnit: () => {}, canPrevUnit: false, canNextUnit: false }}
-        lead={<button type="button" className="speech-bar-btn" data-page-cache="on" data-testid="page-lead" />}
+        lead={<button type="button" className={PAGE_LEAD_BUTTON} data-page-cache="on" data-testid="page-lead" />}
         middleExtra={<span data-testid="page-cached">0 of 3 cached</span>}
-        trail={<button type="button" className="speech-bar-btn" data-testid="page-clear" />}
+        trail={<button type="button" className={PAGE_TRAIL_BUTTON} data-testid="page-clear" />}
       />
     );
     for (const width of [1280, 768, 360]) {

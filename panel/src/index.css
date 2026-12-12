@@ -34,17 +34,22 @@
   --purple: #a78bfa;
 
   /* The speech surface's green — Tokyo-Night #9ece6a, the one colour the row
-     took from the mockup rather than from the tokens above (see the note on
-     `.speech-bar`). It is a TOKEN now because the scrubber is no longer the
+     took from the mockup rather than from the tokens above (see the note in
+     `SpeechRow.tsx`). It is a TOKEN now because the scrubber is no longer the
      only thing drawn in it: the answer pane's waiting wave is the same
      segments in another shape, and a literal repeated in a second place is a
      second place to forget. Named for the segment because that is what it
-     paints — `.speech-bar-seg` and the wave's crests.
+     paints — the scrubber's segments (`SpeechTransport.tsx`) and the wave's
+     crests.
 
      Only the segments moved to it. The rest of the speech surface's greens —
      the speak control, the activity LED, the speech mode control — are the same hue
      for their own reasons and are not this token's to change. */
   --speech-seg: #9ece6a;
+
+  /* The speech surface's ground: the cell's speech row and the answer pane
+     under it read as one surface, against the xterm's own #1a1b26. */
+  --speech-surface: #17171d;
 
   --heading-h1: #e5a84b;
   --heading-h2: #e0815c;
@@ -655,18 +660,17 @@ input[type="checkbox"] {
    it is there (it is only there while the cell speaks); the bar's play button
    pulses while an unheard answer is ready, for its first ten seconds
    (`speechPulse` ANDed with `useReadyPulseWindow` in `SpeechControlBar.tsx`).
-   Different reasons, one rule: a second copy of the declaration is a second
-   thing to keep in sync, and that includes whatever this rule grows later.
+   Different reasons, one value: `--animate-speech-pulse`, which this rule and
+   the play button's `animate-speech-pulse` both read, so the two cannot drift.
 
-   Both stop under `prefers-reduced-motion`, together, in the query at the FOOT
-   of this file — one query for both, so the two can never disagree. */
-.terminal-speak[data-pulse="1"],
-.speech-bar-primary[data-pulse="1"] {
-  animation: terminal-led-pulse-attention 0.8s ease-in-out infinite;
+   Both stop under `prefers-reduced-motion`: this one in the query at the FOOT
+   of this file, the play button by its own `motion-reduce:` utility. */
+@theme {
+  --animate-speech-pulse: terminal-led-pulse-attention 0.8s ease-in-out infinite;
 }
 
-.speech-bar-primary[data-pulse="0"] {
-  animation: none;
+.terminal-speak[data-pulse="1"] {
+  animation: var(--animate-speech-pulse);
 }
 
 /* The header disclosure used to take the same green plus a fill under
@@ -674,8 +678,8 @@ input[type="checkbox"] {
    green survived a pointer. Both are gone with the attribute: the control no
    longer reports arming, and nothing in the panel writes `data-armed` any more
    (the bar's mode control reports `data-speech-mode`), so neither rule could
-   ever match again. The bar keeps the green — see
-   `.speech-bar-btn[data-speech-mode="autoplay"]` below.
+   ever match again. The bar keeps the green — see `SPEECH_MODE_LOOKS` in
+   `features/speech/rowClasses.ts`.
 
    Hover feedback like the sibling header buttons. The speak control always
    stands on its fill, so only the disclosure takes it. */
@@ -711,471 +715,9 @@ input[type="checkbox"] {
   height: 0;
 }
 
-/* ---------------------------------------------------------------------------
-   Speech control bar — layout A of
-   `projects/pavilio/mockups/2026-09-14-speech-control-bar-options.html`: one
-   56px rail with 44px tap targets, sitting between the cell header and the
-   xterm.
-
-   IN FLOW, and that is not a style choice either. `TerminalView` runs
-   `new ResizeObserver(() => inst.fit())` with no coalescing, and `inst.fit()`
-   refreshes the terminal AND sends a PTY resize even when nothing changed. The
-   bar used to float over the xterm to keep that from firing when a control
-   appeared. Its height is now RESERVED FROM MOUNT instead, which cuts the same
-   chain at its first link: the observed box is settled before the cell has
-   spoken, so no arrival can change it. The one remaining trigger is the user's
-   own hide toggle, which `TerminalView` answers with a single deliberate fit.
-
-   The card chrome goes with the overlay. Nothing sits behind an in-flow row to
-   blur, and a floating panel's radius and drop shadow would draw an edge where
-   there is now a seam. What separates the row from the terminal is ground
-   colour — #17171d, the speech surface, against the xterm's own #1a1b26 — with
-   one hairline for the seam itself.
-
-   Tokens are the panel's own (index.css `:root`) rather than the mockup's
-   literals; the one exception is the green, which is the Tokyo-Night #9ece6a
-   the speak control and the activity LED already share. */
-.speech-bar {
-  flex: 0 0 auto;
-  /* The row's compaction (below) keys off THIS box, not the viewport: a tile in
-     a many-column grid is far narrower than the screen and its cell clips
-     (`overflow-hidden`), so a viewport query would leave a 160-400px tile
-     wearing the 424px desktop row and cut the eye off. Inline-size only: the
-     width never depends on the row's content, which is what makes it safe. */
-  container-type: inline-size;
-  background: #17171d;
-  border-bottom: 1px solid var(--border-strong);
-}
-
-/* ...except when the pane is open. The hairline above is the row's seam
-   against the XTERM; the pane is absolutely positioned at the terminal area's
-   `top: 0`, which is that very edge, and it paints the row's own #17171d. So
-   with the pane open the line is not a seam between two surfaces — it is a
-   break drawn across the middle of one, which is exactly what "the bar and the
-   open pane read as one surface" rules out.
-
-   The COLOUR goes, not the border. `border-bottom: 0` would take a pixel out
-   of the row's height every time the pane opened, and the terminal wrapper
-   under it would change size — the uncoalesced `ResizeObserver` in
-   `TerminalView` answers that with `inst.fit()` and a PTY resize, which is the
-   chain the whole in-flow row exists to avoid. Transparent keeps the box
-   exactly where it was and lets the row's background paint through, because a
-   background fills the border box. */
-.speech-bar[data-answer-open="1"] {
-  border-bottom-color: transparent;
-}
-
-/* The document speech bar under a viewer's action row. The cell's #17171d
-   ground and xterm seam mean nothing on a page, so here the bar is a surface
-   card in the panel's own tokens. `width: 0; min-width: 100%`
-   spans the action row without ever widening it. The card rule names the
-   bar as the wrapper's child rather than `.speech-bar`, so the cell bar's
-   rule stays the only `.speech-bar` block (BootLegend reads it as such). */
-.viewer-speech-bar {
-  width: 0;
-  min-width: 100%;
-}
-
-.viewer-speech-bar > * {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-}
-
-.viewer-speech-bar .speech-bar-btn:hover:not([disabled]) {
-  background: var(--bg-hover);
-}
-
-/* The page's sticky speech row host (`PageSpeechRowHost`): a block child of
-   the viewer's scrolled content, so it sticks to the top of the scroll area
-   (the viewer sets `top` below any sticky chrome) and is as wide as the page.
-   Painted on the page's ground, above the page text and the ▶ layer
-   (`.play-from-here` is z-index 1). Empty — the page not playing — it has no
-   height. In it the bar is a plain block: the toolbar-fitting width above
-   would only cap it. */
-.page-speech-row-host {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: var(--bg-base);
-}
-
-.page-speech-row-host:not(:empty) {
-  padding-bottom: 8px;
-}
-
-.page-speech-row-host > .viewer-speech-bar {
-  width: auto;
-  min-width: 0;
-}
-
-.speech-bar-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  height: 56px;
-}
-
-.speech-bar-btn {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition:
-    color 200ms ease,
-    background 200ms ease;
-}
-
-.speech-bar-btn:hover:not([disabled]) {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-primary);
-}
-
-/* Dimmed, but still THERE. 0.32 composited the glyph to `rgb(66,65,68)` over
-   the row's #17171d — 1.76:1, well under the 3:1 WCAG asks of a non-text
-   control — which made "disabled" render as "absent" and falsified the row's
-   own rule, that disabled says *not yet* where hiding said *never*. It was a
-   faint smudge on a monitor and nothing at all on a phone: Greg reported the
-   transport arrows as gone on mobile, and at 390x844 they were laid out
-   exactly where the desktop puts them, unclipped, and merely disabled.
-
-   0.6 puts the glyph at 3.13:1. The state is still obviously the weaker one —
-   enabled is 6.43:1 — and it keeps its two other signals, no hover response
-   and `cursor: default`. `speechBarDisabledContrast.test.ts` pins both halves,
-   so a later nudge in either direction has to argue with a number. */
-.speech-bar-btn[disabled] {
-  opacity: 0.6;
-  cursor: default;
-}
-
-/* The speech mode control, one look per `data-speech-mode`. `off` dims only
-   the glyph, at the disabled floor's 0.6 (3.13:1, see above) so it reads as
-   "nothing happening here" without reading as unclickable — the button keeps
-   its hover fill and pointer, and a hover lifts the glyph back. `armed` takes
-   the green ink alone: the cell is preloading, not speaking. `autoplay` reads
-   the same as the header toggle used to: the same green, the same fill. The
-   eye, while the answer pane is open, wears that pressed state too. The page
-   row's cache toggle (`data-page-cache`) borrows two of these looks: `off`
-   dims like a cell with speech off, `on` takes the armed green ink. */
-.speech-bar-btn[data-speech-mode="off"] svg,
-.speech-bar-btn[data-page-cache="off"] svg {
-  opacity: 0.6;
-  transition: opacity 200ms ease;
-}
-
-.speech-bar-btn[data-speech-mode="off"]:hover svg,
-.speech-bar-btn[data-page-cache="off"]:hover svg {
-  opacity: 1;
-}
-
-.speech-bar-btn[data-speech-mode="armed"],
-.speech-bar-btn[data-page-cache="on"] {
-  color: #9ece6a;
-}
-
-.speech-bar-btn[data-speech-mode="autoplay"],
-.speech-bar-btn[data-open="1"] {
-  color: #9ece6a;
-  background: rgba(158, 206, 106, 0.16);
-}
-
-/* The primary control borrows the speak button's colour channel wholesale —
-   green for "something here is unheard", red for "blocked on synthesis" — so
-   the bar and the header never disagree about where the audio is. */
-.speech-bar-primary[data-speech="ready"],
-.speech-bar-primary[data-speech="speaking"],
-.speech-bar-primary[data-speech="paused"],
-.speech-bar-primary[data-speech="heard"] {
-  color: #9ece6a;
-  background: var(--green-dim);
-}
-
-.speech-bar-primary[data-speech="preparing"],
-.speech-bar-primary[data-speech="stalled"] {
-  color: var(--red);
-  background: var(--red-dim);
-}
-
-/* A reply still on its way, after the user pressed the transport and took the
-   pane's body back to the text. A ring rather than a fill or a pulse: the fill
-   is already spoken for by the colour channel above, and the pulse by
-   `data-pulse` — this has to be legible ON TOP of whichever of those the button
-   is wearing, so it takes the one channel neither of them uses. */
-.speech-bar-primary[data-pending="1"] {
-  box-shadow: 0 0 0 1px rgba(158, 206, 106, 0.55);
-}
-
-/* The two separators are 1px items that each add a gap: with them the row's
-   fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
-   clip the eye. Below 424px the buttons' own gaps do the separating (the
-   mockup draws none). */
-@container (max-width: 423px) {
-  .speech-bar-sep {
-    display: none;
-  }
-}
-
-.speech-bar-sep {
-  width: 1px;
-  height: 22px;
-  flex: 0 0 auto;
-  background: var(--border-subtle);
-}
-
-/* The buffering underline: a 4px read-out of the units, no gaps, not a
-   control. Blocks are equal and sit flush so a fully buffered answer reads as
-   one continuous green line. */
-.speech-bar-scrub {
-  /* Out of flow, along the row's bottom edge: the underline sits BENEATH the
-     buttons, as in the mockup, and takes no width from them. Inline it was a
-     60px-minimum flex item, which put the row's fixed content at ~410px and
-     clipped the eye off a 360px phone. The row's own padding (6px+) is deeper
-     than the 4px line, so it never touches a button. */
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  height: 4px;
-  padding: 0;
-  background: var(--bg-elevated);
-}
-
-/* ...but not before the cell has spoken: no units, no segments, nothing to
-   draw — and the launcher pills share the line. Gone rather than a bare 4px
-   rail. The row is a fixed 56px either way. */
-.speech-bar-scrub[data-empty="1"] {
-  display: none;
-}
-
-/* One block per speech unit. The axis is UNITS, not seconds: a response is
-   many synthesized files. Colours: ready/played soft green, playing full green,
-   warming red (synthesis in flight), cold dark (nothing requested). No cursor,
-   no outline except the hint, no radius: the blocks are not clickable and must tile flush. */
-.speech-bar-seg {
-  height: 100%;
-  background: #0b0b0d;
-}
-
-.speech-bar-seg[data-segment="played"],
-.speech-bar-seg[data-segment="ready"] {
-  background: color-mix(in srgb, var(--speech-seg) 45%, transparent);
-}
-
-.speech-bar-seg[data-segment="warming"] {
-  background: var(--red);
-}
-
-.speech-bar-seg[data-segment="cold"] {
-  background: #0b0b0d;
-}
-
-.speech-bar-seg[data-segment="playing"] {
-  background: var(--speech-seg);
-}
-
-/* The block a hovered page block would start at (`PlayFromHere`). Outline, not
-   border, so the block keeps its width. */
-.speech-bar-seg[data-hint] {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* The launchers, which fill the row until the cell has spoken — where the
-   scrubber sits afterwards, and taking its place in the flex line: `1 1 auto`,
-   so the pills occupy the rail rather than huddling beside the arm switch.
-
-   It SCROLLS rather than wraps. The row is a fixed 56px, spent at mount so a
-   first utterance resizes nothing; a wrapping strip would grow that row on a
-   narrow cell with six launchers configured, which is the one thing the row
-   exists not to do. `scrollbar-width: none` because the strip is 44px tall and
-   a scrollbar inside it would eat the pills. */
-.speech-bar-launchers {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 44px;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-/* One pill per configured launcher: the name, over the bar's own ground. Sized
-   from the text rather than the 44px square the transport buttons use — a
-   launcher is read before it is pressed, and a name under a 44px square would
-   be unreadable. `flex: 0 0 auto` keeps a long list scrolling instead of
-   squeezing every pill into an ellipsis. */
-.speech-bar-launch {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 11px;
-  line-height: 1;
-  padding: 7px 12px;
-  flex: 0 0 auto;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    color 200ms ease,
-    background 200ms ease,
-    border-color 200ms ease;
-}
-
-/* Every pill wearing this class is live: the launchers on a cell that has not
-   launched, and the single `start` pill that stands in their place once one
-   has. Nothing renders a disabled one any more, so the hover lift needs no
-   `:not([disabled])` guard and the greyed spent-pill rule that used to sit
-   below it is gone with the state it described. */
-.speech-bar-launch:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-/* ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one
-   dimming rule (opacity 0.6, see `.speech-bar-btn[disabled]`) and drops to the
-   neutral secondary ink: a button with no neighbour is "nothing there", never
-   an alarm, so it is neither green nor the warming red. The hover rule is
-   restated because `.speech-bar-btn:hover:not([disabled])` would turn the
-   green glyph white. */
-.speech-bar-btn.speech-bar-unit-step {
-  color: var(--speech-seg);
-}
-
-.speech-bar-btn.speech-bar-unit-step[disabled] {
-  color: var(--text-secondary);
-}
-
-.speech-bar-btn.speech-bar-unit-step:hover:not([disabled]) {
-  background: color-mix(in srgb, var(--speech-seg) 14%, transparent);
-  color: var(--speech-seg);
-}
-
-/* ▶ while the next unit is still synthesizing: the buffering underline's red,
-   so the user sees the jump is not available yet. Still clickable. Disabled
-   wins (the `:not([disabled])` guard): "nothing there" is never an alarm. The
-   hover rule repeats the colour or the green hover rule above would win. */
-.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:not([disabled]),
-.speech-bar-btn.speech-bar-unit-step[data-loading="true"]:hover:not([disabled]) {
-  color: var(--red);
-}
-
-/* The eye and the answers waiting behind this one. The wrapper is the pill's
-   containing block on phones; on wider screens it is just a flex pair. */
-.speech-bar-eye-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-/* The trail — the cell's eye wrapper, the page's clear-cache icon — sits at
-   the row's right edge. The underline used to be the in-flow flex-grow item
-   that pushed it there; out of flow it pushes nothing, so the trail takes the
-   free space as an auto margin. Only the trail: the rate button never does,
-   so it stays beside the transport in every state. (It used to lead the
-   right group, which on a silent cell put it left of the launchers and, on
-   the first answer, made it jump to the eye.) The trail is one element in
-   both rows, so it is the row's last child; `:not(.speech-bar-rate)` keeps
-   a trail-less row from handing the margin back to the rate. Where the row
-   is full (compact tiles) there is no free space and this is a no-op. */
-.speech-bar-row > :last-child:not(.speech-bar-rate) {
-  margin-left: auto;
-}
-
-/* From 768px: a pill beside the eye. */
-.speech-bar-pill {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 12px;
-  padding: 1px 7px;
-  border-radius: 9px;
-  background-color: var(--bg-elevated);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  flex: 0 0 auto;
-}
-
-/* Below 768px the SAME element is a badge on the eye's top-right corner —
-   CSS only, so the markup, the test id and the count never move. It is taken
-   out of flow, so the row loses nothing to it. */
-@container (max-width: 767px) {
-  .speech-bar-pill {
-    position: absolute;
-    top: 1px;
-    right: 0;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: 8px;
-    background-color: var(--speech-seg);
-    color: #10200a;
-    font-family: ui-sans-serif, system-ui, sans-serif;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 16px;
-    text-align: center;
-    pointer-events: none;
-  }
-}
-
-/* Compact row, 350-409px: 8 x 40 buttons + 7 gaps x 2 + 8 padding = 342px (the
-   separators are hidden below 424px and the underline is out of flow), so
-   everything stays.
-   Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on the answer pane
-   replaces them and the unit steps (◀ ▶) remain. */
-@container (max-width: 409px) {
-  .speech-bar-row {
-    gap: 2px;
-    padding: 6px 4px;
-  }
-
-  .speech-bar-btn {
-    width: 40px;
-    height: 40px;
-  }
-}
-
-@container (max-width: 349px) {
-  .speech-bar-btn.speech-bar-answer-step {
-    display: none;
-  }
-}
-
-/* A phone cell that has never spoken (`data-silent`, set by the row until the
-   first answer) shows only the mode switch, the launcher strip and the eye.
-   The mode switch stays because it is the only control that arms autoplay
-   for the first answer, and a new cell starts `off`. The transport is
-   all disabled at that point, yet its fixed 40-44px buttons claim the line
-   first, and the strip — `min-width: 0` so it scrolls instead of growing the
-   row — is squeezed to nothing: the pills you need before a first answer are
-   the ones you cannot see. Hiding the transport hands the strip the line; the
-   first answer drops the attribute and the full row returns. The row keeps
-   its 56px, so a cell resizes nothing either way. A viewport query, not the
-   bar's container: the squeeze is a phone problem, and a narrow tile on a
-   desktop keeps the row it has always had. */
-@media (max-width: 767px) {
-  .speech-bar[data-silent="1"] .speech-bar-row > :not([data-speech-mode]):not(.speech-bar-launchers):not(.speech-bar-eye-wrap) {
-    display: none;
-  }
-}
-
 /* The answer pane: the utterance under the cursor, rendered as markdown over
    the terminal area. NOT a card. The chrome went the way the bar's did (see
-   the note on the speech row above): nothing sits behind an in-flow speech
+   the note in `SpeechRow.tsx`): nothing sits behind an in-flow speech
    surface to blur, and a floating panel's border, radius and drop shadow would
    draw an edge exactly where the row and the pane are meant to read as one
    surface. So no border, no radius, no shadow, no blur — and the row's own
@@ -1355,7 +897,7 @@ input[type="checkbox"] {
    second visual language for "the speech surface is busy" on the one surface
    that already has one.
 
-   Laid out the way `.speech-bar-scrub` lays out its segments — a flex row,
+   Laid out the way the scrubber lays out its segments — a flex row,
    sitting on its bottom edge, a few px apart. */
 .answer-pane-wave {
   display: flex;
@@ -1935,8 +1477,8 @@ input[type="checkbox"] {
 
    The 82 came from arithmetic that had gone false. It reasoned "56px of row
    plus its hairline" as though the padding were outside the 56 — but Tailwind's
-   preflight sets `box-sizing: border-box` on everything, so `.speech-bar-row`'s
-   `height: 56px` with `padding: 6px 8px` IS 56px in total, and `.speech-bar`'s
+   preflight sets `box-sizing: border-box` on everything, so the speech row's
+   `height: 56px` with `padding: 6px 8px` IS 56px in total, and the bar's
    1px `border-bottom` sits BELOW the row rather than inside it. The row is 56
    and the bar 57. A control is centred in the row, so its centre is 28px down,
    and the band starts a `LEADER_DROP` below that.
@@ -2519,9 +2061,9 @@ input[type="checkbox"] {
    line of sight, for as long as the agent takes to answer, and the legend is an
    overlay that arrives over a surface the user is reading. The speak control's
    pulse joined them once it became the header's only signal that a cell is
-   talking: it pulses for the whole run now, not for a moment. It stops in ONE
-   arm with the bar's play button, because the two share one pulse rule and a
-   query for one of them alone would be the two disagreeing.
+   talking: it pulses for the whole run now, not for a moment. The bar's play
+   button shares that pulse and stops with it, by `motion-reduce:` on its own
+   element.
 
    `animation: none`, NEVER `display: none`. The wave IS how the pane says it is
    waiting, so taking the movement away has to leave the shape — which is what
@@ -2566,10 +2108,9 @@ input[type="checkbox"] {
     transition: none;
   }
 
-  /* The speak control and the bar's play button stand still, in their colour.
-     One arm for both, as their pulse is one rule (see `.terminal-speak`). */
-  .terminal-speak[data-pulse="1"],
-  .speech-bar-primary[data-pulse="1"] {
+  /* The speak control stands still, in its colour. The bar's play button,
+     which shares its pulse, stops by its own `motion-reduce:` utility. */
+  .terminal-speak[data-pulse="1"] {
     animation: none;
   }
 

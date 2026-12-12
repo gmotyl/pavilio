@@ -456,12 +456,14 @@ const crests = (): HTMLElement[] =>
  * This is the whole point of the criterion. A test that spelled the token out
  * — or worse, asserted the green as a literal — would keep passing after the
  * scrubber moved to a different one, and the wave would be drawn in a colour
- * the segments no longer use. Reading the name out of `.speech-bar-seg` means
- * a rename there fails the wave's test, which is the only way "the same
- * vocabulary" can be a fact rather than a wish.
+ * the segments no longer use. Reading the name out of the segment's own
+ * utility in `SpeechTransport.tsx` means a rename there fails the wave's test,
+ * which is the only way "the same vocabulary" can be a fact rather than a wish.
  */
 const segmentToken = (): string => {
-  const found = cssRule('.speech-bar-seg[data-segment="playing"]').match(/var\((--[\w-]+)\)/);
+  const found = readFileSync(resolve("src/features/speech/SpeechTransport.tsx"), "utf8").match(
+    /data-\[segment=playing\]:bg-\((--[\w-]+)\)/,
+  );
   if (!found) {
     throw new Error(
       "the scrubber's playing segment paints with a literal, not a custom " +
@@ -533,7 +535,7 @@ describe("the waiting animation", () => {
     expect(crests()).toHaveLength(heights.length);
 
     // The colour is the scrubber's token, not a hex that happens to match it
-    // today. See `segmentToken` — the name is quoted from `.speech-bar-seg`.
+    // today. See `segmentToken` — the name is quoted from the segment's utility.
     const token = segmentToken();
     expect(cssRule(".answer-pane-wave-crest")).toContain(`var(${token})`);
 
