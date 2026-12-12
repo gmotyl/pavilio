@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -103,6 +103,22 @@ describe("blocked-terms", () => {
     expect(run().status).toBe(1);
     commit("a.txt", "clean\n");
     expect(run().status).toBe(0);
+  });
+
+  // Root reads a mode-000 file anyway, so the unreadable case cannot be staged.
+  it.skipIf(process.getuid?.() === 0)("fails closed on a list it cannot read", () => {
+    const list = join(sandbox, "list");
+    writeFileSync(list, "secretcorp\n");
+    chmodSync(list, 0o000);
+    commit("a.txt", "SecretCorp\n");
+    const r = run([], { PAVILIO_BLOCKED_TERMS_FILE: list });
+    chmodSync(list, 0o600);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("could not read the list");
+    // A list path that is not a regular file fails closed as well.
+    const dir = run([], { PAVILIO_BLOCKED_TERMS_FILE: sandbox });
+    expect(dir.status).toBe(2);
+    expect(dir.stderr).toContain("could not read the list");
   });
 
   it("masks a path that holds a term", () => {
