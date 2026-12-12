@@ -30,10 +30,23 @@ export function hermeticEnv(
     PANEL_AUTH_STATE_DIR: join(sandboxDir, "state"),
     PAVILIO_PASTE_DIR: join(sandboxDir, "pastes"),
   };
+  // Git runs hooks with GIT_EXEC_PATH set and that directory prepended to PATH,
+  // so `git` resolves to libexec/git-core/git. Spawned with a literal env (as the
+  // process-driving suites do) or symlinked elsewhere, that binary loses track of
+  // its helpers and every local fetch/push fails with "git-upload-pack: command
+  // not found". Drop both so `git` resolves as it does from a plain shell.
+  const execPath = env.GIT_EXEC_PATH;
+  if (execPath && env.PATH !== undefined) {
+    set.PATH = env.PATH.split(":")
+      .filter((entry) => entry !== execPath)
+      .join(":");
+  }
   const unset = Object.keys(env).filter(
     (key) =>
       !Object.hasOwn(set, key) &&
-      (STRIPPED_NAMES.includes(key) || STRIPPED_PREFIXES.some((p) => key.startsWith(p))),
+      (key === "GIT_EXEC_PATH" ||
+        STRIPPED_NAMES.includes(key) ||
+        STRIPPED_PREFIXES.some((p) => key.startsWith(p))),
   );
   return { unset, set };
 }
