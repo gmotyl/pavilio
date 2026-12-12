@@ -1296,45 +1296,51 @@ describe("useSpeechHost — the speech-stopped alert", () => {
 });
 
 /**
- * The answer-waiting store reaches the host through a port, and the host must
- * ask it exactly what it asked the store, in the same order — the order is the
- * whole of the wave-step bug `onPrevious` documents (the snapshot is read
- * BEFORE `noteTransport`).
+ * The answer-waiting store reaches the host through a port: each transport
+ * press is ONE call, reporting what only the host knows — the queue around the
+ * cursor — and the port answers what the press did about the wave. The host
+ * moves the cursor on `moved` and leaves it on `offWave` / `ontoWave`.
  *
  * The fake keeps its own state rather than delegating, so a host that still
  * read the terminal's store directly would not see what these tests set up.
  */
 describe("useSpeechHost — the answerWaiting port", () => {
-  type Call = [method: keyof AnswerWaitingPort, sessionId: string];
+  type Call =
+    | [method: "transportBack", sessionId: string, press: Record<string, boolean>]
+    | [method: "transportForward", sessionId: string, press: Record<string, boolean>]
+    | [method: "snapshot", sessionId: string];
 
   function recordingAnswerWaiting(waiting = false): { port: AnswerWaitingPort; calls: Call[] } {
     const calls: Call[] = [];
     const held = new Set<string>();
     const port: AnswerWaitingPort = {
-      get: (sessionId) => {
-        calls.push(["get", sessionId]);
-        return { waiting, pending: waiting };
-      },
-      hold: (sessionId) => {
-        calls.push(["hold", sessionId]);
+      transportBack: (sessionId, press) => {
+        calls.push(["transportBack", sessionId, press]);
+        if (waiting && !held.has(sessionId) && press.hasAnswerUnderCursor) {
+          held.add(sessionId);
+          return "offWave";
+        }
+        if (!press.hasOlderAnswer) return "none";
         held.add(sessionId);
+        return "moved";
       },
-      release: (sessionId) => {
-        calls.push(["release", sessionId]);
-        held.delete(sessionId);
+      transportForward: (sessionId, press) => {
+        calls.push(["transportForward", sessionId, press]);
+        if (held.has(sessionId) && press.atNewest && press.pendingEmpty) {
+          held.delete(sessionId);
+          return "ontoWave";
+        }
+        return "moved";
       },
-      noteTransport: (sessionId) => {
-        calls.push(["noteTransport", sessionId]);
-      },
-      isHeld: (sessionId) => {
-        calls.push(["isHeld", sessionId]);
-        return held.has(sessionId);
+      snapshot: (sessionId) => {
+        calls.push(["snapshot", sessionId]);
+        return { waiting, pending: waiting };
       },
     };
     return { port, calls };
   }
 
-  it("hold, release and transport notes reach the answerWaiting port in order", async () => {
+  it("each transport press reaches the answerWaiting port once, with the queue around the cursor", async () => {
     const { port, calls } = recordingAnswerWaiting();
     const { result } = renderHook(() =>
       useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: port }),
@@ -1344,39 +1350,33 @@ describe("useSpeechHost — the answerWaiting port", () => {
     await emitUtterance("cell-a", "u-2", response(1, "Second"));
     calls.length = 0;
 
-    // Back into history: the snapshot and the hold are read first, then the
-    // transport note, then the hold the step takes.
+    // Back into history: an answer under the cursor and an older one behind.
     await settle(() => result.current.onPrevious("cell-a"));
     expect(calls).toEqual([
-      ["get", "cell-a"],
-      ["isHeld", "cell-a"],
-      ["noteTransport", "cell-a"],
-      ["hold", "cell-a"],
+      ["transportBack", "cell-a", { hasAnswerUnderCursor: true, hasOlderAnswer: true }],
     ]);
     expect(result.current.queueFor("cell-a").cursor).toBe(1);
 
-    // Forward from history: the hold survives the step towards the newest.
+    // Forward from history: not at the newest answer, so the cursor moves.
     calls.length = 0;
     await settle(() => result.current.onNext("cell-a"));
     expect(calls).toEqual([
-      ["isHeld", "cell-a"],
-      ["noteTransport", "cell-a"],
+      ["transportForward", "cell-a", { atNewest: false, pendingEmpty: true }],
     ]);
     expect(result.current.queueFor("cell-a").cursor).toBe(0);
 
-    // Forward from the newest answer: the step back onto the wave spends it.
+    // Forward from the newest answer: the step back onto the wave, no move.
     calls.length = 0;
     await settle(() => result.current.onNext("cell-a"));
     expect(calls).toEqual([
-      ["isHeld", "cell-a"],
-      ["noteTransport", "cell-a"],
-      ["release", "cell-a"],
+      ["transportForward", "cell-a", { atNewest: true, pendingEmpty: true }],
     ]);
+    expect(result.current.queueFor("cell-a").cursor).toBe(0);
   });
 
-  it("the port's snapshot drives the wave step exactly as the store did", async () => {
+  it("the port's answer drives the wave step exactly as the store did", async () => {
     // The body is handed over to the wave: the first press back lands on the
-    // answer under the cursor and takes the hold without moving the cursor.
+    // answer under the cursor and does not move the cursor.
     const onTheWave = recordingAnswerWaiting(true);
     const { result } = renderHook(() =>
       useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: onTheWave.port }),
@@ -1386,7 +1386,6 @@ describe("useSpeechHost — the answerWaiting port", () => {
 
     await settle(() => result.current.onPrevious("cell-a"));
     expect(result.current.queueFor("cell-a").cursor).toBe(0);
-    expect(onTheWave.calls.filter(([method]) => method === "hold")).toEqual([["hold", "cell-a"]]);
 
     // Already held: the next press is an ordinary step into history.
     await settle(() => result.current.onPrevious("cell-a"));

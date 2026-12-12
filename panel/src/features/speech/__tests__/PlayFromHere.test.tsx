@@ -50,11 +50,9 @@ let pageLanguage: "pl" | "en" = "en";
 let storedLanguagePort: ((key: string) => VoiceLanguage) | null = null;
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: () => "none",
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 function Host({ children }: { children: ReactNode }) {

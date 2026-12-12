@@ -25,7 +25,7 @@
  *
  * The STEP is the host's — `onPrevious`/`onNext` in `useSpeechHost.ts` — because
  * three surfaces raise those callbacks and a rule kept in the row would be a
- * second transport. `useSpeechHost.waveStep.test.ts` is where the step's own
+ * second transport. `useSpeechHost.navigation.test.ts` is where the step's own
  * behaviour is pinned, against the real store and the real queue.
  *
  * This file covers the row's remaining share: the two ENDS, which are

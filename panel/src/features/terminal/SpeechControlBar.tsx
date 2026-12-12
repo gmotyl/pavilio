@@ -19,7 +19,6 @@ import { speechPulse } from "./CellSpeakButton";
 import { useReadyPulseWindow } from "../speech/useReadyPulseWindow";
 import { newestUtteranceId, utteranceUnderCursor } from "../speech/utteranceQueue";
 import { useUnitSteps } from "../speech/useUnitSteps";
-import { stepsOffTheWave, stepsOntoTheWave } from "../speech/waveStep";
 import type { GridSpeech, SpeechMode } from "../speech/types";
 import { projectOfSession } from "./sessionProject";
 import { useVoiceForSession } from "./sessionVoice";
@@ -176,7 +175,7 @@ export function SpeechControlBar({
   // `waiting` and `held` are read for a different question entirely — not to
   // draw anything, but because the wave is a POSITION the transport can stand
   // on, and the two ends below cannot be derived without knowing whether the
-  // body is on it. See the two ends below and `features/speech/waveStep.ts`.
+  // body is on it. See the two ends below.
   const { pending, waiting } = useAnswerWaiting(sessionId);
   const held = useAnswerHeld(sessionId);
   const queue = speech.queueFor(sessionId);
@@ -347,12 +346,15 @@ export function SpeechControlBar({
   // sits on top of nothing and adds no step — which is how the row's "disabled
   // until the first answer" rule survives this change untouched.
   const atAnswer = utteranceUnderCursor(queue) !== null;
-  const hasPrevious =
-    stepsOffTheWave(waiting, held, atAnswer) || queue.cursor < queue.previous.length;
-  const hasNext =
-    stepsOntoTheWave(held, queue.cursor, queue.pending.length) ||
-    queue.cursor > 0 ||
-    queue.pending.length > 0;
+  // The wave's two steps, as the answer-pane machine takes them
+  // (`transportBack` / `transportForward` in `answerPaneMachine.ts`): back off
+  // the wave onto the answer under the cursor, and forward onto the wave from
+  // a held cell with nothing ahead of the cursor. Read off the same render-time
+  // facts the press reports, before it.
+  const stepsOffTheWave = waiting && !held && atAnswer;
+  const stepsOntoTheWave = held && queue.cursor === 0 && queue.pending.length === 0;
+  const hasPrevious = stepsOffTheWave || queue.cursor < queue.previous.length;
+  const hasNext = stepsOntoTheWave || queue.cursor > 0 || queue.pending.length > 0;
 
   /**
    * Whether the cell has ever spoken — the one question the row's contents

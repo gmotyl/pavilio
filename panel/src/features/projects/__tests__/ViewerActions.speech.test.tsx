@@ -64,11 +64,9 @@ const OTHER_KEY = "doc:pavilio/wiki/other.md";
 const ABSOLUTE = "/h/git/prv/projects/projects/pavilio/wiki/page.md";
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: () => "none",
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 function Host({ children }: { children: ReactNode }) {

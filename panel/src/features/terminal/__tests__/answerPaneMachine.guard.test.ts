@@ -55,10 +55,15 @@ const COMPUTED_ALLOWED = new Set([
   "test-setup.ts",
 ]);
 
-/** The runtime names `answerWaiting.ts` exports today. Frozen: PR2 replaces it with the `dispatch` list. */
+/**
+ * The runtime names `answerWaiting.ts` exports today. Frozen: PR1's 17 plus
+ * `dispatch`, which the speech port is built on; the terminal callers move onto
+ * it next and the list shrinks to `dispatch` and the readers.
+ */
 const STORE_EXPORTS = Object.freeze([
   "__resetAnswerWaitingForTests",
   "beginWaiting",
+  "dispatch",
   "forgetAnswerWaiting",
   "getAnswerWaiting",
   "holdAnswer",
