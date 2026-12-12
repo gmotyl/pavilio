@@ -28,7 +28,7 @@ vi.mock("../useMobileReconnect", async (importOriginal) => ({
   useMobileReconnect: () => {},
 }));
 
-vi.mock("../sessionProject",async (importOriginal) => ({
+vi.mock("../sessionProject", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../sessionProject")>()),
   projectOfSession: () => "alpha",
 }));
@@ -102,6 +102,36 @@ function textLines(root: Element): DOMRect[] {
   return lines;
 }
 
+/**
+ * The field takes the composer row: it starts at the row's content edge, the
+ * send button ends at the other, and the gap between them is narrower than
+ * the button — so the field, not slack, fills what the button leaves.
+ */
+function expectFieldTakesTheRow() {
+  const s = send();
+  const row = s.parentElement as HTMLElement;
+  const rs = getComputedStyle(row);
+  const r = box(row);
+  const left = r.left + Number.parseFloat(rs.borderLeftWidth) + Number.parseFloat(rs.paddingLeft);
+  const right = r.right - Number.parseFloat(rs.borderRightWidth) - Number.parseFloat(rs.paddingRight);
+  const f = box(field());
+  const b = box(s);
+  expect(f.left).toBeCloseTo(left, 0);
+  expect(b.right).toBeCloseTo(right, 0);
+  expect(b.left - f.right).toBeGreaterThanOrEqual(-0.5);
+  expect(b.left - f.right).toBeLessThan(b.width);
+}
+
+function expectPaneFillsArea() {
+  const p = box(pane());
+  const a = box(area());
+  expect(a.height).toBeGreaterThan(0);
+  expect(p.top).toBeCloseTo(a.top, 0);
+  expect(p.left).toBeCloseTo(a.left, 0);
+  expect(p.width).toBeCloseTo(a.width, 0);
+  expect(p.height).toBeCloseTo(a.height, 0);
+}
+
 const overlaps = (a: DOMRect, b: DOMRect) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
@@ -113,13 +143,18 @@ afterEach(() => {
 describe("the answer pane's layout (real browser)", () => {
   it("the open pane fills the terminal area", async () => {
     await renderCell(answerSpeech(SHORT).speech);
-    const p = box(pane());
-    const a = box(area());
-    expect(a.height).toBeGreaterThan(0);
-    expect(p.top).toBeCloseTo(a.top, 0);
-    expect(p.left).toBeCloseTo(a.left, 0);
-    expect(p.width).toBeCloseTo(a.width, 0);
-    expect(p.height).toBeCloseTo(a.height, 0);
+    expectPaneFillsArea();
+    // Desktop has grips, so the phone's "no separators" below means something.
+    const p = pane();
+    expect(screen.queryAllByRole("separator").filter((el) => p.contains(el)).length).toBeGreaterThan(0);
+    expectFieldTakesTheRow();
+  });
+
+  it("on a phone the open pane fills the terminal area too", async () => {
+    // A measured desktop pane carries its own height; only here does the
+    // stylesheet alone decide how far down it reaches.
+    await renderCell(answerSpeech(SHORT).speech, { viewport: 375, width: 375 });
+    expectPaneFillsArea();
   });
 
   it("a long body scrolls and the composer stays at the foot", async () => {
@@ -205,6 +240,7 @@ describe("the answer pane's layout (real browser)", () => {
     const s = box(send());
     expect(s.left).toBeGreaterThanOrEqual(f.right - 0.5);
     expect(s.bottom).toBeLessThanOrEqual(box(p).bottom + 0.5);
+    expectFieldTakesTheRow();
   });
 
   it("copy as markdown sits in the top-right corner clear of the text", async () => {
