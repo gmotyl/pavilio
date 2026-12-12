@@ -158,7 +158,7 @@ export interface GridSpeech {
    * speaking**.
    *
    * Raised by the pane's surface when an answer landing released the hold it
-   * had on the text — see `noteNewestAnswer` in
+   * had on the text — see the `newestAnswer` event in
    * `features/terminal/answerWaiting.ts`. That module owns the hold and never
    * reaches for a cursor; this is the other half of the same event, and the two
    * meet on the bar rather than inside either of them.

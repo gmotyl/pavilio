@@ -20,7 +20,7 @@ import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
 import type { GridSpeech } from "../../speech/types";
 import { ANSWER_PANE_COMPOSER_CHROME } from "../AnswerPane";
 import { __resetAnswerRetryForTests, armRetryOffer, beginRetryTicket, RETRY_OFFER_MS } from "../answerRetry";
-import { __resetAnswerWaitingForTests, beginWaiting } from "../answerWaiting";
+import { __resetAnswerWaitingForTests, dispatch } from "../answerWaiting";
 import { forgetAnswerPane, setAnswerPaneOpen } from "../answerPaneState";
 import { AnswerWaiting, AnswerWaitingNext } from "../AnswerWaitingView";
 import { BOTH_CALLOUTS_MIN_CELL, CALLOUT_INSET, CALLOUT_MAX_WIDTH } from "../BootLegend";
@@ -458,7 +458,7 @@ describe("the waiting wave (real browser)", () => {
     );
     const segment = screen.getByTestId(`speech-bar-segment-${KEY}-0`);
     expect(segment.dataset.segment).toBe("playing");
-    act(() => beginWaiting(KEY, "u-1"));
+    act(() => dispatch(KEY, { type: "beginWaiting", sentOn: "u-1" }));
     const crests = crestsOf(screen.getByTestId(`answer-pane-wave-${KEY}`));
     expect(crests.length).toBeGreaterThan(2);
     for (const crest of crests) expect(style(crest).backgroundColor).toBe(style(segment).backgroundColor);
@@ -507,7 +507,7 @@ describe("the waiting wave (real browser)", () => {
 
   it("moves in the body and on the Next answer control", async () => {
     await renderCell(answerSpeech(SHORT).speech);
-    act(() => beginWaiting(KEY, "u-1"));
+    act(() => dispatch(KEY, { type: "beginWaiting", sentOn: "u-1" }));
     expectWave(screen.getByTestId(`answer-pane-wave-${KEY}`), true);
     cleanup();
     render(<AnswerWaitingNext sessionId={KEY} onActivate={() => {}} />);
@@ -517,7 +517,7 @@ describe("the waiting wave (real browser)", () => {
   it("stops under reduced motion and keeps its shape, in the body and on the control", async () => {
     await withReducedMotion(async () => {
       await renderCell(answerSpeech(SHORT).speech);
-      act(() => beginWaiting(KEY, "u-1"));
+      act(() => dispatch(KEY, { type: "beginWaiting", sentOn: "u-1" }));
       expectWave(screen.getByTestId(`answer-pane-wave-${KEY}`), false);
       cleanup();
       render(<AnswerWaitingNext sessionId={KEY} onActivate={() => {}} />);

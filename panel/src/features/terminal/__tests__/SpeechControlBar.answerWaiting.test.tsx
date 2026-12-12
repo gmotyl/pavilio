@@ -30,8 +30,8 @@ import { emptyUtteranceQueue, type UtteranceQueue } from "../../speech/utterance
 import { SpeechControlBar } from "../SpeechControlBar";
 import {
   __resetAnswerWaitingForTests,
+  dispatch,
   getAnswerWaiting,
-  watchSessionActivity,
   isAnswerHeld,
 } from "../answerWaiting";
 import { fakeOnNext, fakeOnPrevious } from "../../speech/__tests__/fakeTransportHost";
@@ -163,7 +163,7 @@ beforeEach(() => {
   // What `terminalInstances` does when the session is created: the watch is
   // the session's, not the bar's, so it is already open before anything
   // renders.
-  watchSessionActivity(SESSION);
+  dispatch(SESSION, { type: "watch" });
 });
 
 afterEach(() => {

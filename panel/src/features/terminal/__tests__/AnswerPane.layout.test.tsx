@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
 import type { GridSpeech } from "../../speech/types";
-import { __resetAnswerWaitingForTests, beginWaiting } from "../answerWaiting";
+import { __resetAnswerWaitingForTests, dispatch } from "../answerWaiting";
 import { forgetAnswerPane, setAnswerPaneOpen } from "../answerPaneState";
 import { BOTH_CALLOUTS_MIN_CELL } from "../BootLegend";
 import { TerminalView } from "../TerminalView";
@@ -175,7 +175,7 @@ describe("the answer pane's layout (real browser)", () => {
 
   it("a pending reply shows the wave instead of the text", async () => {
     await renderCell(answerSpeech(SHORT).speech);
-    act(() => beginWaiting(KEY, "u-1"));
+    act(() => dispatch(KEY, { type: "beginWaiting", sentOn: "u-1" }));
     const wave = screen.getByTestId(`answer-pane-wave-${KEY}`);
     const status = screen.getByTestId(`answer-pane-waiting-${KEY}`);
     expect(isVisible(wave)).toBe(true);

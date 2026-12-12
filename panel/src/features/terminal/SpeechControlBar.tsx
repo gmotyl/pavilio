@@ -5,14 +5,7 @@ import { SpeechRow } from "../speech/SpeechRow";
 import { EYE_OPEN_LOOK, ROW_BUTTON, SPEECH_MODE_LOOKS, TRAIL } from "../speech/rowClasses";
 import { LauncherPills } from "./LauncherPills";
 import { noteRetryUtterance } from "./answerRetry";
-import {
-  noteNewestAnswer,
-  noteSpeaking,
-  noteTransport,
-  noteUtterance,
-  useAnswerHeld,
-  useAnswerWaiting,
-} from "./answerWaiting";
+import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import type { SegmentState } from "./segmentState";
 import { dismissAttentionOnArrival } from "./attentionArrival";
 import { speechPulse } from "./CellSpeakButton";
@@ -227,7 +220,7 @@ export function SpeechControlBar({
   // belonging to another cell is untouched, because the id read here is the one
   // under THIS session's cursor.
   useEffect(() => {
-    noteUtterance(sessionId, answerId);
+    dispatch(sessionId, { type: "utterance", id: answerId });
   }, [sessionId, answerId]);
 
   // The retry ticket is told about an arrival at the same moment and for the
@@ -236,7 +229,7 @@ export function SpeechControlBar({
   // press Enter into a conversation that has already moved on.
   //
   // It is told the NEWEST id and not the cursor's, which is the one difference
-  // between this push and `noteUtterance`'s above, and the reason they are two
+  // between this push and the `utterance` one above, and the reason they are two
   // effects rather than one. The cursor is wrong for a ticket in both
   // directions. It misses the arrival the ticket exists to be withdrawn by: an
   // answer landing while the voice is reading appends to `pending` and leaves
@@ -267,12 +260,14 @@ export function SpeechControlBar({
   // there is nothing to seed by hand here; there is only the duty to push
   // every time.
   //
-  // `true` back means that arrival released a hold, and the cursor is then
+  // `wasHeld` back means that arrival released a hold, and the cursor is then
   // ours to move: the store owns the hold, this row owns the cursor, and
   // neither reaches into the other. Declared BEFORE the speaking effect below
   // so the session's entry exists by the time that one pushes into it.
   useEffect(() => {
-    if (noteNewestAnswer(sessionId, newestAnswerId)) speech.onNewestAnswer(sessionId);
+    if (dispatch(sessionId, { type: "newestAnswer", id: newestAnswerId }).wasHeld) {
+      speech.onNewestAnswer(sessionId);
+    }
   }, [sessionId, newestAnswerId, speech]);
 
   /**
@@ -293,12 +288,14 @@ export function SpeechControlBar({
   // would push a `false` through the cleanup and drop a deferral that is still
   // waiting on a sentence that has not finished.
   useEffect(() => {
-    noteSpeaking(sessionId, voiceIsReading);
+    dispatch(sessionId, { type: "speaking", speaking: voiceIsReading });
     // A cell torn out of the grid mid-sentence — a layout change, a preset, a
     // maximize — must not leave a `true` standing behind it: nothing would
     // ever push the matching `false`, and every later handover for that
     // session would defer against a playback no surface is watching.
-    return () => noteSpeaking(sessionId, false);
+    return () => {
+      dispatch(sessionId, { type: "speaking", speaking: false });
+    };
   }, [sessionId, voiceIsReading]);
 
   // The row's first control shows the cell's speech mode and steps it round
@@ -430,7 +427,7 @@ export function SpeechControlBar({
       */
       stepControls={{
         // ONE CALL each, on purpose. The hold, the wave step and the send
-        // wait's `noteTransport` all belong to `onPrevious`/`onNext` in the
+        // wait's `transport` all belong to `onPrevious`/`onNext` in the
         // host, because the chord and the OS media keys raise the same
         // callbacks and must behave the same way — a rule the row kept for
         // itself would be a second transport.
@@ -471,7 +468,7 @@ export function SpeechControlBar({
         // when it resolves to nothing: the pane's body goes back to the text
         // either way, because the user asked for the transport rather than
         // for the wait.
-        noteTransport(sessionId);
+        dispatch(sessionId, { type: "transport" });
         // Reaching for the transport is reaching for THIS cell, so an
         // attention LED lit for it has been answered — on the CLICK, never on
         // a change of `state` (an autoplayed answer is the agent talking, not

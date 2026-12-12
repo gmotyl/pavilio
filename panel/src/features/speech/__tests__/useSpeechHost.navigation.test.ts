@@ -49,11 +49,9 @@ vi.mock("../../realtime/channel", async () => {
 
 import {
   __resetAnswerWaitingForTests,
-  beginWaiting,
+  dispatch,
   getAnswerWaiting,
-  holdAnswer,
   isAnswerHeld,
-  noteAgentStarting,
 } from "../../terminal/answerWaiting";
 import { preferences } from "../../../preferences/declarations";
 import { storageKey } from "../../../preferences/types";
@@ -413,7 +411,7 @@ describe("useSpeechHost — the wave is a position the transport stands on", () 
       useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
     );
     await threeAnswers("cell-a");
-    noteAgentStarting("cell-a");
+    dispatch("cell-a", { type: "agentStarting" });
     expect(getAnswerWaiting("cell-a").waiting).toBe(true);
     unlocks.length = 0;
 
@@ -449,7 +447,7 @@ describe("useSpeechHost — the wave is a position the transport stands on", () 
       useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
     );
     await threeAnswers("cell-a");
-    noteAgentStarting("cell-a");
+    dispatch("cell-a", { type: "agentStarting" });
 
     await settle(() => result.current.onPrevious("cell-a"));
     await settle(() => result.current.onPrevious("cell-a"));
@@ -472,8 +470,8 @@ describe("useSpeechHost — the wave is a position the transport stands on", () 
     expect(result.current.queueFor("cell-a").pending.map((u) => u.id)).toEqual(["u-2"]);
     played.length = 0;
 
-    noteAgentStarting("cell-a");
-    holdAnswer("cell-a");
+    dispatch("cell-a", { type: "agentStarting" });
+    dispatch("cell-a", { type: "hold" });
 
     await settle(() => result.current.onNext("cell-a"));
 
@@ -510,7 +508,7 @@ describe("useSpeechHost — the wave step on the surfaces the row used to guard"
     // The ordinary path: a draft was sent, the body handed over to the wave,
     // and the user presses Previous to re-read the answer underneath it. The
     // agent is NOT busy — this wave is the send's.
-    beginWaiting("cell-a", null);
+    dispatch("cell-a", { type: "beginWaiting", sentOn: null });
     expect(getAnswerWaiting("cell-a").waiting).toBe(true);
 
     await settle(() => result.current.onPrevious("cell-a"));
@@ -566,7 +564,7 @@ describe("useSpeechHost — the wave step on the surfaces the row used to guard"
     }
     played.length = 0;
 
-    if (preHeld) holdAnswer("cell-a");
+    if (preHeld) dispatch("cell-a", { type: "hold" });
     await settle(() => result.current.onPrevious("cell-a"));
 
     expect(isAnswerHeld("cell-a")).toBe(held);

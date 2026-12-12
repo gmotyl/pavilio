@@ -65,15 +65,7 @@ vi.hoisted(() => {
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = QuietSocket;
 });
 
-import {
-  beginWaiting,
-  getAnswerWaiting,
-  holdAnswer,
-  noteNewestAnswer,
-  noteUtterance,
-  releaseAnswer,
-  watchSessionActivity,
-} from "../answerWaiting";
+import { dispatch, getAnswerWaiting } from "../answerWaiting";
 import {
   DEBOUNCE,
   SESSION,
@@ -92,10 +84,10 @@ describe("the window a cell gets when it mounts onto a busy agent", () => {
 
     // The child effect gets there first and conjures the entry. Nothing about
     // that is a claim on the body — it is a queue push that happens on render.
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     // ...and the parent's watch, arriving second, must still open the window.
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
     expect(handedOver()).toBe(false);
 
     vi.advanceTimersByTime(DEBOUNCE);
@@ -110,7 +102,7 @@ describe("the window a cell gets when it mounts onto a busy agent", () => {
     function Bar(): null {
       useEffect(() => {
         order.push("bar");
-        noteNewestAnswer(SESSION, "u-0");
+        dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
       }, []);
       return null;
     }
@@ -118,7 +110,7 @@ describe("the window a cell gets when it mounts onto a busy agent", () => {
     function View(): React.ReactElement {
       useEffect(() => {
         order.push("view");
-        watchSessionActivity(SESSION);
+        dispatch(SESSION, { type: "watch" });
       }, []);
       return <Bar />;
     }
@@ -139,13 +131,13 @@ describe("the window a cell gets when it mounts onto a busy agent", () => {
 
     // The user typed and pressed Enter — their own decision, and the entry is
     // conjured by that gesture. The body hands over on this frame.
-    beginWaiting(SESSION, "u-0");
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
     expect(handedOver()).toBe(true);
     expect(getAnswerWaiting(SESSION).pending).toBe(true);
 
     // A watch opening behind the gesture must not schedule a window against
     // the send it would only be overtaking anyway.
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
     expect(vi.getTimerCount()).toBe(0);
 
     vi.advanceTimersByTime(10 * 60 * 1000);
@@ -165,12 +157,12 @@ describe("the window a cell gets when it mounts onto a busy agent", () => {
     // does NOT reach this: repeated busy EVENTS are stopped one level earlier,
     // by `onActivity`'s transition check, and never get as far as the window.
     activity("busy");
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
     expect(vi.getTimerCount()).toBe(1);
 
     vi.advanceTimersByTime(500);
-    watchSessionActivity(SESSION);
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "watch" });
 
     // One spell, one window.
     expect(vi.getTimerCount()).toBe(1);
@@ -187,15 +179,15 @@ describe("the window a cell gets when it mounts onto a busy agent", () => {
 
 describe("an answer landing inside the window", () => {
   it("an answer arriving mid-window keeps the wave away while the spell stays busy", () => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     activity("busy");
     vi.advanceTimersByTime(500);
 
     // The answer lands half a second in. It gets the body — an uninterrupted
     // moment on screen is the point of cancelling that window.
-    noteNewestAnswer(SESSION, "u-1");
+    dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
     expect(handedOver()).toBe(false);
     vi.advanceTimersByTime(DEBOUNCE - 1);
     expect(handedOver()).toBe(false);
@@ -212,12 +204,12 @@ describe("an answer landing inside the window", () => {
   });
 
   it("an answer arriving mid-window leaves no wave if the agent then stops", () => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     activity("busy");
     vi.advanceTimersByTime(500);
-    noteNewestAnswer(SESSION, "u-1");
+    dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
     // The busy spell really was the repaint it looked like.
     activity("idle");
@@ -243,22 +235,22 @@ describe("an answer landing inside the window", () => {
  */
 describe("a send inside the window", () => {
   it("a send inside the window returns the wave when the reply lands on a still-busy agent", () => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     activity("busy");
     vi.advanceTimersByTime(500);
 
     // The user types into a cell whose agent is already working. The body is
     // theirs at once, and the window they overtook is spent.
-    beginWaiting(SESSION, "u-0");
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
     expect(handedOver()).toBe(true);
     expect(getAnswerWaiting(SESSION).pending).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
 
     // The reply lands. The send's wait is over — and the agent is STILL busy,
     // which is the fact the cancelled window was in the middle of weighing.
-    noteUtterance(SESSION, "u-1");
+    dispatch(SESSION, { type: "utterance", id: "u-1" });
     expect(getAnswerWaiting(SESSION).pending).toBe(false);
     expect(handedOver()).toBe(false);
 
@@ -279,14 +271,14 @@ describe("a send inside the window", () => {
   });
 
   it("a send inside the window leaves no wave if the agent stops", () => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     activity("busy");
     vi.advanceTimersByTime(500);
-    beginWaiting(SESSION, "u-0");
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
 
-    noteUtterance(SESSION, "u-1");
+    dispatch(SESSION, { type: "utterance", id: "u-1" });
 
     // The agent answered and finished. The window the send's end opened must
     // die with the spell it was weighing — the re-open is "the agent is still
@@ -299,16 +291,16 @@ describe("a send inside the window", () => {
   });
 
   it("a send on an idle agent opens no window when it ends", () => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     // No busy spell at all: nothing was cancelled, so nothing is owed. The
     // re-open is a DEBT the send took on by overtaking the agent's trigger,
     // not a thing every send does on its way out.
-    beginWaiting(SESSION, "u-0");
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
     expect(handedOver()).toBe(true);
 
-    noteUtterance(SESSION, "u-1");
+    dispatch(SESSION, { type: "utterance", id: "u-1" });
     expect(handedOver()).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
 
@@ -317,23 +309,23 @@ describe("a send inside the window", () => {
   });
 
   it("a hold still outranks the window the send's end re-opened", () => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
     activity("busy");
-    beginWaiting(SESSION, "u-0");
-    noteUtterance(SESSION, "u-1");
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
+    dispatch(SESSION, { type: "utterance", id: "u-1" });
 
     // The user steps back to re-read while the re-opened window runs. The hold
     // is ONE term at the top of `derive`, ahead of both triggers, so the wave
     // the window is about to raise never reaches the body.
-    holdAnswer(SESSION);
+    dispatch(SESSION, { type: "hold" });
     vi.advanceTimersByTime(DEBOUNCE);
     expect(handedOver()).toBe(false);
 
     // And it is the hold doing it, not the window having been lost: releasing
     // hands the body straight to the agent that has been working all along.
-    releaseAnswer(SESSION);
+    dispatch(SESSION, { type: "release" });
     expect(handedOver()).toBe(true);
   });
 });
