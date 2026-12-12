@@ -203,6 +203,26 @@ describe("the cell speech row's surface (real browser)", () => {
     const [playing, ready, warm, cold, played] = [0, 1, 2, 3, 4].map(ground);
     expect(new Set([playing, ready, warm, cold]).size).toBe(4);
     expect(played).toBe(ready);
+
+    // Each state on its own token, resolved in place: playing is the full
+    // segment green, ready/played a softer mix of it, warming the red. Cold has
+    // no token; it is pinned by being none of them.
+    const probe = (background: string) => {
+      const el = document.createElement("div");
+      el.style.background = background;
+      segment(0).parentElement!.append(el);
+      const colour = style(el).backgroundColor;
+      el.remove();
+      return colour;
+    };
+    const full = probe("var(--speech-seg)");
+    const soft = probe("color-mix(in srgb, var(--speech-seg) 45%, transparent)");
+    const red = probe("var(--red)");
+    expect(playing).toBe(full);
+    expect(ready).toBe(soft);
+    expect(played).toBe(soft);
+    expect(warm).toBe(red);
+    expect([full, soft, red]).not.toContain(cold);
   });
 
   it("draws a buffered underline as one unbroken line beneath the buttons", async () => {
