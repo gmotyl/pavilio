@@ -9,7 +9,8 @@ import tseslint from "typescript-eslint";
  *   static look is Tailwind utilities. Existing hits are frozen in eslint-suppressions.json; a fixed
  *   site must leave it via `eslint --prune-suppressions`, or `pnpm lint` fails.
  * - machine purity: the answer-pane machine takes only `import type` imports and touches no timer,
- *   clock, randomness or DOM global (`no-restricted-globals` as well, for the globals).
+ *   clock, randomness, DOM or ambient browser-state global (`no-restricted-globals` as well, for
+ *   the globals).
  * A later block setting the rule replaces its whole selector list, so each scope lists all of its own.
  */
 const FAMILIES = [
@@ -59,7 +60,7 @@ const staticStyle = [
 // The answer-pane machine is a pure function: data in, data out. Only a declaration that is
 // type-only as a whole passes: `import { type X }` is reported too, so whether a line can load a
 // module is read off its keyword alone, never off each specifier. Re-exports and dynamic imports
-// load a module as well.
+// load a module as well, and so does a CommonJS `require()`.
 const MACHINE = "src/features/terminal/answerPaneMachine.ts";
 const PURITY_MSG = "The answer-pane machine is pure: only `import type` imports are allowed.";
 const machineImports = [
@@ -68,14 +69,17 @@ const machineImports = [
   'ExportNamedDeclaration[source][exportKind!="type"]',
   'ExportAllDeclaration[exportKind!="type"]',
   "ImportExpression",
+  'CallExpression[callee.name="require"]',
 ].map((selector) => ({ selector, message: PURITY_MSG }));
-// Math.random by any spelling: computed access (`Math["random"]`) and destructuring
-// (`const { random } = Math`) reach it as surely as the dotted form, so both are banned on Math.
+// Math.random by any spelling: computed access (`Math["random"]`) reaches it as surely as the
+// dotted form, and so does Math itself handed anywhere whole — destructured, bound to an alias,
+// passed as an argument or packed into an object (`const m = Math; m.random()`). So Math is read
+// only as the object of a dotted member; a property or key merely named `Math` is not Math.
 const machineRandom = [
   'MemberExpression[object.name="Math"][property.name="random"]',
   'MemberExpression[object.name="Math"][computed=true]',
-  'VariableDeclarator[init.name="Math"] > ObjectPattern.id',
-  'AssignmentExpression[right.name="Math"] > ObjectPattern.left',
+  'Identifier[name="Math"]:not(MemberExpression > Identifier.object, ' +
+    "MemberExpression[computed=false] > Identifier.property, Property > Identifier.key)",
 ].map((selector) => ({ selector, message: "The answer-pane machine is pure: no Math.random." }));
 // A global only: a local binding of the same name (the machine's `window` parameter) is not one.
 const machineGlobals = [
@@ -93,9 +97,22 @@ const machineGlobals = [
   "queueMicrotask",
   "requestAnimationFrame",
   "cancelAnimationFrame",
+  // Ambient browser state and I/O: what the machine knows arrives in its facts and events.
+  "navigator",
+  "location",
+  "history",
+  "localStorage",
+  "sessionStorage",
+  "fetch",
+  "crypto",
+  "indexedDB",
+  "XMLHttpRequest",
+  "WebSocket",
+  "matchMedia",
+  "getComputedStyle",
 ].map((name) => ({
   name,
-  message: "The answer-pane machine is pure: timers, the clock and the DOM belong to answerWaiting.ts.",
+  message: "The answer-pane machine is pure: timers, the clock, the DOM and browser state belong to answerWaiting.ts.",
 }));
 
 const TESTS = ["**/__tests__/**", "**/*.test.*"];
