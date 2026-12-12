@@ -234,6 +234,23 @@ describe("the answer pane's grounds (real browser)", () => {
     expect(style(body()).maskImage).toBe("none");
   });
 
+  it("the pane's inline ground resolves to the speech row's token, solid and faded", async () => {
+    await renderCell(answerSpeech(SHORT).speech);
+    const ground = token("--speech-surface");
+    // At 100 the pane and the body each paint the token's colour inline.
+    expect(style(pane()).backgroundColor).toBe(ground);
+    expect(style(body()).backgroundColor).toBe(ground);
+    // Faded, the body's gradient runs from that colour to a share of it.
+    act(() => writePreference(preferences.answerOpacityBottom, 40));
+    const probe = document.createElement("div");
+    probe.style.backgroundImage = `linear-gradient(to bottom, ${ground} 0%, color-mix(in srgb, ${ground} 40%, transparent) 100%)`;
+    body().append(probe);
+    const expected = style(probe).backgroundImage;
+    probe.remove();
+    expect(expected).toContain("linear-gradient");
+    expect(style(body()).backgroundImage).toBe(expected);
+  });
+
   it("the field's well is darker than the pane's ground and the xterm's", async () => {
     await renderCell(answerSpeech(SHORT).speech);
     const { THEME } = await vi.importActual<typeof import("../terminalInstances")>("../terminalInstances");
@@ -462,6 +479,32 @@ describe("the waiting wave (real browser)", () => {
     expect(Math.max(...heights)).toBe(heights[Math.floor(heights.length / 2)]);
   }
 
+  it("the Next control's halo brightens on hover and on keyboard focus", async () => {
+    await renderAtWidth(
+      <div>
+        <button type="button">before</button>
+        <AnswerWaitingNext sessionId={KEY} onActivate={() => {}} />
+      </div>,
+      { viewport: 1280 },
+    );
+    const next = screen.getByTestId(`answer-pane-waiting-next-${KEY}`);
+    const halo = () => style(screen.getByTestId(`answer-pane-wave-${KEY}`)).backgroundImage;
+    const idle = halo();
+
+    await userEvent.hover(next);
+    const hovered = halo();
+    expect(hovered).toContain("radial-gradient");
+    expect(hovered).not.toBe(idle);
+    await userEvent.unhover(next);
+    expect(halo()).toBe(idle);
+
+    screen.getByText("before").focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(next);
+    expect(next.matches(":focus-visible")).toBe(true);
+    expect(halo()).toBe(hovered);
+  });
+
   it("moves in the body and on the Next answer control", async () => {
     await renderCell(answerSpeech(SHORT).speech);
     act(() => beginWaiting(KEY, "u-1"));
@@ -503,6 +546,9 @@ describe("the boot legend (real browser)", () => {
       expect(l.right - e.right).toBeCloseTo(CALLOUT_INSET, 0);
       expect(t.width).toBeLessThanOrEqual(CALLOUT_MAX_WIDTH + 0.5);
       expect(e.width).toBeLessThanOrEqual(CALLOUT_MAX_WIDTH + 0.5);
+      // The utility's cap is the constant the threshold is built from.
+      expect(style(callout("transport")).maxWidth).toBe(`${CALLOUT_MAX_WIDTH}px`);
+      expect(style(callout("eye")).maxWidth).toBe(`${CALLOUT_MAX_WIDTH}px`);
       // At the narrowest cell that carries both, the gutter the constant
       // reserves is what is left between them.
       const gutter = BOTH_CALLOUTS_MIN_CELL - 2 * CALLOUT_INSET - 2 * CALLOUT_MAX_WIDTH;

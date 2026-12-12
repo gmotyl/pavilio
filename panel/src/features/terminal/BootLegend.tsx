@@ -154,6 +154,7 @@ const LEADER_DROP = 26;
  * one wide box, and 16px is the smallest gap that still reads as two.
  */
 export const CALLOUT_INSET = 10;
+/* Must match `max-w-[190px]` in `CALLOUT`; a layout test holds the two together. */
 export const CALLOUT_MAX_WIDTH = 190;
 const CALLOUT_GUTTER = 16;
 export const BOTH_CALLOUTS_MIN_CELL =

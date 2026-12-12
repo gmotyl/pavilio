@@ -2,9 +2,10 @@
  * The answer body's global bottom-edge opacity (`answerOpacityBottom`).
  *
  * Contract: at a value n below 100 the body paints
- * `linear-gradient(to bottom, #17171d 0%, color-mix(in srgb, #17171d n%, transparent) 100%)`
+ * `linear-gradient(to bottom, var(--speech-surface) 0%, color-mix(in srgb, var(--speech-surface) n%, transparent) 100%)`
  * and the pane itself is transparent behind it; at 100 the body is the solid
- * `#17171d`. Below 100 it is solid by the user's last gesture: composer focus or
+ * `var(--speech-surface)` (what the token resolves to is measured in Chromium by
+ * `AnswerPane.surface.layout.test.tsx`). Below 100 it is solid by the user's last gesture: composer focus or
  * a play press makes it solid, composer blur fades it, a wave fades it (and a
  * press under a wave changes nothing), and a wave clearing hands it back to
  * the composer's focus. The
@@ -66,10 +67,10 @@ function normalized(background: string): string {
   return probe.style.background;
 }
 
-const SOLID = normalized("#17171d");
+const SOLID = normalized("var(--speech-surface)");
 const gradient = (n: number) =>
   normalized(
-    `linear-gradient(to bottom, #17171d 0%, color-mix(in srgb, #17171d ${n}%, transparent) 100%)`,
+    `linear-gradient(to bottom, var(--speech-surface) 0%, color-mix(in srgb, var(--speech-surface) ${n}%, transparent) 100%)`,
   );
 
 const pane = () => screen.getByTestId(`answer-pane-${SESSION}`);
@@ -107,7 +108,7 @@ describe("AnswerPane answer opacity", () => {
     // Guard: if jsdom dropped the value, every comparison below would be "" to "".
     expect(SOLID).not.toBe("");
     expect(gradient(40)).toContain("linear-gradient");
-    expect(gradient(40)).toContain("color-mix(in srgb, rgb(23, 23, 29) 40%, transparent) 100%");
+    expect(gradient(40)).toContain("color-mix(in srgb, var(--speech-surface) 40%, transparent) 100%");
     mount();
     expect(body().style.background).toBe(SOLID);
     // An open pane follows the preference at once.

@@ -98,8 +98,8 @@ function offsetTopWithin(el: HTMLElement, container: HTMLElement): number {
 export const MIN_PANE_HEIGHT = 120;
 const PANE_HEIGHT_STEP = 24;
 
-/** The pane's own ground — the speech row's, not `--bg-surface`. */
-const ANSWER_GROUND = "#17171d";
+/** The pane's own ground — the speech row's token, not `--bg-surface`. */
+const ANSWER_GROUND = "var(--speech-surface)";
 
 /**
  * The answer body's paint at a bottom-edge opacity of `opacity` (0–100): solid

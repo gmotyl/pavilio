@@ -1011,15 +1011,15 @@ describe("rendering", () => {
      */
     describe("surfaces", () => {
       it("paints the pane on the speech surface, not the terminal ground", () => {
-        // Quoted from the token the row paints with (`--speech-surface`, held to
-        // the row by `SpeechControlBar.surface.layout.test.tsx`) rather than
-        // repeated as a literal, so the two grounds cannot drift apart.
-        const row = cssRule(":root").match(/--speech-surface:\s*([^;]+)/)?.[1].trim() ?? null;
-        expect(row).not.toBeNull();
+        // The row's own token, not a repeated literal, so the two grounds
+        // cannot drift apart. What it resolves to is measured in Chromium by
+        // `AnswerPane.surface.layout.test.tsx`.
+        expect(cssRule(":root")).toMatch(/--speech-surface:/);
         // At the default 100 the pane puts the row's ground back inline.
         renderPane(readySpeech());
         const probe = document.createElement("div");
-        probe.style.background = row!;
+        probe.style.background = "var(--speech-surface)";
+        expect(probe.style.background).not.toBe("");
         expect(screen.getByTestId("answer-pane-cell-a").style.background).toBe(probe.style.background);
 
         // The body stops painting the xterm's ground under the text. A second,
