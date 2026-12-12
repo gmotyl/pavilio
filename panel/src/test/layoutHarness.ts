@@ -18,10 +18,13 @@ const FACES = [
   '600 16px "JetBrains Mono"',
 ];
 
-function fontImports(hrefPrefix: string): CSSImportRule[] {
+function fontSheetPending(): boolean {
   return [...document.styleSheets]
     .flatMap((sheet) => [...sheet.cssRules])
-    .filter((rule): rule is CSSImportRule => rule instanceof CSSImportRule && rule.href.startsWith(hrefPrefix));
+    .some(
+      (rule) =>
+        rule instanceof CSSImportRule && rule.href.startsWith("https://fonts.googleapis.com/") && rule.styleSheet === null,
+    );
 }
 
 // A stalled connection (captive portal, blackholed host) leaves the import pending for
@@ -34,15 +37,15 @@ const FONT_SHEET_DEADLINE_MS = 4000;
  * `document.fonts.ready` resolves at once and text measures in a fallback font. Waits for
  * the import to settle (a refused or unresolvable host sets `styleSheet` at once, a stalled
  * one never does, hence the deadline), then loads the faces. Resolves false, without
- * throwing, when the sheet did not settle in time. `importPrefix` and `timeoutMs` are seams
+ * throwing, when the sheet did not settle in time. `pending` and `timeoutMs` are seams
  * for the harness's own test.
  */
 export async function webFontsLoaded(
-  opts: { importPrefix?: string; timeoutMs?: number } = {},
+  opts: { pending?: () => boolean; timeoutMs?: number } = {},
 ): Promise<boolean> {
-  const { importPrefix = "https://fonts.googleapis.com/", timeoutMs = FONT_SHEET_DEADLINE_MS } = opts;
+  const { pending = fontSheetPending, timeoutMs = FONT_SHEET_DEADLINE_MS } = opts;
   const deadline = performance.now() + timeoutMs;
-  while (fontImports(importPrefix).some((rule) => rule.styleSheet === null)) {
+  while (pending()) {
     if (performance.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

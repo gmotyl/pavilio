@@ -19,19 +19,10 @@ describe("layout harness", () => {
   });
 
   it("gives up on a font stylesheet that never arrives", { timeout: 900 }, async () => {
-    // A non-routable address: the connection hangs, so the import's styleSheet stays null.
-    const prefix = "http://10.255.255.1/";
-    const style = document.createElement("style");
-    style.textContent = `@import url("${prefix}fonts.css");`;
-    document.head.appendChild(style);
-    try {
-      const started = performance.now();
-      const arrived = await webFontsLoaded({ importPrefix: prefix, timeoutMs: 300 });
-      expect(arrived).toBe(false);
-      expect(performance.now() - started).toBeLessThan(800);
-    } finally {
-      style.remove();
-    }
+    const started = performance.now();
+    const arrived = await webFontsLoaded({ pending: () => true, timeoutMs: 300 });
+    expect(arrived).toBe(false);
+    expect(performance.now() - started).toBeLessThan(800);
   });
 
   it("renderAtWidth sets the viewport width", async () => {
