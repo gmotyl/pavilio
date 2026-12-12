@@ -76,6 +76,28 @@ describe("hermeticEnv", () => {
     }
   });
 
+  it("hermeticEnv — drops the git-core dir a hook prepends to PATH", () => {
+    // Git runs hooks with GIT_EXEC_PATH set and its directory first on PATH, so
+    // `git` resolves to libexec/git-core/git. That binary only finds its helpers
+    // (git-upload-pack, git-receive-pack) through GIT_EXEC_PATH; a suite that
+    // symlinks it into a sandbox bin and spawns it with a literal env gets
+    // "git-upload-pack: command not found" on every local fetch and push.
+    const core = "/Library/Developer/CommandLineTools/usr/libexec/git-core";
+    const plan = hermeticEnv(
+      { GIT_EXEC_PATH: core, PATH: `${core}:/opt/homebrew/bin:/usr/bin:${core}` },
+      SANDBOX,
+    );
+    expect(plan.unset).toEqual(["GIT_EXEC_PATH"]);
+    expect(plan.set).toEqual({ ...PINNED, PATH: "/opt/homebrew/bin:/usr/bin" });
+  });
+
+  it("hermeticEnv — keeps PATH as is without GIT_EXEC_PATH", () => {
+    const core = "/usr/libexec/git-core";
+    const plan = hermeticEnv({ PATH: `${core}:/usr/bin` }, SANDBOX);
+    expect(plan.unset).toEqual([]);
+    expect(plan.set).toEqual(PINNED);
+  });
+
   it("hermeticEnv — leaves its input untouched", () => {
     const env = {
       NODE_ENV: "development",

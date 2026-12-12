@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -98,7 +99,9 @@ function leakGuardCommands(settings: Settings): string[] {
 }
 
 beforeEach(() => {
-  sandbox = mkdtempSync(join(tmpdir(), "install-leak-guard-"));
+  // Real path: the installer resolves its own (symlink-free) location, and
+  // macOS tmpdir() sits behind the /var -> /private/var link.
+  sandbox = realpathSync(mkdtempSync(join(tmpdir(), "install-leak-guard-")));
   home = join(sandbox, "home");
   mkdirSync(home, { recursive: true });
   settingsPath = join(home, ".claude", "settings.json");
