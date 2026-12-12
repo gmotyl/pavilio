@@ -55,6 +55,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 
 import { prepare } from "../../speech/prepare";
+import { CONTROL_CENTRE_Y, CONTROL_SIZE, CONTROL_TOP } from "./bootLegend.fixture";
 import type { GridSpeech, SpeechUnit, Utterance } from "../../speech/types";
 import { emptyUtteranceQueue, type UtteranceQueue } from "../../speech/utteranceQueue";
 import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
@@ -269,12 +270,9 @@ function stylesheetWithReducedMotionOn(): string {
  * `top: 6` and `height: 44` are the row's own numbers: the speech row is
  * 56px tall with `padding: 6px 8px` and `align-items: center`, and a row
  * button is a 44px square — 6 + 44 + 6 = 56. A control's centre is therefore
- * 28px down; `SpeechControlBar.surface.layout.test.tsx` measures that the row
- * is its padding plus one control tall, centred, with the hairline below it.
+ * 28px down; `SpeechControlBar.surface.layout.test.tsx` measures the real
+ * row's controls against these same constants (`bootLegend.fixture.ts`).
  */
-const CONTROL_TOP = 6;
-const CONTROL_SIZE = 44;
-const CONTROL_CENTRE_Y = CONTROL_TOP + CONTROL_SIZE / 2;
 function stubLayout(cellWidth: number, cellHeight = 400): void {
   const box = (left: number, top: number, width: number, height: number): DOMRect =>
     ({

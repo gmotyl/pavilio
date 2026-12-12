@@ -11,6 +11,7 @@ import { box, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 import type { Utterance } from "../../speech/types";
 import { emptyUtteranceQueue } from "../../speech/utteranceQueue";
+import { CONTROL_CENTRE_Y, CONTROL_SIZE, CONTROL_TOP } from "./bootLegend.fixture";
 
 // Browser-mode mocks must keep every named export, so each spreads the original.
 vi.mock("../terminalInstances", async (importOriginal) => ({
@@ -141,6 +142,20 @@ describe("the cell speech row's surface (real browser)", () => {
     const centre = box(eye()).top + box(eye()).height / 2 - box(row()).top;
     expect(centre).toBeCloseTo(box(row()).height / 2, 1);
     expect(box(root()).height).toBeCloseTo(box(row()).height + px(style(root()).borderBottomWidth), 1);
+  });
+
+  it("places its controls where the boot legend's fixture says they are", async () => {
+    // BootLegend.test.tsx stubs the play and eye rects from these constants
+    // (jsdom lays nothing out); this ties the stub to the measured row.
+    await renderBar(1280);
+    for (const control of [byId("speech-bar-playpause"), eye()]) {
+      const b = box(control);
+      const top = b.top - box(root()).top;
+      expect(top).toBeCloseTo(CONTROL_TOP, 1);
+      expect(b.height).toBeCloseTo(CONTROL_SIZE, 1);
+      expect(b.width).toBeCloseTo(CONTROL_SIZE, 1);
+      expect(top + b.height / 2).toBeCloseTo(CONTROL_CENTRE_Y, 1);
+    }
   });
 
   it("keeps its height across the first answer, and nothing in the line outgrows it", async () => {

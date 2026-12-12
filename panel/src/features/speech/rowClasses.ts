@@ -31,7 +31,7 @@ export const SILENT_PHONE_HIDDEN = "max-md:group-data-[silent=1]/bar:hidden";
 
 /** Sized from the row: 44px squares, 40px once the row is compact (see `ROW`). */
 const SQUARE =
-  "w-11 h-11 @max-[410px]:w-10 @max-[410px]:h-10 flex-none grid place-items-center border-0 border-none rounded-lg cursor-pointer " +
+  "w-11 h-11 @max-[410px]:w-10 @max-[410px]:h-10 flex-none grid place-items-center border-none rounded-lg cursor-pointer " +
   "transition-[color,background] duration-200 ease-[ease]";
 
 /*
@@ -45,7 +45,8 @@ const SQUARE =
  *
  * 0.6 puts the glyph at 3.13:1. The state is still obviously the weaker one —
  * enabled is 6.43:1 — and it keeps its two other signals, no hover response
- * and `cursor: default`.
+ * and `cursor: default`. `speechBarDisabledContrast.layout.test.tsx` pins both
+ * halves, so a later nudge in either direction has to argue with a number.
  */
 const DISABLED = "disabled:opacity-60 disabled:cursor-default";
 
