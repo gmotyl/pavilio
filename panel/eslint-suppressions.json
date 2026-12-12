@@ -1,0 +1,572 @@
+{
+  "src/features/agents/AgentSettings.tsx": {
+    "no-restricted-syntax": {
+      "count": 54
+    }
+  },
+  "src/features/agents/DefaultObjectiveSettings.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/agents/LauncherSettings.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/agents/ShortcutSettings.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/alerts/AlertHost.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/auth/Login.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/auto-sync/AutoSyncModal.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/auto-sync/SyncConflictBanner.tsx": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "src/features/explorer/FileTree.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/git/BranchPicker.tsx": {
+    "no-restricted-syntax": {
+      "count": 11
+    }
+  },
+  "src/features/git/FileChangeList.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/git/GitChanges.tsx": {
+    "no-restricted-syntax": {
+      "count": 30
+    }
+  },
+  "src/features/git/GitSummary.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/lan-access/LanAccessModal/LanAccessPane.tsx": {
+    "no-restricted-syntax": {
+      "count": 16
+    }
+  },
+  "src/features/lan-access/LanAccessModal/index.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/markdown/MarkdownViewer.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/markdown/WikiLinkHoverCard.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/mobile-access/ClickableUrl.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/mobile-access/MobileAccessButton.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/mobile-access/MobileAccessModal/AccessPane.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/mobile-access/MobileAccessModal/index.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/notifications/NotificationsToggle.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/projects/ActionModal.tsx": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "src/features/projects/ActionsSection.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/projects/AgentCliSelect.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/projects/AppearanceEditor.tsx": {
+    "no-restricted-syntax": {
+      "count": 15
+    }
+  },
+  "src/features/projects/ArchivePage.tsx": {
+    "no-restricted-syntax": {
+      "count": 17
+    }
+  },
+  "src/features/projects/ArchivedBanner.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/projects/CollapsibleProjectMd.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/projects/ContextTab.tsx": {
+    "no-restricted-syntax": {
+      "count": 11
+    }
+  },
+  "src/features/projects/Dashboard.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/projects/FileListSidebar.tsx": {
+    "no-restricted-syntax": {
+      "count": 10
+    }
+  },
+  "src/features/projects/FileRow.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/projects/FileViewer.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/projects/GroupChips.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/projects/MockupFrame.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/projects/MockupImportButton.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/projects/MockupImportDialog.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/projects/MockupsEmptyState.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/projects/NewProjectDialog.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/projects/PlansTab.tsx": {
+    "no-restricted-syntax": {
+      "count": 16
+    }
+  },
+  "src/features/projects/ProjectGroupStrip.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/projects/ProjectMark.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/projects/ProjectSettingsCard.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/projects/ProjectTabs.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/projects/ProjectView.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/projects/ScriptButton.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/projects/SectionFilesList.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/projects/ViewerActions.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/projects/WikiTab.tsx": {
+    "no-restricted-syntax": {
+      "count": 18
+    }
+  },
+  "src/features/projects/fileListControls.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/qa/ReviewRules.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/qa/StoryPrHeader.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/repos/CodeTerminalButton.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/CodeView.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/FileSearch.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/FileTree.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/Outline.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/PrDescription.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/PrFilter.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/PrRow.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/PrSwitcher.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/PrsView.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/RefSwitcher.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/ReposTab.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/ReviewMarkdownFile.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/ReviewView.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/repos/viewer/FileViewer.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/search/GrepResultRow.tsx": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "src/features/search/QuickFinder.tsx": {
+    "no-restricted-syntax": {
+      "count": 16
+    }
+  },
+  "src/features/settings/ActivityLedSection.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/settings/CopyPreferencesSection.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/shell/Breadcrumbs/index.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/shell/CollapsibleSection.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/shell/Layout/index.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/shell/LeftSidebar.tsx": {
+    "no-restricted-syntax": {
+      "count": 20
+    }
+  },
+  "src/features/shell/RightSidebar.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/shell/SidebarGroupRow.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/shell/SidebarRowMenu.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/speech/AddVoiceForm.tsx": {
+    "no-restricted-syntax": {
+      "count": 10
+    }
+  },
+  "src/features/speech/AutoOpenAnswerToggle.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/speech/EngineSettings.tsx": {
+    "no-restricted-syntax": {
+      "count": 31
+    }
+  },
+  "src/features/speech/PageCacheSettings.tsx": {
+    "no-restricted-syntax": {
+      "count": 10
+    }
+  },
+  "src/features/speech/PlayFromHere.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/speech/ProjectVoiceSelect.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/speech/RateButton.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/speech/SpeechUsageCard.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/speech/VoiceRow.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/speech/VoiceSelect.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/speech/VoicesSection.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "src/features/terminal/ConfirmCloseTerminalModal.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/terminal/LayoutPresetMenu.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/terminal/MinimisedCounter.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/terminal/MinimisedTray.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/terminal/ProjectColorPicker.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/terminal/SessionContextMenu.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/terminal/TerminalDisconnectedBadge.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/terminal/TerminalDrawer.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/terminal/TerminalLayoutGrid.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/terminal/TerminalMobileRail.tsx": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/features/terminal/TerminalPlacementOverlay.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/terminal/TerminalShortcutBar.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/terminal/TerminalSpine.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/features/terminal/TerminalSpineDrawer.tsx": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "src/features/terminal/TerminalToolbar.tsx": {
+    "no-restricted-syntax": {
+      "count": 21
+    }
+  },
+  "src/features/terminal/TerminalViewportModal.tsx": {
+    "no-restricted-syntax": {
+      "count": 10
+    }
+  },
+  "src/features/terminal/terminalInstances.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/features/time/EntriesList.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/time/EntryRow.tsx": {
+    "no-restricted-syntax": {
+      "count": 12
+    }
+  },
+  "src/features/time/ManualEntryForm.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/features/time/ProjectTimePage.tsx": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "src/features/time/ReportBlock.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/features/time/TimeTrackingLink.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/test/layout-setup.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  }
+}
