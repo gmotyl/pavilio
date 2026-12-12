@@ -88,8 +88,17 @@ export default defineConfig({
         plugins: [react(), tailwindcss()],
         // Pre-bundled up front: a dep first met mid-run makes Vite re-optimize
         // and reload the page, and the test file in flight fails to import.
+        // `entries` does not help: a warm cache is reused even when new suites
+        // appear. Keep this list in step with every layout suite's imports.
         optimizeDeps: {
           include: [
+            "@xterm/xterm",
+            "@xterm/addon-fit",
+            "@xterm/addon-web-links",
+            "anytts",
+            "anytts/text",
+            "lucide-react",
+            "mermaid",
             "react-router-dom",
             "react-markdown",
             "remark-gfm",
