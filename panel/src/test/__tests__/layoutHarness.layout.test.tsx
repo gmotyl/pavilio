@@ -25,6 +25,18 @@ describe("layout harness", () => {
     expect(performance.now() - started).toBeLessThan(800);
   });
 
+  it("waits for a stalled font stylesheet once, not per render", { timeout: 900 }, async () => {
+    // Own memo, so the default wait that renderAtWidth uses stays untouched for other tests.
+    const memo = { gaveUp: false };
+    const stalled = { pending: () => true, timeoutMs: 300, memo };
+    const first = performance.now();
+    expect(await webFontsLoaded(stalled)).toBe(false);
+    expect(performance.now() - first).toBeGreaterThanOrEqual(290);
+    const second = performance.now();
+    expect(await webFontsLoaded(stalled)).toBe(false);
+    expect(performance.now() - second).toBeLessThan(50);
+  });
+
   it("renderAtWidth sets the viewport width", async () => {
     await renderAtWidth(<div data-testid="probe" />, { viewport: 390 });
     expect(window.innerWidth).toBe(390);

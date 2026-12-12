@@ -31,22 +31,37 @@ function fontSheetPending(): boolean {
 // as long as TCP retries, which outlasts any test timeout; past this, measure in fallback fonts.
 const FONT_SHEET_DEADLINE_MS = 4000;
 
+type FontWait = { gaveUp: boolean };
+
+// A stalled sheet stays stalled, so waiting out the deadline on every render only stacks
+// delays past the per-test timeout. Module state, so it resets with each test file's page.
+const defaultFontWait: FontWait = { gaveUp: false };
+
 /**
  * Web fonts change text metrics, so measure only once they are in. index.css pulls them
  * through a remote @import whose faces register only when it arrives; until then
  * `document.fonts.ready` resolves at once and text measures in a fallback font. Waits for
  * the import to settle (a refused or unresolvable host sets `styleSheet` at once, a stalled
  * one never does, hence the deadline), then loads the faces. Resolves false, without
- * throwing, when the sheet did not settle in time. `pending` and `timeoutMs` are seams
- * for the harness's own test.
+ * throwing, when the sheet did not settle in time. `pending`, `timeoutMs` and `memo` are
+ * seams for the harness's own test; a seamed call gets a fresh memo unless it passes one.
  */
 export async function webFontsLoaded(
-  opts: { pending?: () => boolean; timeoutMs?: number } = {},
+  opts: { pending?: () => boolean; timeoutMs?: number; memo?: FontWait } = {},
 ): Promise<boolean> {
-  const { pending = fontSheetPending, timeoutMs = FONT_SHEET_DEADLINE_MS } = opts;
+  const seamed = opts.pending !== undefined || opts.timeoutMs !== undefined;
+  const {
+    pending = fontSheetPending,
+    timeoutMs = FONT_SHEET_DEADLINE_MS,
+    memo = seamed ? { gaveUp: false } : defaultFontWait,
+  } = opts;
+  if (memo.gaveUp) return false;
   const deadline = performance.now() + timeoutMs;
   while (pending()) {
-    if (performance.now() >= deadline) return false;
+    if (performance.now() >= deadline) {
+      memo.gaveUp = true;
+      return false;
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   // Offline no faces register and `load` resolves empty, so this does not need network.
