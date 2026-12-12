@@ -55,7 +55,7 @@ import { SpeechHostProvider } from "../../speech/SpeechHostProvider";
 const KEY = "doc:pavilio/plans/x.md";
 
 const answerWaiting: AnswerWaitingPort = {
-  transportBack: () => "none",
+  transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),
 };
