@@ -448,6 +448,519 @@ describe("event: quietElapsed", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// step — user, voice and answer events. Each row reproduces the store's
+// exported function of the same name: `beginWaiting`, `noteAgentStarting`,
+// `showWave`, `noteSpeaking`, `noteUtterance` (through `endSend`),
+// `noteTransport`, `holdAnswer`, `releaseAnswer`, `noteNewestAnswer` and
+// `forgetAnswerWaiting`. Which events create an entry is the store's concern.
+// ---------------------------------------------------------------------------
+
+describe("event: beginWaiting", () => {
+  const send: Event = { type: "beginWaiting", sentOn: "u-7" };
+  const rows: ReadonlyArray<Row> = [
+    [
+      "a send is pending on the utterance under the cursor",
+      { spell: "quiet" },
+      { send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "a send spends a running debounce window",
+      { spell: "debouncing" },
+      { spell: "quiet", send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "a send keeps a claim re-debouncing, but spends its window",
+      { spell: "claimedDebouncing" },
+      { spell: "claimed", send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "a send leaves a quiet window running",
+      { activity: "attention", spell: "quietWindow" },
+      { send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "a send clears the deferral and answered",
+      { spell: "claimed", deferred: true, answered: true },
+      { deferred: false, answered: false, send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "a send re-opens a mark-only send as pending on the new id",
+      { send: { kind: "markOnly", sentOn: "u-1" } },
+      { send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "a send leaves starting, the voice and the newest answer alone",
+      { starting: true, voice: "speaking", newest: { id: "a-1" } },
+      { send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+    [
+      "[HOLD] send releases the hold",
+      { hold: "held", spell: "claimed" },
+      { hold: "free", send: { kind: "pending", sentOn: "u-7" } },
+      ["cancelDebounce"],
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (_label, before, after, effects) => {
+    checkRow(send, before, after, effects);
+  });
+});
+
+describe("event: agentStarting", () => {
+  const press: Event = { type: "agentStarting" };
+  const rows: ReadonlyArray<Row> = [
+    ["a launcher press sets starting", { spell: "quiet" }, { starting: true }, ["cancelDebounce"]],
+    [
+      "a launcher press spends a running debounce window",
+      { spell: "debouncing" },
+      { spell: "quiet", starting: true },
+      ["cancelDebounce"],
+    ],
+    [
+      "a launcher press clears the deferral and leaves the send alone",
+      { spell: "claimed", deferred: true, send: { kind: "markOnly", sentOn: "u-1" } },
+      { starting: true, deferred: false },
+      ["cancelDebounce"],
+    ],
+    [
+      "a launcher press leaves answered alone",
+      { answered: true },
+      { starting: true },
+      ["cancelDebounce"],
+    ],
+    [
+      "[HOLD] a launcher press releases the hold",
+      { hold: "held" },
+      { starting: true, hold: "free" },
+      ["cancelDebounce"],
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (_label, before, after, effects) => {
+    checkRow(press, before, after, effects);
+  });
+});
+
+describe("event: showWave", () => {
+  const show: Event = { type: "showWave" };
+  const rows: ReadonlyArray<Row> = [
+    [
+      "on an attention session nothing changes",
+      { activity: "attention", spell: "quiet", hold: "held" },
+      "same",
+      [],
+    ],
+    [
+      "on an idle session nothing changes",
+      { activity: "idle", spell: "quiet", hold: "held" },
+      "same",
+      [],
+    ],
+    [
+      "on a busy unclaimed session the claim is granted, deferred from a silent voice",
+      { spell: "quiet", voice: "silent" },
+      { spell: "claimed", deferred: false },
+      ["cancelDebounce"],
+    ],
+    [
+      "on a busy unclaimed session the claim defers behind the sentence being read",
+      { spell: "quiet", voice: "speaking" },
+      { spell: "claimed", deferred: true },
+      ["cancelDebounce"],
+    ],
+    [
+      "a running debounce window is spent by the claim",
+      { spell: "debouncing", voice: "silent" },
+      { spell: "claimed" },
+      ["cancelDebounce"],
+    ],
+    [
+      "a claim re-debouncing loses its window and keeps the claim",
+      { spell: "claimedDebouncing", voice: "speaking" },
+      { spell: "claimed" },
+      ["cancelDebounce"],
+    ],
+    [
+      "(PR #251) a wave already on the body is not re-deferred by a voice that started later",
+      { spell: "claimed", deferred: false, voice: "speaking" },
+      {},
+      ["cancelDebounce"],
+    ],
+    [
+      "(PR #251) a deferred claim is re-asked against a voice now silent",
+      { spell: "claimed", deferred: true, voice: "silent" },
+      { deferred: false },
+      ["cancelDebounce"],
+    ],
+    [
+      "(PR #251) a held claim is re-asked against the voice now",
+      { spell: "claimed", deferred: false, voice: "speaking", hold: "held" },
+      { deferred: true, hold: "free" },
+      ["cancelDebounce"],
+    ],
+    [
+      "[HOLD] showing the wave releases the hold",
+      { spell: "quiet", hold: "held" },
+      { spell: "claimed", hold: "free" },
+      ["cancelDebounce"],
+    ],
+    [
+      "the send, its mark, starting and answered are left as they are",
+      { spell: "quiet", send: { kind: "markOnly", sentOn: "u-1" }, starting: true, answered: true },
+      { spell: "claimed" },
+      ["cancelDebounce"],
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (_label, before, after, effects) => {
+    checkRow(show, before, after, effects);
+  });
+
+  it.each<Spell>(ALL_SPELLS)("is idempotent from %s", (spell) => {
+    for (const voice of ["silent", "speaking"] as const) {
+      const once = step(at({ spell, voice, hold: "held", deferred: true }), show);
+      const twice = step(once.facts, show);
+      expect(twice.facts).toEqual(once.facts);
+      expect(twice.effects).toEqual(once.effects);
+    }
+  });
+});
+
+describe("event: speaking", () => {
+  const on: Event = { type: "speaking", speaking: true };
+  const off: Event = { type: "speaking", speaking: false };
+  const rows: ReadonlyArray<readonly [Event, ...Row]> = [
+    [on, "the voice starts reading", { voice: "silent" }, { voice: "speaking" }, []],
+    [
+      on,
+      "a voice starting does not defer a claim already made",
+      { voice: "silent", spell: "claimed", deferred: false },
+      { voice: "speaking" },
+      [],
+    ],
+    [on, "a re-told voice changes nothing", { voice: "speaking", deferred: true }, "same", []],
+    [
+      off,
+      "the voice stopping clears the deferral",
+      { voice: "speaking", spell: "claimed", deferred: true },
+      { voice: "silent", deferred: false },
+      [],
+    ],
+    [off, "a re-told silence changes nothing", { voice: "silent", deferred: true }, "same", []],
+  ];
+
+  it.each(rows)("%#: %s", (event, _label, before, after, effects) => {
+    checkRow(event, before, after, effects);
+  });
+});
+
+describe("event: utterance", () => {
+  const reply: Event = { type: "utterance", id: "u-2" };
+  const rows: ReadonlyArray<readonly [Event, ...Row]> = [
+    [reply, "no send: nothing to end", { send: { kind: "none" } }, "same", []],
+    [
+      { type: "utterance", id: "u-1" },
+      "the id the draft was sent on is not the reply",
+      { send: PENDING },
+      "same",
+      [],
+    ],
+    [
+      reply,
+      "the reply ends the send and a busy unclaimed session re-opens the window",
+      { send: PENDING, spell: "quiet" },
+      { send: { kind: "none" }, spell: "debouncing" },
+      ["startDebounce"],
+    ],
+    [
+      reply,
+      "a mark-only send ends on the reply too",
+      { send: { kind: "markOnly", sentOn: "u-1" }, spell: "quiet" },
+      { send: { kind: "none" }, spell: "debouncing" },
+      ["startDebounce"],
+    ],
+    [
+      { type: "utterance", id: null },
+      "a null cursor is a different id from a send made on an utterance",
+      { send: PENDING, activity: "idle" },
+      { send: { kind: "none" } },
+      [],
+    ],
+    [
+      reply,
+      "a send made on a null cursor ends on the first utterance",
+      { send: { kind: "pending", sentOn: null }, activity: "attention" },
+      { send: { kind: "none" } },
+      [],
+    ],
+    [
+      reply,
+      "a claim already granted needs no window",
+      { send: PENDING, spell: "claimed" },
+      { send: { kind: "none" } },
+      [],
+    ],
+    [
+      reply,
+      "a window already running is the window this spell gets",
+      { send: PENDING, spell: "debouncing" },
+      { send: { kind: "none" } },
+      [],
+    ],
+    [
+      reply,
+      "[ADR-0018] continuing output after an arrival does not re-arm when the send ends",
+      { send: PENDING, spell: "quiet", answered: true },
+      { send: { kind: "none" } },
+      [],
+    ],
+    [
+      reply,
+      "a session no longer busy owes no window",
+      { send: PENDING, activity: "attention", spell: "quiet" },
+      { send: { kind: "none" } },
+      [],
+    ],
+    [
+      reply,
+      "[HOLD] a moving cursor alone does not release the hold (only an arrival does)",
+      { send: PENDING, spell: "quiet", hold: "held" },
+      { send: { kind: "none" }, spell: "debouncing" },
+      ["startDebounce"],
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (event, _label, before, after, effects) => {
+    checkRow(event, before, after, effects);
+  });
+});
+
+describe("event: transport", () => {
+  const press: Event = { type: "transport" };
+  const rows: ReadonlyArray<Row> = [
+    [
+      "a pending send shrinks to its mark",
+      { send: PENDING },
+      { send: { kind: "markOnly", sentOn: "u-1" } },
+      [],
+    ],
+    ["a mark-only send stays as it is", { send: { kind: "markOnly", sentOn: "u-1" } }, "same", []],
+    ["no send: the press is not the hold", { send: { kind: "none" }, spell: "claimed" }, "same", []],
+  ];
+
+  it.each(rows)("%#: %s", (_label, before, after, effects) => {
+    checkRow(press, before, after, effects);
+  });
+});
+
+describe("event: hold", () => {
+  const hold: Event = { type: "hold" };
+  const rows: ReadonlyArray<Row> = [
+    ["a hold is taken on a free session", { hold: "free" }, { hold: "held" }, []],
+    ["a hold is taken under a claim", { hold: "free", spell: "claimed" }, { hold: "held" }, []],
+    ["a hold already standing changes nothing", { hold: "held" }, "same", []],
+  ];
+
+  it.each(rows)("%#: %s", (_label, before, after, effects) => {
+    checkRow(hold, before, after, effects);
+  });
+
+  it("[NO-TIMER] taking a hold starts and cancels no window", () => {
+    for (const spell of ALL_SPELLS) {
+      expect(step(at({ spell }), hold).effects).toEqual([]);
+    }
+  });
+});
+
+describe("event: release", () => {
+  const release: Event = { type: "release" };
+  const rows: ReadonlyArray<Row> = [
+    [
+      "[HOLD] Next answer releases the hold",
+      { hold: "held", spell: "claimed" },
+      { hold: "free" },
+      [],
+    ],
+    ["a release with no hold changes nothing", { hold: "free" }, "same", []],
+  ];
+
+  it.each(rows)("%#: %s", (_label, before, after, effects) => {
+    checkRow(release, before, after, effects);
+  });
+
+  it("[HOLD] Next answer hands the body back to a claim", () => {
+    const { facts } = step(at({ hold: "held", spell: "claimed" }), release);
+    expect(derive(facts)).toBe(AGENT_HAS_THE_BODY);
+  });
+});
+
+describe("event: newestAnswer", () => {
+  const other: Event = { type: "newestAnswer", id: "a-2" };
+  /** A row plus the `wasHeld` outcome it returns. */
+  const rows: ReadonlyArray<readonly [Event, ...Row, boolean]> = [
+    [
+      other,
+      "the first push only seeds the newest answer",
+      { newest: null, spell: "claimed", hold: "held", starting: true },
+      { newest: { id: "a-2" } },
+      [],
+      false,
+    ],
+    [
+      { type: "newestAnswer", id: null },
+      "a seeding push of null is still a seed",
+      { newest: null, spell: "quietWindow" },
+      { newest: { id: null } },
+      [],
+      false,
+    ],
+    [
+      { type: "newestAnswer", id: "a-1" },
+      "the same id is no arrival",
+      { newest: { id: "a-1" }, spell: "claimed", hold: "held" },
+      "same",
+      [],
+      false,
+    ],
+    [
+      other,
+      "[ADR-0018] an arrival ends the spell",
+      {
+        newest: { id: "a-1" },
+        spell: "claimed",
+        deferred: true,
+        starting: true,
+        voice: "speaking",
+      },
+      {
+        newest: { id: "a-2" },
+        spell: "quiet",
+        deferred: false,
+        starting: false,
+        answered: true,
+      },
+      ["cancelDebounce", "cancelQuiet"],
+      false,
+    ],
+    [
+      other,
+      "[ADR-0018] an arrival cancels a debounce still weighing the spell",
+      { newest: { id: "a-1" }, spell: "debouncing" },
+      { newest: { id: "a-2" }, spell: "quiet", answered: true },
+      ["cancelDebounce", "cancelQuiet"],
+      false,
+    ],
+    [
+      other,
+      "[ADR-0018] an arrival cancels the quiet window that would have ended the spell",
+      { activity: "attention", newest: { id: "a-1" }, spell: "quietWindow" },
+      { newest: { id: "a-2" }, spell: "quiet", answered: true },
+      ["cancelDebounce", "cancelQuiet"],
+      false,
+    ],
+    [
+      { type: "newestAnswer", id: null },
+      "an arrival from an id to null is still an arrival",
+      { newest: { id: "a-1" }, spell: "claimed" },
+      { newest: { id: null }, spell: "quiet", answered: true },
+      ["cancelDebounce", "cancelQuiet"],
+      false,
+    ],
+    [
+      other,
+      "an arrival leaves the send and the activity alone",
+      { newest: { id: "a-1" }, send: PENDING, activity: "busy" },
+      { newest: { id: "a-2" }, answered: true },
+      ["cancelDebounce", "cancelQuiet"],
+      false,
+    ],
+    [
+      other,
+      "[HOLD] new utterance: an arriving answer releases the hold and says so",
+      { newest: { id: "a-1" }, hold: "held", spell: "claimed" },
+      { newest: { id: "a-2" }, hold: "free", spell: "quiet", answered: true },
+      ["cancelDebounce", "cancelQuiet"],
+      true,
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (event, _label, before, after, effects, wasHeld) => {
+    checkRow(event, before, after, effects);
+    expect(step(at(before), event).outcome).toEqual({ wasHeld });
+  });
+
+  it("[ADR-0018] continuing output after an arrival does not re-arm", () => {
+    let facts = at({ activity: "busy", spell: "claimed", newest: { id: "a-1" } });
+    facts = step(facts, other).facts;
+    // The PTY keeps repainting: the server re-broadcasts busy, a remount
+    // re-opens the watch, and the cursor reaches the reply after it landed.
+    for (const event of [
+      { type: "activity", state: "busy" },
+      { type: "watch" },
+      { type: "debounceElapsed" },
+    ] as const) {
+      const result = step(facts, event);
+      expect(result.effects).toEqual([]);
+      facts = result.facts;
+      expect(derive(facts)).toBe(SETTLED);
+    }
+  });
+
+  it("[ADR-0018] a fresh busy spell after leaving busy is debounced again", () => {
+    let facts = step(at({ spell: "claimed", newest: { id: "a-1" } }), other).facts;
+    facts = step(facts, { type: "activity", state: "attention" }).facts;
+    const result = step(facts, { type: "activity", state: "busy" });
+    expect(result.facts.spell).toBe("debouncing");
+    expect(result.facts.answered).toBe(false);
+  });
+});
+
+describe("event: forget", () => {
+  const forget: Event = { type: "forget" };
+
+  it.each<Spell>(ALL_SPELLS)("cancels every window and leaves none open from %s", (spell) => {
+    const before = at({
+      spell,
+      send: PENDING,
+      hold: "held",
+      starting: true,
+      deferred: true,
+      answered: true,
+      voice: "speaking",
+      newest: { id: "a-1" },
+    });
+    const result = step(before, forget);
+    expect(result.effects).toEqual(["cancelDebounce", "cancelQuiet"]);
+    expect(result.facts).toEqual(initialFacts("busy"));
+    expect(before.spell).toBe(spell);
+  });
+});
+
+describe("[HOLD] agent stopping releases the hold", () => {
+  it.each<readonly [string, Facts, Event]>([
+    [
+      "idle",
+      at({ activity: "busy", spell: "claimed", hold: "held" }),
+      { type: "activity", state: "idle" },
+    ],
+    [
+      "quiet window elapsed",
+      at({ activity: "attention", spell: "quietWindow", hold: "held" }),
+      { type: "quietElapsed" },
+    ],
+  ])("[HOLD] agent stopping (%s) releases the hold", (_label, before, event) => {
+    expect(step(before, event).facts.hold).toBe("free");
+  });
+});
+
 describe("stepHandlers", () => {
   it("a handler record missing an event type is a type error", () => {
     const identity = (facts: Facts) => ({ facts, effects: [] });

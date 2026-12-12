@@ -157,8 +157,13 @@ function windowOf(facts: Facts): Window {
   return SPELL_PARTS[facts.spell].window;
 }
 
-/** The facts unchanged — the same object — and nothing to run. */
-function unchanged(facts: Facts): StepResult {
+/** Nothing happened: the very facts handed in, and nothing to run. */
+function same(facts: Facts): StepResult {
+  return { facts, effects: [] };
+}
+
+/** The given (usually changed) facts, with no timer effect to run. */
+function noEffects(facts: Facts): StepResult {
   return { facts, effects: [] };
 }
 
@@ -170,7 +175,7 @@ function unchanged(facts: Facts): StepResult {
  * elapses.
  */
 function openDebounce(facts: Facts): StepResult {
-  if (windowOf(facts) === "debounce") return unchanged(facts);
+  if (windowOf(facts) === "debounce") return same(facts);
   return {
     facts: { ...facts, spell: spellOf(claimed(facts), "debounce") },
     effects: ["startDebounce"],
@@ -189,6 +194,28 @@ function endBusySpell(facts: Facts): Facts {
   return { ...facts, spell: "quiet", deferred: false, hold: "free", starting: false };
 }
 
+/**
+ * The spell with its debounce window spent (the claim, if any, kept): what
+ * every user gesture does to a window weighing a question it has answered.
+ * The `cancelDebounce` effect is emitted whether or not one was running — the
+ * store's cancel is idempotent, as today's was.
+ */
+function spendDebounce(facts: Facts): Spell {
+  return windowOf(facts) === "debounce" ? spellOf(claimed(facts), "none") : facts.spell;
+}
+
+/**
+ * The send is over — the reply landed, or the agent went idle without one.
+ * A still-busy agent whose window the send spent is owed a fresh one, unless a
+ * claim already holds the body or an arrival has ended the spell (`answered`):
+ * then the session still reading busy is the spell's tail (ADR 0018).
+ */
+function endSend(facts: Facts): StepResult {
+  const ended: Facts = { ...facts, send: { kind: "none" } };
+  if (ended.activity !== "busy" || claimed(ended) || ended.answered) return noEffects(ended);
+  return openDebounce(ended);
+}
+
 /** One handler per event type, typed against that event's own shape. */
 type Handler<K extends Event["type"]> = (
   facts: Facts,
@@ -197,14 +224,11 @@ type Handler<K extends Event["type"]> = (
 
 export type StepHandlers = { [K in Event["type"]]: Handler<K> };
 
-/** Not yet the machine's: the store still runs these transitions itself. */
-const notYet = unchanged;
-
 const stepHandlers = {
   activity(facts, { state }) {
     // The transition, not the reading: a re-broadcast of the state a session
     // was already in has neither started nor finished anything.
-    if (state === facts.activity) return unchanged(facts);
+    if (state === facts.activity) return same(facts);
     if (state === "busy") {
       // A fresh spell: whatever answer ended the last one says nothing about
       // it. Busy is the one answer a quiet window waits for — the silence was
@@ -249,41 +273,136 @@ const stepHandlers = {
       claimed(facts) ||
       facts.answered
     ) {
-      return unchanged(facts);
+      return same(facts);
     }
     return openDebounce(facts);
   },
 
   debounceElapsed(facts) {
     // A closed window is a stale timer: nothing to decide.
-    if (windowOf(facts) !== "debounce") return unchanged(facts);
+    if (windowOf(facts) !== "debounce") return same(facts);
     if (facts.activity !== "busy") {
-      return unchanged({ ...facts, spell: spellOf(claimed(facts), "none") });
+      return noEffects({ ...facts, spell: spellOf(claimed(facts), "none") });
     }
     // Still busy: the output was work. The claim is granted (or kept), and
     // the deferral is asked against the playback running at this moment.
-    return unchanged({ ...facts, spell: "claimed", deferred: facts.voice === "speaking" });
+    return noEffects({ ...facts, spell: "claimed", deferred: facts.voice === "speaking" });
   },
 
   quietElapsed(facts) {
-    if (windowOf(facts) !== "quiet") return unchanged(facts);
+    if (windowOf(facts) !== "quiet") return same(facts);
     // A session busy right now never stopped at all.
     if (facts.activity === "busy") {
-      return unchanged({ ...facts, spell: spellOf(claimed(facts), "none") });
+      return noEffects({ ...facts, spell: spellOf(claimed(facts), "none") });
     }
-    return unchanged(endBusySpell(facts));
+    return noEffects(endBusySpell(facts));
   },
 
-  beginWaiting: notYet,
-  agentStarting: notYet,
-  showWave: notYet,
-  speaking: notYet,
-  utterance: notYet,
-  transport: notYet,
-  hold: notYet,
-  release: notYet,
-  newestAnswer: notYet,
-  forget: notYet,
+  beginWaiting(facts, { sentOn }) {
+    // The user's own decision: the body hands over at once, a running window
+    // is spent (`endSend` pays it back), and neither a deferral, a standing
+    // hold nor an earlier arrival speaks for this new work.
+    return {
+      facts: {
+        ...facts,
+        spell: spendDebounce(facts),
+        send: { kind: "pending", sentOn },
+        deferred: false,
+        hold: "free",
+        answered: false,
+      },
+      effects: ["cancelDebounce"],
+    };
+  },
+
+  agentStarting(facts) {
+    // A launcher press is a send in every respect but the mark. Its window is
+    // spent for good: the wait ends only with the agent stopping.
+    return {
+      facts: {
+        ...facts,
+        spell: spendDebounce(facts),
+        starting: true,
+        deferred: false,
+        hold: "free",
+      },
+      effects: ["cancelDebounce"],
+    };
+  },
+
+  showWave(facts) {
+    if (facts.activity !== "busy") return same(facts);
+    // The claim is granted now rather than after the window. A wave already on
+    // the body stays there (PR #251): only an unclaimed, deferred or held
+    // session is re-asked against the voice reading now.
+    const reask = !claimed(facts) || facts.deferred || facts.hold === "held";
+    return {
+      facts: {
+        ...facts,
+        spell: spellOf(true, windowOf(facts) === "debounce" ? "none" : windowOf(facts)),
+        deferred: reask ? facts.voice === "speaking" : facts.deferred,
+        hold: "free",
+      },
+      effects: ["cancelDebounce"],
+    };
+  },
+
+  speaking(facts, { speaking }) {
+    const voice = speaking ? "speaking" : "silent";
+    if (voice === facts.voice) return same(facts);
+    // The playback the deferral waited on has ended. A voice starting later
+    // never defers a handover already made.
+    return noEffects({ ...facts, voice, deferred: speaking ? facts.deferred : false });
+  },
+
+  utterance(facts, { id }) {
+    // Any outstanding send — a mark-only one too — ends on an id other than
+    // the one it was sent on.
+    if (facts.send.kind === "none" || id === facts.send.sentOn) return same(facts);
+    return endSend(facts);
+  },
+
+  transport(facts) {
+    // The send wait only: giving the body back from a claim is the hold.
+    if (facts.send.kind !== "pending") return same(facts);
+    return noEffects({ ...facts, send: { kind: "markOnly", sentOn: facts.send.sentOn } });
+  },
+
+  hold(facts) {
+    // Unconditional: a hold taken while nothing has the body is already
+    // standing when the agent next goes busy.
+    if (facts.hold === "held") return same(facts);
+    return noEffects({ ...facts, hold: "held" });
+  },
+
+  release(facts) {
+    if (facts.hold === "free") return same(facts);
+    return noEffects({ ...facts, hold: "free" });
+  },
+
+  newestAnswer(facts, { id }) {
+    const told = facts.newest;
+    // `null` is the seeding push: the first thing the surface says is where
+    // it stands, not an answer landing — a hold made a moment ago survives it.
+    if (told === null) {
+      return { facts: { ...facts, newest: { id } }, effects: [], outcome: { wasHeld: false } };
+    }
+    if (id === told.id) return { facts, effects: [], outcome: { wasHeld: false } };
+    // An arrival IS the agent stopping (ADR 0018): both windows go, the spell
+    // ends and nothing re-opens on its tail (`answered`). The send and the
+    // activity are left as they are.
+    return {
+      facts: { ...endBusySpell(facts), newest: { id }, answered: true },
+      effects: ["cancelDebounce", "cancelQuiet"],
+      outcome: { wasHeld: facts.hold === "held" },
+    };
+  },
+
+  forget(facts) {
+    // The store drops the session: both windows go, and a session recreated
+    // under the same id starts from nothing.
+    return { facts: initialFacts(facts.activity), effects: ["cancelDebounce", "cancelQuiet"] };
+  },
 } satisfies StepHandlers;
 
 /**
