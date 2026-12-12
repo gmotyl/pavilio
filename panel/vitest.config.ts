@@ -105,6 +105,10 @@ export default defineConfig({
             "rehype-raw",
             "rehype-highlight",
             "highlight.js",
+            "fuse.js",
+            "mdast-util-from-markdown",
+            "qrcode",
+            "react-dom/client",
           ],
         },
         test: {
