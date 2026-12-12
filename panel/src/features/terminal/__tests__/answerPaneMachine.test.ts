@@ -126,12 +126,16 @@ function checkRow(
   effects: readonly Effect[],
 ): Facts {
   const from = at(before);
+  // A deep copy taken before the step: `at` copies only the top level, so a
+  // nested object (`send`, `newest`) written in place would change any
+  // shallow "expected" copy along with the input.
+  const untouched = structuredClone(from);
   const result = step(from, event);
   if (after === "same") expect(result.facts).toBe(from);
   else expect(result.facts).toEqual({ ...from, ...after });
   expect(result.effects).toEqual(effects);
-  // Immutability: the facts handed in are never written to.
-  expect(from).toEqual(at(before));
+  // Immutability: the facts handed in are never written to, at any depth.
+  expect(from).toEqual(untouched);
   return result.facts;
 }
 
