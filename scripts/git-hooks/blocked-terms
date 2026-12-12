@@ -59,13 +59,16 @@ patterns="$(mktemp)"
 trap 'rm -f "$patterns"' EXIT
 
 file="${PAVILIO_BLOCKED_TERMS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/pavilio/blocked-terms}"
-if [ -n "${PAVILIO_BLOCKED_TERMS:-}" ]; then
-  printf '%s\n' "$PAVILIO_BLOCKED_TERMS" > "$patterns"
-elif [ -f "$file" ]; then
-  cat "$file" > "$patterns"
-fi
 # Drop comments, blank lines and CRs, so an empty line never matches everything.
-sed -i -e 's/\r$//' -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$patterns"
+# awk, not `sed -i`: BSD sed reads `-i -e` as a backup suffix and strips nothing.
+if [ -n "${PAVILIO_BLOCKED_TERMS:-}" ]; then
+  printf '%s\n' "$PAVILIO_BLOCKED_TERMS"
+elif [ -f "$file" ]; then
+  cat "$file"
+fi | awk '{ sub(/\r$/, "") } !/^[[:space:]]*(#|$)/' > "$patterns" || {
+  echo "blocked-terms: could not read the list" >&2
+  exit 2
+}
 
 if [ ! -s "$patterns" ]; then
   if [ "$require" = 1 ]; then
