@@ -474,7 +474,7 @@ export function TerminalView({
           terminal's height is unchanged; and the pane stays a SIBLING of the
           observed container rather than becoming a child of it, so the
           uncoalesced `ResizeObserver` above still never sees it appear. */}
-      <div ref={swipeAreaRef} className="w-full flex-1 min-h-0 relative">
+      <div ref={swipeAreaRef} data-terminal-area="" className="w-full flex-1 min-h-0 relative">
         <div
           ref={containerRef}
           className="w-full h-full"
