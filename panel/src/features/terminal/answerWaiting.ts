@@ -326,31 +326,17 @@ import {
   getActivityState,
   subscribeActivity,
 } from "./useTerminalActivityChannel";
+import {
+  type AnswerWaitingSnapshot,
+  type Facts,
+  derive as deriveFacts,
+  SETTLED,
+  type Spell,
+} from "./answerPaneMachine";
 
-export interface AnswerWaitingSnapshot {
-  /** The pane's body has handed over to the waiting state. */
-  readonly waiting: boolean;
-  /**
-   * A reply to a draft this cell sent is still expected. True for as long as
-   * that wait lasts — including after a transport press has taken the body back
-   * to the answer, which is what keeps the mark on the play button.
-   */
-  readonly pending: boolean;
-}
-
-/** The shared "nothing is pending here" snapshot — one object, so a cell with no
- *  entry hands `useSyncExternalStore` the same reference every read. */
-const SETTLED: AnswerWaitingSnapshot = Object.freeze({ waiting: false, pending: false });
-
-const BODY_HANDED_OVER: AnswerWaitingSnapshot = Object.freeze({ waiting: true, pending: true });
-
-const MARK_ONLY: AnswerWaitingSnapshot = Object.freeze({ waiting: false, pending: true });
-
-/** The agent took the body on its own account: no draft of yours is outstanding. */
-const AGENT_HAS_THE_BODY: AnswerWaitingSnapshot = Object.freeze({
-  waiting: true,
-  pending: false,
-});
+// The snapshot type and its four frozen values live in the machine now; the
+// type is re-exported so this module's public surface is unchanged.
+export type { AnswerWaitingSnapshot } from "./answerPaneMachine";
 
 interface Entry {
   /**
@@ -460,26 +446,43 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * The entry, read as the machine's facts. A bridge for as long as the store
+ * keeps its own entry shape (Task 4 replaces the entry with the facts).
+ *
+ * `agentArmed` maps onto a claimed spell — `quietWindow` when a quiet window
+ * is running on it, which only ever happens to a claimed spell — and an
+ * unclaimed entry onto `debouncing` or `quiet` by its debounce handle. `derive`
+ * reads the claim, never the window, so either reading of a corner where both
+ * handles run gives the same snapshot.
+ */
+function factsOf(entry: Entry): Facts {
+  const spell: Spell = entry.agentArmed
+    ? entry.quiet !== null
+      ? "quietWindow"
+      : "claimed"
+    : entry.debounce !== null
+      ? "debouncing"
+      : "quiet";
+  return {
+    activity: entry.activity,
+    spell,
+    answered: entry.answered,
+    starting: entry.starting,
+    deferred: entry.deferred,
+    send:
+      entry.send === null
+        ? { kind: "none" }
+        : { kind: entry.markOnly ? "markOnly" : "pending", sentOn: entry.send.sentOn },
+    hold: entry.held ? "held" : "free",
+    voice: entry.speaking ? "speaking" : "silent",
+    newest: entry.newest,
+  };
+}
+
 /** What the entry's facts add up to, as one of the four shared snapshots. */
 function derive(entry: Entry): AnswerWaitingSnapshot {
-  // The hold, ahead of both triggers rather than inside either: the user asked
-  // for the text, and neither the draft they sent nor the agent's own work is
-  // a reason to take it away again. A send still outstanding keeps its mark on
-  // the play button, exactly as a transport press leaves it.
-  if (entry.held) return entry.send !== null ? MARK_ONLY : SETTLED;
-  const sendHasTheBody = entry.send !== null && !entry.markOnly;
-  // `agentArmed`, not `activity === "busy"`: a busy spell has a claim on the
-  // body only once it has outlived the debounce window (see the header). The
-  // deferral is asked SECOND, and only of a claim the window already allowed.
-  const agentHasTheBody = entry.agentArmed && !entry.deferred;
-  if (entry.send !== null) return sendHasTheBody || agentHasTheBody ? BODY_HANDED_OVER : MARK_ONLY;
-  // The launcher press sits beside the agent's own claim and yields the same
-  // snapshot, because it IS the same fact told one moment earlier: work is
-  // coming and the body has nothing to show. It is deliberately NOT subject to
-  // `deferred` — the deferral is politeness towards a sentence the agent
-  // interrupted, and this trigger is the user's own press, which is never the
-  // rude party.
-  return entry.starting || agentHasTheBody ? AGENT_HAS_THE_BODY : SETTLED;
+  return deriveFacts(factsOf(entry));
 }
 
 /**
