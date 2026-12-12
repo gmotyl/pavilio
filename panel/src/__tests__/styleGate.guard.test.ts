@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join } from "node:path";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 
 // Foreign DOM (xterm, typography, highlight.js) can only be styled by class.
@@ -313,13 +313,30 @@ const startsAtForeignRoot = (
   });
 };
 
+const isKeyframes = (name: string): boolean =>
+  /^(-[a-z]+-)?keyframes$/.test(name);
+
 const insideKeyframes = (rule: Rule): boolean => {
   for (let p: Node | undefined = rule.parent; p; p = p.parent) {
-    if (p.type === "atrule" && (p as AtRule).name.endsWith("keyframes"))
-      return true;
+    if (p.type === "atrule" && isKeyframes((p as AtRule).name)) return true;
   }
   return false;
 };
+
+// Design allowlist. `@media`/`@container` are wrappers, not styles: the rules
+// inside them are checked like any other.
+const ALLOWED_AT_RULES = new Set([
+  "import",
+  "plugin",
+  "theme",
+  "font-face",
+  "media",
+  "container",
+]);
+
+// A class-free selector must open with a type selector, `*` or `:root`.
+const startsAtElement = (selector: string): boolean =>
+  /^([a-zA-Z][\w-]*|\*|:root(?![\w-]))/.test(selector);
 
 function checkIndexCss(
   css: string,
@@ -329,20 +346,43 @@ function checkIndexCss(
   const allowed = new Set(legacy.map(normalise));
   const matched = new Set<string>();
   const unlisted: string[] = [];
-  postcss.parse(css).walkRules((rule) => {
+  const flag = (entry: string) => {
+    if (!unlisted.includes(entry)) unlisted.push(entry);
+  };
+  const root = postcss.parse(css);
+  root.walk((node) => {
+    if (node.type === "atrule") {
+      const at = node as AtRule;
+      const parent = at.parent;
+      const ok =
+        ALLOWED_AT_RULES.has(at.name) ||
+        isKeyframes(at.name) ||
+        (at.name === "layer" && at.params.trim() === "base") ||
+        (at.name === "apply" &&
+          parent?.type === "rule" &&
+          (parent as Rule).selectors.every((s) => allowed.has(normalise(s))));
+      if (!ok) flag(normalise(`@${at.name} ${at.params}`));
+      return;
+    }
+    if (node.type !== "rule") return;
+    const rule = node as Rule;
     if (insideKeyframes(rule)) return;
     for (const raw of rule.selectors) {
       const selector = normalise(raw);
-      if (!hasClass(selector) || startsAtForeignRoot(selector, roots)) continue;
-      if (allowed.has(selector)) matched.add(selector);
-      else if (!unlisted.includes(selector)) unlisted.push(selector);
+      // Nested rules would inherit a LEGACY parent unchecked; index.css has none.
+      if (selector.includes("&")) flag(selector);
+      else if (!hasClass(selector)) {
+        if (!startsAtElement(selector)) flag(selector);
+      } else if (startsAtForeignRoot(selector, roots)) continue;
+      else if (allowed.has(selector)) matched.add(selector);
+      else flag(selector);
     }
   });
   const stale = [...allowed].filter((entry) => !matched.has(entry));
   return { unlisted, stale };
 }
 
-const INDEX_CSS = readFileSync(resolve("src/index.css"), "utf8");
+const INDEX_CSS = readFileSync(join(__dirname, "..", "index.css"), "utf8");
 
 describe("index.css style gate", () => {
   it("index.css has no class rule outside foreign roots and LEGACY", () => {
@@ -362,10 +402,15 @@ describe("index.css style gate", () => {
     [".xterm .xterm-viewport::-webkit-scrollbar { display: none; }"],
     [".hljs .hljs-keyword { color: red; }"],
     ["@media (max-width: 767px) { .prose table { width: 100%; } }"],
-    [
-      ":root { --x: 1; } body, *::before { margin: 0; } [data-x] { color: red; }",
-    ],
+    [":root { --x: 1; } body, *::before { margin: 0; }"],
+    ['html[data-x="1"] nav[data-y] { color: red; }'],
+    ['input[type="checkbox"] { accent-color: red; }'],
+    ["@media (max-width: 767px) { .prose p { margin: 0; } }"],
+    ["@layer base { body { margin: 0; } }"],
     ["@keyframes spin { from { opacity: 0; } to { opacity: 1; } }"],
+    ["@-webkit-keyframes spin { from { opacity: 0; } }"],
+    // Passes by design: it starts at a foreign root.
+    [".prose .speech-row { display: flex; }"],
     ["@theme { --animate-spin: spin 1s; }"],
   ])("a foreign-root selector is allowed: %s", (css) => {
     expect(checkIndexCss(css, FOREIGN_ROOTS, [])).toEqual({
@@ -381,16 +426,43 @@ describe("index.css style gate", () => {
       "@container (max-width: 409px) { .speech-row button { width: 40px; } }",
       ".speech-row button",
     ],
-    [
-      "@supports (display: grid) { @layer base { .card { color: red; } } }",
-      ".card",
-    ],
+    ["@layer base { .card { color: red; } }", ".card"],
+    ["[data-x] { color: red; }", "[data-x]"],
+    ["#id { color: red; }", "#id"],
+    [":hover { color: red; }", ":hover"],
+    ["::selection { color: red; }", "::selection"],
+    ["body { & .x { color: red; } }", "& .x"],
     ["pre code.hljs { padding: 0; }", "pre code.hljs"],
     [".hljs-keyword { color: red; }", ".hljs-keyword"],
     [".prose-wide { width: 100%; }", ".prose-wide"],
     ["div :is(.row) { color: red; }", "div :is(.row)"],
   ])("a new component selector is rejected: %s", (css, selector) => {
     expect(checkIndexCss(css, FOREIGN_ROOTS, []).unlisted).toEqual([selector]);
+  });
+
+  it.each([
+    ["@utility x { display: flex; }", ["@utility x"]],
+    ["@layer components { .x { color: red; } }", ["@layer components", ".x"]],
+    ["@layer base, components;", ["@layer base, components"]],
+    ["@custom-variant dark (&:is(.dark *));", ["@custom-variant dark (&:is(.dark *))"]],
+    ["@supports (display: grid) { body { color: red; } }", ["@supports (display: grid)"]],
+    ["body { @apply flex; }", ["@apply flex"]],
+    ["@unknown x { body { color: red; } }", ["@unknown x"]],
+  ])("an at-rule outside the allowlist is rejected: %s", (css, expected) => {
+    expect(checkIndexCss(css, FOREIGN_ROOTS, []).unlisted).toEqual(expected);
+  });
+
+  it("@apply is allowed only inside a LEGACY rule", () => {
+    expect(
+      checkIndexCss(".a { @apply flex; }", FOREIGN_ROOTS, [".a"]).unlisted,
+    ).toEqual([]);
+  });
+
+  it("a nested selector under a LEGACY parent is rejected", () => {
+    expect(
+      checkIndexCss(".a { &:hover { color: red; } }", FOREIGN_ROOTS, [".a"])
+        .unlisted,
+    ).toEqual(["&:hover"]);
   });
 
   it("a LEGACY entry matches per selector and goes stale once removed", () => {
