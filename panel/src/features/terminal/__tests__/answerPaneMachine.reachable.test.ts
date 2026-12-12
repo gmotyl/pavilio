@@ -4,8 +4,9 @@
  * to the few cases the machine can tell apart.
  *
  * - `activity`: busy / attention / idle;
- * - `newestAnswer`: first (the seeding push), same id, other id — "first" is
- *   what either of the other two is on a session that was never told;
+ * - `newestAnswer`: first (the seeding push, the only case on a session never
+ *   told), same id and other id (the two cases on a told session). The seeding
+ *   push carries its own label so no invariant lets it pass as an arrival;
  * - `utterance`: an id that hits the send's `sentOn`, and one that misses it;
  * - `speaking`: true / false.
  *
@@ -30,11 +31,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   derive,
+  type Effect,
   type Event,
   type Facts,
   initialFacts,
   type Spell,
   step,
+  type StepResult,
 } from "../answerPaneMachine";
 import type { ActivityState } from "../useTerminalActivityChannel";
 
@@ -48,10 +51,14 @@ const MISSED_ID = "S-other";
 
 const ACTIVITIES: readonly ActivityState[] = ["busy", "attention", "idle"];
 
-/** One abstracted event: a stable label, and the concrete event for given facts. */
+/**
+ * One abstracted event: a stable label, the concrete event for given facts,
+ * and (when not every state can tell it apart) the states it is tried on.
+ */
 interface AbstractEvent {
   readonly label: string;
   readonly concrete: (facts: Facts) => Event;
+  readonly appliesTo?: (facts: Facts) => boolean;
 }
 
 const fixed = (label: string, event: Event): AbstractEvent => ({ label, concrete: () => event });
@@ -73,10 +80,20 @@ const EVENTS: readonly AbstractEvent[] = [
   fixed("hold", { type: "hold" }),
   fixed("release", { type: "release" }),
   {
+    label: "newestAnswer:first",
+    concrete: () => ({ type: "newestAnswer", id: TOLD_ID }),
+    appliesTo: (f) => f.newest === null,
+  },
+  {
     label: "newestAnswer:same",
     concrete: (f) => ({ type: "newestAnswer", id: f.newest?.id ?? TOLD_ID }),
+    appliesTo: (f) => f.newest !== null,
   },
-  fixed("newestAnswer:other", { type: "newestAnswer", id: OTHER_ID }),
+  {
+    label: "newestAnswer:other",
+    concrete: () => ({ type: "newestAnswer", id: OTHER_ID }),
+    appliesTo: (f) => f.newest !== null,
+  },
   fixed("forget", { type: "forget" }),
   fixed("debounceElapsed", { type: "debounceElapsed" }),
   fixed("quietElapsed", { type: "quietElapsed" }),
@@ -90,6 +107,10 @@ function normalise(facts: Facts): Facts {
     newest: facts.newest === null ? null : { id: TOLD_ID },
   };
 }
+
+/** The abstracted events tried on `facts`. */
+const eventsFor = (facts: Facts): readonly AbstractEvent[] =>
+  EVENTS.filter((event) => event.appliesTo?.(facts) ?? true);
 
 const bit = (value: boolean): string => (value ? "1" : "0");
 
@@ -121,7 +142,7 @@ function explore(): Map<string, Facts> {
   };
   for (const activity of ACTIVITIES) visit(initialFacts(activity));
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    for (const event of EVENTS) visit(step(next, event.concrete(next)).facts);
+    for (const event of eventsFor(next)) visit(step(next, event.concrete(next)).facts);
   }
   return seen;
 }
@@ -158,7 +179,11 @@ const WINDOW: Readonly<Record<Spell, "none" | "debounce" | "quiet">> = {
   quietWindow: "quiet",
 };
 
-/** The events a claim may end on: the agent stopping, or the session dropped. */
+/**
+ * The events a claim may end on: the agent stopping, or the session dropped.
+ * `newestAnswer:first` is deliberately absent — the seeding push says where
+ * the surface stands, it is no arrival.
+ */
 const CLAIM_ENDERS: ReadonlySet<string> = new Set([
   "activity:idle",
   "quietElapsed",
@@ -168,14 +193,24 @@ const CLAIM_ENDERS: ReadonlySet<string> = new Set([
 
 const IDEMPOTENT: ReadonlySet<string> = new Set(["showWave", "hold", "release"]);
 
-/** Whether one (state, event) pair breaks the named invariant. */
+/** Effects that close a window: repeating one is harmless, as the store's cancel is idempotent. */
+const isCancel = (effect: Effect): boolean => effect === "cancelDebounce" || effect === "cancelQuiet";
+
+/** Whether one (state, event) pair, stepped to `result`, breaks the named invariant. */
 const INVARIANTS: Readonly<
-  Record<InvariantName, (before: Facts, event: AbstractEvent, after: Facts) => boolean>
+  Record<
+    InvariantName,
+    (before: Facts, event: AbstractEvent, after: Facts, result: StepResult) => boolean
+  >
 > = {
   idempotent(_before, event, after) {
     if (!IDEMPOTENT.has(event.label)) return false;
-    const twice = step(after, event.concrete(after)).facts;
-    return serialise(normalise(twice)) !== serialise(normalise(after));
+    // The second application changes nothing and starts nothing.
+    const twice = step(after, event.concrete(after));
+    return (
+      serialise(normalise(twice.facts)) !== serialise(normalise(after)) ||
+      !twice.effects.every(isCancel)
+    );
   },
   claimEndsOnlyOnStop(before, event, after) {
     return CLAIMED[before.spell] && !CLAIMED[after.spell] && !CLAIM_ENDERS.has(event.label);
@@ -186,7 +221,7 @@ const INVARIANTS: Readonly<
   noWindowAfterForget(_before, event, after) {
     return event.label === "forget" && WINDOW[after.spell] !== "none";
   },
-  closedWindowElapsedIsNoOp(before, event, after) {
+  closedWindowElapsedIsNoOp(before, event, after, result) {
     const window =
       event.label === "debounceElapsed"
         ? "debounce"
@@ -194,7 +229,8 @@ const INVARIANTS: Readonly<
           ? "quiet"
           : null;
     if (window === null || WINDOW[before.spell] === window) return false;
-    return serialise(normalise(after)) !== serialise(before);
+    // A stale timer changes nothing and runs nothing.
+    return serialise(normalise(after)) !== serialise(before) || result.effects.length > 0;
   },
 };
 
@@ -221,10 +257,10 @@ const pinKey = (invariant: string, state: string, event: string): string =>
 function breaches(): Set<string> {
   const found = new Set<string>();
   for (const [state, before] of REACHABLE) {
-    for (const event of EVENTS) {
-      const after = step(before, event.concrete(before)).facts;
+    for (const event of eventsFor(before)) {
+      const result = step(before, event.concrete(before));
       for (const [name, breaks] of Object.entries(INVARIANTS)) {
-        if (breaks(before, event, after)) found.add(pinKey(name, state, event.label));
+        if (breaks(before, event, result.facts, result)) found.add(pinKey(name, state, event.label));
       }
     }
   }
