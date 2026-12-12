@@ -98,6 +98,30 @@ jobs:
       - name: Dead files
         run: pnpm knip
 
+      # The layout test project runs in Chromium. The browser is cached per installed
+      # Playwright version; OS libraries are not cached, so a cache hit still installs them.
+      - name: Playwright version
+        id: playwright
+        working-directory: panel
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        working-directory: panel
+        env:
+          CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = true ]; then
+            pnpm exec playwright install-deps chromium
+          else
+            pnpm exec playwright install --with-deps chromium
+          fi
+
       - name: Unit tests
         run: pnpm test
 
