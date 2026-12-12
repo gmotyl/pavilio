@@ -94,6 +94,88 @@ describe("eslint style gate", () => {
     expect(fetched).toHaveLength(1);
   });
 
+  it("eslint: answer-pane machine rejects value imports and timer/clock/DOM globals", async () => {
+    const MACHINE = "src/features/terminal/answerPaneMachine.ts";
+    const offending = [
+      'import { a } from "./a";',
+      'import { type B } from "./b";',
+      'import "./c";',
+      'export { d } from "./d";',
+      'export * from "./e";',
+      'export const f = () => import("./f");',
+      "export const g = setTimeout(() => {}, 1);",
+      "export const h = setInterval(() => {}, 1);",
+      "clearTimeout(1);",
+      "clearInterval(1);",
+      "export const i = Date.now();",
+      "export const j = Math.random();",
+      "export const k = performance.now();",
+      "export const l = window.innerWidth;",
+      "export const m = document.body;",
+      // Reaching a global through the global object, or Math.random through an alias.
+      "globalThis.setTimeout(() => {}, 1);",
+      "self.setTimeout(() => {}, 1);",
+      "export const n = globalThis.performance.now();",
+      'export const o = Math["random"]();',
+      "export const { random } = Math;",
+      "queueMicrotask(() => {});",
+      "requestAnimationFrame(() => {});",
+      "cancelAnimationFrame(1);",
+      // CommonJS loads a module as surely as an import does.
+      'export const p = require("./p");',
+      // Math bound or handed on whole: any alias reaches Math.random unseen.
+      "export const q = Math;",
+      "let r; r = Math;",
+      "export const s = Object.values(Math);",
+      "export const t = { Math };",
+      // Ambient browser state, read without a timer or the DOM tree.
+      "export const u = navigator.language;",
+      "export const v = location.href;",
+      "history.back();",
+      'export const w = localStorage.getItem("w");',
+      'export const x = sessionStorage.getItem("x");',
+      'export const y = fetch("/y");',
+      "export const z = crypto.randomUUID();",
+      'export const aa = indexedDB.open("aa");',
+      "export const ab = new XMLHttpRequest();",
+      'export const ac = new WebSocket("ws://ac");',
+      'export const ad = matchMedia("(min-width: 1px)");',
+      "export const ae = getComputedStyle;",
+    ];
+    const messages = await lint(`${offending.join("\n")}\n`, MACHINE);
+    expect(messages.map((m) => m.line)).toEqual(offending.map((_, index) => index + 1));
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      ...Array(6).fill("no-restricted-syntax"),
+      ...Array(5).fill("no-restricted-globals"),
+      "no-restricted-syntax",
+      ...Array(3).fill("no-restricted-globals"),
+      ...Array(3).fill("no-restricted-globals"),
+      ...Array(2).fill("no-restricted-syntax"),
+      ...Array(3).fill("no-restricted-globals"),
+      ...Array(5).fill("no-restricted-syntax"),
+      ...Array(12).fill("no-restricted-globals"),
+    ]);
+
+    const allowed = [
+      'import type { A } from "./a";',
+      'export type { B } from "./b";',
+      // A local binding named like a global is not the global.
+      "export function spellOf(window: string): string { return window; }",
+      "export const parts = { window: 1 };",
+      "export const read = parts.window;",
+      // Math read through a named member is allowed; only the whole object is barred.
+      "export const top = Math.max(1, 2);",
+      "export const key = { Math: 1 };",
+      "export const prop = key.Math;",
+      "export function locate(location: string): string { return location; }",
+    ];
+    expect(await lint(`${allowed.join("\n")}\n`, MACHINE)).toEqual([]);
+    // The block covers the machine alone: the store keeps its timers.
+    expect(await lint("export const t = setTimeout(() => {}, 1);\n", "src/features/terminal/answerWaiting.ts")).toEqual(
+      [],
+    );
+  });
+
   describe("suppressions", () => {
     const dir = mkdtempSync(join(tmpdir(), "style-gate-"));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
