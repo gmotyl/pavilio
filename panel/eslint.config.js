@@ -32,7 +32,8 @@ const rawFetch = FAMILIES.flatMap(({ family, client }) => {
 
 const cssImport = [
   {
-    selector: "ImportDeclaration[source.value=/\\.css$/]",
+    // `.css` alone or with a Vite query suffix (`?inline`, `?url`, `?raw`).
+    selector: "ImportDeclaration[source.value=/\\.css($|\\?)/]",
     message: "Style with Tailwind utilities; index.css is imported once by main.tsx.",
   },
 ];

@@ -32,6 +32,16 @@ describe("eslint style gate", () => {
     expect(messages[0]).toMatchObject({ ruleId: "no-restricted-syntax", line: 2, message: CSS_MSG });
   });
 
+  it("flags a css import with a query suffix", async () => {
+    for (const source of ["./Thing.css?inline", "./Thing.css?url", "./Thing.css?raw"]) {
+      const messages = await lint(`import s from "${source}";\nexport { s };\n`, PROD);
+      expect(messages, source).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ ruleId: "no-restricted-syntax", line: 1, message: CSS_MSG });
+    }
+    // A module whose name only contains ".css" is not a stylesheet.
+    expect(await lint(`import "./x.cssish";\n`, PROD)).toEqual([]);
+  });
+
   it("allows the index.css import in main.tsx", async () => {
     expect(await lint(`import "./index.css";\n`, "src/main.tsx")).toEqual([]);
     // main.tsx keeps the other rules.
