@@ -2,9 +2,10 @@
  * The answer body's global bottom-edge opacity (`answerOpacityBottom`).
  *
  * Contract: at a value n below 100 the body paints
- * `linear-gradient(to bottom, #17171d 0%, color-mix(in srgb, #17171d n%, transparent) 100%)`
+ * `linear-gradient(to bottom, var(--speech-surface) 0%, color-mix(in srgb, var(--speech-surface) n%, transparent) 100%)`
  * and the pane itself is transparent behind it; at 100 the body is the solid
- * `#17171d`. Below 100 it is solid by the user's last gesture: composer focus or
+ * `var(--speech-surface)` (what the token resolves to is measured in Chromium by
+ * `AnswerPane.surface.layout.test.tsx`). Below 100 it is solid by the user's last gesture: composer focus or
  * a play press makes it solid, composer blur fades it, a wave fades it (and a
  * press under a wave changes nothing), and a wave clearing hands it back to
  * the composer's focus. The
@@ -16,7 +17,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preferences } from "../../../preferences/declarations";
 import { writePreference } from "../../../preferences/store";
-import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { __resetAnswerRetryForTests, armRetryOffer, beginRetryTicket, RETRY_OFFER_MS } from "../answerRetry";
 import { __resetAnswerWaitingForTests, beginWaiting, holdAnswer } from "../answerWaiting";
 import { _applyEventForTests, _resetForTests as resetActivityForTests } from "../useTerminalActivityChannel";
@@ -67,10 +67,10 @@ function normalized(background: string): string {
   return probe.style.background;
 }
 
-const SOLID = normalized("#17171d");
+const SOLID = normalized("var(--speech-surface)");
 const gradient = (n: number) =>
   normalized(
-    `linear-gradient(to bottom, #17171d 0%, color-mix(in srgb, #17171d ${n}%, transparent) 100%)`,
+    `linear-gradient(to bottom, var(--speech-surface) 0%, color-mix(in srgb, var(--speech-surface) ${n}%, transparent) 100%)`,
   );
 
 const pane = () => screen.getByTestId(`answer-pane-${SESSION}`);
@@ -108,7 +108,7 @@ describe("AnswerPane answer opacity", () => {
     // Guard: if jsdom dropped the value, every comparison below would be "" to "".
     expect(SOLID).not.toBe("");
     expect(gradient(40)).toContain("linear-gradient");
-    expect(gradient(40)).toContain("color-mix(in srgb, rgb(23, 23, 29) 40%, transparent) 100%");
+    expect(gradient(40)).toContain("color-mix(in srgb, var(--speech-surface) 40%, transparent) 100%");
     mount();
     expect(body().style.background).toBe(SOLID);
     // An open pane follows the preference at once.
@@ -116,27 +116,13 @@ describe("AnswerPane answer opacity", () => {
     expect(body().style.background).toBe(gradient(40));
     // The pane itself is transparent behind the body.
     expect(pane().style.background).toBe("");
-    expect(cssRule(".answer-pane")).toMatch(/background:\s*transparent/);
-    // The composer rows keep the solid ground.
-    for (const selector of [
-      ".answer-pane-composer",
-      ".answer-pane-chip-row",
-      ".answer-pane-grip",
-      ".answer-pane-hint",
-      ".answer-pane-drag",
-      ".answer-pane-retry-row",
-    ]) {
-      expect([selector, cssRule(selector)]).toEqual([
-        selector,
-        expect.stringMatching(/background:\s*#17171d/),
-      ]);
-    }
+    // The composer rows keep the solid ground: they paint it themselves
+    // (`AnswerPane.surface.layout.test.tsx`), the pane behind them does not.
 
     // At 0 the gradient ends fully transparent; the composer stays solid.
     setOpacity(0);
     expect(body().style.background).toBe(gradient(0));
     expect(gradient(0)).toContain("0%, transparent");
-    expect(cssRule(".answer-pane-composer")).toMatch(/background:\s*#17171d/);
   });
 
   it("composer focus without a pending reply makes the body solid", () => {
@@ -275,9 +261,9 @@ describe("AnswerPane answer opacity", () => {
     const row = button.parentElement as HTMLElement;
     // The button is not a bare child of the transparent pane: its gutter is
     // the row's padding, painted with the composer's ground.
-    expect(row.classList.contains("answer-pane-retry-row")).toBe(true);
-    expect(cssRule(".answer-pane-retry-row")).toMatch(/background:\s*#17171d/);
-    expect(cssRule(".answer-pane-retry-row")).toMatch(/padding:\s*0 13px 7px/);
-    expect(cssRule(".answer-pane-retry-enter")).not.toMatch(/margin/);
+    // The ground and gutter, measured, are `AnswerPane.surface.layout.test.tsx`'s.
+    expect(row).not.toBe(pane());
+    expect(row.parentElement).toBe(pane());
+    expect(row.children).toHaveLength(1);
   });
 });

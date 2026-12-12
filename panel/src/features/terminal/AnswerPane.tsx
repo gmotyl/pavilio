@@ -13,7 +13,13 @@ import PaneResizer from "../shell/PaneResizer";
 import { useResizableRow, type RowBounds } from "../shell/useResizableRow";
 import { ANSWER_PANE_FULL_HEIGHT, preferences } from "../../preferences/declarations";
 import { usePreference, useScopedPreference } from "../../preferences/usePreference";
-import { ANSWER_COMPOSER_BOUNDS, AnswerComposer, composerFieldHasFocus } from "./AnswerComposer";
+import {
+  ANSWER_COMPOSER_BOUNDS,
+  AnswerComposer,
+  composerFieldHasFocus,
+  GRIP_BAR,
+  GRIP_ROW,
+} from "./AnswerComposer";
 import { AnswerWaiting, AnswerWaitingNext } from "./AnswerWaitingView";
 import { noteRetrySentOn } from "./answerRetry";
 import { beginWaiting, releaseAnswer, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
@@ -92,8 +98,8 @@ function offsetTopWithin(el: HTMLElement, container: HTMLElement): number {
 export const MIN_PANE_HEIGHT = 120;
 const PANE_HEIGHT_STEP = 24;
 
-/** The pane's own ground — the speech row's, not `--bg-surface`. */
-const ANSWER_GROUND = "#17171d";
+/** The pane's own ground — the speech row's token, not `--bg-surface`. */
+const ANSWER_GROUND = "var(--speech-surface)";
 
 /**
  * The answer body's paint at a bottom-edge opacity of `opacity` (0–100): solid
@@ -113,7 +119,7 @@ function answerBodyGradient(opacity: number): string {
  * still existed; that row is gone, so it is now a conservative floor, not a
  * tight measurement. 159px of fixed chrome at the default 62px field, 145px
  * at the 48px floor were the figures then.
- * Pinned against the stylesheet by `AnswerPane.resize.test.tsx`.
+ * Pinned against the measured rows by `AnswerPane.surface.layout.test.tsx`.
  */
 export const ANSWER_PANE_COMPOSER_CHROME = 97;
 
@@ -132,6 +138,44 @@ export function minPaneHeight(composerHeight: number): number {
   const field = Math.min(max, Math.max(min, composerHeight));
   return Math.max(MIN_PANE_HEIGHT, ANSWER_PANE_COMPOSER_CHROME + field + ANSWER_PANE_BODY_FLOOR);
 }
+
+/*
+ * NOT a card: no border, radius, shadow or blur — those would draw an edge
+ * exactly where the row and the pane are meant to read as one surface. All
+ * four insets against the terminal-area wrapper, so `top: 0` IS the row's
+ * bottom edge by construction and the open pane IS the terminal area, composer
+ * on its bottom edge whatever the answer's length. The bottom-edge drag gives
+ * the last inset up at runtime (`height`, `bottom: auto`, inline), so nothing
+ * here declares a height. `z-4` puts it over the xterm; the boot legend's 6 is
+ * over it. Transparent, so the body's bottom-edge fade shows the terminal
+ * through; the solid ground goes back inline at 100.
+ */
+const PANE = "absolute inset-0 z-4 flex flex-col bg-transparent [outline:none]";
+
+/*
+ * The scroll container. Positioned, so it ends the offset-parent chain a
+ * block's scroll target is summed along (the follow effect). One grid column:
+ * the waiting state, the held wave and the text stack in it. The column's one
+ * claimant of free space: a short answer leaves empty ground here rather than
+ * floating the composer up; a long one scrolls in this box — `min-h-0` lets a
+ * flex item shrink under its content. Its ground is inline (solid, or faded by
+ * the project's answer opacity).
+ */
+const BODY = "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px]";
+
+/*
+ * The left padding is Play from here's: its 22px ▶ sits 4px left of a block's
+ * text, so it lands here instead of over the text. The right padding clears
+ * Copy as Markdown, 16px wide at 14px from the pane's edge.
+ */
+const TEXT = "min-w-0 pl-[32px] pr-[24px]";
+
+/*
+ * Copy as Markdown, pinned to the pane's top-right corner, stacked above the
+ * body; a child of the pane, not of the scroll box, so it does not move with
+ * the text. 14px from the edge: off a classic scrollbar's track.
+ */
+const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
 
 /**
  * The cell's answer pane: the utterance under the cursor rendered as markdown
@@ -220,7 +264,7 @@ export function minPaneHeight(composerHeight: number): number {
  * much as the word "full": it exceeds any area the panel is opened in today,
  * so it clamps to exactly the area and an unresized pane covers the terminal —
  * the behaviour #115 settled. And until the area HAS been measured, no height
- * is applied at all: the stylesheet's four insets already say "cover the
+ * is applied at all: the pane's four insets already say "cover the
  * terminal area", which is the right answer for the frame before the layout
  * effect runs and the only possible answer where there is no layout to read
  * (jsdom). Applying a height means giving up the bottom inset, so the two are
@@ -387,7 +431,7 @@ export function AnswerPane({
     else setSolidByGesture(true);
   }
   const isComposerField = (target: EventTarget | null): boolean =>
-    target instanceof Element && target.classList.contains("answer-pane-composer-field");
+    target instanceof Element && target.hasAttribute("data-composer-field");
   const translucent = opacityBottom < 100;
   const bodySolid = !translucent || (solidByGesture && !waveShown);
 
@@ -541,7 +585,7 @@ export function AnswerPane({
   const paused = speech.stateFor(sessionId) === "paused";
 
   /**
-   * The height to apply, or null to leave the stylesheet's four insets alone —
+   * The height to apply, or null to leave the four insets (`PANE`) alone —
    * which is the same thing as "cover the terminal area".
    *
    * Null on a touch viewport, where the pane is laid out by the viewport and a
@@ -553,21 +597,21 @@ export function AnswerPane({
   return (
     <div
       ref={setRoot}
-      className="answer-pane"
+      className={PANE}
       data-testid={`answer-pane-${sessionId}`}
       role="region"
       aria-label="Answer"
       tabIndex={-1}
       style={{
         // Solid at 100 — exactly today's surface — and transparent (the
-        // stylesheet's) below it, so the body's fade shows the terminal.
+        // `PANE`'s) below it, so the body's fade shows the terminal.
         ...(translucent ? null : { background: ANSWER_GROUND }),
         ...(appliedHeight === null
           ? null
           : {
               height: `${appliedHeight}px`,
               // The bottom inset is given up in the same breath as the height
-              // is taken: `.answer-pane` pins all four edges, and a box pinned
+              // is taken: `PANE` pins all four edges, and a box pinned
               // to both ends of its container with a height as well is
               // over-constrained — the browser resolves that by ignoring one
               // of the two, and which one it ignores is not a thing to leave
@@ -605,7 +649,7 @@ export function AnswerPane({
     >
       <div
         ref={setBody}
-        className="answer-pane-body"
+        className={BODY}
         data-testid={`answer-pane-body-${sessionId}`}
         style={{ background: bodySolid ? ANSWER_GROUND : answerBodyGradient(opacityBottom) }}
       >
@@ -623,7 +667,7 @@ export function AnswerPane({
               onActivate={() => releaseAnswer(sessionId)}
             />
           ) : null}
-          <div className="answer-pane-text">
+          <div className={TEXT}>
             {answer ? (
               <PlayFromHere
                 speechKey={sessionId}
@@ -649,7 +693,7 @@ export function AnswerPane({
           in the DOM: absolutely positioned, it is no row of the column, and
           the body stays the column's first row. */}
       {answer && !waiting ? (
-        <span className="answer-pane-copy-all">
+        <span className={COPY_ALL}>
           <CopyIconButton value={answer.text} label="Copy answer as Markdown" />
         </span>
       ) : null}
@@ -674,8 +718,8 @@ export function AnswerPane({
           the row has a height of its own, so a mobile pane that rendered it
           would keep the 7px the hidden rail no longer fills. */}
       {narrowViewport ? null : (
-        <div className="answer-pane-drag">
-          <span className="answer-pane-grip-bar" aria-hidden />
+        <div className={GRIP_ROW} data-pane-row="drag">
+          <span className={GRIP_BAR} aria-hidden />
           <PaneResizer
             // Named for the cell, unlike the composer's grip: two cells can
             // have their panes open at once, and two rails answering to one

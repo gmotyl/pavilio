@@ -46,6 +46,37 @@ export interface CommandPickerProps {
   ref?: Ref<CommandPickerHandle>;
 }
 
+/*
+ * Floated above the chip row so nothing in the pane moves when it opens (D1) —
+ * the answer it covers is the one being replied to, and it comes back on
+ * Escape. The list scrolls rather than growing past a short cell.
+ */
+const PICKER =
+  "absolute bottom-[calc(100%+6px)] left-0 z-5 w-[320px] max-w-full flex flex-col " +
+  "border border-(--border-strong) rounded-[8px] bg-(--bg-elevated) " +
+  "[box-shadow:0_10px_28px_rgba(0,0,0,0.55)] overflow-hidden";
+
+const GROUP = "pt-[5px] px-[9px] pb-[3px] text-[10px] tracking-[0.08em] uppercase text-(--text-muted)";
+
+const LIST = "m-0 p-0 list-none max-h-[220px] overflow-y-auto";
+
+/** The highlighted option takes the accent wash and a 2px rule on its left edge. */
+const OPTION =
+  "group/option flex items-baseline gap-[8px] pt-[4px] px-[9px] pb-[5px] text-[12px] text-(--text-primary) " +
+  "cursor-pointer aria-selected:bg-(--accent-dim) aria-selected:[box-shadow:inset_2px_0_0_var(--accent)]";
+
+const NAME =
+  'flex-none font-[family-name:"JetBrains_Mono",monospace] text-[11.5px] group-aria-selected/option:text-(--accent)';
+
+const DESC =
+  "flex-auto min-w-0 ml-auto text-right text-(--text-tertiary) text-[11px] whitespace-nowrap overflow-hidden text-ellipsis";
+
+const STATUS = "pt-[4px] px-[9px] pb-[6px] text-[11px] text-(--text-tertiary)";
+
+/** A phone has no arrow keys or Escape to name; the list is tapped. */
+const FOOT =
+  "py-[5px] px-[9px] border-t border-t-(--border-subtle) text-[10.5px] text-(--text-muted) max-md:hidden";
+
 /**
  * The filtering list of workspace skills over the composer (Strand A, D1).
  *
@@ -144,17 +175,17 @@ export function CommandPicker({
   else if (matches.length === 0) status = "No skill matches.";
 
   return (
-    <div className="command-picker" data-testid="command-picker">
-      <div className="command-picker-group" aria-hidden>
+    <div className={PICKER} data-testid="command-picker">
+      <div className={GROUP} aria-hidden>
         workspace skills
         {!loading && !error ? ` · ${matches.length} of ${skills.length}` : null}
       </div>
-      <ul id={id} className="command-picker-list" role="listbox" aria-label="Workspace skills">
+      <ul id={id} className={LIST} role="listbox" aria-label="Workspace skills">
         {matches.map((skill, i) => (
           <li
             key={skill.name}
             id={optionId(i)}
-            className="command-picker-option"
+            className={OPTION}
             role="option"
             aria-selected={i === index}
             data-name={skill.name}
@@ -166,19 +197,19 @@ export function CommandPicker({
             onMouseEnter={() => setActive(i)}
             onClick={() => onPick(skill.name)}
           >
-            <span className="command-picker-name">{skill.name}</span>
+            <span className={NAME}>{skill.name}</span>
             {skill.description ? (
-              <span className="command-picker-desc">{skill.description}</span>
+              <span className={DESC}>{skill.description}</span>
             ) : null}
           </li>
         ))}
       </ul>
       {status ? (
-        <div className="command-picker-status" role="status">
+        <div className={STATUS} role="status">
           {status}
         </div>
       ) : null}
-      <div className="command-picker-foot" aria-hidden>
+      <div className={FOOT} aria-hidden>
         {index >= 0
           ? "↑↓ move · Enter insert · Esc close"
           : loading

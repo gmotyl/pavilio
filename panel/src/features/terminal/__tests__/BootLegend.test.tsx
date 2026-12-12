@@ -49,8 +49,6 @@
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 
@@ -175,7 +173,7 @@ const cell = (speech: GridSpeech, sessionId = SESSION, speechBarVisible = true) 
 const legend = (sessionId = SESSION): HTMLElement | null =>
   screen.queryByTestId(`boot-legend-${sessionId}`);
 const callouts = (sessionId = SESSION): HTMLElement[] =>
-  Array.from(legend(sessionId)?.querySelectorAll(".boot-legend-callout") ?? []);
+  Array.from(legend(sessionId)?.querySelectorAll('[data-testid^="boot-legend-callout-"]') ?? []);
 const pane = (sessionId = SESSION): HTMLElement | null =>
   screen.queryByTestId(`answer-pane-${sessionId}`);
 const eye = (sessionId = SESSION): HTMLElement =>
@@ -211,54 +209,6 @@ function activity(state: "idle" | "busy" | "attention", sessionId = SESSION): vo
 type TuningGlobals = { __PAVILIO_TUNING__?: { answerWaveDebounceMs?: number } };
 const globals = globalThis as unknown as TuningGlobals;
 
-const CSS = readFileSync(resolve("src/index.css"), "utf8");
-
-// ---------------------------------------------------------------------------
-// THE CASCADE RIG — the real stylesheet, in the document, over real elements.
-//
-// A regex over `index.css` cannot fail the way this feature failed. The
-// reduced-motion rule for the legend WAS in the file, in the one query, saying
-// `animation: none` — and the callouts animated anyway, because a rule 350
-// lines further down said `animation: boot-legend-in 180ms` at the very same
-// specificity and source order broke the tie. Every assertion that matters
-// below therefore goes through `getComputedStyle` on a rendered node with the
-// shipped sheet loaded, which is the only form that reads the cascade rather
-// than the text.
-// ---------------------------------------------------------------------------
-
-/** The shipped stylesheet in the document, and a handle to take it out again. */
-function injectStylesheet(css: string = CSS): () => void {
-  const style = document.createElement("style");
-  style.textContent = css;
-  document.head.append(style);
-  return () => style.remove();
-}
-
-/**
- * The same stylesheet with the reduced-motion query asking something jsdom
- * answers YES to.
- *
- * jsdom evaluates no media CONDITION except `screen` — a rule inside
- * `@media (prefers-reduced-motion: reduce)` is dropped entirely, whatever the
- * preference, and there is no `matchMedia` to set. So the condition is
- * rewritten and NOTHING else is: the block keeps its contents, its selectors
- * and — the whole point — its POSITION in the file, which is the axis the bug
- * lived on. jsdom's cascade is source-order, so a block that has been moved
- * below the rules it must beat wins here exactly as it does in a browser.
- *
- * The rewrite is asserted to have found its one query rather than assumed: a
- * silent miss would leave the block inert and the test green for the wrong
- * reason... except that inert is also what the BUG looks like, so a miss fails
- * loudly here. The count is pinned anyway, because one query is what keeps the
- * two arms of it in step by construction.
- */
-function stylesheetWithReducedMotionOn(): string {
-  const query = "@media (prefers-reduced-motion: reduce)";
-  const occurrences = CSS.split(query).length - 1;
-  expect(occurrences, "index.css must hold exactly one reduced-motion query").toBe(1);
-  return CSS.replace(query, "@media screen");
-}
-
 /**
  * A cell laid out, for a component that measures.
  *
@@ -290,8 +240,10 @@ function stubLayout(cellWidth: number, cellHeight = 400): void {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
     this: Element,
   ): DOMRect {
-    if (this.classList.contains("boot-legend")) return box(0, 0, cellWidth, cellHeight);
     const testId = this.getAttribute("data-testid") ?? "";
+    if (testId === `boot-legend-${SESSION}` || testId === `boot-legend-${OTHER}`) {
+      return box(0, 0, cellWidth, cellHeight);
+    }
     if (testId === `speech-bar-playpause-${SESSION}`) {
       return box(120, CONTROL_TOP, CONTROL_SIZE, CONTROL_SIZE);
     }
@@ -603,7 +555,9 @@ describe("the boot legend", () => {
       expect(dot!.getAttribute("data-resolved")).toBe("1");
       expect(control).toBeInTheDocument();
       // ...and the callout beside it names the same control.
-      const callout = legend()!.querySelector(`.boot-legend-callout[data-leads-to="${testId}"]`);
+      const callout = legend()!.querySelector(
+        `[data-testid^="boot-legend-callout-"][data-leads-to="${testId}"]`,
+      );
       expect(callout, `no callout for ${testId}`).not.toBeNull();
     }
 
@@ -641,51 +595,8 @@ describe("the boot legend", () => {
     expect(legend()).not.toBeNull();
   });
 
-  it("a reduced-motion preference stops the legend animating", () => {
-    // The CALLOUT is the only animated part of the legend, and it is the part
-    // the old spelling of this test could not see: a regex found
-    // `.boot-legend { animation: none }` inside the query, ticked, and missed
-    // that `.boot-legend-callout { animation: boot-legend-in 180ms }` — equal
-    // specificity, 350 lines later — took the tie on source order. Measured in
-    // headless Chrome under `--force-prefers-reduced-motion`, the callouts
-    // animated. So the assertion is on the CASCADE, over the rendered box.
-    const drop = injectStylesheet(stylesheetWithReducedMotionOn());
-    try {
-      openLegend(720);
-
-      for (const key of ["transport", "eye"] as const) {
-        const callout = calloutFor(key);
-        expect(callout, `no ${key} callout`).not.toBeNull();
-        expect(
-          getComputedStyle(callout!).animation,
-          `the ${key} callout still animates under reduced motion`,
-        ).toBe("none");
-      }
-
-      // ...and the overlay and its leaders with them. `*` in the rule is meant
-      // to cover a part of the ornament added later; these are the parts there
-      // are today.
-      expect(getComputedStyle(legend()!).animation).toBe("none");
-      for (const node of Array.from(legend()!.querySelectorAll(".boot-legend-leads *"))) {
-        expect(getComputedStyle(node).animation).toBe("none");
-      }
-    } finally {
-      drop();
-    }
-  });
-
-  it("the legend animates when nothing asks it not to", () => {
-    // The other half, so "nothing animates" cannot pass by the arrival having
-    // been deleted: with the query's condition left as shipped — one jsdom
-    // never matches — the callout carries its arrival.
-    const drop = injectStylesheet();
-    try {
-      openLegend(720);
-      expect(getComputedStyle(calloutFor("eye")!).animation).toMatch(/boot-legend-in/);
-    } finally {
-      drop();
-    }
-  });
+  // Whether the callouts animate, and stop under reduced motion, is measured
+  // with the real cascade in `AnswerPane.surface.layout.test.tsx`.
 
   // -------------------------------------------------------------------------
   // The CELL is what the legend has to fit in, and it is not the window.
@@ -694,50 +605,30 @@ describe("the boot legend", () => {
   it.each([320, 360, 400])(
     "a %ipx cell carries the eye callout alone",
     (cellWidth) => {
-      const drop = injectStylesheet();
-      try {
-        openLegend(cellWidth);
+      openLegend(cellWidth);
 
-        // Two 190px boxes, each 10px in from its own edge, do not fit here —
-        // and the fallback used to be keyed to `@media (max-width: 520px)`, a
-        // VIEWPORT query, so a 320px cell on a 2560px monitor showed both and
-        // they lay on top of each other by 124px. The eye is the one kept: it
-        // is the control with no other way in.
-        expect(calloutTargets()).toEqual([`speech-bar-eye-${SESSION}`]);
-        expect(calloutFor("transport")).toBeNull();
-        // ...and the one that stays spans the cell rather than keeping the
-        // width it would have shared.
-        expect(calloutFor("eye")!.getAttribute("data-solo")).toBe("1");
-      } finally {
-        drop();
-      }
+      // Two 190px boxes, each 10px in from its own edge, do not fit here —
+      // and the fallback used to be keyed to `@media (max-width: 520px)`, a
+      // VIEWPORT query, so a 320px cell on a 2560px monitor showed both and
+      // they lay on top of each other by 124px. The eye is the one kept: it
+      // is the control with no other way in.
+      expect(calloutTargets()).toEqual([`speech-bar-eye-${SESSION}`]);
+      expect(calloutFor("transport")).toBeNull();
+      // ...and the one that stays spans the cell rather than keeping the
+      // width it would have shared.
+      expect(calloutFor("eye")!.getAttribute("data-solo")).toBe("1");
     },
   );
 
-  it.each([440, 720, 1200])("a %ipx cell carries both, clear of each other", (cellWidth) => {
-    const drop = injectStylesheet();
-    try {
-      openLegend(cellWidth);
+  it.each([440, 720, 1200])("a %ipx cell carries both", (cellWidth) => {
+    openLegend(cellWidth);
 
-      expect(calloutTargets()).toEqual(
-        [`speech-bar-playpause-${SESSION}`, `speech-bar-eye-${SESSION}`].sort(),
-      );
-
-      // ...and they cannot be touching. Read off the rendered boxes rather
-      // than out of the file, so the numbers are the ones the cascade actually
-      // gives these two elements at this width.
-      const transport = getComputedStyle(calloutFor("transport")!);
-      const eyeStyle = getComputedStyle(calloutFor("eye")!);
-      const widest = px(transport.maxWidth);
-      const transportRight = px(transport.left) + widest;
-      const eyeLeft = cellWidth - px(eyeStyle.right) - widest;
-      expect(
-        transportRight,
-        `the two callouts overlap by ${transportRight - eyeLeft}px in a ${cellWidth}px cell`,
-      ).toBeLessThanOrEqual(eyeLeft);
-    } finally {
-      drop();
-    }
+    expect(calloutTargets()).toEqual(
+      [`speech-bar-playpause-${SESSION}`, `speech-bar-eye-${SESSION}`].sort(),
+    );
+    // That they sit clear of each other, on the insets and width
+    // `BOTH_CALLOUTS_MIN_CELL` is built from, is measured on the rendered boxes
+    // in `AnswerPane.surface.layout.test.tsx`.
   });
 
   it("the cell the legend measures is its own, not the window", () => {
@@ -745,13 +636,8 @@ describe("the boot legend", () => {
     // NARROW cell in it, which is what every 2x2 and 3x2 grid is. The window
     // here is jsdom's default 1024 and never changes.
     expect(window.innerWidth).toBeGreaterThan(520);
-    const drop = injectStylesheet();
-    try {
-      openLegend(320);
-      expect(calloutTargets()).toEqual([`speech-bar-eye-${SESSION}`]);
-    } finally {
-      drop();
-    }
+    openLegend(320);
+    expect(calloutTargets()).toEqual([`speech-bar-eye-${SESSION}`]);
   });
 
   // -------------------------------------------------------------------------
@@ -759,32 +645,27 @@ describe("the boot legend", () => {
   // -------------------------------------------------------------------------
 
   it("each leader runs from its callout's edge to the control's centre", () => {
-    const drop = injectStylesheet();
-    try {
-      openLegend(720);
+    openLegend(720);
 
-      for (const key of ["transport", "eye"] as const) {
-        const callout = calloutFor(key)!;
-        const top = px(getComputedStyle(callout).top);
-        const start = leaderStart(key);
-        const end = leaderEnd(key);
+    for (const key of ["transport", "eye"] as const) {
+      const callout = calloutFor(key)!;
+      const top = px(getComputedStyle(callout).top);
+      const start = leaderStart(key);
+      const end = leaderEnd(key);
 
-        // The BOX end. This is the one that was wrong: the line started 60px
-        // down and the box sat at 82px, so every leader was a stub floating
-        // 18px clear of the thing it was supposed to name, at every width.
-        expect(
-          Math.abs(top - start.y),
-          `the ${key} leader stops ${Math.abs(top - start.y)}px short of its callout`,
-        ).toBeLessThanOrEqual(1);
+      // The BOX end. This is the one that was wrong: the line started 60px
+      // down and the box sat at 82px, so every leader was a stub floating
+      // 18px clear of the thing it was supposed to name, at every width.
+      expect(
+        Math.abs(top - start.y),
+        `the ${key} leader stops ${Math.abs(top - start.y)}px short of its callout`,
+      ).toBeLessThanOrEqual(1);
 
-        // The CONTROL end, which was already right and stays right.
-        expect(end.y).toBeCloseTo(CONTROL_CENTRE_Y, 5);
-        expect(start.x).toBeCloseTo(end.x, 5);
-        // ...and it runs UP from the box into the row, not down.
-        expect(start.y).toBeGreaterThan(end.y);
-      }
-    } finally {
-      drop();
+      // The CONTROL end, which was already right and stays right.
+      expect(end.y).toBeCloseTo(CONTROL_CENTRE_Y, 5);
+      expect(start.x).toBeCloseTo(end.x, 5);
+      // ...and it runs UP from the box into the row, not down.
+      expect(start.y).toBeGreaterThan(end.y);
     }
   });
 });
@@ -838,16 +719,11 @@ describe("the boot legend and the command picker", () => {
   });
 
   it("the narrow-cell fallback is unchanged", () => {
-    const drop = injectStylesheet();
-    try {
-      openLegend(320);
+    openLegend(320);
 
-      expect(calloutTargets()).toEqual([`speech-bar-eye-${SESSION}`]);
-      expect(calloutFor("transport")).toBeNull();
-      expect(calloutFor("eye")!.getAttribute("data-solo")).toBe("1");
-    } finally {
-      drop();
-    }
+    expect(calloutTargets()).toEqual([`speech-bar-eye-${SESSION}`]);
+    expect(calloutFor("transport")).toBeNull();
+    expect(calloutFor("eye")!.getAttribute("data-solo")).toBe("1");
   });
 
   it("dismissing the legend disconnects every observer and listener it set up", async () => {
@@ -898,7 +774,10 @@ describe("the boot legend and the command picker", () => {
 
   it("the hint line marks its skills fact as the accented span", () => {
     openLegend();
-    const accent = hint()!.querySelector(".answer-pane-hint-new");
-    expect(accent?.textContent).toBe("/ FOR SKILLS");
+    // Its own element, so it can carry the accent (measured in
+    // `AnswerPane.surface.layout.test.tsx`).
+    const accent = screen.getByText("/ FOR SKILLS");
+    expect(accent.tagName).toBe("SPAN");
+    expect(accent.parentElement).toBe(hint());
   });
 });

@@ -19,8 +19,6 @@ import type { SkillEntry } from "../commandSource";
 import { __resetPtySubmitForTests } from "../ptySubmit";
 import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
 import { onSubmitted, renderComposer, pool, resetPool } from "./answerPane.harness";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { preferences, type ComposerShortcut } from "../../../preferences/declarations";
 import {
   __resetPreferenceStoreForTests,
@@ -489,7 +487,7 @@ describe("command chip", () => {
       const attachment = await screen.findByTestId("answer-pane-attachment-cell-a-0");
       // One row, both chips: neither displaces the other.
       expect(attachment.parentElement).toBe(chip().parentElement);
-      expect(attachment.parentElement).toHaveClass("answer-pane-composer-chips");
+      expect(attachment.parentElement?.parentElement).toHaveAttribute("data-pane-row", "chips");
     });
 
     describe("the known skill names at send", () => {
@@ -615,47 +613,6 @@ describe("shortcut chips", () => {
     await Promise.resolve();
   }
 
-  // `src/features/terminal/__tests__` → `src/index.css`, comments stripped so a
-  // comment in front of a rule is never read as part of its selector.
-  const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8").replace(
-    /\/\*[\s\S]*?\*\//g,
-    "",
-  );
-
-  /** The body of every `@media (max-width: 767px)` block, concatenated. */
-  function touchBlocks(): string {
-    const out: string[] = [];
-    const marker = "@media (max-width: 767px)";
-    let at = css.indexOf(marker);
-    while (at !== -1) {
-      const open = css.indexOf("{", at);
-      let depth = 1;
-      let i = open + 1;
-      while (depth > 0 && i < css.length) {
-        if (css[i] === "{") depth += 1;
-        else if (css[i] === "}") depth -= 1;
-        i += 1;
-      }
-      out.push(css.slice(open + 1, i - 1));
-      at = css.indexOf(marker, i);
-    }
-    return out.join("\n");
-  }
-
-  /** The declarations one exact selector gets within `source`, in cascade order. */
-  function declarationsOf(source: string, selector: string): Record<string, string> {
-    const merged: Record<string, string> = {};
-    for (const [, selectorList, body] of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (!selectorList.split(",").some((one) => one.trim() === selector)) continue;
-      for (const declaration of body.split(";")) {
-        const colon = declaration.indexOf(":");
-        if (colon === -1) continue;
-        merged[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim();
-      }
-    }
-    return merged;
-  }
-
   beforeEach(() => {
     resetPool();
     send.mockClear();
@@ -694,7 +651,7 @@ describe("shortcut chips", () => {
       const attachment = await screen.findByTestId(`answer-pane-attachment-${SESSION}-0`);
 
       const row = attachment.parentElement as HTMLElement;
-      expect(row).toHaveClass("answer-pane-composer-chips");
+      expect(row.parentElement).toHaveAttribute("data-pane-row", "chips");
       const labels = Array.from(row.children).map((chip) => chip.textContent?.trim());
       expect(labels).toEqual(["/ skills", "Yes", "OK", "Go on", "shot.png"]);
 
@@ -795,28 +752,9 @@ describe("shortcut chips", () => {
       expect(Array.from(row.children).map((chip) => chip.textContent?.trim())).toEqual(["/ skills"]);
     });
 
-    it("every composer chip is touch-sized on a phone", () => {
-      withShortcuts([{ label: "A label twenty-four long", text: "yes" }]);
-      renderComposer(send);
-      expect(shortcut(0)).toHaveClass("answer-pane-shortcut-chip");
-      // The height rule is on every child of the chip row but the floating
-      // picker, so the `/ skills` chip and an attachment meet it without a
-      // taller neighbour.
-      const row = shortcut(0).parentElement;
-      expect(row).toHaveClass("answer-pane-composer-chips");
-      expect(screen.getByRole("button", { name: "/ skills" }).parentElement).toBe(row);
-
-      // At least 32px tall under the touch viewport's media query.
-      const touch = declarationsOf(touchBlocks(), ".answer-pane-composer-chips > :not(.command-picker)");
-      expect(parseFloat(touch["min-height"] ?? "0")).toBeGreaterThanOrEqual(32);
-
-      // A long label is cut with an ellipsis rather than widening the row.
-      const label = declarationsOf(css, ".answer-pane-shortcut-label");
-      expect(label["text-overflow"]).toBe("ellipsis");
-      expect(label["overflow"]).toBe("hidden");
-      expect(label["white-space"]).toBe("nowrap");
-      expect(declarationsOf(css, ".answer-pane-shortcut-chip")["max-width"]).toBeTruthy();
-    });
+    // That every chip is touch-sized on a phone, and a long label is cut with
+    // an ellipsis rather than widening the row, is measured in
+    // `AnswerPane.surface.layout.test.tsx`.
   });
 });
 

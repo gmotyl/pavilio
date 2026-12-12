@@ -44,7 +44,7 @@ describe("ProjectSettingsCard answer opacity", () => {
     expect(readout().textContent).toBe("100%");
     // No preview: the row holds the label, its help line, the slider and the
     // readout — no sample pane, no swatch.
-    expect(row().querySelector(".answer-pane")).toBeNull();
+    expect(row().querySelector("[data-testid^='answer-pane-']")).toBeNull();
     expect(row().querySelector("[data-testid*='preview']")).toBeNull();
     expect(screen.queryByTestId("project-settings-answer-opacity-preview")).toBeNull();
     expect(row().querySelectorAll("input")).toHaveLength(1);
