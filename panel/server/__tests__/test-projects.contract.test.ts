@@ -64,7 +64,7 @@ describe("test projects", () => {
   it("node-slow include is exactly the allowlisted process-driving suites", () => {
     const slow = project("node-slow");
     expect(slow.include).toEqual(SLOW_INCLUDE);
-    expect(slow.sequence?.groupOrder).toBe(2);
+    expect(slow.sequence?.groupOrder).toBe(3);
     expect(slow.fileParallelism).toBe(false);
     expect(slow.testTimeout).toBe(120_000);
     // default pool (forks): these suites chdir, mutate env and spawn children
