@@ -238,7 +238,13 @@ function splitCommands(src) {
  * environment the user's git would see (GIT_CONFIG_*, GIT_DIR, …).
  */
 function gitOut(cwd, args, env = process.env) {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] });
+  // The hook's PATH finds git: the command's own (`env -i PATH=/bin`) may not
+  // hold it (macOS has no /bin/git), and a failed lookup would read as "not ours".
+  const r = spawnSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: { ...env, PATH: process.env.PATH },
+    stdio: ["ignore", "pipe", "ignore"],
+  });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
