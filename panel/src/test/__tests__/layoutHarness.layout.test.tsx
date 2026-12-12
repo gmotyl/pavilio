@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { box, isVisible, overflowsX, renderAtWidth } from "../layoutHarness";
+import { box, FONT_STYLESHEET, isVisible, overflowsX, renderAtWidth } from "../layoutHarness";
 
 describe("layout harness", () => {
+  it("web fonts are loaded before measuring", async (ctx) => {
+    await renderAtWidth(<p>probe</p>, { viewport: 1024 });
+    // Offline the font stylesheet never arrives and text falls back to system fonts.
+    const reachable = await fetch(FONT_STYLESHEET, { mode: "no-cors" }).then(
+      () => true,
+      () => false,
+    );
+    if (!reachable) ctx.skip();
+    for (const family of ["DM Sans", "JetBrains Mono"]) {
+      const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, "") === family);
+      expect(faces.some((f) => f.status === "loaded"), family).toBe(true);
+      expect(document.fonts.check(`16px "${family}"`), family).toBe(true);
+    }
+  });
+
   it("renderAtWidth sets the viewport width", async () => {
     await renderAtWidth(<div data-testid="probe" />, { viewport: 390 });
     expect(window.innerWidth).toBe(390);
