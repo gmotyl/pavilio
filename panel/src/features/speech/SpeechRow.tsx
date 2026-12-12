@@ -139,7 +139,7 @@ export function SpeechRow({
       <div className="speech-bar-row">
         {lead}
 
-        <span className="speech-bar-sep" />
+        <span className="speech-bar-sep" data-sep="" />
 
         {stepControls?.onPrevious ? (
           <button
@@ -216,7 +216,7 @@ export function SpeechRow({
                   </button>
                 ) : null}
 
-                <span className="speech-bar-sep" />
+                <span className="speech-bar-sep" data-sep="" />
               </>
             ) : undefined
           }
