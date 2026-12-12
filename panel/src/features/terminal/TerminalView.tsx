@@ -180,7 +180,7 @@ export function TerminalView({
    *
    * - **A launcher press** opens the pane and hands the body to the wave in
    *   the very same commit (`LauncherPills`'s `onDelivered` calls
-   *   `noteAgentStarting` before `setAnswerPaneOpen`) — `open` and `waiting`
+   *   `agentStarting` before `setAnswerPaneOpen`) — `open` and `waiting`
    *   become true together, so the legend never appears at the moment of the
    *   press itself. It can only show up later: if the session goes idle again
    *   with nothing having been said (the next bullet), or via the eye opening

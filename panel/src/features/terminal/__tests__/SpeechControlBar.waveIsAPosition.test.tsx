@@ -41,12 +41,7 @@ import { makeSpeech } from "../../speech/__tests__/speech.harness";
 import type { CellSpeechState, GridSpeech, Utterance } from "../../speech/types";
 import { emptyUtteranceQueue, type UtteranceQueue } from "../../speech/utteranceQueue";
 import { SpeechControlBar } from "../SpeechControlBar";
-import {
-  __resetAnswerWaitingForTests,
-  getAnswerWaiting,
-  holdAnswer,
-  watchSessionActivity,
-} from "../answerWaiting";
+import { __resetAnswerWaitingForTests, dispatch, getAnswerWaiting } from "../answerWaiting";
 import { _applyEventForTests, _resetForTests } from "../useTerminalActivityChannel";
 
 // Same two stubs the sibling file installs, and for the same reasons: the
@@ -144,7 +139,7 @@ beforeEach(() => {
   (globalThis as { __PAVILIO_TUNING__?: unknown }).__PAVILIO_TUNING__ = {
     answerWaveDebounceMs: DEBOUNCE,
   };
-  watchSessionActivity(SESSION);
+  dispatch(SESSION, { type: "watch" });
 });
 
 afterEach(() => {
@@ -189,7 +184,7 @@ describe("the wave is a step the transport can stand on", () => {
     // the host, and a mocked host moves nothing. What this end asks about is
     // the store's answer, which is the same one the real host would have left.
     act(() => {
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
     });
 
     // The mirror of the first case. The cursor has not moved and the backlog is
@@ -244,7 +239,7 @@ describe("the row delegates the step instead of deciding it", () => {
 
     activity("busy", 2);
     act(() => {
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
     });
     fireEvent.click(nextButton());
 

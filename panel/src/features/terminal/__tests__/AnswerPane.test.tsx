@@ -21,7 +21,7 @@ import {
 } from "../../speech/utteranceQueue";
 import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { AnswerPane } from "../AnswerPane";
-import { __resetAnswerWaitingForTests, beginWaiting, noteTransport } from "../answerWaiting";
+import { __resetAnswerWaitingForTests, dispatch } from "../answerWaiting";
 import { StubResizeObserver } from "../../../test-utils";
 import { answerSpeech, COPY_MARKDOWN, readySpeech, renderPane } from "./answerPane.harness";
 import userEvent from "@testing-library/user-event";
@@ -930,12 +930,12 @@ describe("rendering", () => {
         // The mount itself lands on the spoken block — pinned below.
         scrollTo.mockClear();
 
-        act(() => beginWaiting("cell-a", "u-1"));
+        act(() => dispatch("cell-a", { type: "beginWaiting", sentOn: "u-1" }));
         expect(screen.queryByTestId("answer-pane-waiting-cell-a")).toBeInTheDocument();
 
         // A transport press hands the body back while unit 3 is still playing:
         // the column is rebuilt and its ▶s with it, and nothing scrolls.
-        act(() => noteTransport("cell-a"));
+        act(() => dispatch("cell-a", { type: "transport" }));
         expect(screen.queryByTestId("answer-pane-waiting-cell-a")).toBeNull();
         onLine(pinned(), 3 * BLOCK_TOP);
         expect(scrollTo).not.toHaveBeenCalled();
@@ -1110,7 +1110,7 @@ describe("copy as markdown", () => {
       renderPane(speech);
       expect(screen.getByRole("button", { name: "Copy answer as Markdown" })).toBeInTheDocument();
 
-      act(() => beginWaiting("cell-a", "u-1"));
+      act(() => dispatch("cell-a", { type: "beginWaiting", sentOn: "u-1" }));
 
       expect(screen.queryByRole("button", { name: "Copy answer as Markdown" })).toBeNull();
     });

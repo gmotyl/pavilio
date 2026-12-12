@@ -29,7 +29,7 @@ import type { TerminalFullscreen } from "./useTerminalFullscreen";
 import { useCloseFocusedShortcut } from "./useCloseFocusedShortcut";
 import { attentionFilterKeep, attentionFilterWaveIds } from "./attentionFilter";
 import { getActivityState } from "./useTerminalActivityChannel";
-import { showWave } from "./answerWaiting";
+import { dispatch } from "./answerWaiting";
 
 export interface TerminalsSurfaceProps {
   // Current project context
@@ -233,7 +233,7 @@ export function TerminalsSurface({
   // the wave defers behind a sentence that cell is reading.
   useEffect(() => {
     if (!waveRequest) return;
-    for (const id of waveRequest.ids) showWave(id);
+    for (const id of waveRequest.ids) dispatch(id, { type: "showWave" });
   }, [waveRequest]);
   const onAttentionFilter = onFilter ? handleAttentionFilter : undefined;
 

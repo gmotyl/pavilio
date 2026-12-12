@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { preferences } from "../../../preferences/declarations";
 import { writePreference } from "../../../preferences/store";
 import { __resetAnswerRetryForTests, armRetryOffer, beginRetryTicket, RETRY_OFFER_MS } from "../answerRetry";
-import { __resetAnswerWaitingForTests, beginWaiting, holdAnswer } from "../answerWaiting";
+import { __resetAnswerWaitingForTests, dispatch } from "../answerWaiting";
 import { _applyEventForTests, _resetForTests as resetActivityForTests } from "../useTerminalActivityChannel";
 import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
 import { notePlayPress, resetPlayPressesForTests } from "../../speech/playPresses";
@@ -98,7 +98,7 @@ describe("AnswerPane answer opacity", () => {
     expect(pane().style.background).toBe(SOLID);
 
     // Waiting, wave on screen: still solid.
-    act(() => beginWaiting(SESSION, "u-1"));
+    act(() => dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" }));
     expect(wave()).not.toBeNull();
     expect(body().style.background).toBe(SOLID);
     expect(pane().style.background).toBe(SOLID);
@@ -143,7 +143,7 @@ describe("AnswerPane answer opacity", () => {
     mount();
     act(() => field().focus());
     expect(body().style.background).toBe(SOLID);
-    act(() => beginWaiting(SESSION, "u-1"));
+    act(() => dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" }));
     expect(wave()).not.toBeNull();
     expect(document.activeElement).toBe(field());
     expect(body().style.background).toBe(gradient(40));
@@ -157,7 +157,7 @@ describe("AnswerPane answer opacity", () => {
     // The user stepped back to an answer while the agent still works: the
     // wave moves above the text, and the pane is still saying "working".
     act(() => {
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       _applyEventForTests({ sessionId: SESSION, state: "busy", at: 1 });
     });
     expect(document.activeElement).toBe(field());
@@ -196,7 +196,7 @@ describe("AnswerPane answer opacity", () => {
     act(() => notePlayPress(SESSION));
     expect(body().style.background).toBe(SOLID);
     act(() => {
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       _applyEventForTests({ sessionId: SESSION, state: "busy", at: 1 });
     });
     expect(wave()).not.toBeNull();
@@ -214,7 +214,7 @@ describe("AnswerPane answer opacity", () => {
     mount();
     act(() => field().focus());
     act(() => {
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       _applyEventForTests({ sessionId: SESSION, state: "busy", at: 1 });
     });
     expect(body().style.background).toBe(gradient(40));
@@ -241,7 +241,7 @@ describe("AnswerPane answer opacity", () => {
 
   it("a pane opened over a run while a wave is shown still fades", () => {
     setOpacity(40);
-    act(() => beginWaiting(SESSION, "u-1"));
+    act(() => dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" }));
     renderPane(answerSpeech(ANSWER, { stateFor: vi.fn(() => "speaking" as const) }).speech);
     expect(wave()).not.toBeNull();
     expect(body().style.background).toBe(gradient(40));

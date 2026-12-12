@@ -135,19 +135,10 @@ vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 import {
-  beginWaiting,
-  forgetAnswerWaiting,
+  dispatch,
   getAnswerWaiting,
-  holdAnswer,
   isAnswerHeld,
-  noteAgentStarting,
-  noteNewestAnswer,
-  noteSpeaking,
-  noteTransport,
-  noteUtterance,
-  releaseAnswer,
   subscribeAnswerWaiting,
-  watchSessionActivity,
 } from "../answerWaiting";
 import {
   __setWebSocketCtorForTests,
@@ -241,7 +232,7 @@ describe("answerWaiting.activity", () => {
 
   describe("the answer pane while the session itself is working", () => {
     it("hands the body over when a silent session goes busy", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       expect(handedOver()).toBe(false);
 
       activity("busy");
@@ -252,8 +243,8 @@ describe("answerWaiting.activity", () => {
     });
 
     it("waits for the voice to finish before handing the body over", () => {
-      watchSessionActivity(SESSION);
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "speaking", speaking: true });
 
       activity("busy");
 
@@ -261,15 +252,15 @@ describe("answerWaiting.activity", () => {
       // the user is halfway through hearing.
       expect(handedOver()).toBe(false);
 
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
 
       // The sentence finished and the agent is still working.
       expect(handedOver()).toBe(true);
     });
 
     it("never hands over when the agent finishes before the voice does", () => {
-      watchSessionActivity(SESSION);
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "speaking", speaking: true });
 
       activity("busy");
       expect(handedOver()).toBe(false);
@@ -279,12 +270,12 @@ describe("answerWaiting.activity", () => {
       activity("idle");
       expect(handedOver()).toBe(false);
 
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(handedOver()).toBe(false);
     });
 
     it("gives the body back when the session goes idle", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
       expect(handedOver()).toBe(true);
 
@@ -297,12 +288,12 @@ describe("answerWaiting.activity", () => {
     });
 
     it("still hands over immediately on a send, mid-sentence", () => {
-      watchSessionActivity(SESSION);
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "speaking", speaking: true });
 
       // A send is the user's own decision to move on, so it does not wait for
       // the voice — which goes on reading, because nothing here stops it.
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
 
       expect(handedOver()).toBe(true);
       expect(getAnswerWaiting(SESSION).pending).toBe(true);
@@ -321,12 +312,12 @@ describe("answerWaiting.activity", () => {
       speechReach.length = 0;
 
       // Every path this task adds, plus the send path it leaves alone.
-      watchSessionActivity(SESSION);
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "speaking", speaking: true });
       activity("busy");
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(handedOver()).toBe(true);
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
       activity("idle");
       expect(handedOver()).toBe(false);
 
@@ -334,16 +325,16 @@ describe("answerWaiting.activity", () => {
     });
 
     it("schedules no timer to leave the waiting state", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       const timeout = vi.spyOn(globalThis, "setTimeout");
       const interval = vi.spyOn(globalThis, "setInterval");
 
       // The deferral first — the one place a lazy implementation would reach for
       // a clock ("hand over in a second or two") — and then the handover.
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "speaking", speaking: true });
       activity("busy");
       expect(handedOver()).toBe(false);
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(handedOver()).toBe(true);
 
       // ONE clock, and it is the debounce on the way IN: the busy transition
@@ -424,9 +415,9 @@ describe("answerWaiting.activity", () => {
 describe("answerWaiting.agentStarting", () => {
   describe("a launcher press begins a wait", () => {
     it("starting the agent hands the body over with no pending mark", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
 
       // The body is the wave's, exactly as it is for an agent that went busy on
       // its own account...
@@ -434,9 +425,9 @@ describe("answerWaiting.agentStarting", () => {
     });
 
     it("the handover is synchronous, not debounced", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
 
       // ...on the frame the user pressed it. The debounce asks whether a busy
       // spell was REAL, and a press is not a reading that might be noise.
@@ -448,27 +439,27 @@ describe("answerWaiting.agentStarting", () => {
     });
 
     it("an arriving utterance ends an agent-starting wait", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       // The first push is SEEDING, not an arrival — the store cannot read where a
       // cell stands from a fact it has never been told. A cell that has never
       // spoken seeds with `null`, which is exactly the cell a launcher press is
       // pressed on.
-      noteNewestAnswer(SESSION, null);
+      dispatch(SESSION, { type: "newestAnswer", id: null });
 
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
       expect(handedOver()).toBe(true);
 
       // The answer the press was waiting for. The wave stood in for a body that
       // had nothing in it; now it has.
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       expect(handedOver()).toBe(false);
     });
 
     it("an agent that goes idle without speaking ends the wait", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
       // The launched agent writes to the PTY, which is what puts the session
       // busy. The wave is already up, so the window this opens decides nothing
       // the press has not already decided.
@@ -485,12 +476,12 @@ describe("answerWaiting.agentStarting", () => {
     });
 
     it("destroying the session ends the wait and leaves nothing subscribed", () => {
-      watchSessionActivity(SESSION);
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "agentStarting" });
       expect(handedOver()).toBe(true);
 
       // `destroyTerminal` calls exactly this.
-      forgetAnswerWaiting(SESSION);
+      dispatch(SESSION, { type: "forget" });
 
       expect(handedOver()).toBe(false);
       expect(unsubscribed).toEqual([SESSION]);
@@ -498,16 +489,16 @@ describe("answerWaiting.agentStarting", () => {
     });
 
     it("starting the agent releases a standing hold", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
 
       // The user stepped back for the text, which outranks every claim on the
       // body.
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
 
       // ...until the same user asks the agent to start, which is them moving on
       // — the same release `beginWaiting` makes, for the same reason. Without it
@@ -518,7 +509,7 @@ describe("answerWaiting.agentStarting", () => {
     });
 
     it("starting the agent is not overtaken by a pending window", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // A busy spell already being weighed — a reattach repaint on the cell the
       // user is about to press into is the ordinary way this happens.
@@ -526,7 +517,7 @@ describe("answerWaiting.agentStarting", () => {
       vi.advanceTimersByTime(1000);
       expect(vi.getTimerCount()).toBe(1);
 
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
 
       // A user gesture is never overtaken by a window: the press answers the
       // question the window was asking, so the window goes rather than being
@@ -536,8 +527,8 @@ describe("answerWaiting.agentStarting", () => {
     });
 
     it("a still-busy agent gets no window back when an answer ends the starting wait", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, null);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: null });
 
       // The press lands on a session that was ALREADY busy, so its own output
       // continues that spell rather than starting a new one — no transition, and
@@ -545,13 +536,13 @@ describe("answerWaiting.agentStarting", () => {
       // is the one the press cancelled.
       activity("busy");
       vi.advanceTimersByTime(1000);
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
       expect(vi.getTimerCount()).toBe(0);
 
       // The answer lands and the starting wait is over. The session is still
       // busy, but the arrival IS the agent stopping (ADR 0018): the PTY output
       // that continues is the tail of the spell that just ended.
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(handedOver()).toBe(false);
 
       // So the press owes no window back, and the answer keeps the body for as
@@ -590,8 +581,8 @@ describe("answerWaiting.arrival", () => {
 
   /** A cell whose agent has been working long enough to own the body. */
   const waveUp = (): void => {
-    watchSessionActivity(SESSION);
-    noteNewestAnswer(SESSION, "u-0");
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
     activity("busy");
     vi.advanceTimersByTime(DEBOUNCE);
     expect(snapshot()).toEqual(AGENT_HAS_THE_BODY);
@@ -603,7 +594,7 @@ describe("answerWaiting.arrival", () => {
 
       // The session is still busy — the Stop hook fires before the PTY has
       // finished repainting — and the answer still gets the body at once.
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);
       expect(snapshot()).toEqual(SETTLED);
     });
 
@@ -613,7 +604,7 @@ describe("answerWaiting.arrival", () => {
       // The quiet window is pending: the wave stays until it elapses.
       expect(snapshot()).toEqual(AGENT_HAS_THE_BODY);
 
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(snapshot()).toEqual(SETTLED);
       // Cancelled outright, not merely left to fire into a settled entry.
       expect(vi.getTimerCount()).toBe(0);
@@ -625,12 +616,12 @@ describe("answerWaiting.arrival", () => {
     });
 
     it("an answer during the debounce keeps the wave away while the spell stays busy", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u-0");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
       activity("busy");
       vi.advanceTimersByTime(1000);
 
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       // The spell stays busy well past the window that was pending, and no
       // fresh window is opened in its place.
@@ -641,7 +632,7 @@ describe("answerWaiting.arrival", () => {
 
     it("output continuing after the arrival does not bring the wave back", () => {
       waveUp();
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(snapshot()).toEqual(SETTLED);
 
       // The PTY keeps emitting: the server re-broadcasts the state it is already
@@ -655,7 +646,7 @@ describe("answerWaiting.arrival", () => {
 
     it("a fresh busy spell after the arrival brings the wave back", () => {
       waveUp();
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(snapshot()).toEqual(SETTLED);
 
       activity("idle");
@@ -670,27 +661,27 @@ describe("answerWaiting.arrival", () => {
 
     it("an arriving answer releases a hold and settles the body while busy", () => {
       waveUp();
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(isAnswerHeld(SESSION)).toBe(true);
 
       // `true` is still the surface's cue to put its cursor on the newest answer.
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(true);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(true);
       expect(isAnswerHeld(SESSION)).toBe(false);
       // Released AND settled — not handed back to the agent's claim.
       expect(snapshot()).toEqual(SETTLED);
     });
 
     it("a sent draft's wave is not ended by the arrival alone", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u-0");
-      beginWaiting(SESSION, "u-0");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
       expect(snapshot()).toEqual(BODY_HANDED_OVER);
 
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(snapshot()).toEqual(BODY_HANDED_OVER);
 
       // The send's own way out.
-      noteUtterance(SESSION, "u-1");
+      dispatch(SESSION, { type: "utterance", id: "u-1" });
       expect(snapshot()).toEqual(SETTLED);
     });
 
@@ -700,11 +691,11 @@ describe("answerWaiting.arrival", () => {
       // the cursor reaches it only later, when playback gets there (the end of
       // the send). The PTY is still busy throughout.
       waveUp();
-      beginWaiting(SESSION, "u-0");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
       expect(snapshot()).toEqual(BODY_HANDED_OVER);
 
-      noteNewestAnswer(SESSION, "u-1");
-      noteUtterance(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
+      dispatch(SESSION, { type: "utterance", id: "u-1" });
       expect(snapshot()).toEqual(SETTLED);
 
       // The end of the send owes no window back: the arrival already ended the
@@ -716,9 +707,9 @@ describe("answerWaiting.arrival", () => {
 
     it("a fresh busy spell after a send that ended past the arrival still brings the wave back", () => {
       waveUp();
-      beginWaiting(SESSION, "u-0");
-      noteNewestAnswer(SESSION, "u-1");
-      noteUtterance(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
+      dispatch(SESSION, { type: "utterance", id: "u-1" });
       vi.advanceTimersByTime(DEBOUNCE);
       expect(snapshot()).toEqual(SETTLED);
 
@@ -730,11 +721,11 @@ describe("answerWaiting.arrival", () => {
 
     it("a remount after the arrival does not bring the wave back", () => {
       waveUp();
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       // A layout change re-opens the watch on a session still busy with the
       // answered spell's tail. That is not a session that went busy again.
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       vi.advanceTimersByTime(DEBOUNCE);
       expect(snapshot()).toEqual(SETTLED);
       expect(vi.getTimerCount()).toBe(0);
@@ -742,13 +733,13 @@ describe("answerWaiting.arrival", () => {
 
     it("a send made after the arrival is still owed its window back", () => {
       waveUp();
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       // New work on a PTY that never left busy. The send ends WITHOUT an arrival
       // of its own — a Previous press moves the cursor off the id it was sent on
       // — and the agent is still working, so the wave comes back a window later.
-      beginWaiting(SESSION, "u-1");
-      noteUtterance(SESSION, "u-0");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
+      dispatch(SESSION, { type: "utterance", id: "u-0" });
       vi.advanceTimersByTime(DEBOUNCE);
       expect(snapshot()).toEqual(AGENT_HAS_THE_BODY);
     });
@@ -756,18 +747,18 @@ describe("answerWaiting.arrival", () => {
     it("the same answer reported twice changes nothing", () => {
       waveUp();
 
-      expect(noteNewestAnswer(SESSION, "u-0")).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-0" }).wasHeld).toBe(false);
       expect(snapshot()).toEqual(AGENT_HAS_THE_BODY);
     });
 
     it("an arriving answer ends a launcher's starting wait", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, null);
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: null });
+      dispatch(SESSION, { type: "agentStarting" });
       expect(snapshot()).toEqual(AGENT_HAS_THE_BODY);
 
       activity("busy");
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(snapshot()).toEqual(SETTLED);
 
       // The press's window is not owed back on an arrival: the agent stopped.
@@ -839,13 +830,13 @@ describe("answerWaiting.attentionFlap", () => {
      * cheaper reproduction of the two: it needs no transport press at all.
      */
     it("is steady while the voice reads, and STAYS steady when the read ends", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u1");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u1" });
 
       // An answer lands for a working agent, and the voice starts reading it.
       activity("busy");
-      noteNewestAnswer(SESSION, "u2");
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "newestAnswer", id: "u2" });
+      dispatch(SESSION, { type: "speaking", speaking: true });
       vi.advanceTimersByTime(DEBOUNCE + 500);
 
       // The body keeps the answer: the arrival ended this first spell outright
@@ -867,7 +858,7 @@ describe("answerWaiting.attentionFlap", () => {
       // The read ends. The lid comes off: the agent is still working, so the
       // wave is right — and it must now STAY, rather than blinking off at the
       // agent's next pause and back on one window later.
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(handedOver()).toBe(true);
 
       const afterReading: boolean[] = [];
@@ -885,7 +876,7 @@ describe("answerWaiting.attentionFlap", () => {
     });
 
     it("keeps the body through the busy<->attention flap of a thinking agent", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // The agent starts and earns the body the ordinary way.
       activity("busy");
@@ -911,7 +902,7 @@ describe("answerWaiting.attentionFlap", () => {
     });
 
     it("gives the body back the moment the agent really stops", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       oneBurst();
       oneBurst();
       expect(handedOver()).toBe(true);
@@ -923,7 +914,7 @@ describe("answerWaiting.attentionFlap", () => {
     });
 
     it("gives the body back one window after an agent finishes into attention", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
       expect(handedOver()).toBe(true);
@@ -949,7 +940,7 @@ describe("answerWaiting.attentionFlap", () => {
     });
 
     it("schedules nothing once the quiet window has been answered", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
 
@@ -961,9 +952,9 @@ describe("answerWaiting.attentionFlap", () => {
     });
 
     it("a send's wait survives the flap and still ends on the reply", () => {
-      watchSessionActivity(SESSION);
-      beginWaiting(SESSION, "u1");
-      noteNewestAnswer(SESSION, "u1");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u1" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u1" });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: true, pending: true });
 
       // The agent works on the reply, thinking between bursts.
@@ -975,24 +966,24 @@ describe("answerWaiting.attentionFlap", () => {
       // The reply lands — the cursor moves onto an id that is not the one the
       // draft was sent on — so the send is over and the mark goes with it. The
       // agent is still working, so the body stays the agent's.
-      noteNewestAnswer(SESSION, "u2");
-      noteUtterance(SESSION, "u2");
+      dispatch(SESSION, { type: "newestAnswer", id: "u2" });
+      dispatch(SESSION, { type: "utterance", id: "u2" });
       expect(getAnswerWaiting(SESSION).pending).toBe(false);
     });
   });
 
   describe("a hold the user took survives a blip", () => {
     it("keeps the hold through an attention gap in a working agent's run", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u1");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u1" });
 
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
       expect(handedOver()).toBe(true);
 
       // *Previous*: the user stepping back to re-read while the agent works.
-      noteTransport(SESSION);
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "transport" });
+      dispatch(SESSION, { type: "hold" });
       expect(isAnswerHeld(SESSION)).toBe(true);
       expect(handedOver()).toBe(false);
 
@@ -1011,12 +1002,12 @@ describe("answerWaiting.attentionFlap", () => {
     });
 
     it("still releases the hold when the agent actually finishes", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u1");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u1" });
 
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(isAnswerHeld(SESSION)).toBe(true);
 
       oneBurst();
@@ -1061,7 +1052,7 @@ describe("answerWaiting.attentionFlap", () => {
 describe("answerWaiting.debounce", () => {
   describe("the debounce on the agent's claim to the body", () => {
     it("a busy window shorter than the debounce never reaches the body", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       activity("busy");
       // The transition alone proves nothing: output happened, which is all the
@@ -1089,7 +1080,7 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("a busy window longer than the debounce hands the body over", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
@@ -1104,7 +1095,7 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("a reattach repaint of 1.2s leaves the answer on screen", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // The case the whole guard exists for, in the shape the server produces
       // it: the user switches to this terminal, the session reattaches, the
@@ -1126,10 +1117,10 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("an arriving utterance cancels a pending debounce", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       // The first push is seeding, not an arrival — the store cannot tell where a
       // cell stands from a fact it has never been told.
-      noteNewestAnswer(SESSION, "u-0");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
       activity("busy");
       vi.advanceTimersByTime(1000);
@@ -1138,7 +1129,7 @@ describe("answerWaiting.debounce", () => {
       // wave — one raised now would cover the very thing it announces — so the
       // window that was about to raise one is cancelled and the answer gets the
       // screen to itself.
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       // The cancellation, pinned on the clock: the window this spell opened
       // would have fired on this tick, and nothing does.
@@ -1155,7 +1146,7 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("a send during the debounce hands over immediately", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       activity("busy");
       vi.advanceTimersByTime(1000);
@@ -1163,7 +1154,7 @@ describe("answerWaiting.debounce", () => {
 
       // The user's own action, on the frame they took it. Debouncing this would
       // be three seconds of a panel that looks broken.
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
       expect(handedOver()).toBe(true);
       expect(getAnswerWaiting(SESSION).pending).toBe(true);
 
@@ -1176,7 +1167,7 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("destroying the session clears the pending timer", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       activity("busy");
       vi.advanceTimersByTime(1000);
@@ -1184,7 +1175,7 @@ describe("answerWaiting.debounce", () => {
 
       // `destroyTerminal` calls exactly this (see `answerWaiting.activity`'s own
       // destroy criterion, which goes through the real one).
-      forgetAnswerWaiting(SESSION);
+      dispatch(SESSION, { type: "forget" });
 
       expect(vi.getTimerCount()).toBe(0);
       vi.advanceTimersByTime(10 * 60 * 1000);
@@ -1192,7 +1183,7 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("repeated busy events do not stack timers", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       const timeout = vi.spyOn(globalThis, "setTimeout");
 
       activity("busy");
@@ -1214,8 +1205,8 @@ describe("answerWaiting.debounce", () => {
     });
 
     it("the playback deferral still applies after the debounce elapses", () => {
-      watchSessionActivity(SESSION);
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "speaking", speaking: true });
 
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
@@ -1226,7 +1217,7 @@ describe("answerWaiting.debounce", () => {
       // out from under a sentence the user is halfway through hearing.
       expect(handedOver()).toBe(false);
 
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
 
       // The sentence finished and the agent is still working.
       expect(handedOver()).toBe(true);
@@ -1276,22 +1267,22 @@ describe("answerWaiting.debounce", () => {
 describe("answerWaiting.guards", () => {
   describe("a transport press that moves the cursor ends the send", () => {
     it("*Next answer* ends a pending send and gives the window back", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       // The first push is SEEDING: an entry that has never been told where the
       // cell stands cannot tell an arrival from a starting point.
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       // The agent is already working when the user types, so the send spends a
       // window that was weighing real work.
       activity("busy");
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: true, pending: true });
       expect(vi.getTimerCount()).toBe(0);
 
       // The bar's *Next answer* button, in the order it fires them: the click
       // handler first...
-      noteTransport(SESSION);
-      releaseAnswer(SESSION);
+      dispatch(SESSION, { type: "transport" });
+      dispatch(SESSION, { type: "release" });
       // ...which alone only SHRINKS the wait to its mark. This is the half the
       // docstring's "a transport press is NOT one of them" is true of.
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
@@ -1301,7 +1292,7 @@ describe("answerWaiting.guards", () => {
       // when there IS something newer to step to, so this is the user stepping
       // onto an answer the cell did not have when they pressed Enter — which is
       // the event `endSend` exists for.
-      noteUtterance(SESSION, "u-2");
+      dispatch(SESSION, { type: "utterance", id: "u-2" });
 
       // So the mark goes, and it is right that it does: a newer answer is on the
       // body, which is what the mark was waiting to be able to say.
@@ -1315,18 +1306,18 @@ describe("answerWaiting.guards", () => {
     });
 
     it("*Previous answer* ends the send too, but the hold keeps the wave off", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       activity("busy");
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
 
       // The bar's *Previous answer* button: the same `noteTransport`, and a
       // `holdAnswer` beside it.
-      noteTransport(SESSION);
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "transport" });
+      dispatch(SESSION, { type: "hold" });
       // Stepping BACK moves the cursor too — onto an older id, which is still
       // "not the one the draft was sent on" — so the same `endSend` runs.
-      noteUtterance(SESSION, "u-0");
+      dispatch(SESSION, { type: "utterance", id: "u-0" });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: false });
 
       // What the hold masks is not the mark but the WAVE: the window the send
@@ -1340,34 +1331,34 @@ describe("answerWaiting.guards", () => {
 
   describe("an arrival never pays a debt a launcher press never took on", () => {
     it("an arrival on a cell that never pressed a pill schedules no window", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u-0");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u-0" });
 
       // A busy spell being weighed, and a send that spends it — the user's own
       // decision is a better answer to *is this real?* than any clock.
       activity("busy");
       expect(vi.getTimerCount()).toBe(1);
-      beginWaiting(SESSION, "u-0");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-0" });
       expect(vi.getTimerCount()).toBe(0);
 
       // The answer lands. An arrival re-opens nothing on its own account — it is
       // the agent stopping (ADR 0018) — and ending the starting wait owes no
       // window either: nothing was ever pressed here. The send's own debt is
       // `endSend`'s to pay, from the site that knows a send was outstanding.
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(vi.getTimerCount()).toBe(0);
     });
   });
 
   describe("a launcher press drops the playback deferral for good", () => {
     it("the arrival ends the wave even when the press was made mid-sentence", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, null);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: null });
 
       // The voice is reading when the agent goes to work, so the handover is
       // DEFERRED: taking the text away here pulls it out from under a sentence
       // the listener is halfway through hearing.
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "speaking", speaking: true });
       activity("busy");
       vi.advanceTimersByTime(DEBOUNCE);
       expect(handedOver()).toBe(false);
@@ -1375,7 +1366,7 @@ describe("answerWaiting.guards", () => {
       // The user presses a launcher pill anyway. The deferral is politeness
       // towards a sentence an AGENT interrupted, and the user interrupting
       // themselves is not that — so it is dropped, not merely outranked.
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
       expect(handedOver()).toBe(true);
 
       // The answer the press was waiting for. It ends the STARTING wait and,
@@ -1383,7 +1374,7 @@ describe("answerWaiting.guards", () => {
       // it: the body renders the answer although the session is still busy.
       // (Under ADR 0016 the claim survived the arrival, and this was where the
       // dropped deferral showed — the body passed straight to the wave.)
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(handedOver()).toBe(false);
 
       // ...and output continuing this spell does not bring the wave back.
@@ -1396,13 +1387,13 @@ describe("answerWaiting.guards", () => {
       // `derive` asks the agent's claim as `agentArmed && !deferred`, and the
       // press is what clears `deferred`. (`starting` is not read while a send is
       // pending, so it cannot carry the handover on its own.)
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
-      noteSpeaking(SESSION, true);
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "speaking", speaking: true });
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
       // A transport press SHRINKS the send to its mark: the body is the answer's.
-      noteTransport(SESSION);
+      dispatch(SESSION, { type: "transport" });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
 
       // The agent goes to work and outlives the window, mid-sentence: the claim
@@ -1412,28 +1403,28 @@ describe("answerWaiting.guards", () => {
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
 
       // The launcher press drops the deferral, and the armed claim takes the body.
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: true, pending: true });
     });
   });
 
   describe("a remount does not overtake a launcher press", () => {
     it("re-opening the watch on a starting cell schedules no window", () => {
-      watchSessionActivity(SESSION);
-      noteNewestAnswer(SESSION, null);
+      dispatch(SESSION, { type: "watch" });
+      dispatch(SESSION, { type: "newestAnswer", id: null });
 
       // The press lands on a session that was ALREADY busy — a reattach repaint
       // is the ordinary way that happens — and spends the window that spell had
       // open.
       activity("busy");
       vi.advanceTimersByTime(1000);
-      noteAgentStarting(SESSION);
+      dispatch(SESSION, { type: "agentStarting" });
       expect(vi.getTimerCount()).toBe(0);
 
       // A layout change: maximize, a preset, a drag, a seam resize. Every one of
       // them remounts `TerminalView`, whose effect re-opens the session's watch —
       // which is the whole reason this wait lives outside React.
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // `send` was never the only gesture worth protecting. A window opened here
       // would fire a moment later and hand the agent a claim the press had
@@ -1445,7 +1436,7 @@ describe("answerWaiting.guards", () => {
       // The arrival ends the starting wait as the agent STOPPING (ADR 0018):
       // the press owes no window back, and output continuing this busy spell
       // does not bring the wave back.
-      noteNewestAnswer(SESSION, "u-1");
+      dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(handedOver()).toBe(false);
       expect(vi.getTimerCount()).toBe(0);
       vi.advanceTimersByTime(DEBOUNCE);
@@ -1517,13 +1508,13 @@ describe("answerWaiting.lock", () => {
 
   describe("the answer pane when the user steps back", () => {
     it("holds the answer when the user steps back", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
 
       // Task 4's rule: a silent session going busy takes the body.
       expect(handedOver()).toBe(true);
 
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
 
       // ...and the user asking for the text outranks it.
       expect(handedOver()).toBe(false);
@@ -1532,8 +1523,8 @@ describe("answerWaiting.lock", () => {
       // runs through `forgetAnswerWaiting` — `destroyTerminal` calls exactly
       // that, which `answerWaiting.activity.test.ts` pins — so a session watched
       // again afterwards is a session that is not still holding.
-      forgetAnswerWaiting(SESSION);
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "forget" });
+      dispatch(SESSION, { type: "watch" });
       // A watch that opens on an already-busy session gets a window like any
       // other busy spell — "busy when we looked" is exactly the reading the
       // debounce distrusts — so the spell has to be established here too.
@@ -1543,9 +1534,9 @@ describe("answerWaiting.lock", () => {
     });
 
     it("keeps holding it across further activity while the session stays busy", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
       // A re-broadcast of the state the session is already in is a reading, not
@@ -1555,48 +1546,48 @@ describe("answerWaiting.lock", () => {
 
       // Nor does the voice starting and stopping. The deferral is about taking
       // the body; the hold is about keeping it, and playback settles neither.
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "speaking", speaking: true });
       expect(handedOver()).toBe(false);
-      noteSpeaking(SESSION, false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(handedOver()).toBe(false);
     });
 
     it("releases on a forward step", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
-      releaseAnswer(SESSION);
+      dispatch(SESSION, { type: "release" });
 
       // Stepping forward gives the agent the body back, because the agent is
       // still working and the user has said they are done re-reading.
       expect(handedOver()).toBe(true);
 
       // Releasing a hold nobody set is a no-op, not a handover in reverse.
-      releaseAnswer(SESSION);
+      dispatch(SESSION, { type: "release" });
       expect(handedOver()).toBe(true);
     });
 
     it("releases when a new answer arrives", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // The surface's baseline: the newest answer the cell already holds. There
       // is no hold to release, so there is nothing to tell it.
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);
 
       activity("busy");
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
       // A re-render pushing the same id is not an arrival.
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);
       expect(handedOver()).toBe(false);
 
       // A genuinely new answer. `true` is the surface's cue to put its cursor
       // back on the newest answer — the one part of this the module cannot do
       // for itself, because it owns no cursor and may not reach for one.
-      expect(noteNewestAnswer(SESSION, "u-2")).toBe(true);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-2" }).wasHeld).toBe(true);
 
       // The hold is gone, and the body renders the answer the surface just
       // snapped to AT ONCE, busy or not: an arriving answer is the agent
@@ -1608,19 +1599,19 @@ describe("answerWaiting.lock", () => {
 
       // With no hold standing, a further arrival releases nothing and asks the
       // surface for no snap: the reader's place is only ever taken deliberately.
-      expect(noteNewestAnswer(SESSION, "u-3")).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-3" }).wasHeld).toBe(false);
     });
 
     it("a send releases a standing hold", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // The most ordinary path there is once the *Previous* button sets the
       // hold: the agent is idle, the user steps back to re-read, and then types
       // a reply and presses Enter.
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
-      beginWaiting(SESSION, "u-1");
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
 
       // Task 4's contract, which the hold does not get to overrule: a sent draft
       // hands the body over at once, speaking or not. A hold left standing here
@@ -1635,7 +1626,7 @@ describe("answerWaiting.lock", () => {
     });
 
     it("treats the first push of a newest answer as seeding, not an arrival", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
 
       // `holdAnswer` creates the entry, so at this point nothing has ever told
@@ -1643,13 +1634,13 @@ describe("answerWaiting.lock", () => {
       // stands, not an answer landing — reading it as an arrival would drop the
       // hold on the very frame the user made it, which is the failure the seam
       // exists to avoid.
-      holdAnswer(SESSION);
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(false);
+      dispatch(SESSION, { type: "hold" });
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);
       expect(handedOver()).toBe(false);
 
       // The next genuinely different id IS the arrival — and, being the agent
       // stopping (ADR 0018), it hands the body to that answer while still busy.
-      expect(noteNewestAnswer(SESSION, "u-2")).toBe(true);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-2" }).wasHeld).toBe(true);
       expect(handedOver()).toBe(false);
     });
 
@@ -1668,13 +1659,13 @@ describe("answerWaiting.lock", () => {
       };
       const newestId = (): string | null => queue.pending.at(-1)?.id ?? queue.current?.id ?? null;
 
-      watchSessionActivity(SESSION);
-      expect(noteNewestAnswer(SESSION, newestId())).toBe(false);
+      dispatch(SESSION, { type: "watch" });
+      expect(dispatch(SESSION, { type: "newestAnswer", id: newestId() }).wasHeld).toBe(false);
 
       // Busy and mid-sentence — the exact situation the hold exists for.
       activity("busy");
-      noteSpeaking(SESSION, true);
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "speaking", speaking: true });
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
       arrivedWhileSpeaking("u-2");
@@ -1682,16 +1673,16 @@ describe("answerWaiting.lock", () => {
       // `current` has not moved. Keyed on it, this arrival would be invisible and
       // the hold would stand through the whole reply.
       expect(queue.current?.id).toBe("u-1");
-      expect(noteNewestAnswer(SESSION, newestId())).toBe(true);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: newestId() }).wasHeld).toBe(true);
       // Released onto the answer, not onto the wave: the arrival ended the busy
       // spell (ADR 0018).
       expect(handedOver()).toBe(false);
     });
 
     it("releases when the session goes idle", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       activity("busy");
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
       activity("idle");
@@ -1705,13 +1696,13 @@ describe("answerWaiting.lock", () => {
     });
 
     it("tells its subscribers when the hold moves under an unchanged snapshot", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
 
       // Busy MID-SENTENCE: the handover is deferred, so the body keeps the
       // answer — and keeps it whether or not a hold is standing. `derive` has
       // one answer for both, which makes this the one configuration where the
       // hold can move without the snapshot moving with it.
-      noteSpeaking(SESSION, true);
+      dispatch(SESSION, { type: "speaking", speaking: true });
       activity("busy");
       expect(handedOver()).toBe(false);
 
@@ -1725,40 +1716,40 @@ describe("answerWaiting.lock", () => {
       // what draws the *Next answer* control — so a hold change that notifies
       // nobody is a control that nobody can see appear, and, worse, one that
       // cannot be seen to respond when it is pressed.
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(getAnswerWaiting(SESSION)).toBe(settled);
       expect(isAnswerHeld(SESSION)).toBe(true);
       expect(told).toBe(1);
 
-      releaseAnswer(SESSION);
+      dispatch(SESSION, { type: "release" });
       expect(getAnswerWaiting(SESSION)).toBe(settled);
       expect(isAnswerHeld(SESSION)).toBe(false);
       expect(told).toBe(2);
 
       // The arrival release takes the same way out, and has the same unchanged
       // snapshot on either side of it.
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(told).toBe(3);
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(false);
-      expect(noteNewestAnswer(SESSION, "u-2")).toBe(true);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-2" }).wasHeld).toBe(true);
       expect(isAnswerHeld(SESSION)).toBe(false);
       expect(told).toBe(4);
 
       // A hold that did not move tells nobody anything: the guards on both entry
       // points stay guards.
-      releaseAnswer(SESSION);
+      dispatch(SESSION, { type: "release" });
       expect(told).toBe(4);
 
       stop();
     });
 
     it("schedules no timer to release the hold", () => {
-      watchSessionActivity(SESSION);
+      dispatch(SESSION, { type: "watch" });
       const timeout = vi.spyOn(globalThis, "setTimeout");
       const interval = vi.spyOn(globalThis, "setInterval");
 
       activity("busy");
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       expect(handedOver()).toBe(false);
 
       // The one clock in the module is the debounce the busy transition opens,
@@ -1782,21 +1773,21 @@ describe("answerWaiting.lock", () => {
 
       // The claim is about the RELEASING side too, so every way out of a hold is
       // driven under the same spies rather than only the way in.
-      releaseAnswer(SESSION);
+      dispatch(SESSION, { type: "release" });
       expect(handedOver()).toBe(true);
 
-      holdAnswer(SESSION);
-      expect(noteNewestAnswer(SESSION, "u-1")).toBe(false);
-      expect(noteNewestAnswer(SESSION, "u-2")).toBe(true);
+      dispatch(SESSION, { type: "hold" });
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);
+      expect(dispatch(SESSION, { type: "newestAnswer", id: "u-2" }).wasHeld).toBe(true);
       // The arrival ends the busy spell too (ADR 0018), so the body is the
       // answer's — and, the point of this test, no timer was scheduled for it.
       expect(handedOver()).toBe(false);
 
-      holdAnswer(SESSION);
-      beginWaiting(SESSION, "u-2");
+      dispatch(SESSION, { type: "hold" });
+      dispatch(SESSION, { type: "beginWaiting", sentOn: "u-2" });
       expect(handedOver()).toBe(true);
 
-      holdAnswer(SESSION);
+      dispatch(SESSION, { type: "hold" });
       activity("idle");
       expect(handedOver()).toBe(false);
 

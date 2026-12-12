@@ -20,7 +20,7 @@ import { speechTransportKeyFor } from "../speech/useSpeechKeys";
 // its entry with it so the store does not leak.
 import { forgetAnswerPane } from "./answerPaneState";
 import { forgetAnswerRetry } from "./answerRetry";
-import { forgetAnswerWaiting, watchSessionActivity } from "./answerWaiting";
+import { dispatch } from "./answerWaiting";
 import { forgetLauncherUse } from "./launcherUse";
 
 // Shared cache of live xterm instances, keyed by sessionId.
@@ -1018,7 +1018,7 @@ function createInstance(sessionId: string): InternalInstance {
   // session's activity watch opens with the session and lives as long as it
   // does, so a cell that goes busy with nothing typed into it still hands the
   // pane's body over. Released in destroyTerminal, below.
-  watchSessionActivity(sessionId);
+  dispatch(sessionId, { type: "watch" });
 
   connectWs(sessionId, inst);
 
@@ -1163,7 +1163,7 @@ export function destroyTerminal(sessionId: string): void {
   // ...and the session's activity watch with it: a destroyed session has
   // nothing left to wait for, nobody left to tell, and no reason to keep a
   // channel subscription open under its name.
-  forgetAnswerWaiting(sessionId);
+  dispatch(sessionId, { type: "forget" });
   // …and the unspent retry ticket, which owns a deadline and an activity watch
   // of its own. Its offer is the one piece of this state a user can still ACT
   // on: left behind, it would stand on a reopened cell under the same id and

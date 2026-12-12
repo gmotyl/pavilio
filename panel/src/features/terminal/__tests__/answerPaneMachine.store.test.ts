@@ -47,22 +47,7 @@ vi.mock("../useTerminalActivityChannel", async (importOriginal) => {
   };
 });
 
-import {
-  beginWaiting,
-  dispatch,
-  forgetAnswerWaiting,
-  holdAnswer,
-  isAnswerHeld,
-  noteAgentStarting,
-  noteNewestAnswer,
-  noteSpeaking,
-  noteTransport,
-  noteUtterance,
-  releaseAnswer,
-  showWave,
-  subscribeAnswerWaiting,
-  watchSessionActivity,
-} from "../answerWaiting";
+import { dispatch, isAnswerHeld, subscribeAnswerWaiting } from "../answerWaiting";
 import {
   DEBOUNCE,
   SESSION,
@@ -87,12 +72,12 @@ function countNotifications(): { count: () => number; stop: () => void } {
 }
 
 const CREATING: ReadonlyArray<readonly [string, () => void]> = [
-  ["watchSessionActivity", () => watchSessionActivity(SESSION)],
-  ["beginWaiting", () => beginWaiting(SESSION, "u1")],
-  ["noteAgentStarting", () => noteAgentStarting(SESSION)],
-  ["showWave", () => showWave(SESSION)],
-  ["holdAnswer", () => holdAnswer(SESSION)],
-  ["noteNewestAnswer", () => noteNewestAnswer(SESSION, "a1")],
+  ["watchSessionActivity", () => dispatch(SESSION, { type: "watch" })],
+  ["beginWaiting", () => dispatch(SESSION, { type: "beginWaiting", sentOn: "u1" })],
+  ["noteAgentStarting", () => dispatch(SESSION, { type: "agentStarting" })],
+  ["showWave", () => dispatch(SESSION, { type: "showWave" })],
+  ["holdAnswer", () => dispatch(SESSION, { type: "hold" })],
+  ["noteNewestAnswer", () => dispatch(SESSION, { type: "newestAnswer", id: "a1" })],
   [
     "transportBack with an older answer",
     () =>
@@ -105,12 +90,12 @@ const CREATING: ReadonlyArray<readonly [string, () => void]> = [
 ];
 
 const NON_CREATING: ReadonlyArray<readonly [string, () => void]> = [
-  ["noteSpeaking(true)", () => noteSpeaking(SESSION, true)],
-  ["noteSpeaking(false)", () => noteSpeaking(SESSION, false)],
-  ["noteUtterance", () => noteUtterance(SESSION, "u2")],
-  ["noteTransport", () => noteTransport(SESSION)],
-  ["releaseAnswer", () => releaseAnswer(SESSION)],
-  ["forgetAnswerWaiting", () => forgetAnswerWaiting(SESSION)],
+  ["noteSpeaking(true)", () => dispatch(SESSION, { type: "speaking", speaking: true })],
+  ["noteSpeaking(false)", () => dispatch(SESSION, { type: "speaking", speaking: false })],
+  ["noteUtterance", () => dispatch(SESSION, { type: "utterance", id: "u2" })],
+  ["noteTransport", () => dispatch(SESSION, { type: "transport" })],
+  ["releaseAnswer", () => dispatch(SESSION, { type: "release" })],
+  ["forgetAnswerWaiting", () => dispatch(SESSION, { type: "forget" })],
   ...[true, false].map(
     (hasAnswerUnderCursor) =>
       [
@@ -165,8 +150,8 @@ describe("answerPaneMachine.store: entry creation", () => {
 
   it("a voice told to an unknown session does not survive into the entry opened later", () => {
     // Had `speaking` opened the entry, the claim below would be deferred.
-    noteSpeaking(SESSION, true);
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "speaking", speaking: true });
+    dispatch(SESSION, { type: "watch" });
     activity("busy");
     vi.advanceTimersByTime(DEBOUNCE);
     expect(handedOver()).toBe(true);
@@ -176,33 +161,33 @@ describe("answerPaneMachine.store: entry creation", () => {
 describe("answerPaneMachine.store: unconditional notifications", () => {
   it("watchSessionActivity notifies subscribers on every call", () => {
     const listener = countNotifications();
-    watchSessionActivity(SESSION);
-    watchSessionActivity(SESSION);
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "watch" });
+    dispatch(SESSION, { type: "watch" });
     expect(listener.count()).toBe(3);
     listener.stop();
   });
 
   it("forget notifies subscribers even when the snapshot was already settled", () => {
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
     const listener = countNotifications();
-    forgetAnswerWaiting(SESSION);
+    dispatch(SESSION, { type: "forget" });
     expect(listener.count()).toBe(1);
     listener.stop();
   });
 
   it("forget drops the entry: the next entry-creating call subscribes afresh", () => {
-    holdAnswer(SESSION);
-    forgetAnswerWaiting(SESSION);
+    dispatch(SESSION, { type: "hold" });
+    dispatch(SESSION, { type: "forget" });
     expect(isAnswerHeld(SESSION)).toBe(false);
-    holdAnswer(SESSION);
+    dispatch(SESSION, { type: "hold" });
     expect(subscribed).toEqual([SESSION, SESSION]);
   });
 });
 
 describe("answerPaneMachine.store: timer handles", () => {
   it("a fired window lets go of its handle: a later cancel clears nothing", () => {
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
     const started = vi.spyOn(globalThis, "setTimeout");
     activity("busy");
     expect(started).toHaveBeenCalledTimes(1);
@@ -214,13 +199,13 @@ describe("answerPaneMachine.store: timer handles", () => {
 
     // The send emits `cancelDebounce`; the window it names already fired.
     const cleared = vi.spyOn(globalThis, "clearTimeout");
-    beginWaiting(SESSION, "u1");
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u1" });
     expect(cleared.mock.calls.map(([h]) => h as unknown)).not.toContain(handle);
     cleared.mockRestore();
   });
 
   it("a second window opens and fires after the first one fired", () => {
-    watchSessionActivity(SESSION);
+    dispatch(SESSION, { type: "watch" });
     activity("busy");
     vi.advanceTimersByTime(DEBOUNCE);
     expect(handedOver()).toBe(true);

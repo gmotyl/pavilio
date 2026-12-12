@@ -56,29 +56,18 @@ const COMPUTED_ALLOWED = new Set([
 ]);
 
 /**
- * The runtime names `answerWaiting.ts` exports today. Frozen: PR1's 17 plus
- * `dispatch`, which the speech port is built on; the terminal callers move onto
- * it next and the list shrinks to `dispatch` and the readers.
+ * The runtime names `answerWaiting.ts` exports. Frozen: `dispatch`, the one way
+ * an event reaches the machine, and the readers. A new export is a deliberate
+ * edit here.
  */
 const STORE_EXPORTS = Object.freeze([
   "__resetAnswerWaitingForTests",
-  "beginWaiting",
   "dispatch",
-  "forgetAnswerWaiting",
   "getAnswerWaiting",
-  "holdAnswer",
   "isAnswerHeld",
-  "noteAgentStarting",
-  "noteNewestAnswer",
-  "noteSpeaking",
-  "noteTransport",
-  "noteUtterance",
-  "releaseAnswer",
-  "showWave",
   "subscribeAnswerWaiting",
   "useAnswerHeld",
   "useAnswerWaiting",
-  "watchSessionActivity",
 ]);
 
 /** The rule tags each needing at least one test. */
