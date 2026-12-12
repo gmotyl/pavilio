@@ -86,6 +86,18 @@ export default defineConfig({
       },
       {
         plugins: [react(), tailwindcss()],
+        // Pre-bundled up front: a dep first met mid-run makes Vite re-optimize
+        // and reload the page, and the test file in flight fails to import.
+        optimizeDeps: {
+          include: [
+            "react-router-dom",
+            "react-markdown",
+            "remark-gfm",
+            "rehype-raw",
+            "rehype-highlight",
+            "highlight.js",
+          ],
+        },
         test: {
           name: "layout",
           sequence: {

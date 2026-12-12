@@ -51,4 +51,16 @@ describe("layout harness", () => {
     expect(overflowsX(getByTestId("roomy"))).toBe(false);
     expect(isVisible(getByTestId("hidden"))).toBe(false);
   });
+
+  it("isVisible is false for visibility:hidden", async () => {
+    const { getByTestId } = await renderAtWidth(
+      <div data-testid="ghost" style={{ width: 100, height: 10, visibility: "hidden" }} />,
+      { viewport: 1024 },
+    );
+    const ghost = getByTestId("ghost");
+    // Still has a box: only the style check can say it is not shown.
+    expect(box(ghost).width).toBeGreaterThan(0);
+    expect(box(ghost).height).toBeGreaterThan(0);
+    expect(isVisible(ghost)).toBe(false);
+  });
 });
