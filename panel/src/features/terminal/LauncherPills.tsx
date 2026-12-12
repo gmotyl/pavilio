@@ -3,7 +3,7 @@ import { usePreference } from "../../preferences/usePreference";
 import { alerts } from "../alerts/store";
 import { setAnswerPaneOpen } from "./answerPaneState";
 import { clearRetryTicket } from "./answerRetry";
-import { noteAgentStarting } from "./answerWaiting";
+import { dispatch } from "./answerWaiting";
 import { noteLauncherUsed, useLauncherUsed } from "./launcherUse";
 import { submitToPty } from "./ptySubmit";
 import { getSessions, refreshSessions } from "./sessionStore";
@@ -120,7 +120,7 @@ async function sessionStartCommand(sessionId: string): Promise<string> {
  * is no control that opens the pane and no arriving utterance to open it
  * either — the panel's whole answer to "is anything happening in here?" was
  * the terminal itself. So a press that LANDED hands the body over
- * ({@link noteAgentStarting}) and opens the pane on the wave it produces.
+ * (the `agentStarting` event) and opens the pane on the wave it produces.
  *
  * Both are hung on delivery rather than on the click, for the reason the row
  * swap already is: a command the socket refused advances nothing, and a pane
@@ -167,7 +167,7 @@ function runCommand(
   clearRetryTicket(sessionId);
   submitToPty(sessionId, send, command, {
     onDelivered: () => {
-      noteAgentStarting(sessionId);
+      dispatch(sessionId, { type: "agentStarting" });
       // A press is the user asking to watch this cell's answer: a user open,
       // which also clears a pane they had hidden by choice.
       setAnswerPaneOpen(sessionId, true, { byUser: true });

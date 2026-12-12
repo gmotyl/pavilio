@@ -26,10 +26,10 @@
  * There are FOUR triggers, and they are independent:
  *
  * - **a draft was sent** (`beginWaiting`) — the body hands over at once,
- * - **the agent was asked to start** ({@link noteAgentStarting}) — a launcher
+ * - **the agent was asked to start** (`agentStarting`) — a launcher
  *   pill was pressed, and the body hands over at once,
  * - **the session went busy** — the agent started working on its own,
- * - **the user asked for the wave** ({@link showWave}) — the attention filter
+ * - **the user asked for the wave** (`showWave`) — the attention filter
  *   on a busy session grants the third trigger's claim without its window,
  *   still deferred behind a sentence being read, and ending as it does.
  *
@@ -61,7 +61,7 @@
  * only clearing it: a send that overtook the agent's window owes that window
  * back if the agent is still working (see "Cancelling a window is never
  * spending the spell" below). The third takes the whole entry with it, so
- * there is nothing left to owe. {@link noteTransport} is NOT on this list — it
+ * there is nothing left to owe. `transport` is NOT on this list — it
  * shrinks the wait to its mark and the reply is still coming. Read that as the
  * FUNCTION and not as the gesture: *Previous* and *Next* move the cursor as
  * well as calling it, and a moved cursor is the first event on the list
@@ -77,9 +77,9 @@
  * events read a little differently: an ARRIVAL is what the press was waiting for (the agent spoke,
  * so there is a body to show and no wave is needed to stand in for it), and
  * leaving `busy` is the agent that was asked to start having finished, or never
- * having come up at all. The arrival is read on {@link noteNewestAnswer}, not
- * `noteUtterance`: a starting wait has no `sentOn` to compare against, and the
- * cursor `noteUtterance` reports moves for a transport press too, which would
+ * having come up at all. The arrival is read on `newestAnswer`, not
+ * `utterance`: a starting wait has no `sentOn` to compare against, and the
+ * cursor `utterance` reports moves for a transport press too, which would
  * make a press that only asked for the text look like the answer landing.
  *
  * ## The debounce on the agent's trigger
@@ -102,7 +102,7 @@
  *
  * It applies to the AGENT's trigger only. A send and a launcher press are the
  * user's own action and delaying their feedback would make the panel feel
- * broken, so `beginWaiting` and {@link noteAgentStarting} hand over on the
+ * broken, so `beginWaiting` and `agentStarting` hand over on the
  * frame they are called and CANCEL any pending window: the user's decision is a
  * better answer to *is this real?* than any clock. The window each of them
  * spends is owed back when its own wait ends, which is the next section.
@@ -115,8 +115,8 @@
  *
  * ## Cancelling a window is never spending the spell — except by an answer
  *
- * A SEND cancels a pending window ({@link beginWaiting}) and so does a
- * LAUNCHER PRESS ({@link noteAgentStarting}) — the user's own decision is a
+ * A SEND cancels a pending window (`beginWaiting`) and so does a
+ * LAUNCHER PRESS (`agentStarting`) — the user's own decision is a
  * better answer to *is this real?* than any clock.
  *
  * Neither is the end of the spell. If the session is still busy afterwards
@@ -127,7 +127,7 @@
  * rule that a working agent owns the answer pane's body. A press needs no such
  * re-open: its wait only ever ends with the agent stopping (see above).
  *
- * An ANSWER arriving cancels a window too ({@link noteNewestAnswer}), and is
+ * An ANSWER arriving cancels a window too (`newestAnswer`), and is
  * the one cancellation that IS the end of the spell (ADR 0018, superseding the
  * re-open ADR 0016 gave it): the Stop hook posts the answer when the agent's
  * turn ends, so the arrival is the agent stopping, and nothing is owed back.
@@ -156,10 +156,10 @@
  * exactly the one the debounce distrusts, so it gets a WINDOW rather than the
  * claim it used to get outright.
  *
- * The already-busy case is asked on {@link watchSessionActivity} and NOT gated
+ * The already-busy case is asked on `watch` and NOT gated
  * on the entry being new, because in the real tree it never is: `TerminalView`
  * opens the watch from its own effect while its child `SpeechControlBar` pushes
- * {@link noteNewestAnswer} from a child effect, and React runs child effects
+ * `newestAnswer` from a child effect, and React runs child effects
  * first. A queue push on render is not a claim on the body; the one thing that
  * must not be overtaken is a USER GESTURE, so the window is withheld only while
  * a send is outstanding — `beginWaiting` has already handed the body over by
@@ -220,7 +220,7 @@
  * answers that. So it is cancelled only by the question being answered or
  * abandoned: the session going busy again (*no, it was a gap*), the session
  * going `idle` or an answer arriving (*yes* — told outright rather than waited
- * for, see {@link noteNewestAnswer}), and the entry being dropped. None of
+ * for, see `newestAnswer`), and the entry being dropped. None of
  * these is a gesture, so it carries no debt: nothing spends it, there is
  * nothing to owe back, and `endSend` stays about the busy window alone.
  *
@@ -233,15 +233,15 @@
  *
  * Without one the feature eats itself. A busy session takes the body, so a user
  * who steps back through the transport to re-read something loses the text
- * again on the very next activity broadcast. `holdAnswer` is the user saying *I
+ * again on the very next activity broadcast. `hold` is the user saying *I
  * want the text*, and it outranks every claim on the body for as long as it
  * stands — which is why it is ONE term at the top of `derive` rather than a
  * qualifier bolted onto each trigger.
  *
  * FOUR things release it, and every one of them is something that HAPPENED:
  *
- * - a forward transport press, or the *Next answer* control (`releaseAnswer`),
- * - a new answer landing for the cell (`noteNewestAnswer`) — which is also the
+ * - a forward transport press, or the *Next answer* control (`release`),
+ * - a new answer landing for the cell (`newestAnswer`) — which is also the
  *   agent stopping (ADR 0018), so the body it releases onto is the answer, not
  *   the wave, even while the session is still busy,
  * - a draft being sent (`beginWaiting`) — sending is the user moving on, and the
@@ -275,7 +275,7 @@
  * module owns no cursor and may not go and get one (see below).
  *
  * So the arrival comes IN as a push like every other fact here, and the answer
- * goes OUT as `noteNewestAnswer`'s return value: `true` means *that arrival
+ * goes OUT as `newestAnswer`'s outcome: `wasHeld: true` means *that arrival
  * released a hold*, which is the surface's cue to put its own cursor back on
  * the newest answer. This module owns the hold, the surface owns the cursor,
  * and neither reaches into the other. Losing the reader's place in the backlog
@@ -307,7 +307,7 @@
  * than per send: the second trigger has to see a session go busy when nobody
  * sent anything, and a wait outlives the pane being closed, so the thing that
  * ends it has to as well. `terminalInstances` opens the watch with the session
- * and `forgetAnswerWaiting` drops it when the session is destroyed.
+ * and `forget` drops it when the session is destroyed.
  *
  * ## What it never touches
  *
@@ -317,9 +317,9 @@
  * pauses or seeks anything.
  *
  * That holds for the deferral too, which needs to know whether the voice is
- * reading. It does not go and ask: `noteSpeaking` is PUSHED in by the surface
+ * reading. It does not go and ask: `speaking` is PUSHED in by the surface
  * that already holds the host as a prop, exactly as `beginWaiting`,
- * `noteUtterance` and `noteTransport` are. Every arrow into this module points
+ * `utterance` and `transport` are. Every arrow into this module points
  * the same way, and the module's own imports stay {react, the activity
  * channel, the debounce leaf} — a read of the speech host would be a coupling
  * just as surely as a command would. `answerWaveDebounce` is a leaf that
@@ -387,7 +387,7 @@ function isHeld(entry: Entry): boolean {
  * changes and a subscriber that is never told: the *Next answer* control does
  * not appear when the user steps back mid-sentence, and — the half nothing
  * else masks — does not disappear when they press it, because `onActivate`
- * calls `releaseAnswer` and nothing else. A control whose entire job is to be
+ * dispatches `release` and nothing else. A control whose entire job is to be
  * pressable sits dead until the playback ends.
  *
  * The check is HERE because every event funnels through {@link dispatch},
@@ -501,12 +501,53 @@ const CREATES_ENTRY: ReadonlySet<AnswerPaneEvent["type"]> = new Set([
 ]);
 
 /**
+ * Whether `event` opens an entry for a session that has none. A backward press
+ * opens one only when it has an older answer to step to: that is the press that
+ * takes the hold (the step off the wave needs a wave, so an entry, already). A
+ * press with nowhere to go, and every forward press, leave an unknown session
+ * alone, as the transport and release they replace always did.
+ */
+function createsEntry(event: AnswerPaneEvent): boolean {
+  if (event.type === "transportBack") return event.hasOlderAnswer;
+  return CREATES_ENTRY.has(event.type);
+}
+
+/** The arrival event, whose outcome a caller reads. */
+type NewestAnswerEvent = Extract<AnswerPaneEvent, { type: "newestAnswer" }>;
+
+/**
  * The one way an event reaches the machine: exactly one `step`, its facts
  * stored, its timer effects run, and the listeners told if anything they can
- * see moved. `forget` drops the entry instead of publishing.
+ * see moved. Three events do one thing more, here so no caller can leave it
+ * out:
+ *
+ * - `watch` tells the listeners unconditionally, as opening a session's watch
+ *   always has. `terminalInstances` dispatches it when the session is created
+ *   and `forget` when it is destroyed. A session ALREADY busy when its watch
+ *   opens gets a debounce window (asked on every `watch`, not only the one that
+ *   created the entry — see the header), unless a user gesture, a claim or an
+ *   arrival already speaks for the spell;
+ * - `forget` drops the entry (both windows, the activity watch) and tells the
+ *   listeners instead of publishing;
+ * - `newestAnswer` always answers `{ wasHeld }`: whether that arrival released
+ *   a hold, the surface's cue to return its cursor to the newest answer so the
+ *   body shows what just landed. The FIRST push for an entry is seeding, not an
+ *   arrival; a different id is the agent STOPPING (ADR 0018).
+ *
+ * **What the caller pushes as `newestAnswer`:** the id of the newest answer the
+ * cell HOLDS, which is `queue.pending.at(-1)?.id ?? queue.current?.id ?? null` —
+ * never `queue.current?.id` alone. An answer arriving while the voice is
+ * reading takes the reducer's `speaking: true` arm, which appends to `pending`
+ * and leaves `current` exactly where it was; keying on `current` would see no
+ * change and release no hold in the one situation a hold exists for.
+ *
+ * Otherwise returns the step's outcome, or `undefined` when the session has no
+ * entry and the event opens none.
  */
-function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"] {
-  const entry = CREATES_ENTRY.has(event.type)
+export function dispatch(sessionId: string, event: NewestAnswerEvent): { wasHeld: boolean };
+export function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"];
+export function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"] {
+  const entry = createsEntry(event)
     ? ensureEntry(sessionId)
     : entries.get(sessionId);
   if (!entry) return undefined;
@@ -519,109 +560,11 @@ function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcom
     return outcome;
   }
   publish(sessionId);
+  if (event.type === "watch") notify();
+  if (event.type === "newestAnswer") {
+    return { wasHeld: outcome !== undefined && "wasHeld" in outcome && outcome.wasHeld };
+  }
   return outcome;
-}
-
-/**
- * Watch this session's activity for the life of the session. Idempotent, and
- * independent of any send — `terminalInstances` calls it when the session is
- * created, and `forgetAnswerWaiting` releases it when the session is destroyed.
- *
- * A session ALREADY busy when its watch opens gets a debounce window (asked on
- * every call, not only the one that created the entry — see the header), unless
- * a user gesture, a claim or an arrival already speaks for the spell. The
- * listeners are told unconditionally, as they always have been.
- */
-export function watchSessionActivity(sessionId: string): void {
-  dispatch(sessionId, { type: "watch" });
-  notify();
-}
-
-/**
- * A draft has just gone to the PTY. `sentOn` is the utterance the cursor was on
- * at that moment — the one the body would otherwise keep showing as if it were
- * the reply.
- */
-export function beginWaiting(sessionId: string, sentOn: string | null): void {
-  dispatch(sessionId, { type: "beginWaiting", sentOn });
-}
-
-/** The user asked this cell's agent to start. Hands the body over at once,
- *  with NO pending mark: nothing was asked, so no reply is outstanding. */
-export function noteAgentStarting(sessionId: string): void {
-  dispatch(sessionId, { type: "agentStarting" });
-}
-
-/**
- * The user asked to see the wave on this busy cell (the attention filter).
- * Grants the agent's own claim now rather than after the window, still
- * deferred behind a sentence being read.
- */
-export function showWave(sessionId: string): void {
-  dispatch(sessionId, { type: "showWave" });
-}
-
-/**
- * Whether this cell's voice is reading. Pushed in by the surface that holds the
- * speech host — this module never asks (see the header).
- */
-export function noteSpeaking(sessionId: string, speaking: boolean): void {
-  dispatch(sessionId, { type: "speaking", speaking });
-}
-
-/**
- * The utterance under the cell's cursor, as the pane renders it. A different id
- * than the one the draft was sent on is the reply landing.
- */
-export function noteUtterance(sessionId: string, utteranceId: string | null): void {
-  dispatch(sessionId, { type: "utterance", id: utteranceId });
-}
-
-/**
- * A transport control was pressed while a reply was pending. The body goes back
- * to the answer, but the reply is still coming, so the mark stays on the play
- * button.
- */
-export function noteTransport(sessionId: string): void {
-  dispatch(sessionId, { type: "transport" });
-}
-
-/**
- * A backward transport press: hold the answer on screen until released.
- * Idempotent, and deliberately unconditional.
- */
-export function holdAnswer(sessionId: string): void {
-  dispatch(sessionId, { type: "hold" });
-}
-
-/** A forward transport press, or the *Next answer* control. */
-export function releaseAnswer(sessionId: string): void {
-  dispatch(sessionId, { type: "release" });
-}
-
-/**
- * The newest answer the cell holds, as the surface that owns the queue sees it.
- *
- * **What the caller must push:** the id of the newest answer the cell HOLDS,
- * which is `queue.pending.at(-1)?.id ?? queue.current?.id ?? null` — never
- * `queue.current?.id` alone. An answer arriving while the voice is reading
- * takes the reducer's `speaking: true` arm, which appends to `pending` and
- * leaves `current` exactly where it was; keying on `current` would see no
- * change and release no hold in the one situation a hold exists for.
- *
- * The FIRST push for an entry is seeding, not an arrival. A different id is the
- * agent STOPPING (ADR 0018).
- *
- * Returns whether that arrival released a hold. `true` is the surface's cue to
- * return its cursor to the newest answer so the body shows what just landed.
- */
-export function noteNewestAnswer(sessionId: string, newestId: string | null): boolean {
-  return dispatch(sessionId, { type: "newestAnswer", id: newestId })?.wasHeld ?? false;
-}
-
-/** Drops the session's wait, and the activity watch holding it open. */
-export function forgetAnswerWaiting(sessionId: string): void {
-  dispatch(sessionId, { type: "forget" });
 }
 
 export function getAnswerWaiting(sessionId: string): AnswerWaitingSnapshot {

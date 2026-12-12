@@ -18,15 +18,16 @@
  * cursor's own behaviour is pinned against the real host, in
  * `useSpeechHost.navigation.test.ts`.
  *
- * The rules themselves are imported rather than restated — see `waveStep.ts` on
- * why there is exactly one definition of each.
+ * The step onto the wave is the answer-pane machine's `transportForward` rule
+ * (`answerPaneMachine.ts`), restated here as the gate the release needs: the
+ * machine's own event would also mark the transport, which this stand-in has
+ * never done.
  */
-import { holdAnswer, releaseAnswer } from "../../terminal/answerWaiting";
-import { stepsOntoTheWave } from "../waveStep";
+import { dispatch } from "../../terminal/answerWaiting";
 
 /** What the host's `onPrevious` does to the hold: takes it, wherever it lands. */
 export const fakeOnPrevious = (sessionId: string): void => {
-  holdAnswer(sessionId);
+  dispatch(sessionId, { type: "hold" });
 };
 
 /** What the host's `onNext` does to the hold: spends it on the step onto the wave. */
@@ -36,5 +37,5 @@ export const fakeOnNext = (
   cursor: number,
   pending: number,
 ): void => {
-  if (stepsOntoTheWave(held, cursor, pending)) releaseAnswer(sessionId);
+  if (held && cursor === 0 && pending === 0) dispatch(sessionId, { type: "release" });
 };

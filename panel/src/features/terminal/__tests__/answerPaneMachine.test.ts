@@ -960,6 +960,191 @@ describe("event: forget", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// The wave step. Each row reproduces the speech host's `onPrevious`/`onNext`
+// before the move: `stepsOffTheWave`/`stepsOntoTheWave` read off the facts
+// BEFORE the press, then `noteTransport`, then `hold`/`release`.
+// ---------------------------------------------------------------------------
+
+type WaveOutcome = "offWave" | "ontoWave" | "moved" | "none";
+
+describe("event: transportBack", () => {
+  const back = (hasAnswerUnderCursor: boolean, hasOlderAnswer: boolean): Event => ({
+    type: "transportBack",
+    hasAnswerUnderCursor,
+    hasOlderAnswer,
+  });
+  const MARKED: Facts["send"] = { kind: "markOnly", sentOn: "u-1" };
+  const rows: ReadonlyArray<readonly [Event, ...Row, WaveOutcome]> = [
+    [
+      back(true, true),
+      "[WAVE-STEP] back from the wave lands on the newest answer",
+      { send: PENDING },
+      { send: MARKED, hold: "held" },
+      [],
+      "offWave",
+    ],
+    [
+      back(true, false),
+      "[WAVE-STEP] back from the wave lands on the newest answer under an agent claim",
+      { spell: "claimed" },
+      { hold: "held" },
+      [],
+      "offWave",
+    ],
+    [
+      back(false, false),
+      "a cell that has never spoken adds no wave position",
+      { spell: "claimed" },
+      "same",
+      [],
+      "none",
+    ],
+    [
+      back(false, true),
+      "with no answer under the cursor the wave is no position: an older answer is a move",
+      { send: PENDING },
+      { send: MARKED, hold: "held" },
+      [],
+      "moved",
+    ],
+    [
+      back(true, true),
+      "a deferred claim is no wave: the press steps to the older answer",
+      { spell: "claimed", deferred: true },
+      { hold: "held" },
+      [],
+      "moved",
+    ],
+    [
+      back(true, true),
+      "off the wave, an older answer is a move and takes the hold",
+      {},
+      { hold: "held" },
+      [],
+      "moved",
+    ],
+    [
+      back(true, true),
+      "a held cell steps further back and keeps its hold",
+      { spell: "claimed", hold: "held" },
+      "same",
+      [],
+      "moved",
+    ],
+    [
+      back(true, false),
+      "a press with nowhere to go marks the transport and leaves no hold",
+      { send: { kind: "markOnly", sentOn: "u-1" } },
+      "same",
+      [],
+      "none",
+    ],
+    [
+      back(true, false),
+      "a press with nowhere to go still marks a pending send, and keeps a standing hold",
+      { send: PENDING, hold: "held" },
+      { send: MARKED },
+      [],
+      "none",
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (event, _label, before, after, effects, outcome) => {
+    checkRow(event, before, after, effects);
+    expect(step(at(before), event).outcome).toEqual({ step: outcome });
+  });
+
+  it("[WAVE-STEP] the wave is read before the press marks the send", () => {
+    // A pending send owns the body; the mark the press leaves would read as
+    // off the wave. Asked afterwards, the press would hold AND step.
+    const { facts, outcome } = step(at({ send: PENDING, spell: "quiet" }), back(true, true));
+    expect(outcome).toEqual({ step: "offWave" });
+    expect(derive(facts)).toBe(MARK_ONLY);
+  });
+
+  it("[NO-TIMER] a backward press starts and cancels no window", () => {
+    for (const spell of ALL_SPELLS) {
+      expect(step(at({ spell, send: PENDING }), back(true, true)).effects).toEqual([]);
+    }
+  });
+});
+
+describe("event: transportForward", () => {
+  const forward = (atNewest: boolean, pendingEmpty: boolean): Event => ({
+    type: "transportForward",
+    atNewest,
+    pendingEmpty,
+  });
+  const MARKED: Facts["send"] = { kind: "markOnly", sentOn: "u-1" };
+  const rows: ReadonlyArray<readonly [Event, ...Row, WaveOutcome]> = [
+    [
+      forward(true, true),
+      "[HOLD] step onto the wave releases",
+      { spell: "claimed", hold: "held" },
+      { hold: "free" },
+      [],
+      "ontoWave",
+    ],
+    [
+      forward(true, true),
+      "[HOLD] step onto the wave releases and marks a pending send",
+      { send: PENDING, hold: "held" },
+      { send: MARKED, hold: "free" },
+      [],
+      "ontoWave",
+    ],
+    [
+      forward(false, true),
+      "from history the press is a move and the hold survives",
+      { send: PENDING, hold: "held" },
+      { send: MARKED },
+      [],
+      "moved",
+    ],
+    [
+      forward(true, false),
+      "with a backlog the wave sits above it: the press is a move",
+      { spell: "claimed", hold: "held" },
+      "same",
+      [],
+      "moved",
+    ],
+    [
+      forward(true, true),
+      "no hold: there is no wave to step onto",
+      { spell: "claimed" },
+      "same",
+      [],
+      "moved",
+    ],
+    [
+      forward(false, false),
+      "no hold: a pending send is marked and the press is a move",
+      { send: PENDING },
+      { send: MARKED },
+      [],
+      "moved",
+    ],
+  ];
+
+  it.each(rows)("%#: %s", (event, _label, before, after, effects, outcome) => {
+    checkRow(event, before, after, effects);
+    expect(step(at(before), event).outcome).toEqual({ step: outcome });
+  });
+
+  it("[HOLD] step onto the wave hands the body back to a claim", () => {
+    const { facts } = step(at({ spell: "claimed", hold: "held" }), forward(true, true));
+    expect(derive(facts)).toBe(AGENT_HAS_THE_BODY);
+  });
+
+  it("[NO-TIMER] a forward press starts and cancels no window", () => {
+    for (const spell of ALL_SPELLS) {
+      expect(step(at({ spell, hold: "held" }), forward(true, true)).effects).toEqual([]);
+    }
+  });
+});
+
 describe("[HOLD] agent stopping releases the hold", () => {
   it.each<readonly [string, Facts, Event]>([
     [
@@ -989,6 +1174,8 @@ describe("stepHandlers", () => {
       speaking: identity,
       utterance: identity,
       transport: identity,
+      transportBack: identity,
+      transportForward: identity,
       hold: identity,
       release: identity,
       newestAnswer: identity,

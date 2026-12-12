@@ -22,11 +22,9 @@ import { TerminalsSurface } from "../TerminalsSurface";
 import { useTerminalOrdering } from "../useTerminalOrdering";
 import {
   __resetAnswerWaitingForTests,
+  dispatch,
   getAnswerWaiting,
-  holdAnswer,
   isAnswerHeld,
-  noteSpeaking,
-  watchSessionActivity,
 } from "../answerWaiting";
 import {
   _applyEventForTests,
@@ -75,8 +73,10 @@ vi.mock("../TerminalSpine", () => ({ TerminalSpine: () => <div /> }));
 const cells = { mount: false, reading: new Set<string>() };
 function CellVoice({ id }: { id: string }) {
   useEffect(() => {
-    noteSpeaking(id, cells.reading.has(id));
-    return () => noteSpeaking(id, false);
+    dispatch(id, { type: "speaking", speaking: cells.reading.has(id) });
+    return () => {
+      dispatch(id, { type: "speaking", speaking: false });
+    };
   }, [id]);
   return null;
 }
@@ -755,7 +755,7 @@ describe("TerminalsSurface Attention filter", () => {
     activity("b", "busy");
     activity("c", "attention");
     // Sessions are watched from creation, as `terminalInstances` does.
-    for (const id of IDS) watchSessionActivity(id);
+    for (const id of IDS) dispatch(id, { type: "watch" });
   });
 
   afterEach(() => {
@@ -832,7 +832,7 @@ describe("TerminalsSurface Attention filter", () => {
     expect(lastGrid().minimisedIds).toEqual(["d"]);
     expect(getAnswerWaiting("b").waiting).toBe(false);
 
-    act(() => noteSpeaking("b", false));
+    act(() => dispatch("b", { type: "speaking", speaking: false }));
     expect(getAnswerWaiting("b").waiting).toBe(true);
   });
 
@@ -872,7 +872,7 @@ describe("TerminalsSurface Attention filter", () => {
     expect(getAnswerWaiting("b").waiting).toBe(true);
 
     // The user steps off the wave; a later render must not put it back.
-    act(() => holdAnswer("b"));
+    act(() => dispatch("b", { type: "hold" }));
     expect(isAnswerHeld("b")).toBe(true);
     rerender(<OrderedHarness sessions={[...FOUR]} />);
     act(() => activity("d", "busy"));
