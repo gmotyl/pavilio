@@ -107,13 +107,16 @@ jobs:
           v=$(pnpm exec playwright --version | awk '{print $2}')
           test -n "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          # ImageOS is a runner shell variable, not part of the workflow env context.
+          test -n "$ImageOS"
+          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
 
       - name: Playwright browser cache
         uses: actions/cache@v4
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.playwright.outputs.version }}
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
         working-directory: panel
