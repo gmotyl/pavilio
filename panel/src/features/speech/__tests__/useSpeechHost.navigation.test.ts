@@ -416,6 +416,9 @@ describe("useSpeechHost — the wave is a position the transport stands on", () 
     unlocks.length = 0;
 
     await settle(() => result.current.onPrevious("cell-a"));
+    // The step off the wave spends the grant on its own: the tab was locked
+    // until this press, so the one unlock is this branch's.
+    expect(unlocks).toHaveLength(1);
 
     // The hold is taken and the CURSOR HAS NOT MOVED. This cell has history on
     // purpose: without the wave step the press would hold and step in one go,
@@ -440,6 +443,48 @@ describe("useSpeechHost — the wave is a position the transport stands on", () 
     // marking it played, so arming afterwards is silent ever after.
     expect(unlocks.length).toBeGreaterThan(0);
     expect(played).toEqual([]);
+  });
+
+  // The forward half of the grant, on a tab still locked when it presses: the
+  // element unlocks once, so a round trip from one tab would let the step off
+  // the wave stand in for this branch. The hold is taken directly, as a press
+  // on another surface would have.
+  it("the step back onto the wave spends the autoplay grant on its own", async () => {
+    const { result } = renderHook(() =>
+      useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
+    );
+    await threeAnswers("cell-a");
+    dispatch("cell-a", { type: "agentStarting" });
+    dispatch("cell-a", { type: "hold" });
+    unlocks.length = 0;
+
+    await settle(() => result.current.onNext("cell-a"));
+
+    expect(isAnswerHeld("cell-a")).toBe(false);
+    expect(result.current.queueFor("cell-a").cursor).toBe(0);
+    expect(unlocks).toHaveLength(1);
+    expect(played).toEqual([]);
+  });
+
+  // A launcher press on a cell that has never spoken puts the wave on a body
+  // with NO answer under the cursor. The wave has nothing to sit on there, so
+  // it adds no position: a backward press is reported as no answer under the
+  // cursor and goes nowhere — no hold (nothing would clear it), no move, and
+  // no grant spent on a press the host refuses.
+  it("a back press on a waiting cell with no answer under the cursor does not step off the wave", async () => {
+    const { result } = renderHook(() =>
+      useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
+    );
+    dispatch("cell-a", { type: "agentStarting" });
+    expect(getAnswerWaiting("cell-a").waiting).toBe(true);
+    unlocks.length = 0;
+
+    await settle(() => result.current.onPrevious("cell-a"));
+
+    expect(isAnswerHeld("cell-a")).toBe(false);
+    expect(getAnswerWaiting("cell-a").waiting).toBe(true);
+    expect(result.current.queueFor("cell-a").cursor).toBe(0);
+    expect(unlocks).toEqual([]);
   });
 
   it("walks into the history on the second press", async () => {

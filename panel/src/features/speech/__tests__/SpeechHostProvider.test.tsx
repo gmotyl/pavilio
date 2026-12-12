@@ -60,7 +60,7 @@ afterEach(() => {
 describe("SpeechHostProvider", () => {
   it("the provider serves usePanelSpeech to its children from props alone", () => {
     const answerWaiting: AnswerWaitingPort = {
-      transportBack: () => "none",
+      transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
       transportForward: () => "moved",
       snapshot: () => ({ waiting: false, pending: false }),
     };
@@ -126,7 +126,7 @@ describe("SpeechHostProvider", () => {
         drawerVisible={false}
         onArrival={vi.fn()}
         answerWaiting={{
-          transportBack: () => "none",
+          transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
           transportForward: () => "moved",
           snapshot: () => ({ waiting: false, pending: false }),
         }}
@@ -168,7 +168,7 @@ describe("SpeechHostProvider", () => {
         drawerVisible={false}
         onArrival={vi.fn()}
         answerWaiting={{
-          transportBack: () => "none",
+          transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
           transportForward: () => "moved",
           snapshot: () => ({ waiting: false, pending: false }),
         }}
@@ -228,7 +228,8 @@ describe("SpeechHostProvider", () => {
             drawerVisible={false}
             onArrival={vi.fn()}
             answerWaiting={{
-              transportBack: () => "none",
+              transportBack: (_sessionId, { hasOlderAnswer }) =>
+                hasOlderAnswer ? "moved" : "none",
               transportForward: () => "moved",
               snapshot: () => ({ waiting: false, pending: false }),
             }}

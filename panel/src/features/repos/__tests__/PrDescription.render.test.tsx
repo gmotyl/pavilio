@@ -26,7 +26,7 @@ import PrDescription, { prDescriptionSource } from "../PrDescription";
 import { pr } from "./prFixtures";
 
 const answerWaiting: AnswerWaitingPort = {
-  transportBack: () => "none",
+  transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),
 };
