@@ -8,6 +8,8 @@ import tseslint from "typescript-eslint";
  * - style gate: no stylesheet import outside `main.tsx`, and no `style` object of literals only;
  *   static look is Tailwind utilities. Existing hits are frozen in eslint-suppressions.json; a fixed
  *   site must leave it via `eslint --prune-suppressions`, or `pnpm lint` fails.
+ * - machine purity: the answer-pane machine takes only `import type` imports and touches no timer,
+ *   clock, randomness or DOM global (`no-restricted-globals` as well, for the globals).
  * A later block setting the rule replaces its whole selector list, so each scope lists all of its own.
  */
 const FAMILIES = [
@@ -54,6 +56,40 @@ const staticStyle = [
   },
 ];
 
+// The answer-pane machine is a pure function: data in, data out. Only a declaration that is
+// type-only as a whole passes: `import { type X }` is reported too, so whether a line can load a
+// module is read off its keyword alone, never off each specifier. Re-exports and dynamic imports
+// load a module as well.
+const MACHINE = "src/features/terminal/answerPaneMachine.ts";
+const PURITY_MSG = "The answer-pane machine is pure: only `import type` imports are allowed.";
+const machineImports = [
+  'ImportDeclaration[importKind!="type"]',
+  'TSImportEqualsDeclaration[importKind!="type"]',
+  'ExportNamedDeclaration[source][exportKind!="type"]',
+  'ExportAllDeclaration[exportKind!="type"]',
+  "ImportExpression",
+].map((selector) => ({ selector, message: PURITY_MSG }));
+const machineRandom = [
+  {
+    selector: 'MemberExpression[object.name="Math"][property.name="random"]',
+    message: "The answer-pane machine is pure: no Math.random.",
+  },
+];
+// A global only: a local binding of the same name (the machine's `window` parameter) is not one.
+const machineGlobals = [
+  "setTimeout",
+  "setInterval",
+  "clearTimeout",
+  "clearInterval",
+  "Date",
+  "performance",
+  "window",
+  "document",
+].map((name) => ({
+  name,
+  message: "The answer-pane machine is pure: timers, the clock and the DOM belong to answerWaiting.ts.",
+}));
+
 const TESTS = ["**/__tests__/**", "**/*.test.*"];
 const restrict = (...lists) => ({ "no-restricted-syntax": ["error", ...lists.flat()] });
 
@@ -83,4 +119,11 @@ export default [
   { files: ["src/test/**"], rules: restrict(rawFetch) },
   // The one place index.css enters.
   { files: ["src/main.tsx"], rules: restrict(rawFetch, staticStyle) },
+  {
+    files: [MACHINE],
+    rules: {
+      ...restrict(rawFetch, cssImport, staticStyle, machineImports, machineRandom),
+      "no-restricted-globals": ["error", ...machineGlobals],
+    },
+  },
 ];

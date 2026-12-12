@@ -405,6 +405,9 @@ const stepHandlers = {
   },
 } satisfies StepHandlers;
 
+/** Every event type the machine handles, read off the handler record (the drift gate's list). */
+export const EVENT_TYPES = Object.keys(stepHandlers) as readonly Event["type"][];
+
 /**
  * The next facts and the effects to run for one event. Pure: the facts handed
  * in are never written to.
