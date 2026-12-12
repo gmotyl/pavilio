@@ -450,20 +450,22 @@ function notify(): void {
  * The entry, read as the machine's facts. A bridge for as long as the store
  * keeps its own entry shape (Task 4 replaces the entry with the facts).
  *
- * `agentArmed` maps onto a claimed spell — `quietWindow` when a quiet window
- * is running on it, which only ever happens to a claimed spell — and an
- * unclaimed entry onto `debouncing` or `quiet` by its debounce handle. `derive`
- * reads the claim, never the window, so either reading of a corner where both
- * handles run gives the same snapshot.
+ * The spell is `agentArmed` × whichever window handle is running: at most one
+ * ever is, because busy cancels the quiet window and `attention`/`idle` cancel
+ * the debounce. `derive` reads the claim, never the window.
  */
 function factsOf(entry: Entry): Facts {
   const spell: Spell = entry.agentArmed
     ? entry.quiet !== null
       ? "quietWindow"
-      : "claimed"
+      : entry.debounce !== null
+        ? "claimedDebouncing"
+        : "claimed"
     : entry.debounce !== null
       ? "debouncing"
-      : "quiet";
+      : entry.quiet !== null
+        ? "unclaimedQuietWindow"
+        : "quiet";
   return {
     activity: entry.activity,
     spell,

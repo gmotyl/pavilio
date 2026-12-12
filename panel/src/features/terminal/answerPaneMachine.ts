@@ -43,16 +43,34 @@ export const AGENT_HAS_THE_BODY: AnswerWaitingSnapshot = Object.freeze({
 });
 
 /**
- * The agent spell region.
+ * The agent spell region: whether the agent has a claim on the body, and which
+ * of the two windows — at most one at a time — is running.
  *
  * - `quiet` — no window running and no claim,
  * - `debouncing` — a busy spell is weighing whether its output is work,
  * - `claimed` — the busy spell outlived the window: the agent has a claim on
  *   the body (the agent claim),
  * - `quietWindow` — still claimed, while a spell of silence is weighing
- *   whether the agent stopped.
+ *   whether the agent stopped,
+ * - `claimedDebouncing` — still claimed, and busy came back during the quiet
+ *   window: a fresh debounce runs, and its elapse re-asks the deferral against
+ *   the voice at that moment,
+ * - `unclaimedQuietWindow` — no claim, yet a spell of silence is being
+ *   weighed: `attention` arrived before the debounce elapsed (or on a session
+ *   that never went busy), and the elapse still ends the spell — the hold and
+ *   a launcher press go with it.
+ *
+ * The last two are not in the plan's four-state contract; the store's timers
+ * reach both today, and each behaves observably differently from its nearest
+ * four-state neighbour.
  */
-export type Spell = "quiet" | "debouncing" | "claimed" | "quietWindow";
+export type Spell =
+  | "quiet"
+  | "debouncing"
+  | "claimed"
+  | "quietWindow"
+  | "claimedDebouncing"
+  | "unclaimedQuietWindow";
 
 export interface Facts {
   /** The last activity state seen. */
@@ -112,19 +130,169 @@ export function initialFacts(activity: ActivityState): Facts {
   };
 }
 
+/** Which timer window a spell has running. */
+type Window = "none" | "debounce" | "quiet";
+
+const SPELL_PARTS: Readonly<Record<Spell, { readonly claim: boolean; readonly window: Window }>> = {
+  quiet: { claim: false, window: "none" },
+  debouncing: { claim: false, window: "debounce" },
+  unclaimedQuietWindow: { claim: false, window: "quiet" },
+  claimed: { claim: true, window: "none" },
+  claimedDebouncing: { claim: true, window: "debounce" },
+  quietWindow: { claim: true, window: "quiet" },
+};
+
+function spellOf(claim: boolean, window: Window): Spell {
+  if (window === "debounce") return claim ? "claimedDebouncing" : "debouncing";
+  if (window === "quiet") return claim ? "quietWindow" : "unclaimedQuietWindow";
+  return claim ? "claimed" : "quiet";
+}
+
 /** Whether the agent has a claim on the body — earned, never read off `activity`. */
 function claimed(facts: Facts): boolean {
-  return facts.spell === "claimed" || facts.spell === "quietWindow";
+  return SPELL_PARTS[facts.spell].claim;
+}
+
+function windowOf(facts: Facts): Window {
+  return SPELL_PARTS[facts.spell].window;
+}
+
+/** The facts unchanged — the same object — and nothing to run. */
+function unchanged(facts: Facts): StepResult {
+  return { facts, effects: [] };
 }
 
 /**
- * The next facts and the effects to run for one event.
- *
- * Not implemented yet: the store still runs its own transitions, and this
- * returns the facts unchanged with no effects.
+ * Opens the debounce window for a busy spell. A window already running is the
+ * window this spell gets: re-arming on every further busy event would push the
+ * handover back by one window per byte the agent writes. The claim (if any)
+ * is kept; nothing is handed over and nothing deferred until the window
+ * elapses.
  */
-export function step(facts: Facts, _event: Event): StepResult {
-  return { facts, effects: [] };
+function openDebounce(facts: Facts): StepResult {
+  if (windowOf(facts) === "debounce") return unchanged(facts);
+  return {
+    facts: { ...facts, spell: spellOf(claimed(facts), "debounce") },
+    effects: ["startDebounce"],
+  };
+}
+
+/**
+ * Everything a busy spell owns, given back: the agent's claim on the body, the
+ * deferral, the hold the user took against work in progress, and any launcher
+ * press still waiting for the agent it asked for. One function because it is
+ * ONE event — *the agent stopped* — reached by `idle`, an arriving answer and
+ * an elapsed quiet window. Every route closes its window first, so the spell
+ * is left `quiet`. The send is deliberately not here (see the store).
+ */
+function endBusySpell(facts: Facts): Facts {
+  return { ...facts, spell: "quiet", deferred: false, hold: "free", starting: false };
+}
+
+/** One handler per event type, typed against that event's own shape. */
+type Handler<K extends Event["type"]> = (
+  facts: Facts,
+  event: Extract<Event, { type: K }>,
+) => StepResult;
+
+export type StepHandlers = { [K in Event["type"]]: Handler<K> };
+
+/** Not yet the machine's: the store still runs these transitions itself. */
+const notYet = unchanged;
+
+const stepHandlers = {
+  activity(facts, { state }) {
+    // The transition, not the reading: a re-broadcast of the state a session
+    // was already in has neither started nor finished anything.
+    if (state === facts.activity) return unchanged(facts);
+    if (state === "busy") {
+      // A fresh spell: whatever answer ended the last one says nothing about
+      // it. Busy is the one answer a quiet window waits for — the silence was
+      // a gap, the claim (if any) stays — and output opens the debounce.
+      const gap: Facts = {
+        ...facts,
+        activity: state,
+        answered: false,
+        spell: windowOf(facts) === "quiet" ? spellOf(claimed(facts), "none") : facts.spell,
+      };
+      const opened = openDebounce(gap);
+      return { facts: opened.facts, effects: ["cancelQuiet", ...opened.effects] };
+    }
+    if (state === "idle") {
+      // Authoritative: both windows go, the spell ends, and so does the send
+      // (whose re-open can never fire from here — the session just left busy).
+      return {
+        facts: { ...endBusySpell({ ...facts, activity: state }), send: { kind: "none" } },
+        effects: ["cancelQuiet", "cancelDebounce"],
+      };
+    }
+    // `attention`: ambiguous, so nothing is given back here. The debounce goes
+    // (a spell that stopped producing output has not earned a claim) and the
+    // quiet window decides whether the agent stopped.
+    const claim = claimed(facts);
+    const alreadyQuiet = windowOf(facts) === "quiet";
+    return {
+      facts: { ...facts, activity: state, spell: spellOf(claim, "quiet") },
+      effects: alreadyQuiet ? ["cancelDebounce"] : ["cancelDebounce", "startQuiet"],
+    };
+  },
+
+  watch(facts) {
+    // A session already busy when its watch opens gets a window, never the
+    // claim outright — unless a user gesture (a send, a launcher press) has
+    // already handed the body over, a claim already holds it, or an arrival
+    // has ended the spell. A hold needs no guard: it outranks every claim.
+    if (
+      facts.activity !== "busy" ||
+      facts.send.kind !== "none" ||
+      facts.starting ||
+      claimed(facts) ||
+      facts.answered
+    ) {
+      return unchanged(facts);
+    }
+    return openDebounce(facts);
+  },
+
+  debounceElapsed(facts) {
+    // A closed window is a stale timer: nothing to decide.
+    if (windowOf(facts) !== "debounce") return unchanged(facts);
+    if (facts.activity !== "busy") {
+      return unchanged({ ...facts, spell: spellOf(claimed(facts), "none") });
+    }
+    // Still busy: the output was work. The claim is granted (or kept), and
+    // the deferral is asked against the playback running at this moment.
+    return unchanged({ ...facts, spell: "claimed", deferred: facts.voice === "speaking" });
+  },
+
+  quietElapsed(facts) {
+    if (windowOf(facts) !== "quiet") return unchanged(facts);
+    // A session busy right now never stopped at all.
+    if (facts.activity === "busy") {
+      return unchanged({ ...facts, spell: spellOf(claimed(facts), "none") });
+    }
+    return unchanged(endBusySpell(facts));
+  },
+
+  beginWaiting: notYet,
+  agentStarting: notYet,
+  showWave: notYet,
+  speaking: notYet,
+  utterance: notYet,
+  transport: notYet,
+  hold: notYet,
+  release: notYet,
+  newestAnswer: notYet,
+  forget: notYet,
+} satisfies StepHandlers;
+
+/**
+ * The next facts and the effects to run for one event. Pure: the facts handed
+ * in are never written to.
+ */
+export function step(facts: Facts, event: Event): StepResult {
+  const handler = stepHandlers[event.type] as (facts: Facts, event: Event) => StepResult;
+  return handler(facts, event);
 }
 
 /** What the facts add up to, as one of the four shared snapshots. */
