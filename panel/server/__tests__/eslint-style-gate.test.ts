@@ -76,6 +76,14 @@ describe("eslint style gate", () => {
     expect((await lint(code, "src/lib/api/git.ts")).map((m) => m.line)).toEqual([1]);
   });
 
+  it("allows the shared test harness to import index.css", async () => {
+    expect(await lint(`import "../index.css";\n`, "src/test/layout-setup.ts")).toEqual([]);
+    expect(await lint(component('{ width: "40px" }'), "src/test/layoutHarness.tsx")).toEqual([]);
+    // The harness keeps the raw-fetch rule.
+    const fetched = await lint(`export const r = fetch("/api/git/status");\n`, "src/test/layout-setup.ts");
+    expect(fetched).toHaveLength(1);
+  });
+
   describe("suppressions", () => {
     const dir = mkdtempSync(join(tmpdir(), "style-gate-"));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));

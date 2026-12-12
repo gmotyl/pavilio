@@ -78,6 +78,8 @@ export default [
   },
   // The family clients are where the raw fetch lives.
   { files: ["src/lib/api/**"], ignores: TESTS, rules: restrict(cssImport, staticStyle) },
+  // The shared test harness loads index.css and sizes containers inline, like tests do.
+  { files: ["src/test/**"], rules: restrict(rawFetch) },
   // The one place index.css enters.
   { files: ["src/main.tsx"], rules: restrict(rawFetch, staticStyle) },
 ];

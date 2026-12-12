@@ -563,10 +563,5 @@
     "no-restricted-syntax": {
       "count": 1
     }
-  },
-  "src/test/layout-setup.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
   }
 }
