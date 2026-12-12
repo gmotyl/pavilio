@@ -102,6 +102,8 @@ export type Event =
   | { type: "speaking"; speaking: boolean }
   | { type: "utterance"; id: string | null }
   | { type: "transport" }
+  | { type: "transportBack"; hasAnswerUnderCursor: boolean; hasOlderAnswer: boolean }
+  | { type: "transportForward"; atNewest: boolean; pendingEmpty: boolean }
   | { type: "hold" }
   | { type: "release" }
   | { type: "newestAnswer"; id: string | null }
@@ -112,8 +114,20 @@ export type Event =
 export interface StepResult {
   facts: Facts;
   effects: readonly Effect[];
-  outcome?: { wasHeld: boolean };
+  outcome?: { wasHeld: boolean } | { step: WaveStep };
 }
+
+/**
+ * What a transport press did to the cell's walk, for the speech host that owns
+ * the cursor:
+ *
+ * - `offWave` — a backward press landed on the answer under the cursor: the
+ *   cursor stays where it is;
+ * - `ontoWave` — a forward press landed back on the wave: the cursor stays;
+ * - `moved` — the cursor is the caller's to move, as before the wave;
+ * - `none` — a backward press with nowhere to go.
+ */
+export type WaveStep = "offWave" | "ontoWave" | "moved" | "none";
 
 /** A fresh session: nothing sent, nothing claimed, nothing held, nothing told. */
 export function initialFacts(activity: ActivityState): Facts {
@@ -214,6 +228,25 @@ function endSend(facts: Facts): StepResult {
   const ended: Facts = { ...facts, send: { kind: "none" } };
   if (ended.activity !== "busy" || claimed(ended) || ended.answered) return noEffects(ended);
   return openDebounce(ended);
+}
+
+/**
+ * A transport press, as the send wait sees it: a pending send gives the body
+ * back and keeps its mark. The send wait only — giving the body back from a
+ * claim is the hold. The very facts back when nothing changes.
+ */
+function markTransport(facts: Facts): Facts {
+  if (facts.send.kind !== "pending") return facts;
+  return { ...facts, send: { kind: "markOnly", sentOn: facts.send.sentOn } };
+}
+
+/**
+ * The hold taken or released. Taking it is unconditional: a hold taken while
+ * nothing has the body is already standing when the agent next goes busy. The
+ * very facts back when the hold is already so.
+ */
+function withHold(facts: Facts, hold: Facts["hold"]): Facts {
+  return facts.hold === hold ? facts : { ...facts, hold };
 }
 
 /** One handler per event type, typed against that event's own shape. */
@@ -363,21 +396,56 @@ const stepHandlers = {
   },
 
   transport(facts) {
-    // The send wait only: giving the body back from a claim is the hold.
-    if (facts.send.kind !== "pending") return same(facts);
-    return noEffects({ ...facts, send: { kind: "markOnly", sentOn: facts.send.sentOn } });
+    return noEffects(markTransport(facts));
+  },
+
+  transportBack(facts, { hasAnswerUnderCursor, hasOlderAnswer }) {
+    // THE WAVE IS A POSITION: one above the newest answer the cell holds, not a
+    // lid over it. A backward press from the wave lands on the answer under the
+    // cursor and moves it no step; a cell that has never spoken has nothing for
+    // the wave to sit on, so there it adds no position.
+    //
+    // Read BEFORE the press marks the send: a mark-only send no longer owns
+    // the body, so asked afterwards the ordinary "sent a draft, pressed
+    // Previous to re-read" would hold AND step past the newest answer.
+    const offWave = derive(facts).waiting && facts.hold !== "held" && hasAnswerUnderCursor;
+    const marked = markTransport(facts);
+    // A real move, or the step off the wave, takes the hold. A press with
+    // nowhere to go takes none: nothing in that run would clear it, and a
+    // standing hold stops the pane handing over to the wave altogether.
+    if (!offWave && !hasOlderAnswer) {
+      return { facts: marked, effects: [], outcome: { step: "none" } };
+    }
+    return {
+      facts: withHold(marked, "held"),
+      effects: [],
+      outcome: { step: offWave ? "offWave" : "moved" },
+    };
+  },
+
+  transportForward(facts, { atNewest, pendingEmpty }) {
+    // The last step back onto the wave. The gate is "nothing ahead of the
+    // cursor", not "the cursor is on `current`": with a backlog the wave sits
+    // above the backlog, and releasing on a queued cell would spend the hold
+    // without moving. Read before the press marks the send, as going back.
+    const ontoWave = facts.hold === "held" && atNewest && pendingEmpty;
+    const marked = markTransport(facts);
+    // Anywhere else the hold survives: it stands for exactly as long as the
+    // cursor is below the wave.
+    if (!ontoWave) return { facts: marked, effects: [], outcome: { step: "moved" } };
+    return {
+      facts: withHold(marked, "free"),
+      effects: [],
+      outcome: { step: "ontoWave" },
+    };
   },
 
   hold(facts) {
-    // Unconditional: a hold taken while nothing has the body is already
-    // standing when the agent next goes busy.
-    if (facts.hold === "held") return same(facts);
-    return noEffects({ ...facts, hold: "held" });
+    return noEffects(withHold(facts, "held"));
   },
 
   release(facts) {
-    if (facts.hold === "free") return same(facts);
-    return noEffects({ ...facts, hold: "free" });
+    return noEffects(withHold(facts, "free"));
   },
 
   newestAnswer(facts, { id }) {
