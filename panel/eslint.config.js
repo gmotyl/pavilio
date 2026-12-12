@@ -69,12 +69,14 @@ const machineImports = [
   'ExportAllDeclaration[exportKind!="type"]',
   "ImportExpression",
 ].map((selector) => ({ selector, message: PURITY_MSG }));
+// Math.random by any spelling: computed access (`Math["random"]`) and destructuring
+// (`const { random } = Math`) reach it as surely as the dotted form, so both are banned on Math.
 const machineRandom = [
-  {
-    selector: 'MemberExpression[object.name="Math"][property.name="random"]',
-    message: "The answer-pane machine is pure: no Math.random.",
-  },
-];
+  'MemberExpression[object.name="Math"][property.name="random"]',
+  'MemberExpression[object.name="Math"][computed=true]',
+  'VariableDeclarator[init.name="Math"] > ObjectPattern.id',
+  'AssignmentExpression[right.name="Math"] > ObjectPattern.left',
+].map((selector) => ({ selector, message: "The answer-pane machine is pure: no Math.random." }));
 // A global only: a local binding of the same name (the machine's `window` parameter) is not one.
 const machineGlobals = [
   "setTimeout",
@@ -85,6 +87,12 @@ const machineGlobals = [
   "performance",
   "window",
   "document",
+  // The global object reaches every banned global as a property (`globalThis.setTimeout`).
+  "globalThis",
+  "self",
+  "queueMicrotask",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
 ].map((name) => ({
   name,
   message: "The answer-pane machine is pure: timers, the clock and the DOM belong to answerWaiting.ts.",

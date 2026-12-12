@@ -112,6 +112,15 @@ describe("eslint style gate", () => {
       "export const k = performance.now();",
       "export const l = window.innerWidth;",
       "export const m = document.body;",
+      // Reaching a global through the global object, or Math.random through an alias.
+      "globalThis.setTimeout(() => {}, 1);",
+      "self.setTimeout(() => {}, 1);",
+      "export const n = globalThis.performance.now();",
+      'export const o = Math["random"]();',
+      "export const { random } = Math;",
+      "queueMicrotask(() => {});",
+      "requestAnimationFrame(() => {});",
+      "cancelAnimationFrame(1);",
     ];
     const messages = await lint(`${offending.join("\n")}\n`, MACHINE);
     expect(messages.map((m) => m.line)).toEqual(offending.map((_, index) => index + 1));
@@ -119,6 +128,9 @@ describe("eslint style gate", () => {
       ...Array(6).fill("no-restricted-syntax"),
       ...Array(5).fill("no-restricted-globals"),
       "no-restricted-syntax",
+      ...Array(3).fill("no-restricted-globals"),
+      ...Array(3).fill("no-restricted-globals"),
+      ...Array(2).fill("no-restricted-syntax"),
       ...Array(3).fill("no-restricted-globals"),
     ]);
 
