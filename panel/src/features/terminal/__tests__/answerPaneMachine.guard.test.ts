@@ -121,15 +121,23 @@ function nameText(node: ts.Node | undefined): string | undefined {
   return undefined;
 }
 
+/** `node` without `as`/`satisfies`/parentheses around it. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let inner = node;
+  while (ts.isAsExpression(inner) || ts.isSatisfiesExpression(inner) || ts.isParenthesizedExpression(inner)) {
+    inner = inner.expression;
+  }
+  return inner;
+}
+
 /**
  * The array a `.each(table)` reads: an array literal, or the one bound to
- * `table` by the nearest enclosing block that declares it.
+ * `table` by the nearest enclosing block that declares it. That nearest
+ * declaration decides even without an initializer (`let rows;`): an outer
+ * table of the same name is shadowed, so there is no table to read.
  */
 function tableOf(node: ts.Expression): ts.ArrayLiteralExpression | undefined {
-  let table: ts.Expression = node;
-  while (ts.isAsExpression(table) || ts.isSatisfiesExpression(table) || ts.isParenthesizedExpression(table)) {
-    table = table.expression;
-  }
+  const table = unwrap(node);
   if (ts.isArrayLiteralExpression(table)) return table;
   if (!ts.isIdentifier(table)) return undefined;
   const name = table.text;
@@ -138,8 +146,8 @@ function tableOf(node: ts.Expression): ts.ArrayLiteralExpression | undefined {
     for (const statement of scope.statements) {
       if (!ts.isVariableStatement(statement)) continue;
       for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) {
-          return tableOf(declaration.initializer);
+        if (ts.isIdentifier(declaration.name) && declaration.name.text === name) {
+          return declaration.initializer && tableOf(declaration.initializer);
         }
       }
     }
@@ -147,19 +155,83 @@ function tableOf(node: ts.Expression): ts.ArrayLiteralExpression | undefined {
   return undefined;
 }
 
-/** The labels of an `.each` table: every string element of each row (or the row itself). */
-function rowLabels(table: ts.ArrayLiteralExpression): string[] {
-  return table.elements.flatMap((row) => {
-    const cells = ts.isArrayLiteralExpression(row) ? [...row.elements] : [row];
-    return cells.map(nameText).filter((text) => text !== undefined);
+/** The value at `path` inside an object/array literal, or undefined when it is not statically there. */
+function literalAt(source: ts.Expression | undefined, path: readonly string[]): ts.Expression | undefined {
+  let value = source && unwrap(source);
+  for (const key of path) {
+    if (value === undefined) return undefined;
+    if (ts.isArrayLiteralExpression(value) && /^\d+$/.test(key)) {
+      value = value.elements[Number(key)];
+    } else if (ts.isObjectLiteralExpression(value)) {
+      const property = value.properties.find(
+        (p): p is ts.PropertyAssignment =>
+          ts.isPropertyAssignment(p) &&
+          (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name) || ts.isNumericLiteral(p.name)) &&
+          p.name.text === key,
+      );
+      value = property?.initializer;
+    } else {
+      return undefined;
+    }
+    value = value && unwrap(value);
+  }
+  return value;
+}
+
+/**
+ * Vitest's `formatTitle` (4.x): `%#`/`%$` are the row index and read no cell;
+ * every other `%` specifier reads the next cell — `%%` included, which prints
+ * `%` yet still takes a cell; `$key` reads a property of an object first cell,
+ * or `$<n>` the n-th cell of an array row.
+ */
+const SPECIFIER = /%[sdjifoOc%#$]/g;
+/** The specifiers that print a string cell's text: `%s` as is, `%j`/`%o`/`%O` quoted. */
+const RENDERS_TEXT = new Set(["%s", "%j", "%o", "%O"]);
+const ATTRIBUTE = /\$([$\w.]+)/g;
+
+/**
+ * The labels one `.each` row contributes to `template`: the text of each
+ * string cell the rendered name shows. A cell no specifier or `$key` reads,
+ * or one a numeric specifier turns into a number, is not in the name.
+ */
+function renderedCells(template: string, row: ts.Expression): string[] {
+  const unwrapped = unwrap(row);
+  const cells = ts.isArrayLiteralExpression(unwrapped) ? [...unwrapped.elements] : [unwrapped];
+  const objectFirst = cells[0] !== undefined && ts.isObjectLiteralExpression(unwrap(cells[0]));
+  const shown: (ts.Expression | undefined)[] = [];
+  let next = 0;
+  let last = 0;
+  const attributes = (text: string) => {
+    for (const [, key] of text.matchAll(ATTRIBUTE)) {
+      const byIndex = /^\d+$/.test(key) ? cells[Number(key)] : undefined;
+      if (objectFirst) shown.push(literalAt(cells[0], key.replace(/\[(\d+)\]/g, ".$1").split(".")) ?? byIndex);
+      else shown.push(byIndex);
+    }
+  };
+  for (const match of template.matchAll(SPECIFIER)) {
+    attributes(template.slice(last, match.index));
+    last = match.index + match[0].length;
+    if (match[0] === "%#" || match[0] === "%$") continue;
+    const cell = cells[next++];
+    if (RENDERS_TEXT.has(match[0])) shown.push(cell);
+  }
+  attributes(template.slice(last));
+  return shown.flatMap((cell) => {
+    const text = cell && nameText(unwrap(cell));
+    return text === undefined ? [] : [text];
   });
+}
+
+/** The labels an `.each` table adds to `template`, across its rows. */
+function rowLabels(template: string, table: ts.ArrayLiteralExpression): string[] {
+  return table.elements.flatMap((row) => renderedCells(template, row));
 }
 
 /**
  * The names of the tests in `source`: the first argument of every
  * `it`/`test`/`describe` call (modifiers such as `.only`/`.skip` included),
- * and for `.each(table)(name, …)` the name plus the string labels of the
- * table's rows, which the name interpolates. Any other string — a constant,
+ * and for `.each(table)(name, …)` the name plus the string cells of the
+ * table's rows that the name renders. Any other string — a constant,
  * an assertion message, a comment — is not a test name, so a tag written
  * there does not count.
  */
@@ -181,9 +253,12 @@ function testNames(source: ts.SourceFile): string[] {
       isTestFunction(callee.expression.expression)
     ) {
       const name = nameText(node.arguments[0]);
-      if (name !== undefined) names.push(name);
+      if (name === undefined) return;
+      names.push(name);
+      // A template name's specifiers past its static head are unknown; the
+      // head's own read the first cells.
       const table = callee.arguments[0] && tableOf(callee.arguments[0]);
-      if (table) names.push(...rowLabels(table));
+      if (table) names.push(...rowLabels(name, table));
     }
   });
   return names;
@@ -238,9 +313,19 @@ describe("answer-pane machine drift gate", () => {
         'test.only(`[TPL] a template name`, () => {});',
         'describe.skip("[DESC] a describe", () => {});',
         'it.each([["[INLINE] an inline row", 1]])("%s", () => {});',
-        "const rows = [[1, \"[ROW] a row from a table\"]] as const;",
+        "const rows = [[\"[ROW] a row from a table\", 1]] as const;",
         'describe("scope", () => { it.each(rows)("%#: %s", () => {}); });',
         'describe.each(rows)("[EACH] %s", () => {});',
+        // Only the cells the name renders count.
+        'it.each([["ordinary", "[UNRENDERED] a cell no specifier reads"]])("%s", () => {});',
+        'it.each([[1, "[SECOND] read by the second specifier"]])("%d: %s", () => {});',
+        'it.each([["[NUMBER] a cell %d turns into NaN", 1]])("%d", () => {});',
+        'it.each([{ label: "[PROP] a referenced property", note: "[UNREF] an unreferenced one" }])("$label", () => {});',
+        'it.each([{ case: { label: "[PATH] a property path" } }])("case $case.label", () => {});',
+        'it.each([["first", "[INDEX] a cell named by index"]])("$1", () => {});',
+        // The nearest binding wins, even one without an initializer.
+        'const outer = [["[OUTER] an unrelated outer table"]];',
+        'describe("shadow", () => { let outer; it.each(outer)("%s", () => {}); });',
       ].join("\n"),
       ts.ScriptTarget.Latest,
       true,
@@ -249,7 +334,7 @@ describe("answer-pane machine drift gate", () => {
       .map((text) => /^\[[^\]]+\]/.exec(text)?.[0])
       .filter((tag) => tag !== undefined);
     expect([...new Set(tags)].sort()).toEqual(
-      ["[DESC]", "[EACH]", "[HOLD]", "[INLINE]", "[ROW]", "[TPL]"].sort(),
+      ["[DESC]", "[EACH]", "[HOLD]", "[INDEX]", "[INLINE]", "[PATH]", "[PROP]", "[ROW]", "[SECOND]", "[TPL]"].sort(),
     );
   });
 
