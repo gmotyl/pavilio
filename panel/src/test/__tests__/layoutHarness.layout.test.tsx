@@ -1,19 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { box, FONT_STYLESHEET, isVisible, overflowsX, renderAtWidth } from "../layoutHarness";
+import { box, FONT_STYLESHEET, isVisible, overflowsX, renderAtWidth, webFontsLoaded } from "../layoutHarness";
 
 describe("layout harness", () => {
   it("web fonts are loaded before measuring", async (ctx) => {
-    await renderAtWidth(<p>probe</p>, { viewport: 1024 });
-    // Offline the font stylesheet never arrives and text falls back to system fonts.
-    const reachable = await fetch(FONT_STYLESHEET, { mode: "no-cors" }).then(
+    // Offline or stalled, the font stylesheet never arrives and text falls back to system fonts.
+    const reachable = await fetch(FONT_STYLESHEET, { mode: "no-cors", signal: AbortSignal.timeout(4000) }).then(
       () => true,
       () => false,
     );
-    if (!reachable) ctx.skip();
+    if (!reachable) ctx.skip(true, "font host unreachable");
+    await renderAtWidth(<p>probe</p>, { viewport: 1024 });
+    if (!(await webFontsLoaded())) ctx.skip(true, "font stylesheet missed its deadline");
     for (const family of ["DM Sans", "JetBrains Mono"]) {
       const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, "") === family);
       expect(faces.some((f) => f.status === "loaded"), family).toBe(true);
       expect(document.fonts.check(`16px "${family}"`), family).toBe(true);
+    }
+  });
+
+  it("gives up on a font stylesheet that never arrives", { timeout: 900 }, async () => {
+    // A non-routable address: the connection hangs, so the import's styleSheet stays null.
+    const prefix = "http://10.255.255.1/";
+    const style = document.createElement("style");
+    style.textContent = `@import url("${prefix}fonts.css");`;
+    document.head.appendChild(style);
+    try {
+      const started = performance.now();
+      const arrived = await webFontsLoaded({ importPrefix: prefix, timeoutMs: 300 });
+      expect(arrived).toBe(false);
+      expect(performance.now() - started).toBeLessThan(800);
+    } finally {
+      style.remove();
     }
   });
 

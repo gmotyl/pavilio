@@ -18,31 +18,45 @@ const FACES = [
   '600 16px "JetBrains Mono"',
 ];
 
-function fontImports(): CSSImportRule[] {
+function fontImports(hrefPrefix: string): CSSImportRule[] {
   return [...document.styleSheets]
     .flatMap((sheet) => [...sheet.cssRules])
-    .filter((rule): rule is CSSImportRule => rule instanceof CSSImportRule && rule.href.startsWith("https://fonts.googleapis.com/"));
+    .filter((rule): rule is CSSImportRule => rule instanceof CSSImportRule && rule.href.startsWith(hrefPrefix));
 }
+
+// A stalled connection (captive portal, blackholed host) leaves the import pending for
+// as long as TCP retries, which outlasts any test timeout; past this, measure in fallback fonts.
+const FONT_SHEET_DEADLINE_MS = 4000;
 
 /**
  * Web fonts change text metrics, so measure only once they are in. index.css pulls them
  * through a remote @import whose faces register only when it arrives; until then
  * `document.fonts.ready` resolves at once and text measures in a fallback font. Waits for
- * the import to settle (`styleSheet` is set whether it loaded or failed), then loads the
- * faces. Offline no faces register and `load` resolves empty, so this does not need network.
+ * the import to settle (a refused or unresolvable host sets `styleSheet` at once, a stalled
+ * one never does, hence the deadline), then loads the faces. Resolves false, without
+ * throwing, when the sheet did not settle in time. `importPrefix` and `timeoutMs` are seams
+ * for the harness's own test.
  */
-async function webFontsLoaded(): Promise<void> {
-  while (fontImports().some((rule) => rule.styleSheet === null)) {
+export async function webFontsLoaded(
+  opts: { importPrefix?: string; timeoutMs?: number } = {},
+): Promise<boolean> {
+  const { importPrefix = "https://fonts.googleapis.com/", timeoutMs = FONT_SHEET_DEADLINE_MS } = opts;
+  const deadline = performance.now() + timeoutMs;
+  while (fontImports(importPrefix).some((rule) => rule.styleSheet === null)) {
+    if (performance.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
+  // Offline no faces register and `load` resolves empty, so this does not need network.
   await Promise.all(FACES.map((font) => document.fonts.load(font, "Aa0")));
   await document.fonts.ready;
+  return true;
 }
 
 /**
  * Renders `ui` in a real Chromium viewport `viewport` px wide. `container` pins the
  * subtree into a box of that width, for components whose layout follows their slot
- * rather than the window. Resolves once the web fonts are loaded.
+ * rather than the window. Resolves once the web fonts are loaded, or their sheet missed
+ * its deadline (text then measures in fallback fonts).
  */
 export async function renderAtWidth(
   ui: ReactNode,
