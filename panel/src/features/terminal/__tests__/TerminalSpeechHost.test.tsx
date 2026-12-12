@@ -39,7 +39,7 @@ import { voiceForProject } from "../../speech/voices";
 import { LIVE_VOICES, OPENAI_VOICES_URL, PL_FEMALE, voicesBody } from "../../speech/__tests__/openaiVoiceFixtures";
 import { TerminalSpeechHost } from "../TerminalSpeechHost";
 import { dismissAttentionOnArrival } from "../attentionArrival";
-import { getAnswerWaiting, holdAnswer, isAnswerHeld, noteTransport, releaseAnswer } from "../answerWaiting";
+import { __resetAnswerWaitingForTests, getAnswerWaiting, isAnswerHeld } from "../answerWaiting";
 import { voiceForSession } from "../sessionVoice";
 import { readTerminalFocus, TERMINAL_FOCUS_EVENT } from "../useTerminalSessions";
 import {
@@ -99,13 +99,29 @@ describe("TerminalSpeechHost", () => {
     expect(props.drawerVisible).toBe(true);
     expect(props.onArrival).toBe(dismissAttentionOnArrival);
     expect(props.voiceFor).toBe(voiceForSession);
-    expect(props.answerWaiting).toEqual({
-      get: getAnswerWaiting,
-      hold: holdAnswer,
-      release: releaseAnswer,
-      noteTransport,
-      isHeld: isAnswerHeld,
-    });
+    // The answer-waiting port is built on the store's `dispatch`: a session
+    // with no entry answers `moved` forward and `none` back without an older
+    // answer (opening nothing); a back press with one opens it and holds.
+    const port = props.answerWaiting;
+    expect(Object.keys(port).sort()).toEqual(["snapshot", "transportBack", "transportForward"]);
+    expect(port.snapshot).toBe(getAnswerWaiting);
+    try {
+      expect(port.transportForward("s-port", { atNewest: true, pendingEmpty: true })).toBe("moved");
+      expect(
+        port.transportBack("s-port", { hasAnswerUnderCursor: true, hasOlderAnswer: false }),
+      ).toBe("none");
+      expect(isAnswerHeld("s-port")).toBe(false);
+      expect(
+        port.transportBack("s-port", { hasAnswerUnderCursor: true, hasOlderAnswer: true }),
+      ).toBe("moved");
+      expect(isAnswerHeld("s-port")).toBe(true);
+      expect(port.transportForward("s-port", { atNewest: true, pendingEmpty: true })).toBe(
+        "ontoWave",
+      );
+      expect(isAnswerHeld("s-port")).toBe(false);
+    } finally {
+      __resetAnswerWaitingForTests();
+    }
   });
 
   it("hands the provider the session-to-project lookup the player's rate needs", () => {

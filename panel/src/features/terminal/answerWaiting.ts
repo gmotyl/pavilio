@@ -501,12 +501,27 @@ const CREATES_ENTRY: ReadonlySet<AnswerPaneEvent["type"]> = new Set([
 ]);
 
 /**
+ * Whether `event` opens an entry for a session that has none. A backward press
+ * opens one only when it has an older answer to step to: that is the press that
+ * takes the hold (the step off the wave needs a wave, so an entry, already). A
+ * press with nowhere to go, and every forward press, leave an unknown session
+ * alone, as the transport and release they replace always did.
+ */
+function createsEntry(event: AnswerPaneEvent): boolean {
+  if (event.type === "transportBack") return event.hasOlderAnswer;
+  return CREATES_ENTRY.has(event.type);
+}
+
+/**
  * The one way an event reaches the machine: exactly one `step`, its facts
  * stored, its timer effects run, and the listeners told if anything they can
  * see moved. `forget` drops the entry instead of publishing.
+ *
+ * Returns the step's outcome, or `undefined` when the session has no entry and
+ * the event opens none.
  */
-function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"] {
-  const entry = CREATES_ENTRY.has(event.type)
+export function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"] {
+  const entry = createsEntry(event)
     ? ensureEntry(sessionId)
     : entries.get(sessionId);
   if (!entry) return undefined;

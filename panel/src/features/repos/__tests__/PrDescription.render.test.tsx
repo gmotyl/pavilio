@@ -26,11 +26,9 @@ import PrDescription, { prDescriptionSource } from "../PrDescription";
 import { pr } from "./prFixtures";
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: () => "none",
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 function Host({ children }: { children: ReactNode }) {

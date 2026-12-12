@@ -4,7 +4,8 @@
  * can see because the pure machine never sees them.
  *
  * - which exports open an entry for an unknown session and which leave it
- *   alone;
+ *   alone — including the transport presses, where going back opens one only
+ *   with an older answer to step to;
  * - the two unconditional notifications (`watchSessionActivity`, `forget`);
  * - a fired timer letting go of its handle.
  *
@@ -48,6 +49,7 @@ vi.mock("../useTerminalActivityChannel", async (importOriginal) => {
 
 import {
   beginWaiting,
+  dispatch,
   forgetAnswerWaiting,
   holdAnswer,
   isAnswerHeld,
@@ -91,6 +93,15 @@ const CREATING: ReadonlyArray<readonly [string, () => void]> = [
   ["showWave", () => showWave(SESSION)],
   ["holdAnswer", () => holdAnswer(SESSION)],
   ["noteNewestAnswer", () => noteNewestAnswer(SESSION, "a1")],
+  [
+    "transportBack with an older answer",
+    () =>
+      dispatch(SESSION, {
+        type: "transportBack",
+        hasAnswerUnderCursor: true,
+        hasOlderAnswer: true,
+      }),
+  ],
 ];
 
 const NON_CREATING: ReadonlyArray<readonly [string, () => void]> = [
@@ -100,6 +111,23 @@ const NON_CREATING: ReadonlyArray<readonly [string, () => void]> = [
   ["noteTransport", () => noteTransport(SESSION)],
   ["releaseAnswer", () => releaseAnswer(SESSION)],
   ["forgetAnswerWaiting", () => forgetAnswerWaiting(SESSION)],
+  ...[true, false].map(
+    (hasAnswerUnderCursor) =>
+      [
+        `transportBack without an older answer (answer under cursor: ${hasAnswerUnderCursor})`,
+        () =>
+          dispatch(SESSION, { type: "transportBack", hasAnswerUnderCursor, hasOlderAnswer: false }),
+      ] as const,
+  ),
+  ...[true, false].flatMap((atNewest) =>
+    [true, false].map(
+      (pendingEmpty) =>
+        [
+          `transportForward (at newest: ${atNewest}, pending empty: ${pendingEmpty})`,
+          () => dispatch(SESSION, { type: "transportForward", atNewest, pendingEmpty }),
+        ] as const,
+    ),
+  ),
 ];
 
 describe("answerPaneMachine.store: entry creation", () => {
@@ -114,6 +142,25 @@ describe("answerPaneMachine.store: entry creation", () => {
     expect(subscribed).toEqual([]);
     expect(listener.count()).toBe(0);
     listener.stop();
+  });
+
+  it("transportBack that opens an entry takes the hold and answers moved", () => {
+    const outcome = dispatch(SESSION, {
+      type: "transportBack",
+      hasAnswerUnderCursor: true,
+      hasOlderAnswer: true,
+    });
+    expect(outcome).toEqual({ step: "moved" });
+    expect(isAnswerHeld(SESSION)).toBe(true);
+  });
+
+  it("a transport press that opens no entry answers undefined", () => {
+    expect(
+      dispatch(SESSION, { type: "transportBack", hasAnswerUnderCursor: true, hasOlderAnswer: false }),
+    ).toBeUndefined();
+    expect(
+      dispatch(SESSION, { type: "transportForward", atNewest: true, pendingEmpty: true }),
+    ).toBeUndefined();
   });
 
   it("a voice told to an unknown session does not survive into the entry opened later", () => {

@@ -25,13 +25,7 @@ import {
   type FocusedCellPort,
 } from "../speech/SpeechHostProvider";
 import type { AnswerWaitingPort } from "../speech/useSpeechHost";
-import {
-  getAnswerWaiting,
-  holdAnswer,
-  isAnswerHeld,
-  noteTransport,
-  releaseAnswer,
-} from "./answerWaiting";
+import { dispatch, getAnswerWaiting } from "./answerWaiting";
 import { dismissAttentionOnArrival } from "./attentionArrival";
 import { getSessions, subscribeSessions } from "./sessionStore";
 import { projectOfSession } from "./sessionProject";
@@ -43,14 +37,25 @@ import {
 import { useTerminalDrawerVisible } from "./useTerminalDrawer";
 import { readTerminalFocus, TERMINAL_FOCUS_EVENT, type SessionMeta } from "./useTerminalSessions";
 
-/** The terminal's answer-waiting store, as the host's port. One object, so its
- *  identity is stable across renders. */
+/**
+ * The terminal's answer-waiting store, as the host's port. One object, so its
+ * identity is stable across renders.
+ *
+ * A session with no entry gets no outcome from `dispatch`: going back, that is
+ * a press with nothing behind the cursor (a press with an older answer opens
+ * the entry), so `none`; going forward, there is no hold to spend, so the
+ * cursor's to move.
+ */
 const answerWaiting: AnswerWaitingPort = {
-  get: getAnswerWaiting,
-  hold: holdAnswer,
-  release: releaseAnswer,
-  noteTransport,
-  isHeld: isAnswerHeld,
+  transportBack(sessionId, press) {
+    const outcome = dispatch(sessionId, { type: "transportBack", ...press });
+    return outcome && "step" in outcome ? outcome.step : "none";
+  },
+  transportForward(sessionId, press) {
+    const outcome = dispatch(sessionId, { type: "transportForward", ...press });
+    return outcome && "step" in outcome ? outcome.step : "moved";
+  },
+  snapshot: getAnswerWaiting,
 };
 
 /** The session list at the moment of asking. */

@@ -55,11 +55,9 @@ const MOCKUP_TOTALS: PageCacheTotals = { pages: 38, units: 1204, bytes: 46.3 * 1
 const ZERO: PageCacheTotals = { pages: 0, units: 0, bytes: 0 };
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: () => "none",
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 function Host({ children }: { children: ReactNode }) {

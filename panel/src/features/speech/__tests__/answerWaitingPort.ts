@@ -7,19 +7,19 @@
  * what production wires. One module-level object, so its identity is stable
  * across renders the way the provider's is.
  */
-import {
-  getAnswerWaiting,
-  holdAnswer,
-  isAnswerHeld,
-  noteTransport,
-  releaseAnswer,
-} from "../../terminal/answerWaiting";
+import { dispatch, getAnswerWaiting } from "../../terminal/answerWaiting";
 import type { AnswerWaitingPort } from "../useSpeechHost";
 
+// Built from `dispatch` exactly as `TerminalSpeechHost` builds it, including
+// what a session with no entry answers.
 export const storeAnswerWaiting: AnswerWaitingPort = {
-  get: getAnswerWaiting,
-  hold: holdAnswer,
-  release: releaseAnswer,
-  noteTransport,
-  isHeld: isAnswerHeld,
+  transportBack(sessionId, press) {
+    const outcome = dispatch(sessionId, { type: "transportBack", ...press });
+    return outcome && "step" in outcome ? outcome.step : "none";
+  },
+  transportForward(sessionId, press) {
+    const outcome = dispatch(sessionId, { type: "transportForward", ...press });
+    return outcome && "step" in outcome ? outcome.step : "moved";
+  },
+  snapshot: getAnswerWaiting,
 };

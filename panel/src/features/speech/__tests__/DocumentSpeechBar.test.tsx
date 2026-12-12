@@ -77,11 +77,9 @@ import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 const KEY = "doc:pavilio/wiki/page.md";
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: () => "none",
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 function Host({ children }: { children: ReactNode }) {
