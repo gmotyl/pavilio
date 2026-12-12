@@ -4,9 +4,10 @@ import { join, resolve } from "node:path";
 import config from "../../vitest.config";
 
 /**
- * The contract between the three vitest projects and the pre-push hook.
+ * The contract between the four vitest projects and the pre-push hook.
  *
- * `pnpm test` runs `browser` and `node` — the in-process suites. The suites that
+ * `pnpm test` runs `browser` and `node` — the in-process suites — and `layout`,
+ * the `*.layout.test.tsx` suites in real Chromium. The suites that
  * drive real processes (shell scripts, the panel launcher, git sync, the speech
  * hooks) live in `node-slow`, which a push runs only when it touches what those
  * suites execute. That split holds only while three things agree: the slow
@@ -64,7 +65,7 @@ describe("test projects", () => {
   it("node-slow include is exactly the allowlisted process-driving suites", () => {
     const slow = project("node-slow");
     expect(slow.include).toEqual(SLOW_INCLUDE);
-    expect(slow.sequence?.groupOrder).toBe(2);
+    expect(slow.sequence?.groupOrder).toBe(3);
     expect(slow.fileParallelism).toBe(false);
     expect(slow.testTimeout).toBe(120_000);
     // default pool (forks): these suites chdir, mutate env and spawn children
@@ -72,12 +73,26 @@ describe("test projects", () => {
     expect(slowFiles()).toHaveLength(25);
   });
 
+  it("layout runs after node, and browser (jsdom) leaves its suites to it", () => {
+    const layout = project("layout");
+    const browser = project("browser");
+    expect(layout.sequence?.groupOrder).toBe(2);
+    expect(browser.exclude).toContain("**/*.layout.test.tsx");
+    // jsdom reports zero boxes, so a layout suite there would fail or pass vacuously
+    const layoutFiles = expand(layout.include ?? []);
+    expect(layoutFiles.length).toBeGreaterThan(0);
+    const jsdom = expand(browser.include ?? [], browser.exclude ?? []);
+    for (const file of layoutFiles) expect(jsdom).not.toContain(file);
+  });
+
   it("the node project excludes every node-slow suite", () => {
     const node = project("node");
     const browser = project("browser");
+    const layout = project("layout");
     const fast = [
       ...expand(node.include ?? [], node.exclude ?? []),
       ...expand(browser.include ?? [], browser.exclude ?? []),
+      ...expand(layout.include ?? [], layout.exclude ?? []),
     ];
     for (const file of slowFiles()) expect(fast).not.toContain(file);
     // excluding the slow suites must not drop the defaults (node_modules, dist)
@@ -87,9 +102,11 @@ describe("test projects", () => {
   it("no fast-run test carries a per-test timeout of a second or more", () => {
     const node = project("node");
     const browser = project("browser");
+    const layout = project("layout");
     const fast = [
       ...expand(node.include ?? [], node.exclude ?? []),
       ...expand(browser.include ?? [], browser.exclude ?? []),
+      ...expand(layout.include ?? [], layout.exclude ?? []),
     ];
     expect(fast.length).toBeGreaterThan(100);
 

@@ -1,13 +1,18 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { playwright } from "@vitest/browser-playwright";
 
-// Three test projects, run one after the other (`sequence.groupOrder`).
+// Four test projects, run one after the other (`sequence.groupOrder`).
 //
-// `browser` (jsdom) and `node` are the in-process suites: `pnpm test` runs those
-// two. `node-slow` holds the suites that drive real processes — shell scripts,
-// the panel launcher, git sync, the speech hooks — and runs on its own
+// `browser` (jsdom) and `node` are the in-process suites. `layout` renders
+// `*.layout.test.tsx` in real headless Chromium with the shipped, Tailwind-compiled
+// index.css, for assertions jsdom cannot make (boxes, overflow, visibility).
+// `pnpm test` runs those three. `node-slow` holds the suites that drive real
+// processes — shell scripts, the panel launcher, git sync, the speech hooks —
+// and runs on its own
 // (`pnpm test:slow`); pre-push runs it only when a push touches what those
-// suites execute (see .husky/pre-push). `pnpm test:all` runs all three.
+// suites execute (see .husky/pre-push). `pnpm test:all` runs all four.
 //
 // `environmentMatchGlobs` used to express the jsdom/node split, but vitest 4
 // removed the option and ignores it silently: every server test was in fact
@@ -20,7 +25,8 @@ import react from "@vitejs/plugin-react";
 // The projects run in sequence, not interleaved in one worker pool: node tests
 // touch servers and the filesystem, and running them alongside browser tests
 // made them contend over machine-global state. All `browser` files finish
-// before the first `node` file starts, and all `node` files before `node-slow`.
+// before the first `node` file starts, all `node` files before `layout`, and all
+// `layout` files before `node-slow`.
 
 // The slow project is an allowlist: a new process-driving suite has to be placed
 // here on purpose. Keep it in step with the `SLOW` subject pattern in
@@ -50,6 +56,8 @@ export default defineConfig({
           globals: true,
           setupFiles: ["./src/test-setup.ts"],
           include: ["src/**/__tests__/**/*.test.{ts,tsx}"],
+          // Layout suites measure real boxes; jsdom reports zeros for all of them.
+          exclude: [...configDefaults.exclude, "**/*.layout.test.tsx"],
         },
       },
       {
@@ -77,6 +85,47 @@ export default defineConfig({
         },
       },
       {
+        plugins: [react(), tailwindcss()],
+        // Pre-bundled up front: a dep first met mid-run makes Vite re-optimize
+        // and reload the page, and the test file in flight fails to import.
+        // `entries` does not help: a warm cache is reused even when new suites
+        // appear. Keep this list in step with every layout suite's imports.
+        optimizeDeps: {
+          include: [
+            "@xterm/xterm",
+            "@xterm/addon-fit",
+            "@xterm/addon-web-links",
+            "anytts",
+            "anytts/text",
+            "lucide-react",
+            "mermaid",
+            "react-router-dom",
+            "react-markdown",
+            "remark-gfm",
+            "rehype-raw",
+            "rehype-highlight",
+            "highlight.js",
+          ],
+        },
+        test: {
+          name: "layout",
+          sequence: {
+            groupOrder: 2,
+          },
+          include: ["src/**/__tests__/**/*.layout.test.tsx"],
+          setupFiles: ["./src/test/layout-setup.ts"],
+          browser: {
+            enabled: true,
+            provider: playwright(),
+            headless: true,
+            // A failure screenshot lands in `__screenshots__/<name>.test.tsx/`, a
+            // directory named like a test file, which breaks globbing contract tests.
+            screenshotFailures: false,
+            instances: [{ browser: "chromium" }],
+          },
+        },
+      },
+      {
         // Same environment and setup as `node`, but one file at a time: these
         // suites contend over the machine (ports, `pgrep`, the pnpm store). The
         // project-wide timeout replaces the per-test overrides they used to
@@ -88,7 +137,7 @@ export default defineConfig({
           name: "node-slow",
           environment: "node",
           sequence: {
-            groupOrder: 2,
+            groupOrder: 3,
           },
           fileParallelism: false,
           testTimeout: 120_000,
