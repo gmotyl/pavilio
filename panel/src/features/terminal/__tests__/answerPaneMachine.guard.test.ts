@@ -76,12 +76,8 @@ const STORE_EXPORTS = Object.freeze([
   "watchSessionActivity",
 ]);
 
-/**
- * The rule tags each needing at least one test. `[WAVE-STEP]` (back from the
- * wave lands on the newest answer) joins in PR2, with the wave step moving
- * into the machine; until then it has nothing to tag.
- */
-const RULE_TAGS = ["[ADR-0016]", "[ADR-0018]", "[HOLD]", "[NO-TIMER]"] as const;
+/** The rule tags each needing at least one test. */
+const RULE_TAGS = ["[ADR-0016]", "[ADR-0018]", "[HOLD]", "[NO-TIMER]", "[WAVE-STEP]"] as const;
 
 function parse(file: string): ts.SourceFile {
   return ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);

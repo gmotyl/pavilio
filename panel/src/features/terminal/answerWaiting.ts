@@ -616,7 +616,8 @@ export function releaseAnswer(sessionId: string): void {
  * return its cursor to the newest answer so the body shows what just landed.
  */
 export function noteNewestAnswer(sessionId: string, newestId: string | null): boolean {
-  return dispatch(sessionId, { type: "newestAnswer", id: newestId })?.wasHeld ?? false;
+  const outcome = dispatch(sessionId, { type: "newestAnswer", id: newestId });
+  return outcome !== undefined && "wasHeld" in outcome && outcome.wasHeld;
 }
 
 /** Drops the session's wait, and the activity watch holding it open. */
