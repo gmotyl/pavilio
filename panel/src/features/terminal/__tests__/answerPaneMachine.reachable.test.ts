@@ -8,7 +8,10 @@
  *   told), same id and other id (the two cases on a told session). The seeding
  *   push carries its own label so no invariant lets it pass as an arrival;
  * - `utterance`: an id that hits the send's `sentOn`, and one that misses it;
- * - `speaking`: true / false.
+ * - `speaking`: true / false;
+ * - `transportBack`: answer under the cursor or not × an older answer or not;
+ * - `transportForward`: cursor at the newest answer or not × backlog empty or
+ *   not.
  *
  * The machine only ever compares ids for equality, so the concrete ids are
  * normalised away before a state is recorded: a told newest id becomes `N`
@@ -28,6 +31,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   derive,
@@ -50,6 +54,9 @@ const SENT_ON = "S";
 const MISSED_ID = "S-other";
 
 const ACTIVITIES: readonly ActivityState[] = ["busy", "attention", "idle"];
+const BOOLEANS: readonly boolean[] = [false, true];
+
+const bit = (value: boolean): string => (value ? "1" : "0");
 
 /**
  * One abstracted event: a stable label, the concrete event for given facts,
@@ -77,6 +84,24 @@ const EVENTS: readonly AbstractEvent[] = [
   },
   fixed("utterance:miss", { type: "utterance", id: MISSED_ID }),
   fixed("transport", { type: "transport" }),
+  ...BOOLEANS.flatMap((hasAnswerUnderCursor) =>
+    BOOLEANS.map((hasOlderAnswer) =>
+      fixed(`transportBack:under=${bit(hasAnswerUnderCursor)},older=${bit(hasOlderAnswer)}`, {
+        type: "transportBack",
+        hasAnswerUnderCursor,
+        hasOlderAnswer,
+      }),
+    ),
+  ),
+  ...BOOLEANS.flatMap((atNewest) =>
+    BOOLEANS.map((pendingEmpty) =>
+      fixed(`transportForward:atNewest=${bit(atNewest)},pendingEmpty=${bit(pendingEmpty)}`, {
+        type: "transportForward",
+        atNewest,
+        pendingEmpty,
+      }),
+    ),
+  ),
   fixed("hold", { type: "hold" }),
   fixed("release", { type: "release" }),
   {
@@ -111,8 +136,6 @@ function normalise(facts: Facts): Facts {
 /** The abstracted events tried on `facts`. */
 const eventsFor = (facts: Facts): readonly AbstractEvent[] =>
   EVENTS.filter((event) => event.appliesTo?.(facts) ?? true);
-
-const bit = (value: boolean): string => (value ? "1" : "0");
 
 /** One canonical line per facts record. */
 function serialise(facts: Facts): string {
@@ -293,6 +316,59 @@ describe("answer-pane machine reachability", () => {
     const pinned = new Set(PINNED_DEVIATIONS.map((p) => pinKey(p.invariant, p.state, p.event)));
     const unpinned = [...breaches()].filter((key) => !pinned.has(key)).sort();
     expect(unpinned).toEqual([]);
+  });
+
+  it("[WAVE-STEP] the wave events equal today's predicate + transport + hold/release everywhere", () => {
+    // The sequence `onPrevious`/`onNext` ran before the step moved here, with
+    // `stepsOffTheWave`/`stepsOntoTheWave` restated: the predicate is read off
+    // the facts BEFORE the press, then `transport`, then `hold`/`release`.
+    const run = (facts: Facts, events: readonly Event[]): Facts =>
+      events.reduce((at, event) => step(at, event).facts, facts);
+    const mismatches: string[] = [];
+    for (const [state, before] of REACHABLE) {
+      const held = before.hold === "held";
+      for (const under of BOOLEANS) {
+        for (const older of BOOLEANS) {
+          const offWave = derive(before).waiting && !held && under;
+          const expected = offWave
+            ? { step: "offWave", events: [{ type: "transport" }, { type: "hold" }] }
+            : older
+              ? { step: "moved", events: [{ type: "transport" }, { type: "hold" }] }
+              : { step: "none", events: [{ type: "transport" }] };
+          const result = step(before, {
+            type: "transportBack",
+            hasAnswerUnderCursor: under,
+            hasOlderAnswer: older,
+          });
+          if (
+            !isDeepStrictEqual(result.facts, run(before, expected.events as Event[])) ||
+            !isDeepStrictEqual(result.outcome, { step: expected.step }) ||
+            result.effects.length > 0
+          ) {
+            mismatches.push(`${state} | back under=${bit(under)} older=${bit(older)}`);
+          }
+        }
+      }
+      for (const atNewest of BOOLEANS) {
+        for (const pendingEmpty of BOOLEANS) {
+          const ontoWave = held && atNewest && pendingEmpty;
+          const expected = ontoWave
+            ? { step: "ontoWave", events: [{ type: "transport" }, { type: "release" }] }
+            : { step: "moved", events: [{ type: "transport" }] };
+          const result = step(before, { type: "transportForward", atNewest, pendingEmpty });
+          if (
+            !isDeepStrictEqual(result.facts, run(before, expected.events as Event[])) ||
+            !isDeepStrictEqual(result.outcome, { step: expected.step }) ||
+            result.effects.length > 0
+          ) {
+            mismatches.push(
+              `${state} | forward atNewest=${bit(atNewest)} pendingEmpty=${bit(pendingEmpty)}`,
+            );
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 
   it("every pinned deviation still breaks its invariant", () => {

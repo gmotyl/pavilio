@@ -55,11 +55,9 @@ import { SpeechHostProvider } from "../../speech/SpeechHostProvider";
 const KEY = "doc:pavilio/plans/x.md";
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

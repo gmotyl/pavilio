@@ -70,7 +70,6 @@ import type { MediaSessionTransportTarget } from "./useMediaSessionTransport";
 import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
 import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
-import { stepsOffTheWave, stepsOntoTheWave } from "./waveStep";
 import { MAX_PENDING, MAX_PREVIOUS, utteranceUnderCursor } from "./utteranceQueue";
 import { notePlayPress } from "./playPresses";
 
@@ -301,18 +300,39 @@ interface AnswerWaitingView {
 }
 
 /**
+ * What a transport press did about the wave — structurally the terminal's
+ * `WaveStep`, restated here for the same reason as {@link AnswerWaitingView}.
+ *
+ * - `offWave` — a backward press landed on the answer under the cursor: the
+ *   cursor stays, and the hold is taken.
+ * - `ontoWave` — a forward press landed back on the wave: the cursor stays,
+ *   and the hold is spent.
+ * - `moved` — the press is the cursor's to move, if there is anywhere to go.
+ * - `none` — a backward press with nothing behind the cursor.
+ */
+type TransportStep = "offWave" | "ontoWave" | "moved" | "none";
+
+/**
  * The answer-waiting store, as the host reaches it. The store lives with the
- * terminal because the wave is the CELL's state, not the voice's — but the
- * wave STEP belongs here, in the one place every transport surface funnels
- * through. See `onPrevious`, and its note on why `get` is asked before
- * `noteTransport`.
+ * terminal because the wave is the CELL's state, not the voice's, and the
+ * wave-step DECISION lives with it: the host reports a press with what only it
+ * knows — the queue around the cursor — and acts on the answer. Every transport
+ * surface still funnels through `onPrevious` / `onNext`, so they all take it.
+ *
+ * Both presses mark the transport and take or spend the hold themselves; the
+ * host only moves the cursor. A session the store has no entry for answers
+ * `none` going back without an older answer, and `moved` going forward.
  */
 export interface AnswerWaitingPort {
-  get(sessionId: string): AnswerWaitingView;
-  hold(sessionId: string): void;
-  release(sessionId: string): void;
-  noteTransport(sessionId: string): void;
-  isHeld(sessionId: string): boolean;
+  transportBack(
+    sessionId: string,
+    press: { hasAnswerUnderCursor: boolean; hasOlderAnswer: boolean },
+  ): TransportStep;
+  transportForward(
+    sessionId: string,
+    press: { atNewest: boolean; pendingEmpty: boolean },
+  ): TransportStep;
+  snapshot(sessionId: string): AnswerWaitingView;
 }
 
 /**
@@ -1517,7 +1537,7 @@ export function useSpeechHost({
     (sessionId: string): void => {
       const queue = queueFor(sessionId);
 
-      // THE WAVE IS A POSITION, and it is read HERE rather than in the bar.
+      // THE WAVE IS A POSITION, and the step is taken HERE rather than in the bar.
       //
       // Three surfaces raise this callback — the row's control, the
       // `Ctrl+Shift+Arrow` chord (`useSpeechKeys`) and the OS media keys
@@ -1535,63 +1555,58 @@ export function useSpeechHost({
       // about — is the single answer a backward walk never lands on. Invisible
       // on a cell with history; total on a reloaded tab, where the server's one
       // retained utterance is the only answer there is.
-      // READ BEFORE `noteTransport`, and that ordering is the whole of a bug
-      // this once had. `noteTransport` sets `markOnly`, and `derive` collapses
-      // a SEND-owned handover to `MARK_ONLY` the moment it is set — `waiting`
-      // goes false. Asked afterwards, `stepsOffTheWave` answers no on exactly
-      // the ordinary path "sent a draft, pressed Previous to re-read", and the
-      // press holds AND steps, skipping the newest answer. The row used to
-      // read its render-time snapshot, which is to say: before the press.
-      const steppingOffTheWave = stepsOffTheWave(
-        answerWaitingRef.current.get(sessionId).waiting,
-        answerWaitingRef.current.isHeld(sessionId),
-        utteranceUnderCursor(queue) !== null,
-      );
-
-      // The send wait's own rule: a transport press gives the body back and
-      // leaves the mark on the play button. It lives here rather than in the
-      // row for the same reason the step does — the chord and the media keys
-      // are transport presses too, and a row that kept this to itself left
-      // them unable to give the body back at all.
-      answerWaitingRef.current.noteTransport(sessionId);
+      //
+      // The store decides it, not this file: the press is reported with what
+      // only the host knows — whether an answer is under the cursor and whether
+      // one lies behind it — and the store marks the transport, takes the hold
+      // and answers where the press lands. Asking it in ONE event is also what
+      // keeps the order right: the step is read off the state BEFORE the press
+      // marks the send (a mark-only send no longer owns the body, so asked
+      // afterwards "sent a draft, pressed Previous to re-read" would hold AND
+      // step, skipping the newest answer).
+      //
+      // What lands on the cursor one step further back is read off the queue
+      // as it stands now, because the dispatch below has not been applied to
+      // this value yet. Asking `utteranceUnderCursor` rather than indexing
+      // `previous` keeps the cursor's meaning in the file that owns it — and
+      // reading `previous[0]` instead would quietly replay the newest step of
+      // history however deep the listener had walked.
+      const target = utteranceUnderCursor({ ...queue, cursor: queue.cursor + 1 });
+      // The send wait's own rule rides on the same event: a transport press
+      // gives the body back and leaves the mark on the play button. It lives
+      // here rather than in the row for the same reason the step does — the
+      // chord and the media keys are transport presses too.
+      //
+      // The hold is taken only by a press that goes somewhere (the store's
+      // rule). The chord and the media keys ask no button whether it is
+      // enabled, so a `Ctrl+Shift+←` on a cell with no history must not set a
+      // hold that nothing in that run clears: `derive` answers a standing hold
+      // with `SETTLED`, and the pane would stop handing over to the wave.
+      const step = answerWaitingRef.current.transportBack(sessionId, {
+        hasAnswerUnderCursor: utteranceUnderCursor(queue) !== null,
+        hasOlderAnswer: target !== null,
+      });
       // The transport is on this cell now, whatever the press turns out to
       // move: the idle play that follows stays here (`idleTransportTarget`).
       setSteppedSessionId(sessionId);
 
-      if (steppingOffTheWave) {
-        // A backward press is the user saying *I want the text*, and this
-        // branch is a real move, so it takes the hold.
-        answerWaitingRef.current.hold(sessionId);
-        // The grant is spent even though the cursor did not move — see the
-        // note on `unlock()` below. This branch is the one that most needs it:
-        // on the reloaded cell it and the forward step back onto the wave are
-        // the whole round trip, so skipping it here leaves a tab that has
-        // interacted plenty and is still locked.
+      if (step === "offWave") {
+        // A backward press is the user saying *I want the text*; the store
+        // took the hold for this real move. The grant is spent even though the
+        // cursor did not move — see the note on `unlock()` below. This branch
+        // is the one that most needs it: on the reloaded cell it and the
+        // forward step back onto the wave are the whole round trip, so
+        // skipping it here leaves a tab that has interacted plenty and is
+        // still locked.
         unlock();
         return;
       }
 
-      // What the press lands on: the cursor one step further back, read off
-      // the queue as it stands now because the dispatch below has not been
-      // applied to this value yet. Asking `utteranceUnderCursor` rather than
-      // indexing `previous` here keeps the cursor's meaning in the file that
-      // owns it — and reading `previous[0]` instead would quietly replay the
-      // newest step of history however deep the listener had walked.
-      //
-      // Nothing there is a press with nothing behind it: the cursor is already
-      // on the oldest answer the cell holds, or the cell has no history at
-      // all. The reducer says the same; asking here is what keeps a refused
-      // press from making a sound anyway.
-      const target = utteranceUnderCursor({ ...queue, cursor: queue.cursor + 1 });
-      if (!target) return;
-
-      // The hold is taken AFTER the refusal, not before it. Before, it was a
-      // rule the row's `disabled={!hasPrevious}` made unreachable — but the
-      // chord and the media keys ask no button whether it is enabled, so a
-      // `Ctrl+Shift+←` on a cell with no history would set a hold that nothing
-      // in that run clears. `derive` answers a standing hold with `SETTLED`,
-      // so the cell's pane would stop handing over to the wave altogether.
-      answerWaitingRef.current.hold(sessionId);
+      // Nothing behind the cursor is a press with nowhere to go: the cursor is
+      // already on the oldest answer the cell holds, or the cell has no
+      // history at all. The reducer says the same; asking here is what keeps a
+      // refused press from making a sound anyway.
+      if (step === "none" || !target) return;
 
       // And the press is SILENT: the cursor moves and nothing else happens.
       //
@@ -1642,22 +1657,20 @@ export function useSpeechHost({
       // the wave sits above the BACKLOG and forward from `current` steps into
       // it. Releasing here on a queued cell would spend the hold without
       // moving, and cost a second press to go one place.
-      const steppingOntoTheWave = stepsOntoTheWave(
-        answerWaitingRef.current.isHeld(sessionId),
-        queue.cursor,
-        queue.pending.length,
-      );
-
-      // The send wait's rule, as on the backward press — and read after the
-      // gate above for the same reason: `noteTransport` moves what `derive`
-      // reports, so anything asked of the store belongs before it.
-      answerWaitingRef.current.noteTransport(sessionId);
+      //
+      // As going back, the store decides it from what the host reports — the
+      // cursor on `current`, and nothing queued ahead of it — and marks the
+      // transport (the send wait's rule) in the same event, reading the step
+      // before the mark. Onto the wave, it spends the hold too.
+      const step = answerWaitingRef.current.transportForward(sessionId, {
+        atNewest: queue.cursor === 0,
+        pendingEmpty: queue.pending.length === 0,
+      });
       // As on the backward press: the idle play that follows stays here.
       setSteppedSessionId(sessionId);
 
-      if (steppingOntoTheWave) {
+      if (step === "ontoWave") {
         unlock();
-        answerWaitingRef.current.release(sessionId);
         return;
       }
 

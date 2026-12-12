@@ -60,11 +60,9 @@ afterEach(() => {
 describe("SpeechHostProvider", () => {
   it("the provider serves usePanelSpeech to its children from props alone", () => {
     const answerWaiting: AnswerWaitingPort = {
-      get: () => ({ waiting: false, pending: false }),
-      hold: () => {},
-      release: () => {},
-      noteTransport: () => {},
-      isHeld: () => false,
+      transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+      transportForward: () => "moved",
+      snapshot: () => ({ waiting: false, pending: false }),
     };
     const voiceFor = vi.fn(() => "a-voice");
     const onArrival = vi.fn();
@@ -128,11 +126,9 @@ describe("SpeechHostProvider", () => {
         drawerVisible={false}
         onArrival={vi.fn()}
         answerWaiting={{
-          get: () => ({ waiting: false, pending: false }),
-          hold: () => {},
-          release: () => {},
-          noteTransport: () => {},
-          isHeld: () => false,
+          transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+          transportForward: () => "moved",
+          snapshot: () => ({ waiting: false, pending: false }),
         }}
         voiceFor={() => "a-voice"}
         languageFor={() => "en"}
@@ -172,11 +168,9 @@ describe("SpeechHostProvider", () => {
         drawerVisible={false}
         onArrival={vi.fn()}
         answerWaiting={{
-          get: () => ({ waiting: false, pending: false }),
-          hold: () => {},
-          release: () => {},
-          noteTransport: () => {},
-          isHeld: () => false,
+          transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+          transportForward: () => "moved",
+          snapshot: () => ({ waiting: false, pending: false }),
         }}
         voiceFor={() => "a-voice"}
         languageFor={() => "en"}
@@ -234,11 +228,10 @@ describe("SpeechHostProvider", () => {
             drawerVisible={false}
             onArrival={vi.fn()}
             answerWaiting={{
-              get: () => ({ waiting: false, pending: false }),
-              hold: () => {},
-              release: () => {},
-              noteTransport: () => {},
-              isHeld: () => false,
+              transportBack: (_sessionId, { hasOlderAnswer }) =>
+                hasOlderAnswer ? "moved" : "none",
+              transportForward: () => "moved",
+              snapshot: () => ({ waiting: false, pending: false }),
             }}
             voiceFor={() => "a-voice"}
             languageFor={() => "en"}

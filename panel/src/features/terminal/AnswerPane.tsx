@@ -22,7 +22,7 @@ import {
 } from "./AnswerComposer";
 import { AnswerWaiting, AnswerWaitingNext } from "./AnswerWaitingView";
 import { noteRetrySentOn } from "./answerRetry";
-import { beginWaiting, releaseAnswer, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
+import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import { usePlayPressCount } from "../speech/playPresses";
 import { PlayFromHere } from "../speech/PlayFromHere";
 import { projectOfSession } from "./sessionProject";
@@ -459,7 +459,7 @@ export function AnswerPane({
   // voice keeps reading; only the body hands over.
   const onSubmitted = useCallback(
     (generation?: number): void => {
-      beginWaiting(sessionId, answerId);
+      dispatch(sessionId, { type: "beginWaiting", sentOn: answerId });
       // Where the cell STOOD when the draft went out, to the other store that
       // measures an arrival against it. The wait and the retry ticket disagree
       // about nearly everything — see `answerRetry.ts` on why they are two
@@ -495,7 +495,7 @@ export function AnswerPane({
   );
 
   // The reply landing is NOT noticed here — it is noticed on the bar. See the
-  // note beside `noteUtterance` in `SpeechControlBar.tsx`: this pane unmounts
+  // note beside the `utterance` push in `SpeechControlBar.tsx`: this pane unmounts
   // the moment the eye closes it, and a wait that could only end while the pane
   // was open would stay marked after the answer had already arrived.
 
@@ -664,7 +664,7 @@ export function AnswerPane({
           {held && activity === "busy" ? (
             <AnswerWaitingNext
               sessionId={sessionId}
-              onActivate={() => releaseAnswer(sessionId)}
+              onActivate={() => dispatch(sessionId, { type: "release" })}
             />
           ) : null}
           <div className={TEXT}>

@@ -55,11 +55,9 @@ const TEXT = `# Note\n\n${Array.from({ length: 80 }, (_, i) => `Sentence ${i}.`)
 const WIDE_TEXT = `${TEXT}\n\n\`${"x".repeat(400)}\``;
 
 const answerWaiting: AnswerWaitingPort = {
-  get: () => ({ waiting: false, pending: false }),
-  hold: () => {},
-  release: () => {},
-  noteTransport: () => {},
-  isHeld: () => false,
+  transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
 };
 
 const json = (body: unknown) =>
