@@ -142,8 +142,10 @@ export function derive(facts: Facts): AnswerWaitingSnapshot {
   const agentHasTheBody = claimed(facts) && !facts.deferred;
   if (sent) return sendHasTheBody || agentHasTheBody ? BODY_HANDED_OVER : MARK_ONLY;
   // The launcher press sits beside the agent's own claim and yields the same
-  // snapshot, because it IS the same fact told one moment earlier. It is
-  // deliberately NOT subject to `deferred`: this trigger is the user's own
-  // press, which is never the rude party.
+  // snapshot, because it IS the same fact told one moment earlier: work is
+  // coming and the body has nothing to show. It is deliberately NOT subject to
+  // `deferred` — the deferral is politeness towards a sentence the agent
+  // interrupted, and this trigger is the user's own press, which is never the
+  // rude party.
   return facts.starting || agentHasTheBody ? AGENT_HAS_THE_BODY : SETTLED;
 }
