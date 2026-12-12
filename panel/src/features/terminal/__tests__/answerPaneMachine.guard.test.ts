@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { specifiersOf } from "../../../../test-support/importSpecifiers";
+import { COMPUTED_SPECIFIER, specifiersOf } from "../../../../test-support/importSpecifiers";
 import { EVENT_TYPES } from "../answerPaneMachine";
 
 /**
@@ -34,12 +34,26 @@ function productionFiles(dir: string): string[] {
   });
 }
 
+/** `file` relative to src/, with forward slashes. */
+const rel = (file: string) => relative(SRC, file).split("\\").join("/");
+
 /** Whether `specifier`, written in `file`, names the machine module. */
 function namesMachine(file: string, specifier: string): boolean {
   if (!specifier.startsWith(".")) return false;
   const target = resolve(dirname(file), specifier).replace(/\.tsx?$/, "");
   return target === MACHINE.replace(/\.ts$/, "");
 }
+
+/**
+ * Files under src/ allowed a specifier computed at runtime, which the importer
+ * check cannot resolve. Each entry says why it cannot reach the machine.
+ */
+const COMPUTED_ALLOWED = new Set([
+  // Vitest's browser setup file, never bundled: `reset()` imports the literal
+  // specifiers listed in the same file (preferences, session store, realtime
+  // channel) to clear tab-scoped singletons between tests.
+  "test-setup.ts",
+]);
 
 /** The runtime names `answerWaiting.ts` exports today. Frozen: PR2 replaces it with the `dispatch` list. */
 const STORE_EXPORTS = Object.freeze([
@@ -115,10 +129,20 @@ describe("answer-pane machine drift gate", () => {
         file !== MACHINE &&
         specifiersOf(file, readFileSync(file, "utf8")).some((specifier) => namesMachine(file, specifier)),
     );
-    const rel = (file: string) => relative(SRC, file).split("\\").join("/");
     expect(importers.map(rel).filter((file) => file !== rel(STORE))).toEqual([]);
     // The store is the entry; without it the check above says nothing.
     expect(importers.map(rel)).toContain(rel(STORE));
+  });
+
+  it("no production file loads a computed specifier the importer check cannot see", () => {
+    // `import(modulePath)` could load the machine without naming it, and the
+    // check above resolves relative specifiers only.
+    const computed = productionFiles(SRC)
+      .filter((file) => specifiersOf(file, readFileSync(file, "utf8")).includes(COMPUTED_SPECIFIER))
+      .map(rel);
+    expect(computed.filter((file) => !COMPUTED_ALLOWED.has(file))).toEqual([]);
+    // An allowlist entry whose file no longer computes a specifier is stale.
+    expect([...COMPUTED_ALLOWED].filter((file) => !computed.includes(file))).toEqual([]);
   });
 
   it("answerWaiting export list is frozen", async () => {
