@@ -104,18 +104,89 @@ function describeNames(source: ts.SourceFile): string[] {
   return names;
 }
 
+const TEST_FUNCTIONS = new Set(["it", "test", "describe"]);
+const MODIFIERS = new Set(["only", "skip", "todo", "concurrent", "sequential", "fails"]);
+
+/** Whether `node` is `it`/`test`/`describe`, bare or behind modifiers (`it.only`, `describe.skip`). */
+function isTestFunction(node: ts.Expression): boolean {
+  if (ts.isIdentifier(node)) return TEST_FUNCTIONS.has(node.text);
+  return ts.isPropertyAccessExpression(node) && MODIFIERS.has(node.name.text) && isTestFunction(node.expression);
+}
+
+/** The text a name argument starts with: a literal's text, or a template's static head. */
+function nameText(node: ts.Node | undefined): string | undefined {
+  if (node === undefined) return undefined;
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isTemplateExpression(node)) return node.head.text;
+  return undefined;
+}
+
 /**
- * Every string literal in `source` — test names and the row labels `it.each`
- * interpolates into them alike. Comments are not literals, so a tag written
- * only in a comment does not count.
+ * The array a `.each(table)` reads: an array literal, or the one bound to
+ * `table` by the nearest enclosing block that declares it.
  */
-function stringLiterals(source: ts.SourceFile): string[] {
-  const texts: string[] = [];
-  walk(source, (node) => {
-    if (ts.isStringLiteralLike(node)) texts.push(node.text);
-    else if (ts.isTemplateExpression(node)) texts.push(node.head.text);
+function tableOf(node: ts.Expression): ts.ArrayLiteralExpression | undefined {
+  let table: ts.Expression = node;
+  while (ts.isAsExpression(table) || ts.isSatisfiesExpression(table) || ts.isParenthesizedExpression(table)) {
+    table = table.expression;
+  }
+  if (ts.isArrayLiteralExpression(table)) return table;
+  if (!ts.isIdentifier(table)) return undefined;
+  const name = table.text;
+  for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
+    if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
+    for (const statement of scope.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) {
+          return tableOf(declaration.initializer);
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/** The labels of an `.each` table: every string element of each row (or the row itself). */
+function rowLabels(table: ts.ArrayLiteralExpression): string[] {
+  return table.elements.flatMap((row) => {
+    const cells = ts.isArrayLiteralExpression(row) ? [...row.elements] : [row];
+    return cells.map(nameText).filter((text) => text !== undefined);
   });
-  return texts;
+}
+
+/**
+ * The names of the tests in `source`: the first argument of every
+ * `it`/`test`/`describe` call (modifiers such as `.only`/`.skip` included),
+ * and for `.each(table)(name, …)` the name plus the string labels of the
+ * table's rows, which the name interpolates. Any other string — a constant,
+ * an assertion message, a comment — is not a test name, so a tag written
+ * there does not count.
+ */
+function testNames(source: ts.SourceFile): string[] {
+  const names: string[] = [];
+  walk(source, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    const callee = node.expression;
+    if (isTestFunction(callee)) {
+      const name = nameText(node.arguments[0]);
+      if (name !== undefined) names.push(name);
+      return;
+    }
+    // `it.each(table)(name, fn)`: the callee is itself the `.each(table)` call.
+    if (
+      ts.isCallExpression(callee) &&
+      ts.isPropertyAccessExpression(callee.expression) &&
+      callee.expression.name.text === "each" &&
+      isTestFunction(callee.expression.expression)
+    ) {
+      const name = nameText(node.arguments[0]);
+      if (name !== undefined) names.push(name);
+      const table = callee.arguments[0] && tableOf(callee.arguments[0]);
+      if (table) names.push(...rowLabels(table));
+    }
+  });
+  return names;
 }
 
 describe("answer-pane machine drift gate", () => {
@@ -157,9 +228,34 @@ describe("answer-pane machine drift gate", () => {
     expect(missing.map((type) => `describe("event: ${type}")`)).toEqual([]);
   });
 
+  it("rule tags count only in test names and it.each row labels", () => {
+    const source = ts.createSourceFile(
+      "probe.test.ts",
+      [
+        'const note = "[ADR-0018] a constant is no test";',
+        'expect(1, "[NO-TIMER] nor is an assertion message").toBe(1);',
+        'it("[HOLD] a plain test", () => {});',
+        'test.only(`[TPL] a template name`, () => {});',
+        'describe.skip("[DESC] a describe", () => {});',
+        'it.each([["[INLINE] an inline row", 1]])("%s", () => {});',
+        "const rows = [[1, \"[ROW] a row from a table\"]] as const;",
+        'describe("scope", () => { it.each(rows)("%#: %s", () => {}); });',
+        'describe.each(rows)("[EACH] %s", () => {});',
+      ].join("\n"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const tags = testNames(source)
+      .map((text) => /^\[[^\]]+\]/.exec(text)?.[0])
+      .filter((tag) => tag !== undefined);
+    expect([...new Set(tags)].sort()).toEqual(
+      ["[DESC]", "[EACH]", "[HOLD]", "[INLINE]", "[ROW]", "[TPL]"].sort(),
+    );
+  });
+
   it("every listed rule tag has a test", () => {
-    const literals = stringLiterals(parse(MACHINE_TEST));
-    const untested = RULE_TAGS.filter((tag) => !literals.some((text) => text.startsWith(tag)));
+    const names = testNames(parse(MACHINE_TEST));
+    const untested = RULE_TAGS.filter((tag) => !names.some((text) => text.startsWith(tag)));
     expect(untested).toEqual([]);
   });
 });
