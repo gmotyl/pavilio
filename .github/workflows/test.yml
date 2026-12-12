@@ -103,13 +103,17 @@ jobs:
       - name: Playwright version
         id: playwright
         working-directory: panel
-        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(pnpm exec playwright --version | awk '{print $2}')
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v4
+      - name: Playwright browser cache
+        uses: actions/cache@v4
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+          key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
         working-directory: panel
