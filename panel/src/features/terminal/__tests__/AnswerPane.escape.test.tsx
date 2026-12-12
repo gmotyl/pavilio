@@ -94,7 +94,7 @@ describe("the answer pane and Escape", () => {
       pane.focus();
       expect(fireEvent.keyDown(pane, { key: "Escape" })).toBe(true);
       // From inside the pane too, not only its root.
-      const body = pane.querySelector<HTMLElement>(".answer-pane-body")!;
+      const body = screen.getByTestId("answer-pane-body-cell-a");
       expect(fireEvent.keyDown(body, { key: "Escape" })).toBe(true);
       expect(ancestor).toHaveBeenCalledTimes(2);
       expect(ancestor.mock.calls.map(([event]) => (event as KeyboardEvent).key)).toEqual([
@@ -130,7 +130,7 @@ describe("the answer pane and Escape", () => {
     await settleCells();
     fireEvent.click(eyeOf("cell-a"));
     resetInputSent();
-    const body = paneOf("cell-a")!.querySelector<HTMLElement>(".answer-pane-body")!;
+    const body = screen.getByTestId("answer-pane-body-cell-a");
 
     fireEvent.keyDown(body, { key: "Escape" });
 

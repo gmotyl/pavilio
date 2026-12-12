@@ -21,7 +21,6 @@ import {
   utteranceQueueReducer,
   type UtteranceQueue,
 } from "../../speech/utteranceQueue";
-import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { StubResizeObserver } from "../../../test-utils";
 
 /**
@@ -320,8 +319,8 @@ describe("TerminalView and the answer pane", () => {
     // Which is what makes the top edge exact instead of arithmetic: the pane
     // starts at the top of that box, and the top of that box IS where the row
     // ends. The superseded `top: 68px` was the floating bar's 6 + 56 + 6, and
-    // it became a 12px gap the moment the row entered the flow.
-    expect(cssRule(".answer-pane")).toMatch(/(^|;)\s*top:\s*0\s*(;|$)/);
+    // it became a 12px gap the moment the row entered the flow. Measured in
+    // `AnswerPane.layout.test.tsx` ("the open pane fills the terminal area").
   });
 
   it("hiding the bar closes the pane", async () => {

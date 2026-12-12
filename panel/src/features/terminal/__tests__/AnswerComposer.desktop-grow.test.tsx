@@ -27,7 +27,8 @@ const SESSION = "cell-a";
 const PROJECT = "alpha";
 const LH = 20;
 
-const isField = (element: Element): boolean => element.classList.contains("answer-pane-composer-field");
+const isField = (element: Element): boolean => element.hasAttribute("data-composer-field");
+const COMPOSER_ROW = '[data-pane-row="composer"]';
 
 /** Field padding (top + bottom), field border, row padding: the chrome. */
 const FIELD_PAD = 7;
@@ -41,7 +42,7 @@ let savedScrollHeight: PropertyDescriptor | undefined;
 const REAL_GET_COMPUTED_STYLE = window.getComputedStyle.bind(window);
 
 const field = (): HTMLTextAreaElement => screen.getByTestId(`answer-pane-composer-${SESSION}`) as HTMLTextAreaElement;
-const row = (): HTMLElement => field().closest(".answer-pane-composer") as HTMLElement;
+const row = (): HTMLElement => field().closest(COMPOSER_ROW) as HTMLElement;
 const rowHeight = (): number => Number.parseFloat(row().style.height);
 
 function type(value: string, rows: number): void {
@@ -85,7 +86,7 @@ beforeEach(async () => {
       if (this.style.height === "auto") return Math.max(scrollHeightPx, 2 * LH + 3) + 2 * FIELD_PAD;
       // Stretched to the row: the rendered client height is the row's height
       // minus the row padding and the field's border.
-      const rowEl = this.closest(".answer-pane-composer") as HTMLElement | null;
+      const rowEl = this.closest(COMPOSER_ROW) as HTMLElement | null;
       const rendered = rowEl ? Number.parseFloat(rowEl.style.height) - 2 * ROW_PAD - 2 * FIELD_BORDER : 0;
       return Math.max(natural, Number.isFinite(rendered) ? rendered : 0);
     },
@@ -100,7 +101,7 @@ beforeEach(async () => {
         borderBottomWidth: `${FIELD_BORDER}px`,
       } as unknown as CSSStyleDeclaration;
     }
-    if (element instanceof Element && element.classList.contains("answer-pane-composer")) {
+    if (element instanceof Element && element.matches(COMPOSER_ROW)) {
       return {
         paddingTop: `${ROW_PAD}px`,
         paddingBottom: `${ROW_PAD}px`,

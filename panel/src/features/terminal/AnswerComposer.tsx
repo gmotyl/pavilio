@@ -75,7 +75,7 @@ const DESKTOP_COMPOSER_MAX_ROWS = 10;
  * The line height the cap falls back to when `getComputedStyle` cannot report
  * one in pixels.
  *
- * `index.css` writes `.answer-pane-composer-field { line-height: 1.5; }` —
+ * The field's class writes `leading-[1.5]` (`line-height: 1.5`) —
  * unitless, which is the CSS author's way of saying "1.5 times whatever the
  * font size is" rather than a fixed box. A real browser resolves that to a
  * pixel `getComputedStyle` value; a host with no stylesheet loaded — jsdom in
@@ -179,7 +179,7 @@ export function composerFieldHasFocus(within: Element | null): boolean {
   return (
     within !== null &&
     active instanceof HTMLTextAreaElement &&
-    active.classList.contains("answer-pane-composer-field") &&
+    active.hasAttribute("data-composer-field") &&
     within.contains(active)
   );
 }
@@ -223,6 +223,144 @@ export interface AnswerComposerProps {
    */
   onSubmitted: (generation?: number) => void;
 }
+
+const MONO = 'font-[family-name:"JetBrains_Mono",monospace]';
+
+/*
+ * A drag handle as its own 7px row — the composer's, between the chip row and
+ * the field, and the pane's, at its foot — rather than a rail floating on an
+ * edge, where it would sit on the last pixels of whatever row ended up beneath
+ * it. Positioned, because the `PaneResizer` inside is absolutely placed. Both
+ * wear the same bar: the same gesture in the same place on a different box.
+ */
+export const GRIP_ROW =
+  "relative flex-none h-[7px] grid place-items-center cursor-ns-resize bg-(--speech-surface)";
+export const GRIP_BAR = "block w-[34px] h-[2px] rounded-[1px] bg-(--border-strong)";
+
+/*
+ * The chip row: its own row between the grip and the field's row, OUTSIDE the
+ * height the grip drags — inside it the always-drawn `/ skills` chip was paid
+ * for out of the field. It carries the composer's seam with the body above.
+ * The chip's own 4px margin plus the field row's 3px top padding is the settled
+ * mockup's 7px between the chips and the field.
+ */
+const CHIP_ROW = "flex-none pt-[8px] px-[12px] pb-0 bg-(--speech-surface) border-t border-t-(--border-subtle)";
+
+/** The command picker floats over the answer from here. */
+const CHIPS = "flex-none relative flex flex-wrap gap-[4px]";
+
+/*
+ * What every chip in the row shares. A thumb, not a pointer: on a phone each
+ * chip — `/ skills`, each quick reply, each attachment — is a 32px touch target
+ * on its own, not only when a taller neighbour stretches its line.
+ */
+const CHIP =
+  "inline-flex items-center gap-[5px] mb-[4px] border text-[11px] overflow-hidden whitespace-nowrap " +
+  "text-ellipsis max-md:min-h-[32px]";
+
+/*
+ * The `/ skills` chip and the quick replies are controls, not files: the neutral
+ * pill, never the attachment's blue.
+ */
+const PILL =
+  "flex-none py-[2px] px-[9px] rounded-[999px] bg-(--bg-elevated) border-(--border-default) " +
+  "text-(--text-secondary) cursor-pointer";
+
+/** The `/ skills` chip: the picker's visible door, the accent only on the slash. */
+const COMMAND_CHIP =
+  `${CHIP} ${PILL} max-w-full [&:hover]:border-(--accent) [&:hover]:text-(--text-primary) ` +
+  "aria-expanded:border-(--accent) aria-expanded:text-(--text-primary)";
+
+/*
+ * A quick reply: capped in width so a 24-character label cannot widen the
+ * row; the label inside carries the ellipsis (a flex container's bare text is
+ * an anonymous item `text-overflow` never reaches). Down socket: the press
+ * would send nowhere, so the chip says so.
+ */
+const SHORTCUT_CHIP =
+  `${CHIP} ${PILL} max-w-[14em] [&:hover:not(:disabled)]:border-(--accent) ` +
+  "[&:hover:not(:disabled)]:text-(--text-primary) disabled:opacity-45 disabled:cursor-not-allowed " +
+  "max-md:py-[4px] max-md:px-[12px]";
+
+const SHORTCUT_LABEL = "min-w-0 overflow-hidden whitespace-nowrap text-ellipsis";
+
+/** An attached image, above the field: a textarea holds text, not elements. */
+const ATTACHMENT_CHIP =
+  `${CHIP} max-w-full pt-[2px] pr-[7px] pb-[2px] pl-[5px] rounded-[4px] bg-[rgba(96,165,250,0.14)] ` +
+  "border-[rgba(96,165,250,0.3)] text-[#60a5fa]";
+
+/*
+ * The reply row. It paints the speech ground, not the well: the well is the
+ * field's, so the send button beside it reads as part of the surface rather
+ * than of the input. `items-end` parks the 34px button on the field's bottom
+ * edge however tall the field has been dragged; `flex-none`, so a long answer
+ * above never squeezes it.
+ */
+const COMPOSER_ROW = "flex-none flex items-end gap-[8px] pt-[3px] px-[12px] pb-[10px] bg-(--speech-surface)";
+
+/*
+ * The field's column — it takes the row's width and leaves the send button its
+ * 34px. Stretched, because the row aligns its items to the bottom and this one
+ * must still fill the height the grip dragged.
+ */
+const WELL = "flex-auto min-w-0 self-stretch flex flex-col min-h-0";
+
+/*
+ * The third ground: what YOU type is neither what the agent said nor what the
+ * shell printed, so the well is darker than both the speech surface and the
+ * xterm. `resize-none` because the grip IS the resize handle.
+ */
+const FIELD =
+  `flex-auto w-full min-h-0 resize-none [outline:none] py-[7px] px-[9px] rounded-[6px] bg-[#101014] ` +
+  `border border-(--border-default) ${MONO} text-[12px] leading-[1.5] ` +
+  "text-[color:var(--text-primary,#c0caf5)] focus:border-(--border-strong) placeholder:text-(--text-muted)";
+
+/*
+ * The one control that survives the mobile collapse: on a phone there is no
+ * Shift+Enter to explain and no grip to drag. `flex-none` keeps it square.
+ */
+const SEND =
+  "flex-none w-[34px] h-[34px] grid place-items-center border-none rounded-[6px] bg-(--accent-dim) " +
+  "text-(--accent) cursor-pointer [&:hover]:bg-[rgba(229,168,75,0.24)]";
+
+/*
+ * The strip under the field: the submit's standing, the retry offer and the
+ * key hint share its furniture — the speech ground, a 13px gutter, small
+ * monospace — so each reads as part of the composer rather than of the answer
+ * above. The ground and gutter are the ROW's: the pane behind it is transparent
+ * when the body fades, and a gutter made of a child's margin would show the
+ * terminal through it.
+ */
+const STRIP = `flex-none pt-0 px-[13px] pb-[7px] bg-(--speech-surface) ${MONO}`;
+
+/*
+ * A refused submit, in `--red` on the ink and nothing else — the row lasts
+ * only until the user types again. While a send is still in flight
+ * (`data-state=pending`), `--text-secondary`: red would lie about a submit that
+ * has not failed, and tertiary on this ground is 3.36:1, under AA's 4.5:1 for
+ * 10px text; secondary is 6.43:1 (`AnswerComposer.reconnect.test.tsx`).
+ */
+const SEND_STATUS = `${STRIP} text-[10px] tracking-[0.02em] text-(--red) data-[state=pending]:text-(--text-secondary)`;
+
+/*
+ * A row of one, so the button keeps its own width instead of the pane's: a
+ * click target the width of the pane for an action taken exactly once.
+ */
+const RETRY_ROW = "flex-none flex pt-0 px-[13px] pb-[7px] bg-(--speech-surface)";
+
+/*
+ * The accent, not `--red`: nothing has failed — it wears what the send button
+ * wears. The speech ground stays under the tint so the contrast it is measured
+ * on is its own, not borrowed from the row.
+ */
+const RETRY =
+  `flex-none py-[3px] px-[9px] border-none rounded-[5px] ${MONO} text-[10px] tracking-[0.02em] ` +
+  "text-(--accent) cursor-pointer " +
+  "[background:linear-gradient(var(--accent-dim),var(--accent-dim)),var(--speech-surface)] " +
+  "[&:hover]:[background:linear-gradient(rgba(229,168,75,0.24),rgba(229,168,75,0.24)),var(--speech-surface)]";
+
+/** What the keys do, in the pane's dimmest ink. Desktop only. */
+const HINT = `${STRIP} text-[9.5px] tracking-[0.04em] text-(--text-muted)`;
 
 /**
  * The text field at the foot of the answer pane: a reply typed where the answer
@@ -604,7 +742,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
   useLayoutEffect(() => {
     if (isMobile) return;
     const field = fieldRef.current;
-    const row = field?.closest<HTMLElement>(".answer-pane-composer");
+    const row = field?.closest<HTMLElement>('[data-pane-row="composer"]');
     if (!field || !row) return;
     const px = (value: string | undefined): number => {
       const parsed = Number.parseFloat(value ?? "");
@@ -1146,8 +1284,8 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
           of its own, so a mobile pane that rendered it would keep the 7px the
           hidden rail no longer fills. */}
       {isMobile ? null : (
-        <div className="answer-pane-grip">
-          <span className="answer-pane-grip-bar" aria-hidden />
+        <div className={GRIP_ROW} data-pane-row="grip">
+          <span className={GRIP_BAR} aria-hidden />
           <PaneResizer name="composer" edge="top" label="Resize the composer" {...handleProps} />
         </div>
       )}
@@ -1156,8 +1294,8 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
           height it squeezed the field below one line (see BOUNDS). On a touch
           viewport — where there is no hint line — the `/ skills` chip is the
           only thing that teaches the picker (D18). */}
-      <div className="answer-pane-chip-row" ref={chipRowRef}>
-        <div className="answer-pane-composer-chips">
+      <div className={CHIP_ROW} data-pane-row="chips" ref={chipRowRef}>
+        <div className={CHIPS}>
           {/* Mounted per open, so each open refetches the skills — see
               `CommandPicker`. Floated above the chip row, over the answer, so
               nothing in the pane moves when it appears (D1). */}
@@ -1174,7 +1312,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
           ) : null}
           <button
             type="button"
-            className="answer-pane-composer-chip answer-pane-command-chip"
+            className={COMMAND_CHIP}
             data-testid={`answer-pane-skills-chip-${sessionId}`}
             title="Run one of the workspace's skills"
             aria-haspopup="listbox"
@@ -1184,7 +1322,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
             onMouseDown={(e) => e.preventDefault()}
             onClick={openPickerFromChip}
           >
-            <b>/</b> skills
+            <b className={`text-(--accent) ${MONO} font-semibold`}>/</b> skills
           </button>
           {/* The quick replies, in list order, between the picker's door and
               the attachments. Named by the label the chip shows; the tooltip
@@ -1193,7 +1331,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
             <button
               key={`${index}-${shortcut.label}`}
               type="button"
-              className="answer-pane-composer-chip answer-pane-shortcut-chip"
+              className={SHORTCUT_CHIP}
               data-testid={`answer-pane-shortcut-${index}-${sessionId}`}
               title={`${shortcut.label} — sends “${shortcut.text}”`}
               disabled={offline}
@@ -1201,13 +1339,13 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => sendShortcut(shortcut)}
             >
-              <span className="answer-pane-shortcut-label">{shortcut.label}</span>
+              <span className={SHORTCUT_LABEL}>{shortcut.label}</span>
             </button>
           ))}
           {attachments.map((path, index) => (
               <span
                 key={path}
-                className="answer-pane-composer-chip"
+                className={ATTACHMENT_CHIP}
                 data-testid={`answer-pane-attachment-${sessionId}-${index}`}
                 // The path is the chip's tooltip and the field's text; the
                 // basename is all the chip itself says.
@@ -1232,16 +1370,18 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
         </div>
       </div>
       <div
-        className="answer-pane-composer"
+        className={COMPOSER_ROW}
+        data-pane-row="composer"
         // The row's height on desktop. On a touch viewport the stored number is
         // not applied at all: the field is one row and the viewport lays the
         // pane out.
         style={isMobile ? undefined : { height: `${height}px` }}
       >
-        <div className="answer-pane-composer-well" ref={wellRef}>
+        <div className={WELL} ref={wellRef}>
           <textarea
             ref={fieldRef}
-            className="answer-pane-composer-field"
+            className={FIELD}
+            data-composer-field=""
             data-testid={`answer-pane-composer-${sessionId}`}
             aria-label="Reply to this cell"
             placeholder="Reply to the terminal…"
@@ -1350,7 +1490,7 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
             hint goes and the button carries the whole action. */}
         <button
           type="button"
-          className="answer-pane-composer-send"
+          className={SEND}
           data-testid={`answer-pane-send-${sessionId}`}
           aria-label="Send to terminal"
           onClick={submit}
@@ -1399,7 +1539,8 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
       {failure === null && !pending ? null : (
         <div
           key={failure === null ? "pending" : "failed"}
-          className="answer-pane-send-failed"
+          className={SEND_STATUS}
+          data-pane-row="send-status"
           data-testid={`answer-pane-send-failed-${sessionId}`}
           data-state={failure === null ? "pending" : "failed"}
           role={failure === null ? "status" : "alert"}
@@ -1426,11 +1567,11 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
           would only be a second copy to keep in step. */}
       {retryOffered ? (
         // The row carries the ground and the gutter, so no part of the strip
-        // is transparent when the body fades — see `.answer-pane-retry-row`.
-        <div className="answer-pane-retry-row">
+        // is transparent when the body fades — see `RETRY_ROW`.
+        <div className={RETRY_ROW} data-pane-row="retry">
           <button
             type="button"
-            className="answer-pane-retry-enter"
+            className={RETRY}
             data-testid={`answer-pane-retry-enter-${sessionId}`}
             onClick={retryEnter}
           >
@@ -1443,9 +1584,9 @@ export function AnswerComposer({ sessionId, send, onSubmitted, maxRowHeight }: A
           picker that outlasts the boot legend; on a phone the `/ skills` chip
           carries it alone (D18). */}
       {isMobile ? null : (
-        <div className="answer-pane-hint" data-testid={`answer-pane-hint-${sessionId}`}>
+        <div className={HINT} data-pane-row="hint" data-testid={`answer-pane-hint-${sessionId}`}>
           ENTER SENDS · SHIFT+ENTER NEWLINE · ESC CLOSES THE ANSWER ·{" "}
-          <span className="answer-pane-hint-new">/ FOR SKILLS</span>
+          <span className="text-(--accent)">/ FOR SKILLS</span>
         </div>
       )}
     </>

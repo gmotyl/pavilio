@@ -381,7 +381,7 @@ describe("rendering", () => {
     return index === -1 ? null : index;
   };
 
-  const isBody = (element: Element): boolean => element.classList.contains("answer-pane-body");
+  const isBody = (element: Element): boolean => element.getAttribute("data-testid")?.startsWith("answer-pane-body-") ?? false;
 
   type Descriptors = Record<string, PropertyDescriptor | undefined>;
 
@@ -533,7 +533,8 @@ describe("rendering", () => {
 
       // The body is the text column and nothing beside it: no gutter, no
       // segments, no playhead, no per-unit Play.
-      expect(Array.from(body().children).map((child) => child.className)).toEqual(["answer-pane-text"]);
+      expect(body().children).toHaveLength(1);
+      expect(body().firstElementChild!.contains(prose())).toBe(true);
       expect(screen.queryAllByTestId(/^answer-pane-(seg|head|play)-/)).toHaveLength(0);
       // No marking pass of the pane's own: the blocks carry the ▶ layer's marks only.
       expect(prose().querySelector("[data-unit], [data-speaking]")).toBeNull();
@@ -1003,45 +1004,19 @@ describe("rendering", () => {
     });
 
     /**
-     * The pane's surface, read out of the stylesheet that owns it.
-     *
-     * jsdom loads no stylesheet, so `getComputedStyle` here would answer for a
-     * rule it never saw. `cssRule` — the helper the hamburger geometry already
-     * reads `index.css` with — returns one selector's declaration block, refuses
-     * to guess when a selector matches more than one rule, and THROWS when none
-     * matches. That last part is what carries the absence assertions below: "no
-     * border" is trivially true of a rule that was never found, so the parse has
-     * to fail loudly on a renamed selector rather than quietly agree.
+     * The pane's surface. What the utilities paint — the rows' ground, the
+     * four insets, which row takes the slack — is measured in real Chromium by
+     * `AnswerPane.surface.layout.test.tsx` and `AnswerPane.layout.test.tsx`;
+     * what is left here is what the pane writes inline and the DOM order.
      */
     describe("surfaces", () => {
-      /**
-       * The ground a rule paints — the `background` shorthand or the
-       * `background-color` longhand, whichever it declares last — and not a
-       * value hidden behind a comment, which is why the comments come out
-       * before the declarations are split.
-       */
-      const background = (selector: string): string | null => {
-        const declarations = cssRule(selector).replace(/\/\*[\s\S]*?\*\//g, "");
-        // The shorthand OR the `background-color` longhand: a ground painted
-        // with either is a ground, and reading only the shorthand let a
-        // `background-color` on a surface slip past unseen. Last declaration
-        // wins, the way the cascade reads a block top to bottom.
-        const found = [
-          ...declarations.matchAll(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/g),
-        ];
-        return found.length > 0 ? found[found.length - 1][1].trim() : null;
-      };
-
       it("paints the pane on the speech surface, not the terminal ground", () => {
         // Quoted from the token the row paints with (`--speech-surface`, held to
         // the row by `SpeechControlBar.surface.layout.test.tsx`) rather than
         // repeated as a literal, so the two grounds cannot drift apart.
         const row = cssRule(":root").match(/--speech-surface:\s*([^;]+)/)?.[1].trim() ?? null;
         expect(row).not.toBeNull();
-        // The stylesheet leaves the pane transparent, so a body faded by the
-        // project's answer opacity shows the terminal through it; at the
-        // default 100 the pane puts the row's ground back inline.
-        expect(background(".answer-pane")).toBe("transparent");
+        // At the default 100 the pane puts the row's ground back inline.
         renderPane(readySpeech());
         const probe = document.createElement("div");
         probe.style.background = row!;
@@ -1049,88 +1024,10 @@ describe("rendering", () => {
 
         // The body stops painting the xterm's ground under the text. A second,
         // darker surface inside the pane is precisely the card the pane has
-        // stopped being — the text well and the switch row are one ground now,
-        // with the row's hairline for the seam. Painted inline by the pane.
+        // stopped being. Painted inline by the pane.
         expect(screen.getByTestId("answer-pane-body-cell-a").style.background).toBe(
           probe.style.background,
         );
-
-        // Dropping the paint must not have moved the geometry the scroll reads:
-        // the body is still the positioned grid the blocks are measured in.
-        const body = cssRule(".answer-pane-body");
-        expect(body).toMatch(/position:\s*relative/);
-        expect(body).toMatch(/display:\s*grid/);
-
-        // The composer's rows paint the same ground themselves (the pane behind
-        // them is transparent). The composer's FIELD is the exception, deliberately: it
-        // declares the third ground of design.md's three, darker than both, and
-        // `AnswerComposer.send.test.tsx` ("send") reads that out of the stylesheet.
-        expect(background(".answer-pane-hint")).toBe(row);
-      });
-
-      /**
-       * The open pane fills the terminal area.
-       *
-       * A deliberate departure from design.md, which sizes the pane to its
-       * content and fades its bottom edge with a mask so "the terminal underneath
-       * is implied, never announced". Greg read a real answer in a real browser
-       * and asked for the opposite, verbatim: "when I am in answer mode I want
-       * blend all the way to bottom, form on bottom no terminal visible". What he
-       * had was a pane as tall as its text with live terminal output running
-       * underneath the composer — two things to read at once, and the reply box
-       * floating in the middle of the cell.
-       *
-       * jsdom does no layout, so the claim is made where it is written: the four
-       * insets, the absence of a content-sized ceiling, and which single child of
-       * the column is allowed to take the slack.
-       */
-      it("covers the terminal area rather than stopping at its content", () => {
-        const pane = cssRule(".answer-pane").replace(/\/\*[\s\S]*?\*\//g, "");
-
-        // Vacuity guard: every claim here is about a declaration, and
-        // `not.toMatch` is trivially true of an empty block.
-        expect(pane).toMatch(/(^|;)\s*position:\s*absolute/);
-
-        // All four edges. `top: 0` alone is what it already had — the bottom is
-        // the new one, and it is the whole fix.
-        for (const edge of ["top", "right", "bottom", "left"]) {
-          expect(pane).toMatch(new RegExp(`(^|;)\\s*${edge}:\\s*0\\s*(;|$)`));
-        }
-
-        // And nothing that lets it stop short. `max-height: 100%` was what made
-        // it as tall as its content: with all four insets set it is the ceiling
-        // that decides, so leaving it behind would leave the bug behind.
-        expect(pane).not.toMatch(/max-height\s*:/);
-        expect(pane).not.toMatch(/(^|;)\s*height\s*:/);
-
-        // The pane is still the flex column its rows are laid out in.
-        expect(pane).toMatch(/flex-direction:\s*column/);
-      });
-
-      it("gives the slack to the text and pins the rows under it", () => {
-        const body = cssRule(".answer-pane-body").replace(/\/\*[\s\S]*?\*\//g, "");
-
-        // One claimant of the column's free space, and it is the reading area:
-        // a short answer leaves empty ground above the composer rather than
-        // floating the composer up into the middle of the cell, and a long one
-        // scrolls inside the box instead of pushing the composer off the bottom.
-        expect(body).toMatch(/(^|;)\s*flex:\s*1 1 auto\s*(;|$)/);
-        // `min-height: 0` is what lets it shrink below its content — without it
-        // a flex item's floor is its content and the overflow never engages.
-        expect(body).toMatch(/(^|;)\s*min-height:\s*0\s*(;|$)/);
-        expect(body).toMatch(/(^|;)\s*overflow:\s*auto\s*(;|$)/);
-
-        // The rows below it take exactly their own height — neither grows into
-        // the slack the body is claiming.
-        expect(cssRule(".answer-pane-hint")).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
-        expect(cssRule(".answer-pane-composer")).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
-
-        // And the fade is gone with the reason for it. design.md masked the
-        // body's bottom edge so the terminal showing through read as implied;
-        // there is no terminal showing through any more, and a mask over the
-        // last line of an answer that now runs to the composer would simply be
-        // dimming the text.
-        expect(body).not.toMatch(/mask/);
       });
 
       it("lays the body out above the rows it is pinned by", () => {
@@ -1159,7 +1056,7 @@ describe("rendering", () => {
         const rows = Array.from(root.children);
         expect(rows.length).toBeGreaterThan(1);
         expect(rows.indexOf(body)).toBe(0);
-        expect(rows.some((row) => row.classList.contains("answer-pane-hint"))).toBe(true);
+        expect(rows).toContain(screen.getByTestId("answer-pane-hint-cell-a"));
       });
     });
   });

@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preferences } from "../../../preferences/declarations";
 import { writePreference } from "../../../preferences/store";
-import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { __resetAnswerRetryForTests, armRetryOffer, beginRetryTicket, RETRY_OFFER_MS } from "../answerRetry";
 import { __resetAnswerWaitingForTests, beginWaiting, holdAnswer } from "../answerWaiting";
 import { _applyEventForTests, _resetForTests as resetActivityForTests } from "../useTerminalActivityChannel";
@@ -116,27 +115,13 @@ describe("AnswerPane answer opacity", () => {
     expect(body().style.background).toBe(gradient(40));
     // The pane itself is transparent behind the body.
     expect(pane().style.background).toBe("");
-    expect(cssRule(".answer-pane")).toMatch(/background:\s*transparent/);
-    // The composer rows keep the solid ground.
-    for (const selector of [
-      ".answer-pane-composer",
-      ".answer-pane-chip-row",
-      ".answer-pane-grip",
-      ".answer-pane-hint",
-      ".answer-pane-drag",
-      ".answer-pane-retry-row",
-    ]) {
-      expect([selector, cssRule(selector)]).toEqual([
-        selector,
-        expect.stringMatching(/background:\s*#17171d/),
-      ]);
-    }
+    // The composer rows keep the solid ground: they paint it themselves
+    // (`AnswerPane.surface.layout.test.tsx`), the pane behind them does not.
 
     // At 0 the gradient ends fully transparent; the composer stays solid.
     setOpacity(0);
     expect(body().style.background).toBe(gradient(0));
     expect(gradient(0)).toContain("0%, transparent");
-    expect(cssRule(".answer-pane-composer")).toMatch(/background:\s*#17171d/);
   });
 
   it("composer focus without a pending reply makes the body solid", () => {
@@ -275,9 +260,9 @@ describe("AnswerPane answer opacity", () => {
     const row = button.parentElement as HTMLElement;
     // The button is not a bare child of the transparent pane: its gutter is
     // the row's padding, painted with the composer's ground.
-    expect(row.classList.contains("answer-pane-retry-row")).toBe(true);
-    expect(cssRule(".answer-pane-retry-row")).toMatch(/background:\s*#17171d/);
-    expect(cssRule(".answer-pane-retry-row")).toMatch(/padding:\s*0 13px 7px/);
-    expect(cssRule(".answer-pane-retry-enter")).not.toMatch(/margin/);
+    // The ground and gutter, measured, are `AnswerPane.surface.layout.test.tsx`'s.
+    expect(row).not.toBe(pane());
+    expect(row.parentElement).toBe(pane());
+    expect(row.children).toHaveLength(1);
   });
 });

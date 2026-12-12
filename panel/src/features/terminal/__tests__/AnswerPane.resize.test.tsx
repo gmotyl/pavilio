@@ -22,7 +22,6 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cssPx, cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference, writePreference } from "../../../preferences/store";
 import type { Utterance } from "../../speech/types";
@@ -210,7 +209,7 @@ const handle = (): HTMLElement | null => handleFor(SESSION);
 const composerRowFor = (sessionId: string): HTMLElement =>
   screen
     .getByTestId(`answer-pane-composer-${sessionId}`)
-    .closest(".answer-pane-composer") as HTMLElement;
+    .closest('[data-pane-row="composer"]') as HTMLElement;
 
 beforeEach(async () => {
   // jsdom implements none of these
@@ -308,7 +307,7 @@ describe("the answer pane's bottom edge", () => {
     renderPaneFor(SESSION, 0);
 
     // Not the floor, and not "0px": no height at all, which is the only thing
-    // that leaves `.answer-pane`'s bottom inset in force.
+    // that leaves the pane's bottom inset (`PANE`'s `inset-0`) in force.
     expect(pane().style.height).toBe("");
     expect(pane().style.bottom).toBe("");
     // The handle is still there — the pane is resizable, it simply has no
@@ -346,29 +345,8 @@ describe("the answer pane's bottom edge", () => {
     expect(composerRowFor(SIBLING)).toHaveStyle({ height: "140px" });
   });
 
-  /**
-   * The row the handle lives in, read back out of the stylesheet that owns it.
-   *
-   * Both declarations are load-bearing and neither is visible to jsdom, which
-   * does no layout: `position: relative` is what the `PaneResizer` inside the
-   * row is `absolute bottom-0` against — without it the rail escapes to the
-   * nearest positioned ancestor, the pane itself, and lands on the pane's
-   * bottom edge over whatever row is actually there — and `flex: none` is what
-   * stops the 7px row claiming the column's slack from the body above it.
-   *
-   * Gutting this rule to nothing leaves every behavioural test in the terminal
-   * and shell suites green, which is exactly why the claim is made here.
-   */
-  it("gives the drag row its own position and none of the column's slack", () => {
-    const drag = cssRule(".answer-pane-drag").replace(/\/\*[\s\S]*?\*\//g, "");
-
-    expect(drag).toMatch(/(^|;)\s*position:\s*relative\s*(;|$)/);
-    expect(drag).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
-    // The row's own height, and the gesture it advertises — a 7px strip with
-    // no `ns-resize` cursor is a handle nobody can find.
-    expect(drag).toMatch(/(^|;)\s*height:\s*7px\s*(;|$)/);
-    expect(drag).toMatch(/(^|;)\s*cursor:\s*ns-resize\s*(;|$)/);
-  });
+  // The drag row's own position, height and cursor, and that it takes none of
+  // the column's slack, are measured by `AnswerPane.surface.layout.test.tsx`.
 });
 
 /**
@@ -417,48 +395,8 @@ describe("the answer pane's floor", () => {
     expect(dragToFloor()).toBe(ANSWER_PANE_COMPOSER_CHROME + 200 + ANSWER_PANE_BODY_FLOOR);
   });
 
-  /**
-   * The chrome the stylesheet declares, as a LOWER bound. jsdom does no layout,
-   * so this is built from what the CSS declares — every fixed height, padding,
-   * border and margin of the rows it counts, and one font-size of line box per
-   * text row (a line box is never shorter than its font). The chip row is
-   * counted unconditionally: it is always drawn, with at least the `/ skills`
-   * chip in it.
-   */
-  const declaredChrome = (): number => {
-    const pad = (selector: string, side: "top" | "bottom"): number => {
-      const decl = cssRule(selector).replace(/\/\*[\s\S]*?\*\//g, "");
-      const m = /(?:^|;)\s*padding\s*:\s*([^;]+)/.exec(decl);
-      if (!m) throw new Error(`no padding in ${selector}`);
-      const parts = m[1].trim().split(/\s+/).map((v) => Number.parseFloat(v) || 0);
-      const [top, , bottom = top] = parts.length === 1 ? [parts[0], 0, parts[0]] : parts;
-      return side === "top" ? top : bottom;
-    };
-    const chip =
-      pad(".answer-pane-command-chip", "top") +
-      pad(".answer-pane-command-chip", "bottom") +
-      2 + // its 1px border, top and bottom
-      cssPx(".answer-pane-composer-chip", "font-size") +
-      cssPx(".answer-pane-composer-chip", "margin-bottom");
-    const chipRow = pad(".answer-pane-chip-row", "top") + 1 /* seam */ + chip;
-    const hint =
-      pad(".answer-pane-hint", "top") +
-      pad(".answer-pane-hint", "bottom") +
-      cssPx(".answer-pane-hint", "font-size");
-    return (
-      cssPx(".answer-pane-grip", "height") +
-      chipRow +
-      hint +
-      cssPx(".answer-pane-drag", "height")
-    );
-  };
-
-  /** If a row grows in the CSS past what the constant allows, this fails. */
-  it("the chrome constant is at least what the stylesheet declares", () => {
-    const declared = declaredChrome();
-    expect(declared).toBeGreaterThan(60); // vacuity guard: the rows were found
-    expect(ANSWER_PANE_COMPOSER_CHROME).toBeGreaterThanOrEqual(declared);
-  });
+  // That the constant covers the rows it counts, as laid out, is measured by
+  // `AnswerPane.surface.layout.test.tsx`.
 
   it("the pane floor still covers the composer's chrome", () => {
     const { min } = ANSWER_COMPOSER_BOUNDS;
@@ -468,7 +406,7 @@ describe("the answer pane's floor", () => {
       renderPane();
       // The chip row is drawn with nothing attached: the `/ skills` chip and
       // the shortcut chips are always in it, so its height is always chrome.
-      const chipRow = pane().querySelector(".answer-pane-chip-row");
+      const chipRow = pane().querySelector('[data-pane-row="chips"]');
       expect(chipRow, "the chip row is always drawn").not.toBeNull();
       expect(
         chipRow!.querySelector(`[data-testid="answer-pane-skills-chip-${SESSION}"]`),
@@ -482,7 +420,6 @@ describe("the answer pane's floor", () => {
       const floor = dragToFloor();
       expect(floor).toBe(minPaneHeight(field));
       expect(floor).toBe(ANSWER_PANE_COMPOSER_CHROME + field + ANSWER_PANE_BODY_FLOOR);
-      expect(floor).toBeGreaterThanOrEqual(declaredChrome() + field + ANSWER_PANE_BODY_FLOOR);
       cleanup();
     }
   });

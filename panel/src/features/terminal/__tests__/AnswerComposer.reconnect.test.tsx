@@ -29,8 +29,6 @@ import {
   isRetryOffered,
 } from "../answerRetry";
 import { _applyEventForTests, _resetForTests } from "../useTerminalActivityChannel";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 // The pool is somebody else's subject, and jsdom has no socket under any of
 // this. What is replaced is exactly the four entry points this gesture reaches
@@ -834,71 +832,6 @@ describe("pending row", () => {
     fireEvent.keyDown(field(), { key: "Enter" });
   }
 
-  // Walked at test time, exactly as `SpeechControlBar.test.tsx` walks it:
-  // `src/features/terminal/__tests__` → `src/index.css`. Comments are stripped
-  // first — the stylesheet documents every rule, and a comment sitting in front
-  // of one would otherwise be read as part of its selector list.
-  const css = readFileSync(join(__dirname, "..", "..", "..", "index.css"), "utf8").replace(
-    /\/\*[\s\S]*?\*\//g,
-    "",
-  );
-
-  /** The declarations the stylesheet makes for one exact selector, in cascade order. */
-  function declarationsOf(selector: string): Record<string, string> {
-    const merged: Record<string, string> = {};
-    for (const [, selectorList, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (!selectorList.split(",").some((one) => one.trim() === selector)) continue;
-      for (const declaration of body.split(";")) {
-        const at = declaration.indexOf(":");
-        if (at === -1) continue;
-        merged[declaration.slice(0, at).trim()] = declaration.slice(at + 1).trim();
-      }
-    }
-    return merged;
-  }
-
-  /** A design token's value, read off the one `:root` block that defines it. */
-  function tokenValue(name: string): string {
-    const found = css.match(new RegExp(`${name}:\\s*([^;]+);`));
-    if (!found) throw new Error(`no such token in index.css: ${name}`);
-    return found[1].trim();
-  }
-
-  /** WCAG 2.x relative luminance of a `#rrggbb`. */
-  function luminance(hex: string): number {
-    const channel = (at: number): number => {
-      const c = parseInt(hex.slice(at, at + 2), 16) / 255;
-      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-  }
-
-  /** WCAG 2.x contrast ratio between two `#rrggbb` colours. */
-  function contrast(a: string, b: string): number {
-    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-    return (hi + 0.05) / (lo + 0.05);
-  }
-
-  /**
-   * An `rgba(...)` laid over an opaque `#rrggbb`, as the compositor lays it.
-   *
-   * Needed because a translucent background is not a colour anything can be
-   * measured against: WCAG ratios are defined on what the eye receives, which
-   * here is the strip's own ground seen through the tint. Doing the blend in the
-   * test is what makes a nudge to EITHER — the tint's alpha, the accent, the
-   * pane's surface — land as a failure instead of as a shade nobody notices.
-   */
-  function over(rgba: string, backdrop: string): string {
-    const inside = rgba.match(/rgba?\(([^)]+)\)/);
-    if (!inside) throw new Error(`not an rgb/rgba colour: ${rgba}`);
-    const [r, g, b, alpha = 1] = inside[1].split(",").map((part) => Number(part.trim()));
-    const blend = (front: number, at: number): string =>
-      Math.round(front * alpha + parseInt(backdrop.slice(at, at + 2), 16) * (1 - alpha))
-        .toString(16)
-        .padStart(2, "0");
-    return `#${blend(r, 1)}${blend(g, 3)}${blend(b, 5)}`;
-  }
-
   beforeEach(() => {
     __resetPtySubmitForTests();
     __resetComposerDraftsForTests();
@@ -916,7 +849,7 @@ describe("pending row", () => {
   });
 
   describe("the pending row is legible", () => {
-    it("is painted from the stylesheet, not from an inline style", () => {
+    it("is painted by its class, not by an inline style", () => {
       const send = vi.fn((_data: string) => false);
       renderComposer(send);
 
@@ -924,53 +857,16 @@ describe("pending row", () => {
 
       // The row's own colour is `--red`, which is right for a refusal and a lie
       // about a send that is merely in progress — so the pending state needs a
-      // colour of its own. It belongs in the stylesheet beside the rule it
-      // overrides, where the next person changing either can see both.
+      // colour of its own. It belongs in the row's class beside the colour it
+      // overrides (`SEND_STATUS`), where the next person changing either can see
+      // both.
       expect(notice()?.getAttribute("data-state")).toBe("pending");
       expect(notice()?.getAttribute("style")).toBeNull();
-      expect(declarationsOf('.answer-pane-send-failed[data-state="pending"]').color).toBe(
-        "var(--text-secondary)",
-      );
     });
 
-    it("clears WCAG AA against the row's own background", () => {
-      const background = declarationsOf(".answer-pane-send-failed").background;
-      const ink = tokenValue("--text-secondary");
-
-      // 10px JetBrains Mono is normal text by every reading of the large-text
-      // exemption — 18.66px bold or 24px — so the bar is 4.5:1 and not 3:1.
-      // `--text-tertiary`, which this row used to use, measures 3.36:1 here and
-      // fails; `--text-secondary` measures 6.43:1.
-      expect(contrast(ink, background)).toBeGreaterThanOrEqual(4.5);
-      // ...and the failure's own ink has to keep clearing it too: the row is one
-      // element with two states, and moving the pending colour must not be taken
-      // as a licence to leave the other one unmeasured.
-      expect(contrast(tokenValue("--red"), background)).toBeGreaterThanOrEqual(4.5);
-    });
-
-    it("clears WCAG AA for the Retry Enter control on its tinted ground", () => {
-      const rule = declarationsOf(".answer-pane-retry-enter");
-      // Read off the stylesheet by token name and not by literal, so that the
-      // blend below is measuring the colours the button will actually wear: a
-      // rule repainted with some other pair has to arrive here as a mismatch
-      // rather than quietly go on scoring the old one.
-      expect(rule.color).toBe("var(--accent)");
-      expect(rule.background).toBe(
-        "linear-gradient(var(--accent-dim), var(--accent-dim)), #17171d",
-      );
-
-      // `--accent-dim` is 15% accent laid over the button's own #17171d — the
-      // pane behind it is transparent when the body fades, so the ground the
-      // tint used to borrow from `.answer-pane` is stated here, the same one
-      // the notice row above states outright.
-      const ground = over(tokenValue("--accent-dim"), declarationsOf(".answer-pane-send-failed").background);
-
-      // Same bar as the row it sits beside, and for the same reason: 10px
-      // JetBrains Mono is normal text, so 4.5:1 and not 3:1. `--accent`
-      // (#e5a84b) on that composite measures about 6.9:1 — comfortable, and
-      // comfortable only as long as nothing moves either end of it.
-      expect(contrast(tokenValue("--accent"), ground)).toBeGreaterThanOrEqual(4.5);
-    });
+    // Both verdicts' contrast against the row's own ground, and the Retry Enter
+    // control's on its tinted ground, are measured from computed colours in
+    // `AnswerPane.surface.layout.test.tsx`.
   });
 
   describe("the verdict is announced rather than re-labelled in place", () => {

@@ -8,7 +8,7 @@
  * right, and its leader lines would stop at an edge.
  *
  * The answer pane is `position: absolute` inside the terminal-area wrapper
- * (`.answer-pane { inset: 0 }`, and the wrapper is the nearest positioned
+ * (`inset-0`, and the wrapper is the nearest positioned
  * ancestor), so it cannot draw one pixel outside that box. Both controls this
  * legend names — the eye and the transport — are in the speech row, which is
  * the wrapper's PREVIOUS SIBLING in the cell's column. A leader drawn from
@@ -128,13 +128,13 @@ interface Leader {
  * stylesheet parked the box at 82px from a comment that reasoned "56px of row
  * plus its hairline" as though the row's padding were outside its declared
  * height. Preflight makes every box `border-box`, so it is not: the row is 56px
- * in total and a control centred in it is 28px down. `index.css` carries the
+ * in total and a control centred in it is 28px down. `CALLOUT` carries the
  * corrected arithmetic beside the fallback it still needs.
  */
 const LEADER_DROP = 26;
 
 /**
- * The three numbers `index.css` parks the callouts with, and the narrowest cell
+ * The three numbers `CALLOUT` parks the callouts with, and the narrowest cell
  * that can hold both of them.
  *
  * WHY THIS IS MEASURED AND NOT A MEDIA QUERY. It was `@media (max-width: 520px)`
@@ -153,11 +153,48 @@ const LEADER_DROP = 26;
  * The gutter is the only free number here: two boxes that merely touch read as
  * one wide box, and 16px is the smallest gap that still reads as two.
  */
-const CALLOUT_INSET = 10;
-const CALLOUT_MAX_WIDTH = 190;
+export const CALLOUT_INSET = 10;
+export const CALLOUT_MAX_WIDTH = 190;
 const CALLOUT_GUTTER = 16;
 export const BOTH_CALLOUTS_MIN_CELL =
   CALLOUT_INSET * 2 + CALLOUT_MAX_WIDTH * 2 + CALLOUT_GUTTER;
+
+/*
+ * The overlay covers the whole cell (`inset-0` against the cell root), above
+ * the answer pane's 4: it is drawn over the wave and reaches across the row.
+ * IT MUST NOT EAT THE PRESS IT IS TEACHING: a pointer-catching sheet here would
+ * swallow the click on the eye, so the root is transparent to the pointer and
+ * only the callouts take it back.
+ */
+const LEGEND = "absolute inset-0 z-6 pointer-events-none";
+
+/* `overflow-visible` because a leader leaves this box by construction. */
+const LEADS = "absolute inset-0 w-full h-full overflow-visible pointer-events-none";
+const LEAD = "fill-none stroke-(--accent) [stroke-width:1.4] [stroke-dasharray:3_3] opacity-75";
+
+/*
+ * A callout's `top` is written inline at its own leader's start point, so the
+ * line and the box cannot disagree. 54px is the fallback for an UNMEASURED
+ * control only: the row is 56px in total (border-box), a control's centre is
+ * 28px down, and the band starts a `LEADER_DROP` below that.
+ *
+ * Parked at the two ends on `data-leader` — the side each control is on. The
+ * insets and the max width are `CALLOUT_INSET` and `CALLOUT_MAX_WIDTH`, which
+ * `BOTH_CALLOUTS_MIN_CELL` is built from. Solo (`data-solo`), the eye's callout
+ * spans the cell instead of keeping the width it would have shared.
+ *
+ * A short arrival, once, so the pair reads as one thing appearing; none under
+ * reduced motion.
+ */
+const CALLOUT =
+  "absolute top-[54px] max-w-[190px] py-[6px] px-[10px] rounded-[6px] bg-(--bg-elevated) " +
+  "border border-(--border-strong) text-(--text-secondary) text-[11px] leading-[1.45] " +
+  "[box-shadow:0_6px_20px_rgba(0,0,0,0.55)] pointer-events-auto animate-legend-in motion-reduce:animate-none " +
+  "data-[leader=transport]:left-[10px] data-[leader=eye]:right-[10px] " +
+  "data-[solo=1]:max-w-none data-[solo=1]:left-[10px] data-[solo=1]:right-[10px]";
+
+const CALLOUT_TITLE =
+  "block mb-[2px] text-(--accent) text-[10px] font-semibold tracking-[0.07em] uppercase";
 
 export function BootLegend({ sessionId }: BootLegendProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -261,7 +298,7 @@ export function BootLegend({ sessionId }: BootLegendProps) {
   return (
     <div
       ref={rootRef}
-      className="boot-legend"
+      className={LEGEND}
       data-testid={`boot-legend-${sessionId}`}
       // Announced as one thing, and as an aside rather than an alert: the cell
       // has just been asked to start an agent, and a status the screen reader
@@ -269,11 +306,11 @@ export function BootLegend({ sessionId }: BootLegendProps) {
       role="note"
       aria-label="What the controls in this cell do"
     >
-      {/* The leaders. `overflow: visible` in the stylesheet, because a curve
+      {/* The leaders. `overflow-visible` (`LEADS`), because a curve
           drawn from a callout up into the row leaves this box's top edge by
           construction — the row is ABOVE the overlay's content area and the
           line has to be allowed out. */}
-      <svg className="boot-legend-leads" aria-hidden="true">
+      <svg className={LEADS} aria-hidden="true">
         {leaders.map((leader) => {
           // A leader for a callout that is not on screen would be a line from
           // nowhere to a control nothing names.
@@ -289,12 +326,14 @@ export function BootLegend({ sessionId }: BootLegendProps) {
             <g key={leader.key}>
               {start && leader.end ? (
                 <path
+                  className={LEAD}
                   data-testid={`boot-legend-lead-${sessionId}-${leader.key}`}
                   data-leads-to={leader.target}
                   d={`M ${start.x} ${start.y} L ${leader.end.x} ${leader.end.y}`}
                 />
               ) : null}
               <circle
+                className="fill-(--accent)"
                 data-testid={`boot-legend-dot-${sessionId}-${leader.key}`}
                 // WHICH CONTROL THIS LINE ENDS ON, recorded on the element that
                 // ends on it. jsdom lays nothing out, so this — not a
@@ -308,7 +347,7 @@ export function BootLegend({ sessionId }: BootLegendProps) {
                 r={3}
                 // No `animationDelay` here. There was one — staggering two
                 // arrivals "so the two lines do not animate in lockstep" — and
-                // it was dead: no rule gives `.boot-legend-leads circle` an
+                // it was dead: nothing gives a leader's dot an
                 // animation-name, so there was nothing to delay. The legend's
                 // one animation is the callouts' arrival, which already reads
                 // as the pair appearing together.
@@ -323,25 +362,25 @@ export function BootLegend({ sessionId }: BootLegendProps) {
         return (
           <div
             key={callout.key}
-            className="boot-legend-callout"
+            className={CALLOUT}
             data-testid={`boot-legend-callout-${sessionId}-${callout.key}`}
-            // The stylesheet parks the two boxes at the ends of the row on this
+            // `CALLOUT` parks the two boxes at the ends of the row on this
             // attribute — left for the transport, right for the eye — which is
             // the side each control is actually on.
             data-leader={callout.key}
             data-leads-to={callout.target}
             // ...and this is the eye's callout standing alone in a cell too
-            // narrow for two, which the stylesheet answers by letting it span.
+            // narrow for two, which `CALLOUT` answers by letting it span.
             data-solo={roomForBoth ? undefined : "1"}
             // WHERE THE BAND IS, from the measurement rather than from a
-            // constant in the stylesheet. The box's top edge is the leader's
+            // constant in `CALLOUT`. The box's top edge is the leader's
             // start point, so the line always arrives at the box — see
             // `LEADER_DROP`, and the 18px gap that made this necessary. An
-            // unmeasured control leaves the stylesheet's fallback in place,
+            // unmeasured control leaves `CALLOUT`'s fallback in place,
             // which is the only case where the two can be written down apart.
             style={end ? { top: end.y + LEADER_DROP } : undefined}
           >
-            <b>{callout.title}</b>
+            <b className={CALLOUT_TITLE}>{callout.title}</b>
             {callout.body}
           </div>
         );

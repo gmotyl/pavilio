@@ -14,14 +14,11 @@
  *   others never change a cell's activity, so `idle` throughout is what the
  *   real channel would have answered them too.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cssRule } from "../../shell/__tests__/hamburgerGeometry";
 import { preferences } from "../../../preferences/declarations";
 import { __resetPreferenceStoreForTests, writePreference } from "../../../preferences/store";
 import type { GridSpeech } from "../../speech/types";
@@ -34,6 +31,8 @@ import type { SessionMeta } from "../useTerminalSessions";
 import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
 import { onSubmitted, readySpeech, renderComposer, renderPane } from "./answerPane.harness";
 import { __resetComposerDraftsForTests } from "../composerDrafts";
+
+const COMPOSER_ROW = '[data-pane-row="composer"]';
 
 
 // One of the draft tests puts a real answer under the cursor, which mounts the
@@ -174,10 +173,13 @@ describe("send", () => {
   const sendButton = (): HTMLButtonElement =>
     screen.getByRole("button", { name: "Send to terminal" }) as HTMLButtonElement;
 
-  /** The pane's rows, top to bottom, by the class each one is known by. */
+  /** The pane's rows, top to bottom, by the `data-pane-row` each one carries. */
   function regionOrder(): string[] {
     const root = screen.getByTestId("answer-pane-cell-a");
-    return Array.from(root.children).map((row) => row.className.split(/\s+/)[0]);
+    const body = screen.getByTestId("answer-pane-body-cell-a");
+    return Array.from(root.children).map((row) =>
+      row === body ? "body" : (row.getAttribute("data-pane-row") ?? row.tagName),
+    );
   }
 
   /** The project every cell in this file belongs to — the composer height's scope. */
@@ -382,7 +384,7 @@ describe("send", () => {
       // Two rows to start — `MOBILE_COMPOSER_MIN_ROWS`, the auto-grow floor —
       // laid out by the viewport rather than by the stored height.
       expect(field().rows).toBe(2);
-      expect(field().closest(".answer-pane-composer")).not.toHaveStyle({ height: "140px" });
+      expect(field().closest(COMPOSER_ROW)).not.toHaveStyle({ height: "140px" });
     });
 
     it("sends what was typed, untrimmed", async () => {
@@ -407,7 +409,7 @@ describe("send", () => {
       // `preferences.answerComposerHeight` declares 62, and an unstored pane has
       // to open at it: two lines plus the field's padding, which is the shape the
       // BOUNDS floor is reasoned from.
-      expect(field().closest(".answer-pane-composer")).toHaveStyle({ height: "62px" });
+      expect(field().closest(COMPOSER_ROW)).toHaveStyle({ height: "62px" });
       expect(grip()).toHaveAttribute("aria-valuenow", "62");
     });
 
@@ -416,7 +418,7 @@ describe("send", () => {
       renderPane();
 
       expect(grip()).toBeInTheDocument();
-      expect(field().closest(".answer-pane-composer")).toHaveStyle({ height: "140px" });
+      expect(field().closest(COMPOSER_ROW)).toHaveStyle({ height: "140px" });
       expect(grip()).toHaveAttribute("aria-valuenow", "140");
     });
 
@@ -592,8 +594,8 @@ describe("send", () => {
      * textarea with the switch row UNDER it, no send button, and no key hint.
      * design.md puts the switches above the composer, gives the field a well of
      * its own, and ends the pane on a hint line — an order these tests read off
-     * the DOM, and a well they read out of the stylesheet, because jsdom does no
-     * layout and loads no CSS.
+     * the DOM; the well and the grounds are measured in real Chromium by
+     * `AnswerPane.surface.layout.test.tsx`.
      */
     describe("the designed shape", () => {
       it("lays the pane's rows out in the design's order", () => {
@@ -613,14 +615,7 @@ describe("send", () => {
         // The chip row is a row of its own between the grip and the field's row,
         // outside the height the grip drags — see "keeps the chip row out of the
         // dragged height" below.
-        expect(regionOrder()).toEqual([
-          "answer-pane-body",
-          "answer-pane-grip",
-          "answer-pane-chip-row",
-          "answer-pane-composer",
-          "answer-pane-hint",
-          "answer-pane-drag",
-        ]);
+        expect(regionOrder()).toEqual(["body", "grip", "chips", "composer", "hint", "drag"]);
       });
 
       it("keeps the chip row out of the dragged height", () => {
@@ -631,45 +626,14 @@ describe("send", () => {
         // the default 62px, less than one line. It sits above that row instead,
         // in a row that takes its own height.
         const chip = screen.getByRole("button", { name: "/ skills" });
-        expect(chip.closest(".answer-pane-composer")).toBeNull();
-        expect(chip.closest(".answer-pane-chip-row")).not.toBeNull();
-        const row = cssRule(".answer-pane-chip-row").replace(/\/\*[\s\S]*?\*\//g, "");
-        expect(row).toMatch(/(^|;)\s*flex:\s*none\s*(;|$)/);
-        expect(row).not.toMatch(/(^|;)\s*(min-|max-)?height\s*:/);
+        expect(chip.closest(COMPOSER_ROW)).toBeNull();
+        expect(chip.closest('[data-pane-row="chips"]')).not.toBeNull();
+        // That a taller field leaves the chip row's height alone is measured in
+        // `AnswerPane.surface.layout.test.tsx`.
       });
 
-      it("never lets the grip squeeze the field below one line", () => {
-        // Stored far below the floor: the row clamps to BOUNDS.min.
-        writePreference(preferences.answerComposerHeight, 1, PROJECT);
-        renderPane();
-        const row = field().closest(".answer-pane-composer") as HTMLElement;
-        const rowHeight = Number.parseFloat(row.style.height);
-
-        // One line of the field, read out of the stylesheet — its line box, its
-        // vertical padding and its border — plus the row's own vertical padding,
-        // which the stored height pays for too.
-        const decl = (selector: string, property: string): string => {
-          const found = cssRule(selector)
-            .replace(/\/\*[\s\S]*?\*\//g, "")
-            .match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`));
-          if (!found) throw new Error(`no ${property} in ${selector}`);
-          return found[1].trim();
-        };
-        const vertical = (shorthand: string): number => {
-          const [top, , bottom = top] = shorthand.split(/\s+/).map(Number.parseFloat);
-          return top + bottom;
-        };
-        const fieldLine =
-          Number.parseFloat(decl(".answer-pane-composer-field", "font-size")) *
-            Number.parseFloat(decl(".answer-pane-composer-field", "line-height")) +
-          vertical(decl(".answer-pane-composer-field", "padding")) +
-          2 * Number.parseFloat(decl(".answer-pane-composer-field", "border"));
-        const floor = fieldLine + vertical(decl(".answer-pane-composer", "padding"));
-
-        expect(rowHeight).toBeGreaterThanOrEqual(floor);
-        // And the declared default opens above that floor too.
-        expect(preferences.answerComposerHeight.default).toBeGreaterThanOrEqual(floor);
-      });
+      // "Never lets the grip squeeze the field below one line" is measured in
+      // `AnswerPane.surface.layout.test.tsx`, against the field's laid-out line.
 
       it("the field's placeholder says the reply goes to the terminal", () => {
         renderPane();
@@ -717,11 +681,7 @@ describe("send", () => {
         // row goes with them, for the reason the grip does: the pane is laid out
         // by the viewport there, and a 7px rail is a thumb's width from the
         // scroll it borders.
-        expect(regionOrder()).toEqual([
-          "answer-pane-body",
-          "answer-pane-chip-row",
-          "answer-pane-composer",
-        ]);
+        expect(regionOrder()).toEqual(["body", "chips", "composer"]);
         expect(grip()).toBeNull();
         expect(field().rows).toBe(2);
         // The button is the one control that does NOT go away with the keyboard
@@ -736,84 +696,13 @@ describe("send", () => {
           "ENTER SENDS · SHIFT+ENTER NEWLINE · ESC CLOSES THE ANSWER",
         );
 
-        // The hint and the grip paint the pane's own ground — the speech row's;
-        // the pane box itself is transparent behind a faded body — rather than
-        // the field's well, which is what keeps the composer reading as one box
-        // inside the surface instead of three stacked strips.
-        const surface = cssRule(":root").match(/--speech-surface:\s*([^;]+)/)?.[1].trim();
-        // Vacuity guard: an undeclared ground would make the matches below vacuous.
-        expect(surface).toBeTruthy();
-        expect(cssRule(".answer-pane-hint")).toMatch(
-          new RegExp(`background:\\s*${surface}\\s*(;|$)`, "m"),
-        );
-        expect(cssRule(".answer-pane-grip")).toMatch(
-          new RegExp(`background:\\s*${surface}\\s*(;|$)`, "m"),
-        );
+        // The hint and the grip paint the pane's own ground — the speech row's —
+        // measured in `AnswerPane.surface.layout.test.tsx`.
       });
     });
 
-    /**
-     * The composer's ground, read out of the stylesheet that owns it.
-     *
-     * `AnswerPane.test.tsx` says the composer "is darker than both of the other
-     * two" and points here for the reading; this is that reading. jsdom loads no
-     * stylesheet, so `getComputedStyle` would answer for a rule it never saw —
-     * `cssRule` returns one selector's declaration block, throws when none
-     * matches and refuses to guess when several do, which is what keeps a rename
-     * from turning these into assertions about nothing.
-     */
-    describe("the third ground", () => {
-      /** The ground a rule paints, comments out of the way first. */
-      const ground = (selector: string): string => {
-        const declarations = cssRule(selector).replace(/\/\*[\s\S]*?\*\//g, "");
-        const found = [
-          ...declarations.matchAll(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/g),
-        ];
-        if (found.length === 0) throw new Error(`${selector} paints no ground`);
-        return found[found.length - 1][1].trim();
-      };
-
-      /** Rec. 709 relative luminance of a `#rrggbb`, 0 (black) to 255 (white). */
-      const luminance = (hex: string): number => {
-        const n = Number.parseInt(hex.slice(1), 16);
-        return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
-      };
-
-      /**
-       * The xterm's own ground, read out of the module that hands it to the
-       * terminal rather than repeated here as a literal. Importing
-       * `terminalInstances` for it would pull xterm — and that module's
-       * window/document listeners — into a file about a textarea, so the value is
-       * read the way `cssRule` reads the stylesheet: from the file that owns it,
-       * throwing rather than defaulting if it has moved.
-       */
-      const xtermGround = (): string => {
-        const src = readFileSync(resolve("src/features/terminal/terminalInstances.ts"), "utf8");
-        const found = src.match(/export const THEME = \{\s*background:\s*"(#[0-9a-fA-F]{6})"/);
-        if (!found) throw new Error("no THEME.background in terminalInstances.ts");
-        return found[1];
-      };
-
-      it("paints a ground darker than the pane's and the xterm's", () => {
-        // The well is the FIELD's, not the whole row's. design.md's composer row
-        // paints the speech ground and the box you type into is the darker one
-        // inside it — which is also what makes the send button read as part of
-        // the surface rather than as part of the input. The claim itself is
-        // unchanged: three grounds, and yours is the darkest of them.
-        const composer = ground(".answer-pane-composer-field");
-        expect(composer).toBe("#101014");
-
-        // Darker than BOTH, not merely different from them: the pane and the
-        // speech bar share `#17171d`, the cell keeps the xterm's own, and what
-        // YOU type is neither agent nor shell.
-        // The pane box is transparent behind a faded body; its rows paint the
-        // ground, so the hint row is where the pane's ground is read.
-        const pane = ground(".answer-pane-hint");
-        expect(pane).toBe("#17171d");
-        expect(luminance(composer)).toBeLessThan(luminance(pane));
-        expect(luminance(composer)).toBeLessThan(luminance(xtermGround()));
-      });
-    });
+    // The third ground — the field darker than both the pane's and the xterm's
+    // — is measured in `AnswerPane.surface.layout.test.tsx`.
   });
 });
 
@@ -822,7 +711,7 @@ describe("send", () => {
  * rows, and desktop's grip-driven height is left entirely alone.
  *
  * jsdom does no real layout, so `scrollHeight` reports `0` for every element
- * forever and `getComputedStyle` never resolves the stylesheet's unitless
+ * forever and `getComputedStyle` never resolves the field's unitless
  * `line-height: 1.5` into a pixel value the way a real engine does — the two
  * numbers the effect under test actually reads. Both are stubbed here rather
  * than asserted against a real render: `scrollHeight` as a getter on
@@ -835,8 +724,7 @@ describe("send", () => {
 describe("autogrow", () => {
   const SESSION = "cell-a";
 
-  const isField = (element: Element): boolean =>
-    element.classList.contains("answer-pane-composer-field");
+  const isField = (element: Element): boolean => element.hasAttribute("data-composer-field");
 
   /**
    * What the field's `scrollHeight` reports — the browser's own measurement of
