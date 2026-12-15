@@ -203,6 +203,24 @@ describe("ProjectView — archived project", () => {
     expect(screen.queryByTestId("archived-banner")).toBeNull();
   });
 
+  it("a listed project offers the Todo tab", async () => {
+    archived = false;
+    listed = true;
+    renderAt(`/project/${NAME}`);
+    await waitFor(() => expect(tabLink(`/project/${NAME}/iterm`)).not.toBeNull());
+    expect(tabLink(`/project/${NAME}/todo`)).not.toBeNull();
+  });
+
+  it("an unlisted, unarchived name offers no Todo tab (the page would stay empty)", async () => {
+    archived = false;
+    listed = false;
+    renderAt(`/project/${NAME}`);
+    // The detail answered "not archived": terminals and the rest of the tabs are offered.
+    await waitFor(() => expect(tabLink(`/project/${NAME}/iterm`)).not.toBeNull());
+    expect(tabLink(`/project/${NAME}/plans`)).not.toBeNull();
+    expect(tabLink(`/project/${NAME}/todo`)).toBeNull();
+  });
+
   it("section tabs list the archived project's files, not a live namesake's", async () => {
     indexRows = [
       { relativePath: `archived/${NAME}/notes/2026-09-01-kickoff.md`, project: NAME, modified: 2, archived: true },

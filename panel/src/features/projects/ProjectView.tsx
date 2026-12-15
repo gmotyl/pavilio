@@ -213,12 +213,14 @@ export default function ProjectView() {
     hasRepos,
     hasWiki,
     archived,
+    // TodoTab mounts only for a listed project, so only a listed one is offered the tab.
+    listed: isListed,
     todoCount,
   });
 
   useBreadcrumbActions(
     <ProjectTabsMenu tabs={tabs} activeTab={activeTab} />,
-    [name, section, hasRepos, hasWiki, archived, todoCount],
+    [name, section, hasRepos, hasWiki, archived, isListed, todoCount],
   );
 
   // Same predicate the detail pane already branches on, guarded by the same

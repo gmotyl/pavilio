@@ -131,4 +131,14 @@ describe("the Todo tab", () => {
     expect(labels).not.toContain("Todo");
     expect(labels).not.toContain("todo");
   });
+
+  it("offers Todo only for listed projects", () => {
+    const labels = (listed: boolean) =>
+      renderHook(() =>
+        useProjectTabs({ projectName: PROJECT, section: undefined, hasRepos: false, listed }),
+      ).result.current.tabs.map((t) => t.label);
+    expect(labels(true)).toContain("Todo");
+    // A session-only or unlisted name: no Todo tab, every other tab unchanged.
+    expect(labels(false)).toEqual(labels(true).filter((l) => l !== "Todo"));
+  });
 });
