@@ -64,19 +64,23 @@ export function useTodoCount(project: string | undefined): number | undefined {
  * list and sets `error`, so the tab can show a Retry line over the rows it already has.
  */
 export function useTodo(projectName: string) {
-  const [data, setData] = useState<TodoListResponse | null>(null);
+  // Each list and error is stored with the project it belongs to. On a project switch the old
+  // ones are still in state until the reset effect runs; returning them only when they match
+  // `projectName` keeps that first render from showing (or launching) another project's rows.
+  const [stored, setStored] = useState<{ project: string; list: TodoListResponse } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [storedError, setStoredError] = useState<{ project: string; message: string } | null>(null);
   // Only the latest request may land.
   const latest = useRef(0);
-  // The project the current `data` was loaded for: on a project switch the old list is still
-  // in state for one render, and its count must not land under the new project.
-  const listProject = useRef<string | null>(null);
   // Closes in flight: any list that lands meanwhile was read before the close went through.
   const closing = useRef(new Set<string>());
   // Closed ids, each with the last request number issued before its close succeeded: a list from
   // one of those requests was read before the close and must not bring the row back.
   const closed = useRef(new Map<string, number>());
+
+  const mine = stored?.project === projectName;
+  const data = mine ? stored.list : null;
+  const error = storedError?.project === projectName ? storedError.message : null;
 
   const refresh = useCallback(async () => {
     const id = ++latest.current;
@@ -93,16 +97,24 @@ export function useTodo(projectName: string) {
       const res = await apiGet<TodoListResponse>(`/api/todo/${encodeURIComponent(projectName)}`);
       if (!current()) return;
       const list = res.status === "ok" ? { ...res, tasks: res.tasks.filter((t) => !staleClosed(t.id)) } : res;
-      listProject.current = projectName;
-      setData(list);
-      setError(null);
+      setStored({ project: projectName, list });
+      setStoredError(null);
       publishCount(projectName, list.status === "ok" ? list.tasks.length : undefined);
     } catch (e) {
-      if (current()) setError(e instanceof Error ? e.message : String(e));
+      if (current()) setStoredError({ project: projectName, message: e instanceof Error ? e.message : String(e) });
     } finally {
       if (current()) setLoading(false);
     }
   }, [projectName]);
+
+  /** Applies `edit` to this project's ok list; any other stored list is left alone. */
+  const editList = useCallback(
+    (edit: (list: Extract<TodoListResponse, { status: "ok" }>) => TodoListResponse) =>
+      setStored((prev) =>
+        prev?.project === projectName && prev.list.status === "ok" ? { ...prev, list: edit(prev.list) } : prev,
+      ),
+    [projectName],
+  );
 
   /**
    * Closes a todo optimistically: the row leaves the list at once and comes back in its
@@ -115,7 +127,7 @@ export function useTodo(projectName: string) {
       const index = before.tasks.findIndex((t) => t.id === id);
       if (index < 0) return;
       const removed = before.tasks[index]!;
-      setData((prev) => (prev?.status === "ok" ? { ...prev, tasks: prev.tasks.filter((t) => t.id !== id) } : prev));
+      editList((list) => ({ ...list, tasks: list.tasks.filter((t) => t.id !== id) }));
       const closingIds = closing.current;
       closingIds.add(id);
       try {
@@ -127,36 +139,35 @@ export function useTodo(projectName: string) {
         if (closingIds === closing.current) closed.current.set(id, latest.current);
       } catch (e) {
         closingIds.delete(id);
-        // Not into another project's list (switched meanwhile), and not twice (a refresh brought it back).
-        const sameProject = listProject.current === projectName;
-        setData((prev) => {
-          if (!sameProject || prev?.status !== "ok" || prev.tasks.some((t) => t.id === id)) return prev;
-          const tasks = [...prev.tasks];
+        // Not into another project's list (editList checks the owner), and not twice (a refresh brought it back).
+        editList((list) => {
+          if (list.tasks.some((t) => t.id === id)) return list;
+          const tasks = [...list.tasks];
           tasks.splice(Math.min(index, tasks.length), 0, removed);
-          return { ...prev, tasks };
+          return { ...list, tasks };
         });
         throw new Error(closeFailure(e));
       }
     },
-    [data, projectName],
+    [data, editList, projectName],
   );
 
   // The tab count follows the rows: an optimistic close lowers it, a rollback restores it.
   useEffect(() => {
-    if (data?.status === "ok" && listProject.current === projectName) publishCount(projectName, data.tasks.length);
+    if (data?.status === "ok") publishCount(projectName, data.tasks.length);
   }, [data, projectName]);
 
   useEffect(() => {
-    // Another project's list must never show under this one.
-    listProject.current = null;
+    // A fresh project starts with no close bookkeeping and no list of its own.
     closing.current = new Set();
     closed.current = new Map();
-    setData(null);
-    setError(null);
+    setStored(null);
+    setStoredError(null);
     refresh();
   }, [refresh]);
 
-  return { data, loading, error, refresh, close };
+  // Until this project's list lands, the hook reads as loading.
+  return { data, loading: loading || (!mine && Boolean(projectName) && !error), error, refresh, close };
 }
 
 /** Why a close failed, as the alert says it. */

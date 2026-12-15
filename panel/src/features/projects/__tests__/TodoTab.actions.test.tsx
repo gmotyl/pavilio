@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useLayoutEffect } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
@@ -311,6 +312,40 @@ describe("TodoTab actions", () => {
     await waitFor(() => expect((screen.getByTestId("todo-refresh") as HTMLButtonElement).disabled).toBe(false));
     expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
     expect(count()).toBe("2");
+  });
+
+  it("the first render after a project switch shows none of the previous project's rows", async () => {
+    const A = "first-render-a";
+    const B = "first-render-b";
+    routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, ARCHIVE]));
+    routes[`GET /api/todo/${B}`] = () => new Promise<Response>(() => {});
+    // Runs in the commit, before passive effects: it sees exactly what the first render put on screen.
+    const seen: Array<{ project: string; rows: number; runs: number }> = [];
+    function Probe({ project }: { project: string }) {
+      useLayoutEffect(() => {
+        seen.push({
+          project,
+          rows: screen.queryAllByTestId("todo-row").length,
+          runs: screen.queryAllByTestId("todo-run").length,
+        });
+      });
+      return null;
+    }
+    function View({ project }: { project: string }) {
+      return (
+        <>
+          <TodoTab projectName={project} />
+          <Probe project={project} />
+        </>
+      );
+    }
+    const { rerender } = render(<View project={A} />);
+    await screen.findAllByTestId("todo-row");
+
+    rerender(<View project={B} />);
+    const onB = seen.filter((s) => s.project === B);
+    expect(onB.length).toBeGreaterThan(0);
+    expect(onB.every((s) => s.rows === 0 && s.runs === 0)).toBe(true);
   });
 
   it("Open links to the task in a new tab", async () => {
