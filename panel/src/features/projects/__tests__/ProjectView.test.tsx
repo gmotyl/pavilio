@@ -18,6 +18,13 @@ vi.mock("../../repos/ReposTab", async (importOriginal) => {
   };
 });
 
+// The todo tab is covered by its own suite; here it only has to mount.
+vi.mock("../TodoTab", () => ({
+  TodoTab: (props: { projectName: string }) => (
+    <div data-testid="todo-tab" data-project={props.projectName} />
+  ),
+}));
+
 /**
  * The floating action is handed to the shell through a context rather than
  * rendered where it is declared, so a bare `render(<ProjectView/>)` would show
@@ -84,6 +91,13 @@ describe("ProjectView layout", () => {
     expect(tab.getAttribute("data-project")).toBe("pavilio");
     // No compact/wide toggle anywhere, floating slot included.
     expect(screen.queryByTestId("wide-toggle")).toBeNull();
+  });
+
+  it("todo section renders TodoTab", async () => {
+    renderReposTab("", "todo");
+    const tab = await screen.findByTestId("todo-tab");
+    expect(tab.getAttribute("data-project")).toBe("pavilio");
+    expect(screen.queryByTestId("repos-tab")).toBeNull();
   });
 
   it("repos tab renders ReposTab without the legacy overlay or toggle", async () => {

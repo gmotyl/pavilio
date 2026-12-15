@@ -155,6 +155,17 @@ describe("ProjectView — archived project", () => {
     );
   });
 
+  it("archived todo URL redirects to overview", async () => {
+    renderAt(`/project/${NAME}/todo`);
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(`/project/${NAME}`),
+    );
+    expect(await screen.findByTestId("archived-banner")).toBeTruthy();
+    expect(tabLink(`/project/${NAME}/todo`)).toBeNull();
+    // The Todo tab never mounted, so no Todoist request went out.
+    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/todo/"))).toBe(false);
+  });
+
   it("restore turns the view live without changing the URL", async () => {
     renderAt(`/project/${NAME}/notes`);
     const banner = await screen.findByTestId("archived-banner");

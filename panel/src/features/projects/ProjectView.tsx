@@ -47,7 +47,7 @@ import { useProjectTodayMinutes } from "../time/TimeTrackingProvider";
 
 
 /** Tabs an archived project hides; their URLs fall back to the overview. */
-const ARCHIVED_HIDDEN_SECTIONS = new Set(["iterm", "repos"]);
+const ARCHIVED_HIDDEN_SECTIONS = new Set(["iterm", "repos", "todo"]);
 
 /** Sidebar headings read like the sibling tabs ("Plans", "Context"). */
 const sectionTitle = (section: string) =>
@@ -312,7 +312,7 @@ export default function ProjectView() {
       {/* Plans tab — legacy plan files plus coordinated OpenSpec changes */}
       {section === "plans" && <PlansTab projectName={name || ""} archived={archived} />}
 
-      {/* Todo tab — the project's todos (hidden for archived projects) */}
+      {/* Todo tab — the project's todos (an archived project's /todo redirects to the overview) */}
       {section === "todo" && !archived && <TodoTab projectName={name || ""} />}
 
       {/* Wiki tab — the project's LLM wiki, read-only (only listed with wiki/) */}
