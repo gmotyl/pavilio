@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TodoAuthError, todoistProvider } from "../provider.js";
+import { TodoAuthError, compareTodos, todoistProvider, type TodoTask } from "../provider.js";
 
 const KEY = "secret-todoist-key-123";
 const BASE = "https://api.todoist.com/api/v1";
@@ -339,6 +339,30 @@ describe("todoistProvider", () => {
       // Zoned datetimes show their local time; a plain date has none.
       const times = Object.fromEntries(tasks.map((t) => [t.id, t.due?.time]));
       expect(times).toEqual({ z: "00:30", o: "02:30", f: "23:30", d: undefined });
+    } finally {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    }
+  });
+
+  it("compareTodos orders zoned datetimes by their local day and time", () => {
+    const savedTz = process.env.TZ;
+    process.env.TZ = "Europe/Warsaw";
+    try {
+      const t = (id: string, date: string): TodoTask => ({
+        id,
+        title: id,
+        description: "",
+        priority: 4,
+        commentCount: 0,
+        section: "s",
+        labels: [],
+        url: "",
+        due: { date, isOverdue: false, isToday: false },
+      });
+      // 23:30 UTC on the 10th is 00:30 on the 11th in Warsaw: after the 11th's all-day task.
+      const list = [t("late", "2031-03-11T01:00:00"), t("zoned", "2031-03-10T23:30:00Z"), t("day", "2031-03-11"), t("prev", "2031-03-10T23:00:00")];
+      expect([...list].sort(compareTodos).map((x) => x.id)).toEqual(["prev", "day", "zoned", "late"]);
     } finally {
       if (savedTz === undefined) delete process.env.TZ;
       else process.env.TZ = savedTz;

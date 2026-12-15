@@ -12,6 +12,7 @@ import {
 import { readTodoKey } from "../lib/todo/mcpKey.js";
 import {
   TodoAuthError,
+  compareTodos,
   todoistProvider,
   type TodoProvider,
   type TodoTask,
@@ -54,7 +55,8 @@ interface Loaded {
 
 /**
  * The project's todos: prefix-matching open tasks from its read sections, titles
- * stripped. With `ensureWrite`, the Todoist project and write section are created
+ * stripped, sorted by due date then priority (compareTodos). With `ensureWrite`,
+ * the Todoist project and write section are created
  * when missing (a section failure becomes a warning); without it nothing is
  * created and a missing Todoist project yields null. Read sections that do not
  * exist are skipped.
@@ -100,7 +102,8 @@ async function loadReadSet(
     : [];
   const tasks = raw
     .filter((t) => matchesPrefix(t.title, project))
-    .map((t) => ({ ...t, title: stripPrefix(t.title, project) }));
+    .map((t) => ({ ...t, title: stripPrefix(t.title, project) }))
+    .sort(compareTodos);
   return {
     projectId,
     set: { writeSection, sectionUrl: projectUrl(projectId), sections, tasks, ...(warning ? { warning } : {}) },

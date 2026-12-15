@@ -160,6 +160,36 @@ describe("todo routes", () => {
     expect(res.body.tasks).toEqual([{ ...timed, title: "A" }]);
   });
 
+  it("sorts by due day and time (all-day first within a day), then priority, no date last", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const t = (id: string, section: string, priority: TodoTask["priority"], date?: string): TodoTask => ({
+      ...task(id, `[pavilio] ${id}`, section),
+      priority,
+      ...(date ? { due: { date, isOverdue: false, isToday: false } } : {}),
+    });
+    const tasks = {
+      "s-ws": [
+        t("A", "workspace", 1),
+        t("B", "workspace", 4, "2031-03-12"),
+        t("C", "workspace", 4, "2031-03-10T09:00:00"),
+        t("D", "workspace", 2, "2031-03-10"),
+        t("E", "workspace", 1, "2031-03-12"),
+      ],
+      "s-pv": [
+        t("F", "pavilio", 4, "2031-03-09"),
+        t("G", "pavilio", 4, "2031-03-10T08:00:00"),
+        t("H", "pavilio", 4),
+        t("I", "pavilio", 1, "2031-03-12"),
+      ],
+    };
+    const { app } = appWith(fakeProvider({ tasks }));
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    // Oldest day first (so overdue, then today, then later); equal keys keep Todoist order (E before I).
+    expect(res.body.tasks.map((x: TodoTask) => x.id)).toEqual(["F", "D", "G", "C", "E", "I", "B", "A", "H"]);
+  });
+
   it("one GET lists the sections once when the write section exists", async () => {
     seedProject("pavilio", "workspace");
     writeKey();

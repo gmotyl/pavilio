@@ -115,6 +115,29 @@ function dueMoment(date: string): { day: string; time?: string } {
   return { day: date.slice(0, 10), ...(time ? { time } : {}) };
 }
 
+/** A due's sort key: `YYYY-MM-DDT` plus `HH:MM` when timed, so an all-day due sorts first in its day. */
+function dueKey(due: TodoTask["due"]): string | null {
+  if (!due) return null;
+  const { day, time } = dueMoment(due.date);
+  return `${day}T${time ?? ""}`;
+}
+
+/**
+ * Todo order: by due day and time (oldest first, so overdue, then today, then later; an all-day
+ * due before timed ones that day), no due last; then priority (p1 first). Equal todos compare 0,
+ * so a stable sort keeps Todoist order.
+ */
+export function compareTodos(a: TodoTask, b: TodoTask): number {
+  const ka = dueKey(a.due);
+  const kb = dueKey(b.due);
+  if (ka !== kb) {
+    if (ka === null) return 1;
+    if (kb === null) return -1;
+    return ka < kb ? -1 : 1;
+  }
+  return a.priority - b.priority;
+}
+
 function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
   switch (api) {
     case 4:
