@@ -11,6 +11,7 @@ import {
   runLineParts,
   takesPrompt,
   taskRunLine,
+  todoRunObjective,
 } from "../runPrompt";
 
 const VARS = {
@@ -329,5 +330,33 @@ describe("explainRunLine", () => {
     expect(explainRunLine(launcher, "pavilio", "pavilio", 239, "pl")).toBe(
       "claude 'Read and follow the instructions in skills/pavilio-pr-explain/SKILL.md exactly, for project pavilio and PR pavilio#239. Write the story in Polish.'",
     );
+  });
+});
+
+describe("todoRunObjective", () => {
+  const TASK = {
+    id: "8123",
+    title: "Rotate the Todoist key",
+    description: "Check the public repo.\nSecond line stays out.",
+    url: "https://app.todoist.com/app/task/8123",
+  };
+
+  it("todoRunObjective carries project, title, first description line, id and url", () => {
+    expect(todoRunObjective("pavilio", TASK)).toBe(
+      "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +
+        "pavilio Rotate the Todoist key — Check the public repo. " +
+        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first)",
+    );
+  });
+
+  it("todoRunObjective omits the dash without a description", () => {
+    const objective = todoRunObjective("pavilio", { ...TASK, description: "" });
+    expect(objective).toBe(
+      "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +
+        "pavilio Rotate the Todoist key " +
+        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first)",
+    );
+    // A blank first line counts as no description.
+    expect(todoRunObjective("pavilio", { ...TASK, description: "  \nbody" })).toBe(objective);
   });
 });

@@ -16,6 +16,8 @@ import MockupImportDialog from "./MockupImportDialog";
 import { useMockupDrop } from "./useMockupImport";
 import ContextTab from "./ContextTab";
 import PlansTab from "./PlansTab";
+import { TodoTab } from "./TodoTab";
+import { useTodoCount } from "./useTodo";
 import WikiTab from "./WikiTab";
 import ReviewRules from "../qa/ReviewRules";
 import { SPECIAL_SECTIONS } from "./sections";
@@ -46,7 +48,7 @@ import { useProjectTodayMinutes } from "../time/TimeTrackingProvider";
 
 
 /** Tabs an archived project hides; their URLs fall back to the overview. */
-const ARCHIVED_HIDDEN_SECTIONS = new Set(["iterm", "repos"]);
+const ARCHIVED_HIDDEN_SECTIONS = new Set(["iterm", "repos", "todo"]);
 
 /** Sidebar headings read like the sibling tabs ("Plans", "Context"). */
 const sectionTitle = (section: string) =>
@@ -204,17 +206,21 @@ export default function ProjectView() {
     onSelect: setSelectedFile,
   });
 
+  const todoCount = useTodoCount(name);
   const { tabs, activeTab } = useProjectTabs({
     projectName: name,
     section,
     hasRepos,
     hasWiki,
     archived,
+    // TodoTab mounts only for a listed project, so only a listed one is offered the tab.
+    listed: isListed,
+    todoCount,
   });
 
   useBreadcrumbActions(
     <ProjectTabsMenu tabs={tabs} activeTab={activeTab} />,
-    [name, section, hasRepos, hasWiki, archived],
+    [name, section, hasRepos, hasWiki, archived, isListed, todoCount],
   );
 
   // Same predicate the detail pane already branches on, guarded by the same
@@ -310,6 +316,11 @@ export default function ProjectView() {
 
       {/* Plans tab — legacy plan files plus coordinated OpenSpec changes */}
       {section === "plans" && <PlansTab projectName={name || ""} archived={archived} />}
+
+      {/* Todo tab — the project's todos. Only for a listed live project: loading the list ensures
+          Todoist sections, so it must not fire while an unlisted project's detail is in flight (an
+          archived project's /todo redirects to the overview). */}
+      {section === "todo" && liveProject && <TodoTab projectName={name || ""} />}
 
       {/* Wiki tab — the project's LLM wiki, read-only (only listed with wiki/) */}
       {section === "wiki" && <WikiTab projectName={name || ""} />}

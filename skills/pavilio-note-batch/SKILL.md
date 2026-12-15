@@ -113,7 +113,7 @@ TODOs:
 2. **[northwind] Review API draft** — comment on the unified API proposal
 ```
 
-Ask which numbers to add to Todoist. Add selected via Todoist MCP: content `"[project] Short title"`, description = longer description, due today. Then ask if the user wants any other tasks added.
+Ask which numbers to add to Todoist. Add selected per [[pavilio-todo]] (Todoist project `Pavilio`, todo section, project prefix): content `"[project] Short title"`, description = longer description, due today. Then ask if the user wants any other tasks added.
 
 ### 9. Single commit
 

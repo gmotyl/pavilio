@@ -1,0 +1,363 @@
+import { localISODate } from "../dateLocal.js";
+import { taskUrl } from "./convention.js";
+
+/**
+ * The todo provider seam and its Todoist implementation (REST API v1).
+ * The key is sent only in the Authorization header and never appears in a
+ * thrown message.
+ */
+
+const BASE = "https://api.todoist.com/api/v1";
+
+/** Todoist rejected the key (401). */
+export class TodoAuthError extends Error {}
+
+export interface TodoTask {
+  id: string;
+  title: string;
+  description: string;
+  /**
+   * `date` is Todoist's value as sent; `time` (local `HH:MM`) is present only for a datetime:
+   * zoned ones in local time, floating ones as written.
+   */
+  due?: { date: string; time?: string; isOverdue: boolean; isToday: boolean };
+  /** UI numbering, 1 = highest (API priority 4). */
+  priority: 1 | 2 | 3 | 4;
+  commentCount: number;
+  section: string;
+  /**
+   * Todoist labels, in Todoist order; `color` is the personal label's hex colour, absent for
+   * a label without one (e.g. shared) or when the labels lookup failed.
+   */
+  labels: { name: string; color?: string }[];
+  url: string;
+}
+
+export interface TodoComment {
+  author?: string;
+  postedAt: string;
+  content: string;
+}
+
+export interface TodoProvider {
+  /** The id of the project with this exact name, or null when there is none. Creates nothing. */
+  findProject(name: string): Promise<string | null>;
+  /** The id of the project with this exact name, created when missing. */
+  ensureProject(name: string): Promise<string>;
+  /** The id of the section with this exact name, created when missing. */
+  ensureSection(projectId: string, name: string): Promise<string>;
+  listSections(projectId: string): Promise<{ id: string; name: string }[]>;
+  /** Open tasks of these sections, raw titles, in Todoist order (section by section). */
+  listTasks(projectId: string, sectionIds: string[]): Promise<TodoTask[]>;
+  closeTask(id: string): Promise<void>;
+  /**
+   * The task's comments. Authors are resolved to names from the current user and,
+   * given the task's project id, the project's collaborators; an unknown author is omitted.
+   */
+  listComments(taskId: string, projectId?: string): Promise<TodoComment[]>;
+}
+
+interface Named {
+  id: string;
+  name: string;
+}
+
+interface ApiTask {
+  id: string;
+  content: string;
+  description?: string;
+  priority?: number;
+  due?: { date: string } | null;
+  note_count?: number;
+  section_id?: string | null;
+  labels?: string[];
+}
+
+interface ApiLabel {
+  name: string;
+  color?: string;
+}
+
+interface ApiComment {
+  content: string;
+  posted_at: string;
+  posted_uid?: string | null;
+}
+
+interface ApiUser {
+  id: string;
+  full_name?: string;
+}
+
+interface ApiCollaborator {
+  id: string;
+  name?: string;
+}
+
+interface Page<T> {
+  results: T[];
+  next_cursor?: string | null;
+}
+
+/** Todoist's colour names and their hex values (developer docs, "Colors"). */
+const TODOIST_COLORS: Readonly<Record<string, string>> = {
+  berry_red: "#b8256f",
+  red: "#db4035",
+  orange: "#ff9933",
+  yellow: "#fad000",
+  olive_green: "#afb83b",
+  lime_green: "#7ecc49",
+  green: "#299438",
+  mint_green: "#6accbc",
+  teal: "#158fad",
+  sky_blue: "#14aaf5",
+  light_blue: "#96c3eb",
+  blue: "#4073ff",
+  grape: "#884dff",
+  violet: "#af38eb",
+  lavender: "#eb96eb",
+  magenta: "#e05194",
+  salmon: "#ff8d85",
+  charcoal: "#808080",
+  grey: "#b8b8b8",
+  taupe: "#ccac93",
+};
+
+function scrub(message: string, key: string): string {
+  return key ? message.split(key).join("***") : message;
+}
+
+/** A datetime with a zone designator (`Z` or an offset), as opposed to a floating one or a plain date. */
+const ZONED_DATETIME = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The calendar day and, for a datetime, its local clock: zoned datetimes in local time, others as
+ * written. `time` is the displayed `HH:MM`; `clock` is the full-precision `HH:MM:SS[.fff]` to sort on.
+ */
+function dueMoment(date: string): { day: string; time?: string; clock?: string } {
+  if (ZONED_DATETIME.test(date)) {
+    const parsed = new Date(date);
+    if (!Number.isNaN(parsed.getTime())) {
+      const time = `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`;
+      const ms = String(parsed.getMilliseconds()).padStart(3, "0");
+      return { day: localISODate(parsed), time, clock: `${time}:${pad2(parsed.getSeconds())}.${ms}` };
+    }
+  }
+  const m = /T(\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?/.exec(date);
+  if (!m) return { day: date.slice(0, 10) };
+  const clock = `${m[1]}:${m[2] ?? "00"}.${(m[3] ?? "").padEnd(3, "0")}`;
+  return { day: date.slice(0, 10), time: m[1], clock };
+}
+
+/** A due's sort key: `YYYY-MM-DDT` plus the full local clock when timed, so an all-day due sorts first in its day. */
+function dueKey(due: TodoTask["due"]): string | null {
+  if (!due) return null;
+  const { day, clock } = dueMoment(due.date);
+  return `${day}T${clock ?? ""}`;
+}
+
+/**
+ * Todo order: by due day and time (oldest first, so overdue, then today, then later; an all-day
+ * due before timed ones that day), no due last; then priority (p1 first). Equal todos compare 0,
+ * so a stable sort keeps Todoist order.
+ */
+export function compareTodos(a: TodoTask, b: TodoTask): number {
+  const ka = dueKey(a.due);
+  const kb = dueKey(b.due);
+  if (ka !== kb) {
+    if (ka === null) return 1;
+    if (kb === null) return -1;
+    return ka < kb ? -1 : 1;
+  }
+  return a.priority - b.priority;
+}
+
+function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
+  switch (api) {
+    case 4:
+      return 1;
+    case 3:
+      return 2;
+    case 2:
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+export function todoistProvider(
+  key: string,
+  fetchImpl: typeof fetch = fetch,
+  now: () => Date = () => new Date(),
+): TodoProvider {
+  async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let res: Response;
+    try {
+      res = await fetchImpl(`${BASE}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(scrub(`Todoist ${method} ${path} failed: ${reason}`, key));
+    }
+    if (res.status === 401) throw new TodoAuthError("Todoist rejected the API key");
+    if (!res.ok) throw new Error(scrub(`Todoist ${method} ${path} failed with status ${res.status}`, key));
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  async function listAll<T>(path: string, params: Record<string, string>): Promise<T[]> {
+    const out: T[] = [];
+    let cursor: string | null | undefined = null;
+    do {
+      const query = new URLSearchParams(params);
+      if (cursor) query.set("cursor", cursor);
+      const page: Page<T> = await request<Page<T>>("GET", `${path}?${query.toString()}`);
+      out.push(...(page.results ?? []));
+      cursor = page.next_cursor;
+    } while (cursor);
+    return out;
+  }
+
+  /** Section names learned from listSections / ensureSection, keyed by id. */
+  const sectionNames = new Map<string, string>();
+
+  async function listSections(projectId: string): Promise<Named[]> {
+    const sections = (await listAll<Named>("/sections", { project_id: projectId })).map((s) => ({
+      id: s.id,
+      name: s.name,
+    }));
+    for (const s of sections) sectionNames.set(s.id, s.name);
+    return sections;
+  }
+
+  function toTask(t: ApiTask, labelColors: Map<string, string>): TodoTask {
+    const task: TodoTask = {
+      id: t.id,
+      title: t.content,
+      description: t.description ?? "",
+      priority: uiPriority(t.priority),
+      commentCount: t.note_count ?? 0,
+      section: (t.section_id && sectionNames.get(t.section_id)) ?? "",
+      labels: (t.labels ?? []).map((name) => {
+        const color = labelColors.get(name);
+        return color ? { name, color } : { name };
+      }),
+      url: taskUrl(t.id),
+    };
+    if (t.due?.date) {
+      const { day, time } = dueMoment(t.due.date);
+      const today = localISODate(now());
+      task.due = { date: t.due.date, ...(time ? { time } : {}), isOverdue: day < today, isToday: day === today };
+    }
+    return task;
+  }
+
+  async function findProject(name: string): Promise<string | null> {
+    return (await listAll<Named>("/projects", {})).find((p) => p.name === name)?.id ?? null;
+  }
+
+  /** A name lookup whose non-auth failures fall back, so comments still load without names. */
+  async function lookupOr<T>(load: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await load();
+    } catch (err) {
+      if (err instanceof TodoAuthError) throw err;
+      return fallback;
+    }
+  }
+
+  let userNames: Promise<Map<string, string>> | undefined;
+  function currentUser(): Promise<Map<string, string>> {
+    userNames ??= lookupOr(async () => {
+      const user = await request<ApiUser>("GET", "/user");
+      return new Map(user?.id && user.full_name ? [[String(user.id), user.full_name]] : []);
+    }, new Map<string, string>());
+    return userNames;
+  }
+
+  let labelHex: Promise<Map<string, string>> | undefined;
+  /** Personal label name → hex colour, loaded once; non-auth failures leave labels uncoloured. */
+  function labelColors(): Promise<Map<string, string>> {
+    labelHex ??= lookupOr(async () => {
+      const labels = await listAll<ApiLabel>("/labels", {});
+      return new Map(
+        labels.flatMap((l) => {
+          const hex = l.color ? TODOIST_COLORS[l.color] : undefined;
+          return hex ? [[l.name, hex] as const] : [];
+        }),
+      );
+    }, new Map<string, string>());
+    return labelHex;
+  }
+
+  const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
+  function collaborators(projectId: string): Promise<Map<string, string>> {
+    let found = collaboratorNames.get(projectId);
+    if (!found) {
+      found = lookupOr(async () => {
+        const list = await listAll<ApiCollaborator>(
+          `/projects/${encodeURIComponent(projectId)}/collaborators`,
+          {},
+        );
+        return new Map(list.filter((c) => c.name).map((c) => [String(c.id), c.name!]));
+      }, new Map<string, string>());
+      collaboratorNames.set(projectId, found);
+    }
+    return found;
+  }
+
+  return {
+    findProject,
+
+    async ensureProject(name) {
+      const existing = await findProject(name);
+      if (existing) return existing;
+      return (await request<Named>("POST", "/projects", { name })).id;
+    },
+
+    async ensureSection(projectId, name) {
+      const existing = (await listSections(projectId)).find((s) => s.name === name);
+      if (existing) return existing.id;
+      const created = await request<Named>("POST", "/sections", { name, project_id: projectId });
+      sectionNames.set(created.id, name);
+      return created.id;
+    },
+
+    listSections,
+
+    async listTasks(projectId, sectionIds) {
+      if (sectionIds.some((id) => !sectionNames.has(id))) await listSections(projectId);
+      const raw: ApiTask[] = [];
+      for (const sectionId of sectionIds) {
+        raw.push(...(await listAll<ApiTask>("/tasks", { project_id: projectId, section_id: sectionId })));
+      }
+      const colors = raw.some((t) => t.labels?.length) ? await labelColors() : new Map<string, string>();
+      return raw.map((t) => toTask(t, colors));
+    },
+
+    async closeTask(id) {
+      await request<void>("POST", `/tasks/${encodeURIComponent(id)}/close`);
+    },
+
+    async listComments(taskId, projectId) {
+      const comments = await listAll<ApiComment>("/comments", { task_id: taskId });
+      const uids = new Set(comments.flatMap((c) => (c.posted_uid ? [String(c.posted_uid)] : [])));
+      const known = new Map(uids.size ? await currentUser() : []);
+      if (projectId && [...uids].some((uid) => !known.has(uid))) {
+        for (const [id, name] of await collaborators(projectId)) if (!known.has(id)) known.set(id, name);
+      }
+      return comments.map((c) => {
+        const author = c.posted_uid ? known.get(String(c.posted_uid)) : undefined;
+        return { ...(author ? { author } : {}), postedAt: c.posted_at, content: c.content };
+      });
+    },
+  };
+}

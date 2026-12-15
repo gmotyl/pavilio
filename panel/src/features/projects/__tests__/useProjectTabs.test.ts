@@ -28,6 +28,7 @@ describe("the wiki tab", () => {
       "iterm",
       "Overview",
       "plans",
+      "Todo",
       "context",
       "wiki",
       "notes",
@@ -111,3 +112,33 @@ describe("an archived project's tabs", () => {
   });
 });
 
+
+describe("the Todo tab", () => {
+  it("places Todo between Plans and Context", () => {
+    const tabs = tabsFor();
+    const labels = tabs.map((t) => t.label);
+    expect(labels.indexOf("Todo")).toBe(labels.indexOf("plans") + 1);
+    expect(labels.indexOf("context")).toBe(labels.indexOf("Todo") + 1);
+    expect(tabs.find((t) => t.label === "Todo")?.to).toBe("/project/pavilio/todo");
+    expect(SPECIAL_SECTIONS.has("todo")).toBe(true);
+    expect(tabsFor({ section: "todo" }).find((t) => t.label === "Todo")?.active).toBe(true);
+  });
+
+  it("hides Todo for archived projects", () => {
+    const labels = renderHook(() =>
+      useProjectTabs({ projectName: PROJECT, section: undefined, hasRepos: false, archived: true }),
+    ).result.current.tabs.map((t) => t.label);
+    expect(labels).not.toContain("Todo");
+    expect(labels).not.toContain("todo");
+  });
+
+  it("offers Todo only for listed projects", () => {
+    const labels = (listed: boolean) =>
+      renderHook(() =>
+        useProjectTabs({ projectName: PROJECT, section: undefined, hasRepos: false, listed }),
+      ).result.current.tabs.map((t) => t.label);
+    expect(labels(true)).toContain("Todo");
+    // A session-only or unlisted name: no Todo tab, every other tab unchanged.
+    expect(labels(false)).toEqual(labels(true).filter((l) => l !== "Todo"));
+  });
+});

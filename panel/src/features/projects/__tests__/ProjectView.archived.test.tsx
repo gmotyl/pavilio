@@ -155,6 +155,17 @@ describe("ProjectView — archived project", () => {
     );
   });
 
+  it("archived todo URL redirects to overview", async () => {
+    renderAt(`/project/${NAME}/todo`);
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(`/project/${NAME}`),
+    );
+    expect(await screen.findByTestId("archived-banner")).toBeTruthy();
+    expect(tabLink(`/project/${NAME}/todo`)).toBeNull();
+    // The Todo tab never mounted, so no Todoist request went out.
+    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/todo/"))).toBe(false);
+  });
+
   it("restore turns the view live without changing the URL", async () => {
     renderAt(`/project/${NAME}/notes`);
     const banner = await screen.findByTestId("archived-banner");
@@ -190,6 +201,24 @@ describe("ProjectView — archived project", () => {
     expect(await screen.findByTestId("project-md")).toBeTruthy();
     await waitFor(() => expect(tabLink(`/project/${NAME}/iterm`)).not.toBeNull());
     expect(screen.queryByTestId("archived-banner")).toBeNull();
+  });
+
+  it("a listed project offers the Todo tab", async () => {
+    archived = false;
+    listed = true;
+    renderAt(`/project/${NAME}`);
+    await waitFor(() => expect(tabLink(`/project/${NAME}/iterm`)).not.toBeNull());
+    expect(tabLink(`/project/${NAME}/todo`)).not.toBeNull();
+  });
+
+  it("an unlisted, unarchived name offers no Todo tab (the page would stay empty)", async () => {
+    archived = false;
+    listed = false;
+    renderAt(`/project/${NAME}`);
+    // The detail answered "not archived": terminals and the rest of the tabs are offered.
+    await waitFor(() => expect(tabLink(`/project/${NAME}/iterm`)).not.toBeNull());
+    expect(tabLink(`/project/${NAME}/plans`)).not.toBeNull();
+    expect(tabLink(`/project/${NAME}/todo`)).toBeNull();
   });
 
   it("section tabs list the archived project's files, not a live namesake's", async () => {

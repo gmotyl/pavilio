@@ -1,0 +1,323 @@
+import { mkdirSync, writeFileSync } from "fs";
+import { join } from "path";
+import { describe, expect, it, vi } from "vitest";
+import request from "supertest";
+import { makeApp, withProjectsDir } from "../../test-kit";
+import { TodoAuthError, todoistProvider, type TodoProvider, type TodoTask } from "../../lib/todo/provider";
+import { createTodoRouter, type TodoProviderFactory } from "../todo";
+
+const KEY = "sekret-todoist-key-123";
+const ws = withProjectsDir("todo-");
+
+function seedProject(name: string, group?: string) {
+  mkdirSync(join(ws.dir(), name), { recursive: true });
+  const fm = group ? `---\ngroup: ${group}\n---\n` : "";
+  writeFileSync(join(ws.dir(), name, "PROJECT.md"), `${fm}# ${name}\n`);
+}
+
+function writeKey(key = KEY) {
+  writeFileSync(
+    join(ws.root(), ".mcp.json"),
+    JSON.stringify({ mcpServers: { todoist: { env: { TODOIST_API_KEY: key } } } }),
+  );
+}
+
+function task(id: string, title: string, section: string): TodoTask {
+  return {
+    id,
+    title,
+    description: "",
+    priority: 4,
+    commentCount: 0,
+    section,
+    labels: [],
+    url: `https://app.todoist.com/app/task/${id}`,
+  };
+}
+
+/** A fake Todoist: sections by name, tasks keyed by section id. */
+function fakeProvider(opts: {
+  sections?: { id: string; name: string }[];
+  tasks?: Record<string, TodoTask[]>;
+  ensureSectionError?: Error;
+} = {}) {
+  const sections = opts.sections ?? [
+    { id: "s-ws", name: "workspace" },
+    { id: "s-pv", name: "pavilio" },
+  ];
+  const tasks = opts.tasks ?? {
+    "s-ws": [task("1", "[pavilio] A", "workspace"), task("3", "[ai-server-agent] C", "workspace")],
+    "s-pv": [task("2", "Pavilio: B", "pavilio")],
+  };
+  const provider = {
+    findProject: vi.fn<TodoProvider["findProject"]>(async () => "p1"),
+    ensureProject: vi.fn<TodoProvider["ensureProject"]>(async () => "p1"),
+    ensureSection: vi.fn<TodoProvider["ensureSection"]>(async (_p, name) => {
+      if (opts.ensureSectionError) throw opts.ensureSectionError;
+      const found = sections.find((s) => s.name === name);
+      if (found) return found.id;
+      const created = { id: `s-${name}`, name };
+      sections.push(created);
+      return created.id;
+    }),
+    listSections: vi.fn<TodoProvider["listSections"]>(async () => [...sections]),
+    listTasks: vi.fn<TodoProvider["listTasks"]>(async (_p, ids) => ids.flatMap((id) => tasks[id] ?? [])),
+    closeTask: vi.fn<TodoProvider["closeTask"]>(async () => {}),
+    listComments: vi.fn<TodoProvider["listComments"]>(async () => [
+      { author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" },
+    ]),
+  };
+  return provider;
+}
+
+function appWith(provider: TodoProvider) {
+  const factory = vi.fn<TodoProviderFactory>(() => provider);
+  const app = makeApp(
+    createTodoRouter({ workspaceRoot: ws.root(), projectsDir: ws.dir(), providerFactory: factory }),
+    "/api/todo",
+  );
+  return { app, factory };
+}
+
+describe("todo routes", () => {
+  it("returns unconfigured without a key", async () => {
+    seedProject("pavilio", "workspace");
+    const { app, factory } = appWith(fakeProvider());
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: "unconfigured" });
+    expect(factory).not.toHaveBeenCalled();
+
+    expect((await request(app).get("/api/todo/nope")).status).toBe(404);
+  });
+
+  it("returns rejected on an auth error", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const provider = fakeProvider();
+    provider.ensureProject.mockRejectedValue(new TodoAuthError("Todoist rejected the key"));
+    const { app, factory } = appWith(provider);
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: "rejected" });
+    expect(factory).toHaveBeenCalledWith(KEY);
+  });
+
+  it("returns rejected (not a warning) when ensureSection hits an auth error", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    // The write section is missing, so the GET has to create it.
+    const provider = fakeProvider({
+      sections: [{ id: "s-pv", name: "pavilio" }],
+      ensureSectionError: new TodoAuthError("Todoist rejected the key"),
+    });
+    const res = await request(appWith(provider).app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: "rejected" });
+  });
+
+  it("answers 401 unconfigured to close and comments without a key", async () => {
+    seedProject("pavilio", "workspace");
+    const { app, factory } = appWith(fakeProvider());
+    const closed = await request(app).post("/api/todo/pavilio/tasks/1/close");
+    expect(closed.status).toBe(401);
+    expect(closed.body).toEqual({ status: "unconfigured" });
+    const comments = await request(app).get("/api/todo/pavilio/tasks/1/comments");
+    expect(comments.status).toBe(401);
+    expect(comments.body).toEqual({ status: "unconfigured" });
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it("lists prefix-matching tasks from group and project sections", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const { app } = appWith(fakeProvider());
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("ok");
+    expect(res.body.writeSection).toBe("workspace");
+    expect(res.body.sections).toEqual(["workspace", "pavilio"]);
+    // The write section's link: the Todoist project, since a section URL format is unverified.
+    expect(res.body.sectionUrl).toBe("https://app.todoist.com/app/project/p1");
+    expect(res.body.tasks.map((t: TodoTask) => [t.id, t.title, t.section])).toEqual([
+      ["1", "A", "workspace"],
+      ["2", "B", "pavilio"],
+    ]);
+    expect(res.body.warning).toBeUndefined();
+  });
+
+  it("passes due time and labels through unchanged", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const timed: TodoTask = {
+      ...task("1", "[pavilio] A", "workspace"),
+      due: { date: "2031-03-10T09:00:00", time: "09:00", isOverdue: false, isToday: true },
+      labels: [{ name: "important", color: "#db4035" }, { name: "next" }],
+    };
+    const { app } = appWith(fakeProvider({ tasks: { "s-ws": [timed] } }));
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body.tasks).toEqual([{ ...timed, title: "A" }]);
+  });
+
+  it("sorts by due day and time (all-day first within a day), then priority, no date last", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const t = (id: string, section: string, priority: TodoTask["priority"], date?: string): TodoTask => ({
+      ...task(id, `[pavilio] ${id}`, section),
+      priority,
+      ...(date ? { due: { date, isOverdue: false, isToday: false } } : {}),
+    });
+    const tasks = {
+      "s-ws": [
+        t("A", "workspace", 1),
+        t("B", "workspace", 4, "2031-03-12"),
+        t("C", "workspace", 4, "2031-03-10T09:00:00"),
+        t("D", "workspace", 2, "2031-03-10"),
+        t("E", "workspace", 1, "2031-03-12"),
+      ],
+      "s-pv": [
+        t("F", "pavilio", 4, "2031-03-09"),
+        t("G", "pavilio", 4, "2031-03-10T08:00:00"),
+        t("H", "pavilio", 4),
+        t("I", "pavilio", 1, "2031-03-12"),
+      ],
+    };
+    const { app } = appWith(fakeProvider({ tasks }));
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    // Oldest day first (so overdue, then today, then later); equal keys keep Todoist order (E before I).
+    expect(res.body.tasks.map((x: TodoTask) => x.id)).toEqual(["F", "D", "G", "C", "E", "I", "B", "A", "H"]);
+  });
+
+  it("one GET lists the sections once when the write section exists", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const calls: string[] = [];
+    const page = (results: unknown[]) => new Response(JSON.stringify({ results, next_cursor: null }), { status: 200 });
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      calls.push(`${init?.method ?? "GET"} ${url.pathname.replace("/api/v1", "")}`);
+      if (url.pathname.endsWith("/projects")) return page([{ id: "p1", name: "Pavilio" }]);
+      if (url.pathname.endsWith("/sections")) {
+        return page([
+          { id: "s-ws", name: "workspace" },
+          { id: "s-pv", name: "pavilio" },
+        ]);
+      }
+      if (url.pathname.endsWith("/tasks")) return page([]);
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const app = makeApp(
+      createTodoRouter({
+        workspaceRoot: ws.root(),
+        projectsDir: ws.dir(),
+        providerFactory: (key) => todoistProvider(key, fetchImpl),
+      }),
+      "/api/todo",
+    );
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.body.status).toBe("ok");
+    expect(calls.filter((c) => c === "GET /sections")).toHaveLength(1);
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+  });
+
+  it("ensures the write section and warns when that fails", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    // Neither section exists: only the write section gets created, the read-only one is skipped.
+    const ok = fakeProvider({ sections: [], tasks: {} });
+    const res = await request(appWith(ok).app).get("/api/todo/pavilio");
+    expect(res.body.status).toBe("ok");
+    expect(ok.ensureSection).toHaveBeenCalledTimes(1);
+    expect(ok.ensureSection).toHaveBeenCalledWith("p1", "workspace");
+    expect(ok.listTasks).toHaveBeenCalledWith("p1", ["s-workspace"]);
+
+    // Creating the write section fails: the list still loads what can be read, with a warning.
+    const failing = fakeProvider({
+      sections: [{ id: "s-pv", name: "pavilio" }],
+      tasks: { "s-pv": [task("2", "[pavilio] B", "pavilio")] },
+      ensureSectionError: new Error("Todoist 500"),
+    });
+    const res2 = await request(appWith(failing).app).get("/api/todo/pavilio");
+    expect(res2.status).toBe(200);
+    expect(res2.body.status).toBe("ok");
+    expect(res2.body.warning).toMatch(/workspace/);
+    expect(res2.body.tasks.map((t: TodoTask) => t.title)).toEqual(["B"]);
+  });
+
+  it("refuses to close or read comments of a foreign task", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const provider = fakeProvider();
+    const { app } = appWith(provider);
+
+    // Task 3 sits in a read section but carries another project's prefix.
+    expect((await request(app).post("/api/todo/pavilio/tasks/3/close")).status).toBe(404);
+    expect((await request(app).post("/api/todo/pavilio/tasks/999/close")).status).toBe(404);
+    expect((await request(app).get("/api/todo/pavilio/tasks/3/comments")).status).toBe(404);
+    expect(provider.closeTask).not.toHaveBeenCalled();
+    expect(provider.listComments).not.toHaveBeenCalled();
+
+    expect((await request(app).post("/api/todo/nope/tasks/1/close")).status).toBe(404);
+
+    const closed = await request(app).post("/api/todo/pavilio/tasks/1/close");
+    expect(closed.status).toBe(204);
+    expect(provider.closeTask).toHaveBeenCalledWith("1");
+    const comments = await request(app).get("/api/todo/pavilio/tasks/2/comments");
+    expect(comments.status).toBe(200);
+    expect(comments.body).toEqual([{ author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" }]);
+    // The Todoist project id is passed so author names can be resolved.
+    expect(provider.listComments).toHaveBeenCalledWith("2", "p1");
+  });
+
+  it("close and comments only look the project up, never create it", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const provider = fakeProvider();
+    const { app } = appWith(provider);
+    expect((await request(app).post("/api/todo/pavilio/tasks/1/close")).status).toBe(204);
+    expect((await request(app).get("/api/todo/pavilio/tasks/2/comments")).status).toBe(200);
+    expect(provider.findProject).toHaveBeenCalledWith("Pavilio");
+    expect(provider.ensureProject).not.toHaveBeenCalled();
+    expect(provider.ensureSection).not.toHaveBeenCalled();
+
+    // No Todoist project yet: 404, and nothing is created.
+    const empty = fakeProvider();
+    empty.findProject.mockResolvedValue(null);
+    const emptyApp = appWith(empty).app;
+    expect((await request(emptyApp).post("/api/todo/pavilio/tasks/1/close")).status).toBe(404);
+    expect((await request(emptyApp).get("/api/todo/pavilio/tasks/1/comments")).status).toBe(404);
+    expect(empty.ensureProject).not.toHaveBeenCalled();
+    expect(empty.ensureSection).not.toHaveBeenCalled();
+    expect(empty.listSections).not.toHaveBeenCalled();
+    expect(empty.closeTask).not.toHaveBeenCalled();
+    expect(empty.listComments).not.toHaveBeenCalled();
+  });
+
+  it("never serialises the key", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const bodies: string[] = [];
+    const ok = appWith(fakeProvider()).app;
+    bodies.push((await request(ok).get("/api/todo/pavilio")).text);
+    bodies.push((await request(ok).get("/api/todo/pavilio/tasks/1/comments")).text);
+
+    const leaky = fakeProvider();
+    leaky.listSections.mockRejectedValue(new Error(`boom with ${KEY}`));
+    const errApp = appWith(leaky).app;
+    const failed = await request(errApp).get("/api/todo/pavilio");
+    expect(failed.status).toBe(502);
+    bodies.push(failed.text);
+    bodies.push((await request(errApp).post("/api/todo/pavilio/tasks/1/close")).text);
+
+    const rejecting = fakeProvider();
+    rejecting.closeTask.mockRejectedValue(new TodoAuthError("rejected"));
+    const rejected = await request(appWith(rejecting).app).post("/api/todo/pavilio/tasks/1/close");
+    expect(rejected.status).toBe(401);
+    expect(rejected.body).toEqual({ status: "rejected" });
+    bodies.push(rejected.text);
+
+    for (const body of bodies) expect(body).not.toContain(KEY);
+  });
+});

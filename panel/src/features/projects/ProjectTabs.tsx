@@ -9,6 +9,16 @@ const TAB_TEXT: Record<string, string> = { qa: "QA" };
 /** The text a tab shows. */
 const tabText = (label: string) => TAB_TEXT[label] ?? label;
 
+/** A tab's count after its label, e.g. the Todo tab's todo count. */
+function TabCount({ count }: { count: number | undefined }) {
+  if (count === undefined) return null;
+  return (
+    <span data-testid="tab-count" className="text-[11px] text-(--text-tertiary)">
+      {count}
+    </span>
+  );
+}
+
 interface ListProps {
   tabs: ProjectTab[];
   /** Called when a tab is picked, after its link navigates. */
@@ -42,6 +52,7 @@ export function ProjectTabsList({ tabs, onPick }: ListProps) {
           ) : (
             tabText(tab.label)
           )}
+          <TabCount count={tab.count} />
         </Link>
       ))}
     </>
@@ -165,6 +176,7 @@ export function ProjectTabsBar({
             ) : (
               tabText(tab.label)
             )}
+            <TabCount count={tab.count} />
           </Link>
         ))}
       </div>

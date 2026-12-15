@@ -57,8 +57,8 @@ The user will provide the transcript. Your process is:
     **Wiki checkpoint:** after the post-write check, run `scripts/wiki pending <projectname> --only notes/<file>.md` (the `--only` path is project-relative). If `projects/<projectname>/wiki/` exists and the note is pending, ingest just that record per [[pavilio-wiki]] § Ingest — `/pavilio-wiki <projectname> ingest projects/<projectname>/notes/<file>.md`, inline or in a background subagent (it locks, writes and commits only `wiki/`); report its one-line result. No `wiki/` → ingest nothing, one hint line: `/pavilio-wiki-migrate <projectname>` builds the wiki. Batch mode skips this step — the [[pavilio-note-batch]] parent ingests each project's notes after its commit.
 11. Display numbered list of tasks for Greg, ask which numbers user wants to add to Todoist. Format per [[pavilio-ask]] (pick-several shape: blank line, one markdown list item per task, the question restated in the turn's final message).
 12. Wait for user input with task numbers.
-13. Add selected tasks to Todoist using MCP. Task should have "[projectname]" prefix followed by short title and a bit longer description and should be for today.
-14. Ask if user wants to add any other tasks to Todoist. Add them to Todoist using MCP.
+13. Add selected tasks per [[pavilio-todo]] (Todoist project `Pavilio`, todo section, project prefix): title `[project] Short title`, plus a bit longer description. They should be for today.
+14. Ask if user wants to add any other tasks to Todoist. Add them the same way, per [[pavilio-todo]].
 15. commit and push changes
 
 ---

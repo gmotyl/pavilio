@@ -12,6 +12,7 @@ import {
 } from "./ObjectiveField";
 import { resolveObjective, runLineParts, takesPrompt } from "./runPrompt";
 import type { TaskListStatus } from "./taskList";
+import { useLaunchGate, type LaunchGate } from "./useLaunchGate";
 import { BLOCKED_TEXT, NO_LAUNCHER_TEXT, useProjectLauncher } from "./useProjectLauncher";
 
 /**
@@ -181,26 +182,8 @@ function CliLabel({ project, launcher }: { project: string; launcher: TerminalLa
   );
 }
 
-/**
- * One launch at a time from a banner: Run and Archive share this gate, so
- * while either one's returned promise is pending both are disabled — a Run
- * cannot start a second session on a change that is being archived, nor the
- * other way round. `start` calls the launch and closes the gate until a
- * returned promise settles; a plain return leaves it open.
- */
-function useLaunchGate() {
-  const [busy, setBusy] = useState(false);
-  const start = (launch: () => void | Promise<unknown>) => {
-    const result = launch();
-    if (result && typeof (result as Promise<unknown>).finally === "function") {
-      setBusy(true);
-      void (result as Promise<unknown>).catch(() => undefined).finally(() => setBusy(false));
-    }
-  };
-  return { busy, start };
-}
-
-type LaunchGate = ReturnType<typeof useLaunchGate>;
+// Run and Archive share one gate ({@link useLaunchGate}): while either one's returned promise is
+// pending both are disabled, so a Run cannot start a second session on a change being archived.
 
 /**
  * The red Archive control. With nothing unchecked one click archives; with

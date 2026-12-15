@@ -30,6 +30,7 @@ import { createSpeechUsageRouter } from "../speechUsage.js";
 import { createPageCacheRouter } from "../pageCache.js";
 import { createAnswerCacheRouter } from "../answerCache.js";
 import scriptsRouter from "../scripts.js";
+import { createTodoRouter } from "../todo.js";
 
 /**
  * Snapshot of the post-auth `/api` mount order as it stood in `startPanel`
@@ -74,6 +75,7 @@ const EXPECTED_MOUNTS = [
   "PATCH /api/time/entry/:id",
   "DELETE /api/time/entry/:id",
   "GET /api/time/today",
+  "/api/todo",
 ];
 
 /** The slice of a router 2.x (Express 5) layer this test reads. */
@@ -208,6 +210,10 @@ describe("mountApiRoutes", () => {
       { name: "page-cache", factory: () => createPageCacheRouter() },
       { name: "answer-cache", factory: () => createAnswerCacheRouter({ cache: STUB_CTX.answerCache }) },
       { name: "scripts", router: scriptsRouter },
+      {
+        name: "todo",
+        factory: () => createTodoRouter({ workspaceRoot: STUB_CTX.workspaceRoot, projectsDir: STUB_CTX.projectsDir }),
+      },
     ];
     // The fingerprints must be distinct, or a swap between two factory slots
     // would go unnoticed.

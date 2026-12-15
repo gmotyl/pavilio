@@ -227,3 +227,22 @@ export function explainRunLine(
   const prompt = lang === "pl" ? `${objective}${POLISH_REQUEST}` : objective;
   return `${head(launcher.command, state.promptFlag)}${inSingleQuotes(prompt)}'`;
 }
+
+/**
+ * The objective a Todo-tab Run types (inside the launcher's run loop, via
+ * {@link taskRunLine}): a session-start fast entry naming the project, the
+ * todo's title and its description's first line, then the Todoist task id and
+ * link so the session reads the comments itself. The todo text is external
+ * input; {@link composeRunLine} folds its control characters and quotes it.
+ */
+export function todoRunObjective(
+  project: string,
+  task: { id: string; title: string; description: string; url: string },
+): string {
+  const descLine = task.description.split("\n")[0]?.trim() ?? "";
+  return (
+    `Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. ` +
+    `${project} ${task.title}${descLine ? ` — ${descLine}` : ""} ` +
+    `(Todoist task ${task.id}: ${task.url}; read its comments via the Todoist MCP first)`
+  );
+}
