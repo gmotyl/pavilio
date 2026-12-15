@@ -3,7 +3,7 @@ import { join } from "path";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { makeApp, withProjectsDir } from "../../test-kit";
-import { TodoAuthError, type TodoProvider, type TodoTask } from "../../lib/todo/provider";
+import { TodoAuthError, todoistProvider, type TodoProvider, type TodoTask } from "../../lib/todo/provider";
 import { createTodoRouter, type TodoProviderFactory } from "../todo";
 
 const KEY = "sekret-todoist-key-123";
@@ -105,7 +105,11 @@ describe("todo routes", () => {
   it("returns rejected (not a warning) when ensureSection hits an auth error", async () => {
     seedProject("pavilio", "workspace");
     writeKey();
-    const provider = fakeProvider({ ensureSectionError: new TodoAuthError("Todoist rejected the key") });
+    // The write section is missing, so the GET has to create it.
+    const provider = fakeProvider({
+      sections: [{ id: "s-pv", name: "pavilio" }],
+      ensureSectionError: new TodoAuthError("Todoist rejected the key"),
+    });
     const res = await request(appWith(provider).app).get("/api/todo/pavilio");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "rejected" });
@@ -139,6 +143,38 @@ describe("todo routes", () => {
       ["2", "B", "pavilio"],
     ]);
     expect(res.body.warning).toBeUndefined();
+  });
+
+  it("one GET lists the sections once when the write section exists", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const calls: string[] = [];
+    const page = (results: unknown[]) => new Response(JSON.stringify({ results, next_cursor: null }), { status: 200 });
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      calls.push(`${init?.method ?? "GET"} ${url.pathname.replace("/api/v1", "")}`);
+      if (url.pathname.endsWith("/projects")) return page([{ id: "p1", name: "Pavilio" }]);
+      if (url.pathname.endsWith("/sections")) {
+        return page([
+          { id: "s-ws", name: "workspace" },
+          { id: "s-pv", name: "pavilio" },
+        ]);
+      }
+      if (url.pathname.endsWith("/tasks")) return page([]);
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const app = makeApp(
+      createTodoRouter({
+        workspaceRoot: ws.root(),
+        projectsDir: ws.dir(),
+        providerFactory: (key) => todoistProvider(key, fetchImpl),
+      }),
+      "/api/todo",
+    );
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.body.status).toBe("ok");
+    expect(calls.filter((c) => c === "GET /sections")).toHaveLength(1);
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
   });
 
   it("ensures the write section and warns when that fails", async () => {

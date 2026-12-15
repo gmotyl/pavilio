@@ -84,15 +84,16 @@ async function loadReadSet(
     : await provider.findProject(TODO_PROJECT);
   if (projectId === null) return null;
   let warning: string | undefined;
-  if (ensureWrite) {
+  // One section listing per request: the write section is ensured only when it is missing.
+  const ids = new Map((await provider.listSections(projectId)).map((s) => [s.name, s.id]));
+  if (ensureWrite && !ids.has(writeSection)) {
     try {
-      await provider.ensureSection(projectId, writeSection);
+      ids.set(writeSection, await provider.ensureSection(projectId, writeSection));
     } catch (err) {
       if (err instanceof TodoAuthError) throw err;
       warning = `Could not create section "${writeSection}" in Todoist project ${TODO_PROJECT}`;
     }
   }
-  const ids = new Map((await provider.listSections(projectId)).map((s) => [s.name, s.id]));
   const present = sections.filter((name) => ids.has(name));
   const raw = present.length
     ? await provider.listTasks(projectId, present.map((name) => ids.get(name)!))
