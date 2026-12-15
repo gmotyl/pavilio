@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { apiGet } from "../../lib/api/client";
+import { ApiError, apiGet, apiPost } from "../../lib/api/client";
 
 /** One todo row as `GET /api/todo/:project` sends it; the title is already prefix-stripped. */
 export interface TodoTask {
@@ -13,6 +13,14 @@ export interface TodoTask {
   /** The Todoist section the task was read from. */
   section: string;
   url: string;
+}
+
+/** One comment as `GET /api/todo/:project/tasks/:id/comments` sends it. */
+export interface TodoComment {
+  /** The author's name, absent when Todoist could not resolve it. */
+  author?: string;
+  postedAt: string;
+  content: string;
 }
 
 /** `GET /api/todo/:project`. */
@@ -82,6 +90,35 @@ export function useTodo(projectName: string) {
     }
   }, [projectName]);
 
+  /**
+   * Closes a todo optimistically: the row leaves the list at once and comes back in its
+   * place when the server refuses. Rejects with the reason so the tab can alert it.
+   */
+  const close = useCallback(
+    async (id: string) => {
+      const before = data;
+      if (before?.status !== "ok") return;
+      const index = before.tasks.findIndex((t) => t.id === id);
+      if (index < 0) return;
+      const removed = before.tasks[index]!;
+      setData((prev) => (prev?.status === "ok" ? { ...prev, tasks: prev.tasks.filter((t) => t.id !== id) } : prev));
+      try {
+        await apiPost<void>(
+          `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/close`,
+        );
+      } catch (e) {
+        setData((prev) => {
+          if (prev?.status !== "ok" || prev.tasks.some((t) => t.id === id)) return prev;
+          const tasks = [...prev.tasks];
+          tasks.splice(Math.min(index, tasks.length), 0, removed);
+          return { ...prev, tasks };
+        });
+        throw new Error(closeFailure(e));
+      }
+    },
+    [data, projectName],
+  );
+
   useEffect(() => {
     // Another project's list must never show under this one.
     setData(null);
@@ -89,5 +126,19 @@ export function useTodo(projectName: string) {
     refresh();
   }, [refresh]);
 
-  return { data, loading, error, refresh };
+  return { data, loading, error, refresh, close };
+}
+
+/** Why a close failed, as the alert says it. */
+function closeFailure(e: unknown): string {
+  if (e instanceof ApiError && e.status === 401) return "The key was rejected";
+  if (e instanceof ApiError && e.status === 404) return "The todo is no longer in this project's sections";
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** A todo's comments, read-only. */
+export function fetchTodoComments(projectName: string, id: string): Promise<TodoComment[]> {
+  return apiGet<TodoComment[]>(
+    `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/comments`,
+  );
 }

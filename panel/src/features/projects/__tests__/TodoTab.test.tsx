@@ -78,7 +78,12 @@ afterEach(() => {
 });
 
 function renderTab() {
-  return render(<TodoTab projectName={PROJECT} />);
+  // Run navigates through the router (useLaunchRun), as in ProjectView.
+  return render(
+    <MemoryRouter>
+      <TodoTab projectName={PROJECT} />
+    </MemoryRouter>,
+  );
 }
 
 /** The tab bar as ProjectView wires it: the count comes from the list response. */
@@ -164,11 +169,7 @@ describe("TodoTab", () => {
     renderTab();
     const [row] = await screen.findAllByTestId("todo-row");
     const actions = within(row!).getByTestId("todo-actions");
-    expect(within(actions).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "▶ Run",
-      "✓ Close",
-      "Open ↗",
-    ]);
+    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run", "✓ Close", "Open ↗"]);
     // The row wraps; at ≤520px the actions take their own full-width line, right-aligned.
     expect(row!.className).toContain("flex-wrap");
     expect(actions.className).toContain("max-[520px]:w-full");
