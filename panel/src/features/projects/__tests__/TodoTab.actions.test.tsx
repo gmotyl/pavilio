@@ -194,6 +194,80 @@ describe("TodoTab actions", () => {
     expect(titles()).toHaveLength(3);
   });
 
+  it("a failed launch shows the run error line", async () => {
+    launch.mockImplementationOnce(async () => {
+      throw new Error("no free terminal");
+    });
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    expect(screen.queryByTestId("todo-run-error")).toBeNull();
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    const line = await screen.findByTestId("todo-run-error");
+    expect(line.textContent).toBe("Could not start the run: no free terminal");
+    expect(line.getAttribute("role")).toBe("alert");
+  });
+
+  it("a close pending on one project that fails after a switch does not land in the next project's list", async () => {
+    // Fresh project names: the tab count store is module-wide.
+    const A = "switch-close-a";
+    const B = "switch-close-b";
+    let settle!: (r: Response) => void;
+    routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, ARCHIVE]));
+    routes[`GET /api/todo/${B}`] = () => json(ok([SPIKE]));
+    routes[`POST /api/todo/${A}/tasks/t2/close`] = () => new Promise<Response>((r) => (settle = r));
+    const { rerender } = render(<TodoTab projectName={A} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
+    await waitFor(() => expect(calls(`POST /api/todo/${A}/tasks/t2/close`)).toHaveLength(1));
+
+    rerender(<TodoTab projectName={B} />);
+    await waitFor(() => expect(titles()).toEqual([SPIKE.title]));
+
+    settle(json({ error: "Todoist is down" }, 502));
+    await waitFor(() => expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining("Todoist is down")));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(titles()).toEqual([SPIKE.title]);
+  });
+
+  it("after a project switch the tab never shows the previous project's count", async () => {
+    const A = "switch-count-a";
+    const B = "switch-count-b";
+    function TabsWithTodo({ project }: { project: string }) {
+      const todoCount = useTodoCount(project);
+      const { tabs } = useProjectTabs({ projectName: project, section: "todo", hasRepos: false, todoCount });
+      return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
+    }
+    function View({ project }: { project: string }) {
+      return (
+        <MemoryRouter>
+          <TabsWithTodo project={project} />
+          <TodoTab projectName={project} />
+        </MemoryRouter>
+      );
+    }
+    let answerB!: (r: Response) => void;
+    routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, ARCHIVE, SPIKE]));
+    routes[`GET /api/todo/${B}`] = () => new Promise<Response>((r) => (answerB = r));
+    const countOf = (project: string) => {
+      const link = screen.getByTestId("project-tabs-bar").querySelector(`a[href="/project/${project}/todo"]`)!;
+      return within(link as HTMLElement).queryByTestId("tab-count")?.textContent;
+    };
+    const { rerender } = render(<View project={A} />);
+    await waitFor(() => expect(countOf(A)).toBe("3"));
+
+    rerender(<View project={B} />);
+    // B's list is still loading: no count yet, and never A's.
+    expect(countOf(B)).toBeUndefined();
+    await waitFor(() => expect(calls(`GET /api/todo/${B}`)).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(countOf(B)).toBeUndefined();
+
+    answerB(json(ok([SPIKE])));
+    await waitFor(() => expect(countOf(B)).toBe("1"));
+  });
+
   it("Open links to the task in a new tab", async () => {
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
