@@ -72,19 +72,31 @@ export function useTodo(projectName: string) {
   // The project the current `data` was loaded for: on a project switch the old list is still
   // in state for one render, and its count must not land under the new project.
   const listProject = useRef<string | null>(null);
+  // Closes in flight: any list that lands meanwhile was read before the close went through.
+  const closing = useRef(new Set<string>());
+  // Closed ids, each with the last request number issued before its close succeeded: a list from
+  // one of those requests was read before the close and must not bring the row back.
+  const closed = useRef(new Map<string, number>());
 
   const refresh = useCallback(async () => {
     const id = ++latest.current;
     if (!projectName) return;
     const current = () => latest.current === id;
+    // Whether this list predates a close of `taskId` made this session.
+    const staleClosed = (taskId: string) => {
+      if (closing.current.has(taskId)) return true;
+      const before = closed.current.get(taskId);
+      return before !== undefined && id <= before;
+    };
     setLoading(true);
     try {
       const res = await apiGet<TodoListResponse>(`/api/todo/${encodeURIComponent(projectName)}`);
       if (!current()) return;
+      const list = res.status === "ok" ? { ...res, tasks: res.tasks.filter((t) => !staleClosed(t.id)) } : res;
       listProject.current = projectName;
-      setData(res);
+      setData(list);
       setError(null);
-      publishCount(projectName, res.status === "ok" ? res.tasks.length : undefined);
+      publishCount(projectName, list.status === "ok" ? list.tasks.length : undefined);
     } catch (e) {
       if (current()) setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -104,11 +116,17 @@ export function useTodo(projectName: string) {
       if (index < 0) return;
       const removed = before.tasks[index]!;
       setData((prev) => (prev?.status === "ok" ? { ...prev, tasks: prev.tasks.filter((t) => t.id !== id) } : prev));
+      const closingIds = closing.current;
+      closingIds.add(id);
       try {
         await apiPost<void>(
           `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/close`,
         );
+        closingIds.delete(id);
+        // Only this project's bookkeeping: after a switch the sets were replaced.
+        if (closingIds === closing.current) closed.current.set(id, latest.current);
       } catch (e) {
+        closingIds.delete(id);
         // Not into another project's list (switched meanwhile), and not twice (a refresh brought it back).
         const sameProject = listProject.current === projectName;
         setData((prev) => {
@@ -131,6 +149,8 @@ export function useTodo(projectName: string) {
   useEffect(() => {
     // Another project's list must never show under this one.
     listProject.current = null;
+    closing.current = new Set();
+    closed.current = new Map();
     setData(null);
     setError(null);
     refresh();

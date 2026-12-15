@@ -268,6 +268,51 @@ describe("TodoTab actions", () => {
     await waitFor(() => expect(countOf(B)).toBe("1"));
   });
 
+  it("a refresh that started before a close succeeded does not bring the closed row back", async () => {
+    const P = "stale-refresh";
+    function TabsWithTodo() {
+      const todoCount = useTodoCount(P);
+      const { tabs } = useProjectTabs({ projectName: P, section: "todo", hasRepos: false, todoCount });
+      return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
+    }
+    let answerRefresh!: (r: Response) => void;
+    let gets = 0;
+    routes[`GET /api/todo/${P}`] = () => {
+      gets += 1;
+      if (gets === 1) return json(ok([ROTATE, ARCHIVE, SPIKE]));
+      return new Promise<Response>((r) => (answerRefresh = r));
+    };
+    routes[`POST /api/todo/${P}/tasks/t2/close`] = () => new Response(null, { status: 204 });
+    render(
+      <MemoryRouter>
+        <TabsWithTodo />
+        <TodoTab projectName={P} />
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("todo-row");
+    const count = () => {
+      const link = screen.getByTestId("project-tabs-bar").querySelector(`a[href="/project/${P}/todo"]`)!;
+      return within(link as HTMLElement).queryByTestId("tab-count")?.textContent;
+    };
+    await waitFor(() => expect(count()).toBe("3"));
+
+    // The refresh goes out first and stays in flight.
+    fireEvent.click(screen.getByTestId("todo-refresh"));
+    await waitFor(() => expect(gets).toBe(2));
+
+    // The close succeeds while it is in flight.
+    fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
+    await waitFor(() => expect(calls(`POST /api/todo/${P}/tasks/t2/close`)).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(count()).toBe("2");
+
+    // The stale refresh answers with the task it read before the close.
+    answerRefresh(json(ok([ROTATE, ARCHIVE, SPIKE])));
+    await waitFor(() => expect((screen.getByTestId("todo-refresh") as HTMLButtonElement).disabled).toBe(false));
+    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
+    expect(count()).toBe("2");
+  });
+
   it("Open links to the task in a new tab", async () => {
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
