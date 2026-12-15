@@ -101,6 +101,27 @@ describe("todo routes", () => {
     expect(factory).toHaveBeenCalledWith(KEY);
   });
 
+  it("returns rejected (not a warning) when ensureSection hits an auth error", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const provider = fakeProvider({ ensureSectionError: new TodoAuthError("Todoist rejected the key") });
+    const res = await request(appWith(provider).app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: "rejected" });
+  });
+
+  it("answers 401 unconfigured to close and comments without a key", async () => {
+    seedProject("pavilio", "workspace");
+    const { app, factory } = appWith(fakeProvider());
+    const closed = await request(app).post("/api/todo/pavilio/tasks/1/close");
+    expect(closed.status).toBe(401);
+    expect(closed.body).toEqual({ status: "unconfigured" });
+    const comments = await request(app).get("/api/todo/pavilio/tasks/1/comments");
+    expect(comments.status).toBe(401);
+    expect(comments.body).toEqual({ status: "unconfigured" });
+    expect(factory).not.toHaveBeenCalled();
+  });
+
   it("lists prefix-matching tasks from group and project sections", async () => {
     seedProject("pavilio", "workspace");
     writeKey();

@@ -73,6 +73,41 @@ describe("todoistProvider", () => {
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
+  it("ensureProject creates a missing project with one POST", async () => {
+    const { fetchImpl, calls } = fakeFetch((c) =>
+      c.method === "POST" ? { json: { id: "new", name: "Pavilio" } } : { json: page([{ id: "a", name: "Other" }]) },
+    );
+    await expect(todoistProvider(KEY, fetchImpl).ensureProject("Pavilio")).resolves.toBe("new");
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe(`${BASE}/projects`);
+    expect(posts[0].body).toEqual({ name: "Pavilio" });
+  });
+
+  it("matches project and section names exactly (case-sensitive)", async () => {
+    const { fetchImpl, calls } = fakeFetch((c) => {
+      if (c.method === "POST") return { json: { id: "created", name: (c.body as { name: string }).name } };
+      return c.url.includes("/projects")
+        ? { json: page([{ id: "lower", name: "pavilio" }]) }
+        : { json: page([{ id: "upper", name: "Workspace" }]) };
+    });
+    const provider = todoistProvider(KEY, fetchImpl);
+    await expect(provider.ensureProject("Pavilio")).resolves.toBe("created");
+    await expect(provider.ensureSection("p1", "workspace")).resolves.toBe("created");
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+      { name: "Pavilio" },
+      { name: "workspace", project_id: "p1" },
+    ]);
+  });
+
+  it("throws a plain Error with the status on a non-401 4xx", async () => {
+    const { fetchImpl } = fakeFetch(() => ({ status: 404 }));
+    const err = await todoistProvider(KEY, fetchImpl).closeTask("t1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(TodoAuthError);
+    expect((err as Error).message).toContain("404");
+  });
+
   it("ensureSection creates a missing section once", async () => {
     const sections: { id: string; name: string }[] = [{ id: "s1", name: "pavilio" }];
     const { fetchImpl, calls } = fakeFetch((c) => {
@@ -107,7 +142,7 @@ describe("todoistProvider", () => {
   });
 
   it("maps priority, due flags and comment count", async () => {
-    const now = () => new Date(2026, 11, 15, 12, 0, 0);
+    const now = () => new Date(2031, 2, 10, 12, 0, 0);
     const { fetchImpl, calls } = fakeFetch((c) => {
       const url = new URL(c.url);
       if (url.pathname.endsWith("/sections")) {
@@ -116,13 +151,13 @@ describe("todoistProvider", () => {
       if (url.searchParams.get("section_id") === "s1") {
         return {
           json: page([
-            { id: "t1", content: "[pavilio] A", description: "d", priority: 4, due: { date: "2026-12-14" }, note_count: 2, section_id: "s1" },
-            { id: "t2", content: "[pavilio] B", description: "", priority: 1, due: { date: "2026-12-15T09:00:00" }, section_id: "s1" },
+            { id: "t1", content: "[pavilio] A", description: "d", priority: 4, due: { date: "2031-03-09" }, note_count: 2, section_id: "s1" },
+            { id: "t2", content: "[pavilio] B", description: "", priority: 1, due: { date: "2031-03-10T09:00:00" }, section_id: "s1" },
           ]),
         };
       }
       return {
-        json: page([{ id: "t3", content: "C", priority: 3, due: { date: "2026-12-20" }, note_count: 0, section_id: "s2" }]),
+        json: page([{ id: "t3", content: "C", priority: 3, due: { date: "2031-03-15" }, note_count: 0, section_id: "s2" }]),
       };
     });
     const tasks = await todoistProvider(KEY, fetchImpl, now).listTasks("p1", ["s1", "s2"]);
@@ -131,7 +166,7 @@ describe("todoistProvider", () => {
       id: "t1",
       title: "[pavilio] A",
       description: "d",
-      due: { date: "2026-12-14", isOverdue: true, isToday: false },
+      due: { date: "2031-03-09", isOverdue: true, isToday: false },
       priority: 1,
       commentCount: 2,
       section: "workspace",
@@ -139,10 +174,10 @@ describe("todoistProvider", () => {
     });
     expect(tasks[1].priority).toBe(4);
     expect(tasks[1].commentCount).toBe(0);
-    expect(tasks[1].due).toEqual({ date: "2026-12-15T09:00:00", isOverdue: false, isToday: true });
+    expect(tasks[1].due).toEqual({ date: "2031-03-10T09:00:00", isOverdue: false, isToday: true });
     expect(tasks[2].priority).toBe(2);
     expect(tasks[2].section).toBe("pavilio");
-    expect(tasks[2].due).toEqual({ date: "2026-12-20", isOverdue: false, isToday: false });
+    expect(tasks[2].due).toEqual({ date: "2031-03-15", isOverdue: false, isToday: false });
     const taskCall = calls.find((c) => c.url.includes("/tasks?"));
     expect(new URL(taskCall!.url).searchParams.get("project_id")).toBe("p1");
   });

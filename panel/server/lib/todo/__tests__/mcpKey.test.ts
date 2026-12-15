@@ -49,6 +49,11 @@ describe("readTodoKey", () => {
     expect(readTodoKey(root)).toBeNull();
   });
 
+  it("returns null for a whitespace-only key in opencode.json", () => {
+    writeJson("opencode.json", opencode(" \t\n "));
+    expect(readTodoKey(root)).toBeNull();
+  });
+
   it("re-reads the config on every call", () => {
     writeJson(".mcp.json", mcp("first"));
     expect(readTodoKey(root)).toBe("first");
