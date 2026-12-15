@@ -98,6 +98,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 1. Read `<root>/AGENTS.md` if not yet read this conversation (as above), then load PROJECT.md silently (no display); the task is known, so apply the same lazy rule — load `CONTEXT.md` plus the reading ladder (as above), ADR titles, and the relevant change and specs for that scope
 2. Skip progress summary
 3. Classify the argument: a build task → enter the workflow at **step 1: Design** with it in hand. A question or a non-build ask ("what did we decide about X", "prep me for the call with Y") → answer it directly in the non-build lane; fast-entry is a shortcut past the summary, not a commitment to grill.
+4. When the task text carries `Todoist task <id>` (a Run from the panel's Todo tab), propose closing that todo once the work is done: ask once (see [[pavilio-ask]]) and close it only on the user's yes, through the Todoist MCP per [[pavilio-todo]]; on no, leave it open.
 
 ## Classify the intent before choosing a workflow
 

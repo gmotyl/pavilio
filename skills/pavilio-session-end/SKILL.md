@@ -47,7 +47,7 @@ Verify that the session's important context, decisions, and next steps are persi
    ```
    Use `git mv` when the file is tracked (the hourly auto-sync commits progress files, so it usually is), a plain `mv` otherwise. Say which name you chose in one line. Only ever rename **today's** file — earlier days are closed records. If the session genuinely produced nothing worth naming, leave `wip` and say so.
 4. **Commit and push** the progress file to the projects repo. Commit message: `session: [project] [date]-[description]`. Only commit progress files, not full project notes (respect `.gitignore`).
-5. **Propose Todoist tasks** for remaining work in the format `[project-name] Task description`. Wait for explicit approval before adding any.
+5. **Propose Todoist tasks** for remaining work, titled `[project] Task description`; add the approved ones per [[pavilio-todo]] (provider project, todo section, project prefix). Wait for explicit approval before adding any.
 6. Clear context and start a new session.
 
 ## Rules

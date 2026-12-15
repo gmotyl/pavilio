@@ -61,3 +61,36 @@ describe("AGENTS.md", () => {
     expect(family).toContain("[`pavilio-todo`](skills/pavilio-todo/SKILL.md)");
   });
 });
+
+describe("skills that write or read todos", () => {
+  it("note, note-batch and session-end cite pavilio-todo", () => {
+    const note = flat(read("skills/pavilio-note/SKILL.md"));
+    const batch = flat(read("skills/pavilio-note-batch/SKILL.md"));
+    const end = flat(read("skills/pavilio-session-end/SKILL.md"));
+    for (const text of [note, batch, end]) {
+      expect(text).toMatch(/per \[\[pavilio-todo\]\][^.]*project[^.]*section[^.]*prefix/);
+    }
+    // Due dates stay the calling skill's business and are unchanged.
+    expect(note).toMatch(/\[\[pavilio-todo\]\][^.]*\.[^.]*for today/);
+    expect(batch).toMatch(/\[\[pavilio-todo\]\][^.]*due today/);
+    expect(end).toMatch(/Wait for explicit approval before adding any/);
+  });
+
+  it("manager has no Todoist mapping table and cites pavilio-todo", () => {
+    const raw = read("skills/pavilio-manager/SKILL.md");
+    const text = flat(raw);
+    expect(raw).not.toContain("## Todoist ↔ project mapping");
+    expect(raw).not.toMatch(/\|\s*Workspace project\s*\|\s*Todoist project\s*\|/);
+    expect(text).not.toContain("mapped project + prefix");
+    expect(text).toMatch(/per \[\[pavilio-todo\]\][^.]*grouped by (project )?prefix/i);
+    expect(text).toMatch(/outside `Pavilio`[^.]*unassigned/);
+    expect(text).toMatch(/create on confirm[^.]*per \[\[pavilio-todo\]\]/);
+  });
+
+  it("session-start offers to close the originating todo", () => {
+    const text = flat(read("skills/pavilio-session-start/SKILL.md"));
+    expect(text).toContain("`Todoist task <id>`");
+    expect(text).toMatch(/`Todoist task <id>`[^.]*propose closing/);
+    expect(text).toMatch(/close it only (on|after) the user's yes/i);
+  });
+});

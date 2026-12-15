@@ -28,30 +28,21 @@ You are a managing developer/architect advisor. You prioritize and guide — you
 | Registry | `.projects.local.md` project table | resolve project name there |
 | Notes | latest 1 file from `projects/<name>/progress/` per project (skim) | latest 2 progress files |
 | Overview | `STATUS.md` → Current Focus + Open Questions only (fall back to `PROJECT.md` `## Overview` when no `STATUS.md`) | full `STATUS.md` + `PROJECT.md` |
-| Plans | list un-archived dirs under `openspec/changes/` (active changes) across configured sources | same, per mapped project |
-| Todoist | ONE `find-tasks-by-date` call: `startDate=today`, include-overdue | same call, filter to mapped project |
+| Plans | list un-archived dirs under `openspec/changes/` (active changes) across configured sources | same, for that project |
+| Todoist | ONE `find-tasks-by-date` call: `startDate=today`, include-overdue | same call, keep the project's todos per [[pavilio-todo]] |
 | PR state | `gh pr view` only for PRs referenced by active change dirs (their `proposal.md`) — **max 3 calls/run**, oldest change first | same cap |
 | Jira | never by default (see Jira policy) | same |
 
 Skip clearly dormant projects (no progress file in ~30 days AND no Todoist tasks) — list them in one line at the bottom of the brief instead.
 
-## Todoist ↔ project mapping
+## Project todos
 
-| Workspace project | Todoist project | Task-name prefix |
-|---|---|---|
-| northwind | MM | — |
-| contoso | Contoso | — |
-| tailspin | Contoso | `[tailspin]` |
-| motyl | Motyl.dev | — |
-| fabrikam | Fabrikam | — |
-| (personal) | Ja | — |
-
-Some workspace projects are **aggregated** under one Todoist project and distinguished by a `[name]` prefix in the task title (e.g. `[tailspin] fix auth` in Todoist "Contoso" belongs to tailspin). Parse bracket prefixes when grouping; unprefixed tasks belong to the parent project. Unmapped projects: match project name/emoji in task content, else bucket under "unassigned". Extend this table when new mappings appear.
+Project todos are read per [[pavilio-todo]] and grouped by project prefix: a task from the call above that sits in the Todoist project `Pavilio` belongs to the project its prefix names, and a task in a group section without a prefix belongs to that group. Tasks outside `Pavilio` from the date-based call are listed as unassigned — never guess their project.
 
 ## Reconciliation rules
 
 - Todoist task **done** → underlying work is complete; remove from focus.
-- Work open in notes/plans but **absent from Todoist** (milestone-level only) → flag with `⚠ not in Todoist` in the brief. **Right after presenting the brief, ask ONE confirm question listing all missing tasks** ("Create these N in Todoist? …"); create on confirm (mapped project + prefix), then update the brief entries with the new task links.
+- Work open in notes/plans but **absent from Todoist** (milestone-level only) → flag with `⚠ not in Todoist` in the brief. **Right after presenting the brief, ask ONE confirm question listing all missing tasks** ("Create these N in Todoist? …"); create on confirm per [[pavilio-todo]] (provider project, todo section, project prefix), then update the brief entries with the new task links.
 - **Stale threads** — in-progress plan untouched across sessions, blocker recurring in progress files, decision pending — surface under Risks.
 - **Merged but unarchived** — when an active change dir (un-archived under `openspec/changes/`, see [[pavilio-openspec-storage]] for backend resolution) references a PR in its `proposal.md`, check its state within the PR-state budget row above (max 3/run, oldest first; use the right token for the repo). Merged PR + change still un-archived → suggest `/pavilio-archive-plan <project> <change-id>` under Risks ("shipped, not archived"). Changes beyond the cap: note "PR state unchecked" instead of calling. Suggest only — never run the archive yourself.
 - Todoist tasks due today/overdue → candidates for Top 3.
