@@ -89,6 +89,7 @@ describe("TerminalLayoutGrid — project tile tabs menu", () => {
       "", // iterm renders an icon only
       "Overview",
       "plans",
+      "Todo",
       "context",
       "notes",
       "memo",
