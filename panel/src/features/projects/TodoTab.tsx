@@ -179,18 +179,17 @@ function TodoRow({ projectName, task, runBlocked, launching, onRun, onClose }: R
               {label}
             </span>
           ))}
-          {task.commentCount > 0 && (
-            <button
-              type="button"
-              data-testid="todo-comments-toggle"
-              aria-expanded={comments.expanded}
-              title={comments.expanded ? "Hide comments" : "Show comments"}
-              className="cursor-pointer text-(--text-tertiary) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent)"
-              onClick={comments.toggle}
-            >
-              💬 {task.commentCount}
-            </button>
-          )}
+          {/* Always offered: Todoist's note_count can be 0 while the task has comments. */}
+          <button
+            type="button"
+            data-testid="todo-comments-toggle"
+            aria-expanded={comments.expanded}
+            title={comments.expanded ? "Hide comments" : "Show comments"}
+            className="cursor-pointer text-(--text-tertiary) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent)"
+            onClick={comments.toggle}
+          >
+            {task.commentCount > 0 ? `💬 ${task.commentCount}` : "💬"}
+          </button>
         </div>
       </div>
       {/* At ≤520px the actions take their own line, right-aligned (mockup). */}
