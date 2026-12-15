@@ -136,6 +136,7 @@ All local skills live under [`skills/`](skills/), each as `skills/<name>/SKILL.m
 - [`pavilio-note-batch`](skills/pavilio-note-batch/SKILL.md) — batch-process unprocessed Quill / Wispr Flow meetings (`/pavilio-note-batch`)
 - [`pavilio-question`](skills/pavilio-question/SKILL.md) — query project knowledge base (`/pavilio-question`)
 - [`pavilio-new-project`](skills/pavilio-new-project/SKILL.md) — create a project (scaffold) or build `PROJECT.md` + `_index.json` from its notes (`/pavilio-new-project`)
+- [`pavilio-todo`](skills/pavilio-todo/SKILL.md) — the single todo convention (Todoist project `Pavilio`, section per group, `[project]` prefix) and quick add to the current project (`/pavilio-todo`)
 
 **Other project skills:**
 

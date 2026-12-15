@@ -99,6 +99,7 @@ on the machine — see [docs/agents.md](./docs/agents.md).
 | `/pavilio-search` | Gather a project's notes, memos, plans and code into a cited context pack |
 | `/pavilio-session-end` | Verify session progress is captured and commit it |
 | `/pavilio-session-start` | Start or resume a project session and classify its intent |
+| `/pavilio-todo` | Add a todo to the current project; the single convention for where project todos live |
 | `/pavilio-ui-design` | Design a UI surface with a token plan and interface copy, then mock it up |
 | `/pavilio-wiki` | Query, ingest into, or lint a project's LLM wiki |
 | `/pavilio-wiki-ingest-knowledge` | Harvest well-sourced findings into the shared `knowledge` wiki |
