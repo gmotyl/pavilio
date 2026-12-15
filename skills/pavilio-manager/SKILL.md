@@ -29,7 +29,7 @@ You are a managing developer/architect advisor. You prioritize and guide — you
 | Notes | latest 1 file from `projects/<name>/progress/` per project (skim) | latest 2 progress files |
 | Overview | `STATUS.md` → Current Focus + Open Questions only (fall back to `PROJECT.md` `## Overview` when no `STATUS.md`) | full `STATUS.md` + `PROJECT.md` |
 | Plans | list un-archived dirs under `openspec/changes/` (active changes) across configured sources | same, for that project |
-| Todoist | ONE `find-tasks-by-date` call: `startDate=today`, include-overdue | same call, keep the project's todos per [[pavilio-todo]] |
+| Todoist | ONE `find-tasks-by-date` call: `startDate=today`, include-overdue; plus, only when the create confirm is accepted, ONE dedup `find-tasks` call on the Todoist project `Pavilio` (see Reconciliation rules) | same calls, keep the project's todos per [[pavilio-todo]] |
 | PR state | `gh pr view` only for PRs referenced by active change dirs (their `proposal.md`) — **max 3 calls/run**, oldest change first | same cap |
 | Jira | never by default (see Jira policy) | same |
 
@@ -42,7 +42,7 @@ Project todos are read per [[pavilio-todo]] and grouped by project prefix: a tas
 ## Reconciliation rules
 
 - Todoist task **done** → underlying work is complete; remove from focus.
-- Work open in notes/plans but **absent from Todoist** (milestone-level only) → flag with `⚠ not in Todoist` in the brief. **Right after presenting the brief, ask ONE confirm question listing all missing tasks** ("Create these N in Todoist? …"); create on confirm per [[pavilio-todo]] (Todoist project `Pavilio`, todo section, project prefix), then update the brief entries with the new task links. Before creating, run one `find-tasks` call on the project's todo section (its read set per [[pavilio-todo]]) and skip any title that already exists there — the date-based call never sees undated todos, so a todo added by `/pavilio-todo` may already be waiting.
+- Work open in notes/plans but **absent from Todoist** (milestone-level only) → flag with `⚠ not in Todoist` in the brief. **Right after presenting the brief, ask ONE confirm question listing all missing tasks** ("Create these N in Todoist? …"); create on confirm per [[pavilio-todo]] (Todoist project `Pavilio`, todo section, project prefix), then update the brief entries with the new task links. Before creating, run one `find-tasks` call on the Todoist project `Pavilio`, keep only the tasks in the project's read set (the todo section plus the project-named section, per [[pavilio-todo]]), and skip any title that already exists there, comparing titles after stripping the project prefix from both sides (`[project]` or the legacy `Project:` form) — the date-based call never sees undated todos, so a todo added by `/pavilio-todo` may already be waiting.
 - **Stale threads** — in-progress plan untouched across sessions, blocker recurring in progress files, decision pending — surface under Risks.
 - **Merged but unarchived** — when an active change dir (un-archived under `openspec/changes/`, see [[pavilio-openspec-storage]] for backend resolution) references a PR in its `proposal.md`, check its state within the PR-state budget row above (max 3/run, oldest first; use the right token for the repo). Merged PR + change still un-archived → suggest `/pavilio-archive-plan <project> <change-id>` under Risks ("shipped, not archived"). Changes beyond the cap: note "PR state unchecked" instead of calling. Suggest only — never run the archive yourself.
 - Todoist tasks due today/overdue → candidates for Top 3.

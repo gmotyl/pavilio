@@ -83,6 +83,11 @@ describe("skills that write or read todos", () => {
     // Dedup on confirm: the date-based call never sees undated todos.
     expect(text).toMatch(/before creating[^.]*`find-tasks`[^.]*todo section/i);
     expect(text).toMatch(/skip[^.]*titles? that already exists?/i);
+    // Dedup reads the whole read set and compares titles without the project prefix.
+    expect(text).toMatch(/`find-tasks`[^.]*Todoist project `Pavilio`[^.]*read set[^.]*project-named section/);
+    expect(text).toMatch(/stripping the project prefix[^.]*legacy `Project:`/);
+    // The conditional dedup call is part of the fixed budget.
+    expect(text).toMatch(/\| Todoist \|[^|]*ONE dedup `find-tasks` call/);
     // Dormancy cannot rest on the date-based call alone.
     expect(text).toMatch(/undated todos[^.]*not seen/i);
     // Unprefixed tasks belong to the section's owner; unread sections are unassigned.
