@@ -282,13 +282,19 @@ describe("TodoTab", () => {
   });
 
   it("renders the task's labels as chips, none when it has none", async () => {
-    const LABELLED = task({ id: "l1", labels: ["important", "next"] });
+    const LABELLED = task({ id: "l1", labels: [{ name: "important", color: "#e05194" }, { name: "next" }] });
     answers = [() => json(ok([LABELLED, LATER]))];
     renderTab();
     await screen.findAllByTestId("todo-row");
     const [r1, r2] = rows();
     expect(within(r1!).getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["important", "next"]);
     expect(within(r2!).queryAllByTestId("todo-label")).toHaveLength(0);
+    // A coloured label carries its Todoist colour (icon and name); an uncoloured one stays neutral.
+    const [coloured, neutral] = within(r1!).getAllByTestId("todo-label");
+    expect(coloured!.style.color).toBe("rgb(224, 81, 148)");
+    expect(coloured!.querySelector("svg")).not.toBeNull();
+    expect(neutral!.style.color).toBe("");
+    expect(neutral!.querySelector("svg")).not.toBeNull();
   });
 
   it("explains a rejected key differently from a missing one", async () => {

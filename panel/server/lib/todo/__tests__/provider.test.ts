@@ -156,6 +156,9 @@ describe("todoistProvider", () => {
       if (url.pathname.endsWith("/sections")) {
         return { json: page([{ id: "s1", name: "workspace" }, { id: "s2", name: "pavilio" }]) };
       }
+      if (url.pathname.endsWith("/labels")) {
+        return { json: page([{ id: "l1", name: "important", color: "red" }]) };
+      }
       if (url.searchParams.get("section_id") === "s1") {
         return {
           json: page([
@@ -178,7 +181,7 @@ describe("todoistProvider", () => {
       priority: 1,
       commentCount: 2,
       section: "workspace",
-      labels: ["important", "next"],
+      labels: [{ name: "important", color: "#db4035" }, { name: "next" }],
       url: "https://app.todoist.com/app/task/t1",
     });
     expect(tasks[1].priority).toBe(4);
@@ -192,6 +195,61 @@ describe("todoistProvider", () => {
     expect(tasks[2].due).toEqual({ date: "2031-03-15", isOverdue: false, isToday: false });
     const taskCall = calls.find((c) => c.url.includes("/tasks?"));
     expect(new URL(taskCall!.url).searchParams.get("project_id")).toBe("p1");
+  });
+
+  it("colours labels from personal labels in Todoist hex, once per provider", async () => {
+    const { fetchImpl, calls } = fakeFetch((c) => {
+      const url = new URL(c.url);
+      if (url.pathname.endsWith("/sections")) return { json: page([{ id: "s1", name: "workspace" }]) };
+      if (url.pathname.endsWith("/labels")) {
+        return url.searchParams.get("cursor") === "n2"
+          ? { json: page([{ id: "l3", name: "WnP", color: "orange" }]) }
+          : { json: page([{ id: "l1", name: "MIT", color: "magenta" }, { id: "l2", name: "odd", color: "no_such" }], "n2") };
+      }
+      return { json: page([{ id: "t1", content: "A", section_id: "s1", labels: ["MIT", "WnP", "odd", "shared"] }]) };
+    });
+    const provider = todoistProvider(KEY, fetchImpl);
+    const tasks = await provider.listTasks("p1", ["s1"]);
+    expect(tasks[0].labels).toEqual([
+      { name: "MIT", color: "#e05194" },
+      { name: "WnP", color: "#ff9933" },
+      // An unknown colour name and a shared label without a personal label stay uncoloured.
+      { name: "odd" },
+      { name: "shared" },
+    ]);
+    await provider.listTasks("p1", ["s1"]);
+    expect(calls.filter((c) => new URL(c.url).pathname.endsWith("/labels"))).toHaveLength(2);
+  });
+
+  it("skips the labels lookup when no listed task has labels", async () => {
+    const { fetchImpl, calls } = fakeFetch((c) =>
+      new URL(c.url).pathname.endsWith("/sections")
+        ? { json: page([{ id: "s1", name: "workspace" }]) }
+        : { json: page([{ id: "t1", content: "A", section_id: "s1", labels: [] }, { id: "t2", content: "B", section_id: "s1" }]) },
+    );
+    const tasks = await todoistProvider(KEY, fetchImpl).listTasks("p1", ["s1"]);
+    expect(tasks.map((t) => t.labels)).toEqual([[], []]);
+    expect(calls.some((c) => c.url.includes("/labels"))).toBe(false);
+  });
+
+  it("keeps labels uncoloured when the labels lookup fails, but rejects a 401", async () => {
+    const route = (labelsStatus: number) =>
+      fakeFetch((c) => {
+        const url = new URL(c.url);
+        if (url.pathname.endsWith("/sections")) return { json: page([{ id: "s1", name: "workspace" }]) };
+        if (url.pathname.endsWith("/labels")) return { status: labelsStatus };
+        return { json: page([{ id: "t1", content: "A", section_id: "s1", labels: ["MIT"] }]) };
+      });
+    const forbidden = route(403);
+    const tasks = await todoistProvider(KEY, forbidden.fetchImpl).listTasks("p1", ["s1"]);
+    expect(tasks[0].labels).toEqual([{ name: "MIT" }]);
+    expect(forbidden.calls.some((c) => c.url.includes("/labels"))).toBe(true);
+
+    const denied = route(401);
+    const err = await todoistProvider(KEY, denied.fetchImpl)
+      .listTasks("p1", ["s1"])
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TodoAuthError);
   });
 
   it("closeTask posts to the close endpoint", async () => {

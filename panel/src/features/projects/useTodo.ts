@@ -13,8 +13,8 @@ export interface TodoTask {
   commentCount: number;
   /** The Todoist section the task was read from. */
   section: string;
-  /** Todoist label names. */
-  labels: string[];
+  /** Todoist labels; `color` is a hex value, absent when Todoist gave none. */
+  labels: { name: string; color?: string }[];
   url: string;
 }
 

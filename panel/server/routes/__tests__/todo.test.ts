@@ -152,7 +152,7 @@ describe("todo routes", () => {
     const timed: TodoTask = {
       ...task("1", "[pavilio] A", "workspace"),
       due: { date: "2031-03-10T09:00:00", time: "09:00", isOverdue: false, isToday: true },
-      labels: ["important", "next"],
+      labels: [{ name: "important", color: "#db4035" }, { name: "next" }],
     };
     const { app } = appWith(fakeProvider({ tasks: { "s-ws": [timed] } }));
     const res = await request(app).get("/api/todo/pavilio");

@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Tag } from "lucide-react";
 import { copyToClipboard } from "../../lib/clipboard";
 import { taskRunLine, todoRunObjective } from "./runPrompt";
 import { useLaunchGate } from "./useLaunchGate";
@@ -171,12 +172,15 @@ function TodoRow({ projectName, task, runBlocked, launching, onRun, onClose }: R
           <DueLabel due={task.due} />
           <span data-testid="todo-section">{task.section}</span>
           {task.labels.map((label) => (
+            // Todoist style: tag icon + name in the label's colour; neutral when it has none.
             <span
-              key={label}
+              key={label.name}
               data-testid="todo-label"
-              className="px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"
+              className={`inline-flex items-center gap-1 ${label.color ? "" : "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"}`}
+              style={label.color ? { color: label.color } : undefined}
             >
-              {label}
+              <Tag aria-hidden="true" className="w-3 h-3 flex-none" />
+              {label.name}
             </span>
           ))}
           {/* Always offered: Todoist's note_count can be 0 while the task has comments. */}

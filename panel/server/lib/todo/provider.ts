@@ -25,8 +25,11 @@ export interface TodoTask {
   priority: 1 | 2 | 3 | 4;
   commentCount: number;
   section: string;
-  /** Todoist label names, in Todoist order. */
-  labels: string[];
+  /**
+   * Todoist labels, in Todoist order; `color` is the personal label's hex colour, absent for
+   * a label without one (e.g. shared) or when the labels lookup failed.
+   */
+  labels: { name: string; color?: string }[];
   url: string;
 }
 
@@ -70,6 +73,11 @@ interface ApiTask {
   labels?: string[];
 }
 
+interface ApiLabel {
+  name: string;
+  color?: string;
+}
+
 interface ApiComment {
   content: string;
   posted_at: string;
@@ -90,6 +98,30 @@ interface Page<T> {
   results: T[];
   next_cursor?: string | null;
 }
+
+/** Todoist's colour names and their hex values (developer docs, "Colors"). */
+const TODOIST_COLORS: Readonly<Record<string, string>> = {
+  berry_red: "#b8256f",
+  red: "#db4035",
+  orange: "#ff9933",
+  yellow: "#fad000",
+  olive_green: "#afb83b",
+  lime_green: "#7ecc49",
+  green: "#299438",
+  mint_green: "#6accbc",
+  teal: "#158fad",
+  sky_blue: "#14aaf5",
+  light_blue: "#96c3eb",
+  blue: "#4073ff",
+  grape: "#884dff",
+  violet: "#af38eb",
+  lavender: "#eb96eb",
+  magenta: "#e05194",
+  salmon: "#ff8d85",
+  charcoal: "#808080",
+  grey: "#b8b8b8",
+  taupe: "#ccac93",
+};
 
 function scrub(message: string, key: string): string {
   return key ? message.split(key).join("***") : message;
@@ -202,7 +234,7 @@ export function todoistProvider(
     return sections;
   }
 
-  function toTask(t: ApiTask): TodoTask {
+  function toTask(t: ApiTask, labelColors: Map<string, string>): TodoTask {
     const task: TodoTask = {
       id: t.id,
       title: t.content,
@@ -210,7 +242,10 @@ export function todoistProvider(
       priority: uiPriority(t.priority),
       commentCount: t.note_count ?? 0,
       section: (t.section_id && sectionNames.get(t.section_id)) ?? "",
-      labels: t.labels ?? [],
+      labels: (t.labels ?? []).map((name) => {
+        const color = labelColors.get(name);
+        return color ? { name, color } : { name };
+      }),
       url: taskUrl(t.id),
     };
     if (t.due?.date) {
@@ -242,6 +277,21 @@ export function todoistProvider(
       return new Map(user?.id && user.full_name ? [[String(user.id), user.full_name]] : []);
     }, new Map<string, string>());
     return userNames;
+  }
+
+  let labelHex: Promise<Map<string, string>> | undefined;
+  /** Personal label name → hex colour, loaded once; non-auth failures leave labels uncoloured. */
+  function labelColors(): Promise<Map<string, string>> {
+    labelHex ??= lookupOr(async () => {
+      const labels = await listAll<ApiLabel>("/labels", {});
+      return new Map(
+        labels.flatMap((l) => {
+          const hex = l.color ? TODOIST_COLORS[l.color] : undefined;
+          return hex ? [[l.name, hex] as const] : [];
+        }),
+      );
+    }, new Map<string, string>());
+    return labelHex;
   }
 
   const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
@@ -281,12 +331,12 @@ export function todoistProvider(
 
     async listTasks(projectId, sectionIds) {
       if (sectionIds.some((id) => !sectionNames.has(id))) await listSections(projectId);
-      const tasks: TodoTask[] = [];
+      const raw: ApiTask[] = [];
       for (const sectionId of sectionIds) {
-        const page = await listAll<ApiTask>("/tasks", { project_id: projectId, section_id: sectionId });
-        tasks.push(...page.map(toTask));
+        raw.push(...(await listAll<ApiTask>("/tasks", { project_id: projectId, section_id: sectionId })));
       }
-      return tasks;
+      const colors = raw.some((t) => t.labels?.length) ? await labelColors() : new Map<string, string>();
+      return raw.map((t) => toTask(t, colors));
     },
 
     async closeTask(id) {
