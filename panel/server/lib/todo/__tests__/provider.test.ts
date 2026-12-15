@@ -264,6 +264,46 @@ describe("todoistProvider", () => {
     expect(calls.some((c) => c.url.includes("/collaborators"))).toBe(false);
   });
 
+  it("listComments propagates a 401 from the user or collaborators lookup", async () => {
+    const comments = page([
+      { id: "c1", content: "theirs", posted_at: "2026-12-14T10:00:00Z", posted_uid: "u2" },
+    ]);
+    const userDenied = fakeFetch((c) =>
+      new URL(c.url).pathname.endsWith("/user") ? { status: 401 } : { json: comments },
+    );
+    const userErr = await todoistProvider(KEY, userDenied.fetchImpl)
+      .listComments("t1", "p1")
+      .catch((e: unknown) => e);
+    expect(userErr).toBeInstanceOf(TodoAuthError);
+
+    const collaboratorsDenied = fakeFetch((c) => {
+      const url = new URL(c.url);
+      if (url.pathname.endsWith("/user")) return { json: { id: "u1", full_name: "Greg" } };
+      if (url.pathname.includes("/collaborators")) return { status: 401 };
+      return { json: comments };
+    });
+    const collabErr = await todoistProvider(KEY, collaboratorsDenied.fetchImpl)
+      .listComments("t1", "p1")
+      .catch((e: unknown) => e);
+    expect(collabErr).toBeInstanceOf(TodoAuthError);
+    expect(collaboratorsDenied.calls.some((c) => c.url.includes("/collaborators"))).toBe(true);
+  });
+
+  it("listComments skips the user lookup when no comment has an author id", async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({
+      json: page([
+        { id: "c1", content: "anon", posted_at: "2026-12-14T10:00:00Z" },
+        { id: "c2", content: "null", posted_at: "2026-12-14T11:00:00Z", posted_uid: null },
+      ]),
+    }));
+    await expect(todoistProvider(KEY, fetchImpl).listComments("t1", "p1")).resolves.toEqual([
+      { postedAt: "2026-12-14T10:00:00Z", content: "anon" },
+      { postedAt: "2026-12-14T11:00:00Z", content: "null" },
+    ]);
+    expect(calls.some((c) => new URL(c.url).pathname.endsWith("/user"))).toBe(false);
+    expect(calls.some((c) => c.url.includes("/collaborators"))).toBe(false);
+  });
+
   it("due dates with a timezone compare by their local calendar day", async () => {
     const savedTz = process.env.TZ;
     process.env.TZ = "Europe/Warsaw";
