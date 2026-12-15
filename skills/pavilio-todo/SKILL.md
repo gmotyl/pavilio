@@ -12,18 +12,18 @@ mapping.
 
 ## Convention
 
-The convention is provider-neutral: it speaks of a todo provider, a project and a section. Todoist is
+The convention is provider-neutral: it speaks of a todo provider, a provider project and a section. Todoist is
 the only provider today, reached through the Todoist MCP tools.
 
-- **Project** — every todo lives in the Todoist project `Pavilio`.
+- **Provider project** — every todo lives in the Todoist project `Pavilio`.
 - **Todo section** — the project's `group` from `PROJECT.md` frontmatter (trimmed) if set, else the project name.
   So `quokka` with `group: acme` writes to section `acme`, and an ungrouped `gizmo` writes to
   section `gizmo`.
 - **Read set** — reading a project's todos covers the group section plus the project-named section (one section when the project has no group).
-  Within the read set, a todo belongs to the project by its title prefix.
-- **Title prefix** — every title starts with `[project]` (`[quokka] Fix the export`). On read, also accept the legacy `Project:` prefix (`quokka: Fix the export`).
+  Within the read set, a todo belongs to the project by its project prefix.
+- **Project prefix** — every title starts with `[project]` (`[quokka] Fix the export`). On read, also accept the legacy `Project:` prefix (`quokka: Fix the export`).
   A todo in the read set without either prefix belongs to the section, not to a single project.
-- **Create if missing** — before writing, create the project `Pavilio` and the todo section when either is missing. Look them up first (`find-projects`, `find-sections`), so an existing one is never created twice.
+- **Create if missing** — before writing, create the provider project `Pavilio` and the todo section when either is missing. Look them up first (`find-projects`, `find-sections`), so an existing one is never created twice.
 - **Due dates** are the calling skill's business; this convention does not set them.
 
 ## Todoist is a required integration
@@ -49,7 +49,7 @@ Adds one todo to a project per the convention above.
 3. **Build the task** — title `[project] <short title>`: a short imperative summary of the text,
    first letter capitalized. Any leftover detail (context, links, steps) goes to the description,
    not the title.
-4. **Ensure and add** — check for the Todoist MCP (see above), create the project and section when missing, then add the task.
+4. **Ensure and add** — check for the Todoist MCP (see above), create the provider project and section when missing, then add the task.
 5. **Reply** in one line with the task link, for example `Added [pavilio] Fix the comments toggle → <link>`.
 
 There is no draft confirmation: the invocation is the consent, so do not show a draft and wait. When
