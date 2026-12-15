@@ -87,6 +87,22 @@ describe("skills that write or read todos", () => {
     expect(text).toMatch(/create on confirm[^.]*per \[\[pavilio-todo\]\]/);
   });
 
+  it("manager checks the todo section before creating and sees undated todos as unseen", () => {
+    const text = flat(read("skills/pavilio-manager/SKILL.md"));
+    // Dedup on confirm: the date-based call never sees undated todos.
+    expect(text).toMatch(/before creating[^.]*`find-tasks`[^.]*todo section/i);
+    expect(text).toMatch(/skip[^.]*titles? that already exists?/i);
+    // Dormancy cannot rest on the date-based call alone.
+    expect(text).toMatch(/undated todos[^.]*not seen/i);
+    // Unprefixed tasks belong to the section's owner; unread sections are unassigned.
+    expect(text).toMatch(/without a prefix[^.]*section's owner/i);
+    expect(text).toMatch(/unassigned[^.]*section no project reads/i);
+  });
+
+  it("pavilio-todo coins no extra glossary term", () => {
+    expect(read("skills/pavilio-todo/SKILL.md")).not.toMatch(/provider project/i);
+  });
+
   it("session-start offers to close the originating todo", () => {
     const text = flat(read("skills/pavilio-session-start/SKILL.md"));
     expect(text).toContain("`Todoist task <id>`");
