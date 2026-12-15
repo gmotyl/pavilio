@@ -16,11 +16,17 @@ export interface TodoTask {
   id: string;
   title: string;
   description: string;
-  due?: { date: string; isOverdue: boolean; isToday: boolean };
+  /**
+   * `date` is Todoist's value as sent; `time` (local `HH:MM`) is present only for a datetime:
+   * zoned ones in local time, floating ones as written.
+   */
+  due?: { date: string; time?: string; isOverdue: boolean; isToday: boolean };
   /** UI numbering, 1 = highest (API priority 4). */
   priority: 1 | 2 | 3 | 4;
   commentCount: number;
   section: string;
+  /** Todoist label names, in Todoist order. */
+  labels: string[];
   url: string;
 }
 
@@ -61,6 +67,7 @@ interface ApiTask {
   due?: { date: string } | null;
   note_count?: number;
   section_id?: string | null;
+  labels?: string[];
 }
 
 interface ApiComment {
@@ -91,13 +98,21 @@ function scrub(message: string, key: string): string {
 /** A datetime with a zone designator (`Z` or an offset), as opposed to a floating one or a plain date. */
 const ZONED_DATETIME = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
 
-/** The calendar day of a due date: zoned datetimes in local time, others as written. */
-function dueDay(date: string): string {
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The calendar day and, for a datetime, the `HH:MM` time of a due date: zoned datetimes
+ * in local time, others as written.
+ */
+function dueMoment(date: string): { day: string; time?: string } {
   if (ZONED_DATETIME.test(date)) {
     const parsed = new Date(date);
-    if (!Number.isNaN(parsed.getTime())) return localISODate(parsed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return { day: localISODate(parsed), time: `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}` };
+    }
   }
-  return date.slice(0, 10);
+  const time = /T(\d{2}:\d{2})/.exec(date)?.[1];
+  return { day: date.slice(0, 10), ...(time ? { time } : {}) };
 }
 
 function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
@@ -172,12 +187,13 @@ export function todoistProvider(
       priority: uiPriority(t.priority),
       commentCount: t.note_count ?? 0,
       section: (t.section_id && sectionNames.get(t.section_id)) ?? "",
+      labels: t.labels ?? [],
       url: taskUrl(t.id),
     };
     if (t.due?.date) {
-      const day = dueDay(t.due.date);
+      const { day, time } = dueMoment(t.due.date);
       const today = localISODate(now());
-      task.due = { date: t.due.date, isOverdue: day < today, isToday: day === today };
+      task.due = { date: t.due.date, ...(time ? { time } : {}), isOverdue: day < today, isToday: day === today };
     }
     return task;
   }

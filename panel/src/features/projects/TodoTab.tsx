@@ -34,12 +34,23 @@ const PRIORITY_COLOR: Record<TodoTask["priority"], string> = {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** A datetime with a zone designator (`Z` or an offset): its calendar day is the local one. */
+const ZONED_DATETIME = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** The `YYYY-MM-DD` day of a due date: zoned datetimes in local time, others as written. */
+function dueDay(date: string): string {
+  const parsed = ZONED_DATETIME.test(date) ? new Date(date) : null;
+  if (!parsed || Number.isNaN(parsed.getTime())) return date;
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`;
+}
+
 /**
  * `2026-12-14` (or a datetime on that day) → `Dec 14`, with the year (`Dec 14, 2025`) when it is
  * not the current one; anything unparseable stays as sent.
  */
 function shortDate(date: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueDay(date));
   const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
   if (!m || !month) return date;
   const day = `${month} ${Number(m[3])}`;
@@ -52,6 +63,7 @@ function DueLabel({ due }: { due: TodoTask["due"] }) {
   return (
     <span data-testid="todo-due" style={color ? { color } : undefined}>
       {due.isToday ? "Today" : shortDate(due.date)}
+      {due.time ? ` ${due.time}` : ""}
     </span>
   );
 }
@@ -155,9 +167,18 @@ function TodoRow({ projectName, task, runBlocked, launching, onRun, onClose }: R
         <div data-testid="todo-desc" className="truncate text-[13px] text-(--text-secondary)">
           {firstLine || "—"}
         </div>
-        <div className="flex gap-2.5 mt-0.5 text-xs text-(--text-tertiary)">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-0.5 text-xs text-(--text-tertiary)">
           <DueLabel due={task.due} />
           <span data-testid="todo-section">{task.section}</span>
+          {task.labels.map((label) => (
+            <span
+              key={label}
+              data-testid="todo-label"
+              className="px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"
+            >
+              {label}
+            </span>
+          ))}
           {task.commentCount > 0 && (
             <button
               type="button"

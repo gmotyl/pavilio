@@ -30,6 +30,7 @@ function task(id: string, title: string, section: string): TodoTask {
     priority: 4,
     commentCount: 0,
     section,
+    labels: [],
     url: `https://app.todoist.com/app/task/${id}`,
   };
 }
@@ -143,6 +144,20 @@ describe("todo routes", () => {
       ["2", "B", "pavilio"],
     ]);
     expect(res.body.warning).toBeUndefined();
+  });
+
+  it("passes due time and labels through unchanged", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const timed: TodoTask = {
+      ...task("1", "[pavilio] A", "workspace"),
+      due: { date: "2031-03-10T09:00:00", time: "09:00", isOverdue: false, isToday: true },
+      labels: ["important", "next"],
+    };
+    const { app } = appWith(fakeProvider({ tasks: { "s-ws": [timed] } }));
+    const res = await request(app).get("/api/todo/pavilio");
+    expect(res.status).toBe(200);
+    expect(res.body.tasks).toEqual([{ ...timed, title: "A" }]);
   });
 
   it("one GET lists the sections once when the write section exists", async () => {

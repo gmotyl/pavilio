@@ -23,6 +23,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
     priority: 4,
     commentCount: 0,
     section: "workspace",
+    labels: [],
     url: `https://app.todoist.com/app/task/${over.id}`,
     ...over,
   };
@@ -256,6 +257,38 @@ describe("TodoTab", () => {
     expect(within(r1!).getByTestId("todo-due").textContent).toBe(`Jan 3, ${YEAR + 1}`);
     expect(within(r2!).getByTestId("todo-due").textContent).toBe(`Nov 30, ${YEAR - 1}`);
     expect(within(r3!).getByTestId("todo-due").textContent).toBe("Dec 24");
+  });
+
+  it("shows the due time after the date when the due has one", async () => {
+    const TODAY_AT = task({
+      id: "a1",
+      due: { date: `${YEAR}-12-15T14:00:00`, time: "14:00", isOverdue: false, isToday: true },
+    });
+    const LATER_AT = task({
+      id: "a2",
+      due: { date: `${YEAR}-12-24T09:30:00`, time: "09:30", isOverdue: false, isToday: false },
+    });
+    const OVERDUE_AT = task({
+      id: "a3",
+      due: { date: `${YEAR}-12-14T08:05:00`, time: "08:05", isOverdue: true, isToday: false },
+    });
+    answers = [() => json(ok([TODAY_AT, LATER_AT, OVERDUE_AT, LATER]))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    const due = rows().map((r) => within(r).getByTestId("todo-due"));
+    expect(due.map((d) => d.textContent)).toEqual(["Today 14:00", "Dec 24 09:30", "Dec 14 08:05", "Dec 24"]);
+    expect(due[0]!.style.color).toBe("var(--green)");
+    expect(due[2]!.style.color).toBe("var(--red)");
+  });
+
+  it("renders the task's labels as chips, none when it has none", async () => {
+    const LABELLED = task({ id: "l1", labels: ["important", "next"] });
+    answers = [() => json(ok([LABELLED, LATER]))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    const [r1, r2] = rows();
+    expect(within(r1!).getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["important", "next"]);
+    expect(within(r2!).queryAllByTestId("todo-label")).toHaveLength(0);
   });
 
   it("explains a rejected key differently from a missing one", async () => {

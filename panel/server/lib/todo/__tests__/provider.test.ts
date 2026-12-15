@@ -149,7 +149,7 @@ describe("todoistProvider", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("maps priority, due flags and comment count", async () => {
+  it("maps priority, due flags, due time, labels and comment count", async () => {
     const now = () => new Date(2031, 2, 10, 12, 0, 0);
     const { fetchImpl, calls } = fakeFetch((c) => {
       const url = new URL(c.url);
@@ -159,7 +159,7 @@ describe("todoistProvider", () => {
       if (url.searchParams.get("section_id") === "s1") {
         return {
           json: page([
-            { id: "t1", content: "[pavilio] A", description: "d", priority: 4, due: { date: "2031-03-09" }, note_count: 2, section_id: "s1" },
+            { id: "t1", content: "[pavilio] A", description: "d", priority: 4, due: { date: "2031-03-09" }, note_count: 2, section_id: "s1", labels: ["important", "next"] },
             { id: "t2", content: "[pavilio] B", description: "", priority: 1, due: { date: "2031-03-10T09:00:00" }, section_id: "s1" },
           ]),
         };
@@ -178,11 +178,15 @@ describe("todoistProvider", () => {
       priority: 1,
       commentCount: 2,
       section: "workspace",
+      labels: ["important", "next"],
       url: "https://app.todoist.com/app/task/t1",
     });
     expect(tasks[1].priority).toBe(4);
     expect(tasks[1].commentCount).toBe(0);
-    expect(tasks[1].due).toEqual({ date: "2031-03-10T09:00:00", isOverdue: false, isToday: true });
+    // A floating datetime keeps its written time.
+    expect(tasks[1].due).toEqual({ date: "2031-03-10T09:00:00", time: "09:00", isOverdue: false, isToday: true });
+    // A task without labels maps to an empty list.
+    expect(tasks[1].labels).toEqual([]);
     expect(tasks[2].priority).toBe(2);
     expect(tasks[2].section).toBe("pavilio");
     expect(tasks[2].due).toEqual({ date: "2031-03-15", isOverdue: false, isToday: false });
@@ -332,6 +336,9 @@ describe("todoistProvider", () => {
         d: [false, true],
       });
       expect(tasks[0].due?.date).toBe("2031-03-10T23:30:00Z");
+      // Zoned datetimes show their local time; a plain date has none.
+      const times = Object.fromEntries(tasks.map((t) => [t.id, t.due?.time]));
+      expect(times).toEqual({ z: "00:30", o: "02:30", f: "23:30", d: undefined });
     } finally {
       if (savedTz === undefined) delete process.env.TZ;
       else process.env.TZ = savedTz;

@@ -6,12 +6,15 @@ export interface TodoTask {
   id: string;
   title: string;
   description: string;
-  due?: { date: string; isOverdue: boolean; isToday: boolean };
+  /** `time` (local `HH:MM`) is present only when the due has a time of day. */
+  due?: { date: string; time?: string; isOverdue: boolean; isToday: boolean };
   /** UI numbering: 1 is the highest. */
   priority: 1 | 2 | 3 | 4;
   commentCount: number;
   /** The Todoist section the task was read from. */
   section: string;
+  /** Todoist label names. */
+  labels: string[];
   url: string;
 }
 
