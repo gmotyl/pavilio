@@ -17,6 +17,7 @@ import { useMockupDrop } from "./useMockupImport";
 import ContextTab from "./ContextTab";
 import PlansTab from "./PlansTab";
 import { TodoTab } from "./TodoTab";
+import { useTodoCount } from "./useTodo";
 import WikiTab from "./WikiTab";
 import ReviewRules from "../qa/ReviewRules";
 import { SPECIAL_SECTIONS } from "./sections";
@@ -205,17 +206,19 @@ export default function ProjectView() {
     onSelect: setSelectedFile,
   });
 
+  const todoCount = useTodoCount(name);
   const { tabs, activeTab } = useProjectTabs({
     projectName: name,
     section,
     hasRepos,
     hasWiki,
     archived,
+    todoCount,
   });
 
   useBreadcrumbActions(
     <ProjectTabsMenu tabs={tabs} activeTab={activeTab} />,
-    [name, section, hasRepos, hasWiki, archived],
+    [name, section, hasRepos, hasWiki, archived, todoCount],
   );
 
   // Same predicate the detail pane already branches on, guarded by the same
@@ -312,8 +315,10 @@ export default function ProjectView() {
       {/* Plans tab — legacy plan files plus coordinated OpenSpec changes */}
       {section === "plans" && <PlansTab projectName={name || ""} archived={archived} />}
 
-      {/* Todo tab — the project's todos (an archived project's /todo redirects to the overview) */}
-      {section === "todo" && !archived && <TodoTab projectName={name || ""} />}
+      {/* Todo tab — the project's todos. Only for a listed live project: loading the list ensures
+          Todoist sections, so it must not fire while an unlisted project's detail is in flight (an
+          archived project's /todo redirects to the overview). */}
+      {section === "todo" && liveProject && <TodoTab projectName={name || ""} />}
 
       {/* Wiki tab — the project's LLM wiki, read-only (only listed with wiki/) */}
       {section === "wiki" && <WikiTab projectName={name || ""} />}

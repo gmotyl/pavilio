@@ -1,0 +1,264 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { TodoTab } from "../TodoTab";
+import { TODOIST_SETUP_PROMPT, useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { useProjectTabs } from "../useProjectTabs";
+import { ProjectTabsBar } from "../ProjectTabs";
+
+vi.mock("../../../lib/clipboard", () => ({
+  copyToClipboard: vi.fn(async () => true),
+}));
+import { copyToClipboard } from "../../../lib/clipboard";
+
+const PROJECT = "pavilio";
+
+function task(over: Partial<TodoTask> & { id: string }): TodoTask {
+  return {
+    title: `Task ${over.id}`,
+    description: "",
+    priority: 4,
+    commentCount: 0,
+    section: "workspace",
+    url: `https://app.todoist.com/app/task/${over.id}`,
+    ...over,
+  };
+}
+
+const ROTATE = task({
+  id: "t1",
+  title: "Rotate the Todoist key committed in .mcp.json",
+  description: "Check whether .mcp.json reaches the public repo.\nSecond line stays hidden.",
+  due: { date: "2026-12-14", isOverdue: true, isToday: false },
+  priority: 1,
+  commentCount: 2,
+  section: "workspace",
+});
+const ARCHIVE = task({
+  id: "t2",
+  title: "Archive pareto-06 change",
+  description: "PRs #10 and #11 merged.",
+  due: { date: "2026-12-15", isOverdue: false, isToday: true },
+  priority: 2,
+});
+const SPIKE = task({ id: "t3", title: "Web push spike on Android Chrome", priority: 3, section: "pavilio" });
+const LATER = task({
+  id: "t4",
+  title: "Later thing",
+  due: { date: "2026-12-24", isOverdue: false, isToday: false },
+  priority: 4,
+  section: "pavilio",
+});
+
+function ok(tasks: TodoTask[], extra: Partial<Extract<TodoListResponse, { status: "ok" }>> = {}): TodoListResponse {
+  return { status: "ok", writeSection: "workspace", sections: ["workspace", "pavilio"], tasks, ...extra };
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+/** Answers for `GET /api/todo/pavilio`, one per call; the last one repeats. */
+let answers: Array<() => Response | Promise<Response>>;
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  answers = [];
+  fetchMock = vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url !== `/api/todo/${PROJECT}`) return json({ error: "unexpected" }, 404);
+    const next = answers.length > 1 ? answers.shift()! : answers[0]!;
+    return next();
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.mocked(copyToClipboard).mockClear();
+});
+
+function renderTab() {
+  return render(<TodoTab projectName={PROJECT} />);
+}
+
+/** The tab bar as ProjectView wires it: the count comes from the list response. */
+function TabsWithTodo() {
+  const todoCount = useTodoCount(PROJECT);
+  const { tabs } = useProjectTabs({ projectName: PROJECT, section: "todo", hasRepos: false, todoCount });
+  return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
+}
+
+const rows = () => screen.getAllByTestId("todo-row");
+
+describe("TodoTab", () => {
+  it("shows the task count on the tab", async () => {
+    answers = [() => json(ok([ROTATE, ARCHIVE, SPIKE]))];
+    render(
+      <MemoryRouter>
+        <TabsWithTodo />
+        <TodoTab projectName={PROJECT} />
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("todo-row");
+    const link = screen.getByTestId("project-tabs-bar").querySelector(`a[href="/project/${PROJECT}/todo"]`)!;
+    await waitFor(() => expect(within(link as HTMLElement).getByTestId("tab-count").textContent).toBe("3"));
+    expect(link.textContent).toBe("Todo3");
+  });
+
+  it("renders the header with source chips and refresh", async () => {
+    answers = [() => json(ok([ROTATE]))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    const header = screen.getByTestId("todo-header");
+    expect(within(header).getByTestId("todo-source").textContent).toBe("Todoist · Pavilio");
+    expect(within(header).getAllByTestId("todo-chip").map((c) => c.textContent)).toEqual(["workspace", "pavilio"]);
+    const refresh = within(header).getByRole("button", { name: "Refresh" });
+    expect(refresh.textContent).toBe("↻ Refresh");
+
+    answers = [() => json(ok([ROTATE, SPIKE]))];
+    fireEvent.click(refresh);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders priority dot, stripped title, description line, due label and section", async () => {
+    answers = [() => json(ok([ROTATE, ARCHIVE, SPIKE, LATER]))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    const [r1, r2, r3, r4] = rows();
+
+    // Priority dot: p1 red, p2 amber, p3 blue, p4 grey.
+    const dot = (r: HTMLElement) => within(r).getByTestId("todo-prio");
+    expect(dot(r1!).style.borderColor).toBe("var(--red)");
+    expect(dot(r2!).style.borderColor).toBe("var(--accent)");
+    expect(dot(r3!).style.borderColor).toBe("var(--blue)");
+    expect(dot(r4!).style.borderColor).toBe("var(--text-tertiary)");
+    expect(dot(r1!).getAttribute("title")).toBe("Priority 1");
+
+    // Title as the server sent it (prefix already stripped).
+    expect(within(r1!).getByTestId("todo-title").textContent).toBe(ROTATE.title);
+
+    // Description: only the first line, ellipsised by CSS.
+    const desc = within(r1!).getByTestId("todo-desc");
+    expect(desc.textContent).toBe("Check whether .mcp.json reaches the public repo.");
+    expect(desc.className).toContain("truncate");
+    expect(within(r3!).getByTestId("todo-desc").textContent).toBe("—");
+
+    // Due: overdue red, today green, otherwise the date, or "No date".
+    const due = (r: HTMLElement) => within(r).getByTestId("todo-due");
+    expect(due(r1!).style.color).toBe("var(--red)");
+    expect(due(r1!).textContent).toBe("Dec 14");
+    expect(due(r2!).style.color).toBe("var(--green)");
+    expect(due(r2!).textContent).toBe("Today");
+    expect(due(r3!).textContent).toBe("No date");
+    expect(due(r4!).textContent).toBe("Dec 24");
+    expect(due(r4!).style.color).toBe("");
+
+    // Source section.
+    expect(within(r1!).getByTestId("todo-section").textContent).toBe("workspace");
+    expect(within(r3!).getByTestId("todo-section").textContent).toBe("pavilio");
+  });
+
+  it("orders actions Run, Close, Open", async () => {
+    answers = [() => json(ok([ROTATE]))];
+    renderTab();
+    const [row] = await screen.findAllByTestId("todo-row");
+    const actions = within(row!).getByTestId("todo-actions");
+    expect(within(actions).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "▶ Run",
+      "✓ Close",
+      "Open ↗",
+    ]);
+    // The row wraps; at ≤520px the actions take their own full-width line, right-aligned.
+    expect(row!.className).toContain("flex-wrap");
+    expect(actions.className).toContain("max-[520px]:w-full");
+    expect(actions.className).toContain("max-[520px]:justify-end");
+  });
+
+  it("keeps response order", async () => {
+    // Deliberately not sorted by priority, due date or title.
+    answers = [() => json(ok([SPIKE, ROTATE, LATER, ARCHIVE]))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    expect(rows().map((r) => within(r).getByTestId("todo-title").textContent)).toEqual([
+      SPIKE.title,
+      ROTATE.title,
+      LATER.title,
+      ARCHIVE.title,
+    ]);
+  });
+
+  it("shows the empty state with section and prefix hint", async () => {
+    answers = [() => json(ok([]))];
+    renderTab();
+    const empty = await screen.findByTestId("todo-empty");
+    expect(empty.textContent).toContain("No todos for pavilio");
+    expect(within(empty).getByTestId("todo-empty-section").textContent).toBe("workspace");
+    expect(within(empty).getByTestId("todo-empty-prefix").textContent).toBe("[pavilio]");
+    const link = within(empty).getByRole("link", { name: "Open section in Todoist ↗" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("href")).toMatch(/^https:\/\/app\.todoist\.com\//);
+    expect(screen.queryAllByTestId("todo-row")).toHaveLength(0);
+    // The header still names the source.
+    expect(screen.getByTestId("todo-header")).toBeTruthy();
+  });
+
+  it("shows the required-integration notice with a copyable prompt", async () => {
+    answers = [() => json({ status: "unconfigured" })];
+    renderTab();
+    const notice = await screen.findByTestId("todo-notice");
+    expect(within(notice).getByRole("heading").textContent).toBe("Todoist is a required integration");
+    expect(notice.textContent).toContain("read and write your todos through the Todoist MCP server");
+    expect(notice.textContent).not.toContain("The key was rejected");
+    expect(within(notice).getByTestId("todo-setup-prompt").textContent).toBe(TODOIST_SETUP_PROMPT);
+    expect(TODOIST_SETUP_PROMPT).toBe(
+      'Add the Todoist MCP server to this workspace: in .mcp.json add a "todoist" server running ' +
+        "`npx -y @doist/todoist-ai` with env TODOIST_API_KEY, and the same server in the mcp block of " +
+        "opencode.json. Ask me for the API key (Todoist → Settings → Integrations → Developer) and do not " +
+        "print it back. Then tell me to restart the agent and reload the panel.",
+    );
+    fireEvent.click(within(notice).getByRole("button", { name: "Copy prompt" }));
+    expect(copyToClipboard).toHaveBeenCalledWith(TODOIST_SETUP_PROMPT);
+    await waitFor(() => expect(within(notice).getByRole("button", { name: "Copied" })).toBeTruthy());
+    // No list, no rows.
+    expect(screen.queryAllByTestId("todo-row")).toHaveLength(0);
+  });
+
+  it("shows the rejected-key line", async () => {
+    answers = [() => json({ status: "rejected" })];
+    renderTab();
+    const notice = await screen.findByTestId("todo-notice");
+    const first = notice.firstElementChild!;
+    expect(first.textContent).toBe("The key was rejected");
+    expect(within(notice).getByRole("heading").textContent).toBe("Todoist is a required integration");
+    expect(within(notice).getByTestId("todo-setup-prompt").textContent).toBe(TODOIST_SETUP_PROMPT);
+  });
+
+  it("keeps rows and shows retry when a refresh fails", async () => {
+    answers = [() => json(ok([ROTATE, ARCHIVE])), () => json({ error: "upstream down" }, 502)];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const error = await screen.findByTestId("todo-error");
+    expect(error.textContent).toContain("upstream down");
+    expect(rows()).toHaveLength(2);
+
+    answers = [() => Promise.reject(new TypeError("Failed to fetch"))];
+    fireEvent.click(within(error).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("todo-error").textContent).toContain("Failed to fetch"));
+    expect(rows()).toHaveLength(2);
+
+    answers = [() => json(ok([ROTATE, ARCHIVE, SPIKE]))];
+    fireEvent.click(within(screen.getByTestId("todo-error")).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.queryByTestId("todo-error")).toBeNull();
+  });
+
+  it("shows the ensure warning in the header", async () => {
+    answers = [() => json(ok([ROTATE], { warning: "Could not create section workspace" }))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    const header = screen.getByTestId("todo-header");
+    expect(within(header).getByTestId("todo-warning").textContent).toContain("Could not create section workspace");
+  });
+});

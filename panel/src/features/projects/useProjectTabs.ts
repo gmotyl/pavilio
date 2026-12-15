@@ -8,6 +8,8 @@ export interface ProjectTab {
   to: string;
   active: boolean;
   state?: { explicit: true };
+  /** A count shown after the label (the Todo tab's todo count). */
+  count?: number;
 }
 
 interface Options {
@@ -21,6 +23,8 @@ interface Options {
    * `todo` and `repos` outright (hidden, not disabled — dead tabs only confuse).
    */
   archived?: boolean;
+  /** The Todo tab's count, from the last loaded list (`useTodoCount`); none before it loaded. */
+  todoCount?: number;
 }
 
 /** The repos tab reads "Code"; its route segment stays `repos`. */
@@ -47,6 +51,7 @@ export function useProjectTabs({
   hasRepos,
   hasWiki = false,
   archived = false,
+  todoCount,
 }: Options): { tabs: ProjectTab[]; activeTab: ProjectTab } {
   const sections = archived ? SECTIONS.filter((s) => s !== "todo") : [...SECTIONS];
   if (hasWiki) sections.splice(sections.indexOf("context") + 1, 0, "wiki");
@@ -83,7 +88,12 @@ export function useProjectTabs({
       }
       if (s === "todo") {
         // The todo list is live Todoist data — no `?file=` memory.
-        return { label: TODO_LABEL, to: base, active: section === s };
+        return {
+          label: TODO_LABEL,
+          to: base,
+          active: section === s,
+          ...(todoCount !== undefined ? { count: todoCount } : {}),
+        };
       }
       if (s === "context") {
         // Context tab has its own internal selection — no `?file=` memory.
