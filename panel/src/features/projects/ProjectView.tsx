@@ -16,6 +16,7 @@ import MockupImportDialog from "./MockupImportDialog";
 import { useMockupDrop } from "./useMockupImport";
 import ContextTab from "./ContextTab";
 import PlansTab from "./PlansTab";
+import { TodoTab } from "./TodoTab";
 import WikiTab from "./WikiTab";
 import ReviewRules from "../qa/ReviewRules";
 import { SPECIAL_SECTIONS } from "./sections";
@@ -310,6 +311,9 @@ export default function ProjectView() {
 
       {/* Plans tab — legacy plan files plus coordinated OpenSpec changes */}
       {section === "plans" && <PlansTab projectName={name || ""} archived={archived} />}
+
+      {/* Todo tab — the project's todos (hidden for archived projects) */}
+      {section === "todo" && !archived && <TodoTab projectName={name || ""} />}
 
       {/* Wiki tab — the project's LLM wiki, read-only (only listed with wiki/) */}
       {section === "wiki" && <WikiTab projectName={name || ""} />}

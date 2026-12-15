@@ -28,6 +28,7 @@ describe("the mockups tab", () => {
       "iterm",
       "Overview",
       "plans",
+      "Todo",
       "context",
       "notes",
       "memo",

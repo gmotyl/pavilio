@@ -17,8 +17,8 @@ interface Options {
   /** The project has `wiki/` — adds the `wiki` tab right after `context`. */
   hasWiki?: boolean;
   /**
-   * The project lives under `archived/`: the read-only view hides `iterm` and
-   * `repos` outright (hidden, not disabled — dead tabs only confuse).
+   * The project lives under `archived/`: the read-only view hides `iterm`,
+   * `todo` and `repos` outright (hidden, not disabled — dead tabs only confuse).
    */
   archived?: boolean;
 }
@@ -26,9 +26,13 @@ interface Options {
 /** The repos tab reads "Code"; its route segment stays `repos`. */
 export const REPOS_LABEL = "Code";
 
+/** The todo tab reads "Todo"; its route segment stays `todo`. */
+export const TODO_LABEL = "Todo";
+
 const SECTIONS = [
   "iterm",
   "plans",
+  "todo",
   "context",
   "notes",
   "memo",
@@ -44,7 +48,7 @@ export function useProjectTabs({
   hasWiki = false,
   archived = false,
 }: Options): { tabs: ProjectTab[]; activeTab: ProjectTab } {
-  const sections = [...SECTIONS];
+  const sections = archived ? SECTIONS.filter((s) => s !== "todo") : [...SECTIONS];
   if (hasWiki) sections.splice(sections.indexOf("context") + 1, 0, "wiki");
   // Code (the repos route) sits just before QA, which is always the last tab.
   if (hasRepos && !archived) sections.splice(sections.indexOf("qa"), 0, "repos");
@@ -76,6 +80,10 @@ export function useProjectTabs({
           to: storedQuery ? `${base}?${storedQuery}` : base,
           active: section === s,
         };
+      }
+      if (s === "todo") {
+        // The todo list is live Todoist data — no `?file=` memory.
+        return { label: TODO_LABEL, to: base, active: section === s };
       }
       if (s === "context") {
         // Context tab has its own internal selection — no `?file=` memory.
