@@ -133,25 +133,29 @@ const ZONED_DATETIME = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /**
- * The calendar day and, for a datetime, the `HH:MM` time of a due date: zoned datetimes
- * in local time, others as written.
+ * The calendar day and, for a datetime, its local clock: zoned datetimes in local time, others as
+ * written. `time` is the displayed `HH:MM`; `clock` is the full-precision `HH:MM:SS[.fff]` to sort on.
  */
-function dueMoment(date: string): { day: string; time?: string } {
+function dueMoment(date: string): { day: string; time?: string; clock?: string } {
   if (ZONED_DATETIME.test(date)) {
     const parsed = new Date(date);
     if (!Number.isNaN(parsed.getTime())) {
-      return { day: localISODate(parsed), time: `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}` };
+      const time = `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`;
+      const ms = String(parsed.getMilliseconds()).padStart(3, "0");
+      return { day: localISODate(parsed), time, clock: `${time}:${pad2(parsed.getSeconds())}.${ms}` };
     }
   }
-  const time = /T(\d{2}:\d{2})/.exec(date)?.[1];
-  return { day: date.slice(0, 10), ...(time ? { time } : {}) };
+  const m = /T(\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?/.exec(date);
+  if (!m) return { day: date.slice(0, 10) };
+  const clock = `${m[1]}:${m[2] ?? "00"}.${(m[3] ?? "").padEnd(3, "0")}`;
+  return { day: date.slice(0, 10), time: m[1], clock };
 }
 
-/** A due's sort key: `YYYY-MM-DDT` plus `HH:MM` when timed, so an all-day due sorts first in its day. */
+/** A due's sort key: `YYYY-MM-DDT` plus the full local clock when timed, so an all-day due sorts first in its day. */
 function dueKey(due: TodoTask["due"]): string | null {
   if (!due) return null;
-  const { day, time } = dueMoment(due.date);
-  return `${day}T${time ?? ""}`;
+  const { day, clock } = dueMoment(due.date);
+  return `${day}T${clock ?? ""}`;
 }
 
 /**

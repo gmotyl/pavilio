@@ -426,4 +426,29 @@ describe("todoistProvider", () => {
       else process.env.TZ = savedTz;
     }
   });
+
+  it("compareTodos orders dues within the same minute by their seconds before priority", () => {
+    const savedTz = process.env.TZ;
+    process.env.TZ = "Europe/Warsaw";
+    try {
+      const t = (id: string, date: string, priority: 1 | 2 | 3 | 4): TodoTask => ({
+        id,
+        title: id,
+        description: "",
+        priority,
+        commentCount: 0,
+        section: "s",
+        labels: [],
+        url: "",
+        due: { date, isOverdue: false, isToday: false },
+      });
+      const floating = [t("later", "2031-03-11T09:15:40", 1), t("earlier", "2031-03-11T09:15:05", 4)];
+      expect([...floating].sort(compareTodos).map((x) => x.id)).toEqual(["earlier", "later"]);
+      const zoned = [t("later", "2031-03-11T08:15:40Z", 1), t("earlier", "2031-03-11T08:15:05Z", 4)];
+      expect([...zoned].sort(compareTodos).map((x) => x.id)).toEqual(["earlier", "later"]);
+    } finally {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    }
+  });
 });
