@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 // The prompt the Todo tab's required-integration notice shows: the skill must carry the same text.
-import { TODOIST_SETUP_PROMPT } from "../../src/features/projects/useTodo";
+import { TODOIST_SETUP_PROMPT } from "../../src/features/projects/todoPrompt";
 
 /**
  * `skills/pavilio-todo/SKILL.md` is the single todo convention every other skill cites. These

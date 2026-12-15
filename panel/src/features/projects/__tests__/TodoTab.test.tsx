@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { TodoTab } from "../TodoTab";
-import { TODOIST_SETUP_PROMPT, useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { TODOIST_SETUP_PROMPT } from "../todoPrompt";
+import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
 

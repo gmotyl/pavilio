@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   matchesPrefix,
+  projectUrl,
   readSections,
-  sectionUrl,
   stripPrefix,
   taskUrl,
   todoSection,
@@ -47,7 +47,7 @@ describe("todo convention", () => {
     expect(taskUrl("123")).toBe("https://app.todoist.com/app/task/123");
   });
 
-  it("sectionUrl links the write section's Todoist project", () => {
-    expect(sectionUrl("6Jf8VQXxpwv56VQ7")).toBe("https://app.todoist.com/app/project/6Jf8VQXxpwv56VQ7");
+  it("projectUrl links the write section's Todoist project", () => {
+    expect(projectUrl("6Jf8VQXxpwv56VQ7")).toBe("https://app.todoist.com/app/project/6Jf8VQXxpwv56VQ7");
   });
 });

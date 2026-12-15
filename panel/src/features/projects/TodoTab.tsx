@@ -4,8 +4,8 @@ import { taskRunLine, todoRunObjective } from "./runPrompt";
 import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
+import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import {
-  TODOIST_SETUP_PROMPT,
   fetchTodoComments,
   useTodo,
   type TodoComment,

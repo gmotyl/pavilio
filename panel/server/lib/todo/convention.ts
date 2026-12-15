@@ -44,6 +44,6 @@ export function taskUrl(id: string): string {
  * The Todoist web app link for the write section. It opens the section's Todoist project:
  * `app/project/<id>` is a known-good link, while a direct section URL format is unverified.
  */
-export function sectionUrl(projectId: string): string {
+export function projectUrl(projectId: string): string {
   return `https://app.todoist.com/app/project/${encodeURIComponent(projectId)}`;
 }

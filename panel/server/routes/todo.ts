@@ -4,8 +4,8 @@ import { projectGroup } from "../lib/projects/group.js";
 import {
   TODO_PROJECT,
   matchesPrefix,
+  projectUrl,
   readSections,
-  sectionUrl,
   stripPrefix,
   todoSection,
 } from "../lib/todo/convention.js";
@@ -102,7 +102,7 @@ async function loadReadSet(
     .map((t) => ({ ...t, title: stripPrefix(t.title, project) }));
   return {
     projectId,
-    set: { writeSection, sectionUrl: sectionUrl(projectId), sections, tasks, ...(warning ? { warning } : {}) },
+    set: { writeSection, sectionUrl: projectUrl(projectId), sections, tasks, ...(warning ? { warning } : {}) },
   };
 }
 
