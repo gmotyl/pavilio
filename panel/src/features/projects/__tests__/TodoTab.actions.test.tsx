@@ -232,6 +232,51 @@ describe("TodoTab actions", () => {
     expect(titles()).toEqual([SPIKE.title]);
   });
 
+  it("a close pending across a switch away and back still removes the row and lowers the count", async () => {
+    const A = "switch-back-a";
+    const B = "switch-back-b";
+    function TabsWithTodo({ project }: { project: string }) {
+      const todoCount = useTodoCount(project);
+      const { tabs } = useProjectTabs({ projectName: project, section: "todo", hasRepos: false, todoCount });
+      return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
+    }
+    function View({ project }: { project: string }) {
+      return (
+        <MemoryRouter>
+          <TabsWithTodo project={project} />
+          <TodoTab projectName={project} />
+        </MemoryRouter>
+      );
+    }
+    let settle!: (r: Response) => void;
+    // Todoist still lists the task until the close goes through.
+    routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, ARCHIVE, SPIKE]));
+    routes[`GET /api/todo/${B}`] = () => json(ok([SPIKE]));
+    routes[`POST /api/todo/${A}/tasks/t2/close`] = () => new Promise<Response>((r) => (settle = r));
+    const countOf = (project: string) => {
+      const link = screen.getByTestId("project-tabs-bar").querySelector(`a[href="/project/${project}/todo"]`)!;
+      return within(link as HTMLElement).queryByTestId("tab-count")?.textContent;
+    };
+    const { rerender } = render(<View project={A} />);
+    await waitFor(() => expect(countOf(A)).toBe("3"));
+
+    fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
+    await waitFor(() => expect(calls(`POST /api/todo/${A}/tasks/t2/close`)).toHaveLength(1));
+
+    rerender(<View project={B} />);
+    await waitFor(() => expect(titles()).toEqual([SPIKE.title]));
+
+    // Back on A: its new GET still carries the task while the close is pending.
+    rerender(<View project={A} />);
+    await waitFor(() => expect(calls(`GET /api/todo/${A}`)).toHaveLength(2));
+    await screen.findAllByTestId("todo-row");
+
+    settle(new Response(null, { status: 204 }));
+    await waitFor(() => expect(titles()).toEqual([ROTATE.title, SPIKE.title]));
+    await waitFor(() => expect(countOf(A)).toBe("2"));
+    expect(globalThis.alert).not.toHaveBeenCalled();
+  });
+
   it("after a project switch the tab never shows the previous project's count", async () => {
     const A = "switch-count-a";
     const B = "switch-count-b";

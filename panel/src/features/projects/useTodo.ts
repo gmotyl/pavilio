@@ -72,11 +72,17 @@ export function useTodo(projectName: string) {
   const [storedError, setStoredError] = useState<{ project: string; message: string } | null>(null);
   // Only the latest request may land.
   const latest = useRef(0);
-  // Closes in flight: any list that lands meanwhile was read before the close went through.
-  const closing = useRef(new Set<string>());
-  // Closed ids, each with the last request number issued before its close succeeded: a list from
-  // one of those requests was read before the close and must not bring the row back.
-  const closed = useRef(new Map<string, number>());
+  // Close bookkeeping per project, kept across project switches: a close still pending when the
+  // user leaves and comes back must still hide (and, once done, drop) its row.
+  const bookkeeping = useRef(new Map<string, CloseBookkeeping>());
+  const booksOf = useCallback((project: string) => {
+    let books = bookkeeping.current.get(project);
+    if (!books) {
+      books = { closing: new Set(), closed: new Map() };
+      bookkeeping.current.set(project, books);
+    }
+    return books;
+  }, []);
 
   const mine = stored?.project === projectName;
   const data = mine ? stored.list : null;
@@ -86,10 +92,11 @@ export function useTodo(projectName: string) {
     const id = ++latest.current;
     if (!projectName) return;
     const current = () => latest.current === id;
+    const { closing, closed } = booksOf(projectName);
     // Whether this list predates a close of `taskId` made this session.
     const staleClosed = (taskId: string) => {
-      if (closing.current.has(taskId)) return true;
-      const before = closed.current.get(taskId);
+      if (closing.has(taskId)) return true;
+      const before = closed.get(taskId);
       return before !== undefined && id <= before;
     };
     setLoading(true);
@@ -105,7 +112,7 @@ export function useTodo(projectName: string) {
     } finally {
       if (current()) setLoading(false);
     }
-  }, [projectName]);
+  }, [booksOf, projectName]);
 
   /** Applies `edit` to this project's ok list; any other stored list is left alone. */
   const editList = useCallback(
@@ -128,17 +135,21 @@ export function useTodo(projectName: string) {
       if (index < 0) return;
       const removed = before.tasks[index]!;
       editList((list) => ({ ...list, tasks: list.tasks.filter((t) => t.id !== id) }));
-      const closingIds = closing.current;
-      closingIds.add(id);
+      const { closing, closed } = booksOf(projectName);
+      closing.add(id);
       try {
         await apiPost<void>(
           `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/close`,
         );
-        closingIds.delete(id);
-        // Only this project's bookkeeping: after a switch the sets were replaced.
-        if (closingIds === closing.current) closed.current.set(id, latest.current);
+        closing.delete(id);
+        closed.set(id, latest.current);
+        // A list loaded after a switch away and back may hold the row again: drop it (editList only
+        // touches this project's list, and the tab count follows the rows).
+        editList((list) =>
+          list.tasks.some((t) => t.id === id) ? { ...list, tasks: list.tasks.filter((t) => t.id !== id) } : list,
+        );
       } catch (e) {
-        closingIds.delete(id);
+        closing.delete(id);
         // Not into another project's list (editList checks the owner), and not twice (a refresh brought it back).
         editList((list) => {
           if (list.tasks.some((t) => t.id === id)) return list;
@@ -149,7 +160,7 @@ export function useTodo(projectName: string) {
         throw new Error(closeFailure(e));
       }
     },
-    [data, editList, projectName],
+    [booksOf, data, editList, projectName],
   );
 
   // The tab count follows the rows: an optimistic close lowers it, a rollback restores it.
@@ -158,9 +169,7 @@ export function useTodo(projectName: string) {
   }, [data, projectName]);
 
   useEffect(() => {
-    // A fresh project starts with no close bookkeeping and no list of its own.
-    closing.current = new Set();
-    closed.current = new Map();
+    // A fresh project starts with no list of its own; its close bookkeeping is kept per project.
     setStored(null);
     setStoredError(null);
     refresh();
@@ -168,6 +177,13 @@ export function useTodo(projectName: string) {
 
   // Until this project's list lands, the hook reads as loading.
   return { data, loading: loading || (!mine && Boolean(projectName) && !error), error, refresh, close };
+}
+
+/** One project's closes: those in flight, and those done with the last request number issued
+ * before each succeeded (a list from one of those requests was read before the close). */
+interface CloseBookkeeping {
+  closing: Set<string>;
+  closed: Map<string, number>;
 }
 
 /** Why a close failed, as the alert says it. */
