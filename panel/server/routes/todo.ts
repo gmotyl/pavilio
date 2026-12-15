@@ -23,6 +23,8 @@ import {
  *   GET  /:project                      → { status: "ok" | "unconfigured" | "rejected", ... }
  *   POST /:project/tasks/:id/close      → 204 | 404 (not in the read set) | 401 { status: "rejected" }
  *   GET  /:project/tasks/:id/comments   → TodoComment[] | 404
+ *
+ * Task routes only look the Todoist project up; they never create anything.
  */
 
 export type TodoProviderFactory = (key: string) => TodoProvider;
@@ -42,18 +44,35 @@ interface ReadSet {
 
 /**
  * The project's todos: prefix-matching open tasks from its read sections, titles
- * stripped. With `ensureWrite`, the write section is created when missing; a
- * failure there becomes a warning. Read sections that do not exist are skipped.
+ * stripped. With `ensureWrite`, the Todoist project and write section are created
+ * when missing (a section failure becomes a warning); without it nothing is
+ * created and a missing Todoist project yields null. Read sections that do not
+ * exist are skipped.
  */
 async function loadReadSet(
   provider: TodoProvider,
   project: string,
   group: string | null,
+  ensureWrite: true,
+): Promise<ReadSet>;
+async function loadReadSet(
+  provider: TodoProvider,
+  project: string,
+  group: string | null,
+  ensureWrite: false,
+): Promise<ReadSet | null>;
+async function loadReadSet(
+  provider: TodoProvider,
+  project: string,
+  group: string | null,
   ensureWrite: boolean,
-): Promise<ReadSet> {
+): Promise<ReadSet | null> {
   const writeSection = todoSection(project, group);
   const sections = readSections(project, group);
-  const projectId = await provider.ensureProject(TODO_PROJECT);
+  const projectId = ensureWrite
+    ? await provider.ensureProject(TODO_PROJECT)
+    : await provider.findProject(TODO_PROJECT);
+  if (projectId === null) return null;
   let warning: string | undefined;
   if (ensureWrite) {
     try {
@@ -123,7 +142,7 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
       try {
         const provider = factory(key);
         const set = await loadReadSet(provider, project, found.group, false);
-        if (!set.tasks.some((t) => t.id === id)) {
+        if (!set?.tasks.some((t) => t.id === id)) {
           return void res.status(404).json({ error: `Task ${id} is not a todo of ${project}` });
         }
         await action(provider, id, res);

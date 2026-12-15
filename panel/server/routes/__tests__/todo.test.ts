@@ -49,6 +49,7 @@ function fakeProvider(opts: {
     "s-pv": [task("2", "Pavilio: B", "pavilio")],
   };
   const provider = {
+    findProject: vi.fn<TodoProvider["findProject"]>(async () => "p1"),
     ensureProject: vi.fn<TodoProvider["ensureProject"]>(async () => "p1"),
     ensureSection: vi.fn<TodoProvider["ensureSection"]>(async (_p, name) => {
       if (opts.ensureSectionError) throw opts.ensureSectionError;
@@ -183,6 +184,30 @@ describe("todo routes", () => {
     const comments = await request(app).get("/api/todo/pavilio/tasks/2/comments");
     expect(comments.status).toBe(200);
     expect(comments.body).toEqual([{ author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" }]);
+  });
+
+  it("close and comments only look the project up, never create it", async () => {
+    seedProject("pavilio", "workspace");
+    writeKey();
+    const provider = fakeProvider();
+    const { app } = appWith(provider);
+    expect((await request(app).post("/api/todo/pavilio/tasks/1/close")).status).toBe(204);
+    expect((await request(app).get("/api/todo/pavilio/tasks/2/comments")).status).toBe(200);
+    expect(provider.findProject).toHaveBeenCalledWith("Pavilio");
+    expect(provider.ensureProject).not.toHaveBeenCalled();
+    expect(provider.ensureSection).not.toHaveBeenCalled();
+
+    // No Todoist project yet: 404, and nothing is created.
+    const empty = fakeProvider();
+    empty.findProject.mockResolvedValue(null);
+    const emptyApp = appWith(empty).app;
+    expect((await request(emptyApp).post("/api/todo/pavilio/tasks/1/close")).status).toBe(404);
+    expect((await request(emptyApp).get("/api/todo/pavilio/tasks/1/comments")).status).toBe(404);
+    expect(empty.ensureProject).not.toHaveBeenCalled();
+    expect(empty.ensureSection).not.toHaveBeenCalled();
+    expect(empty.listSections).not.toHaveBeenCalled();
+    expect(empty.closeTask).not.toHaveBeenCalled();
+    expect(empty.listComments).not.toHaveBeenCalled();
   });
 
   it("never serialises the key", async () => {

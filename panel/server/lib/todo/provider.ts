@@ -31,6 +31,8 @@ export interface TodoComment {
 }
 
 export interface TodoProvider {
+  /** The id of the project with this exact name, or null when there is none. Creates nothing. */
+  findProject(name: string): Promise<string | null>;
   /** The id of the project with this exact name, created when missing. */
   ensureProject(name: string): Promise<string>;
   /** The id of the section with this exact name, created when missing. */
@@ -154,10 +156,16 @@ export function todoistProvider(
     return task;
   }
 
+  async function findProject(name: string): Promise<string | null> {
+    return (await listAll<Named>("/projects", {})).find((p) => p.name === name)?.id ?? null;
+  }
+
   return {
+    findProject,
+
     async ensureProject(name) {
-      const existing = (await listAll<Named>("/projects", {})).find((p) => p.name === name);
-      if (existing) return existing.id;
+      const existing = await findProject(name);
+      if (existing) return existing;
       return (await request<Named>("POST", "/projects", { name })).id;
     },
 

@@ -108,6 +108,14 @@ describe("todoistProvider", () => {
     expect((err as Error).message).toContain("404");
   });
 
+  it("findProject looks a project up by exact name without creating it", async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({ json: page([{ id: "a", name: "pavilio" }, { id: "b", name: "Pavilio" }]) }));
+    const provider = todoistProvider(KEY, fetchImpl);
+    await expect(provider.findProject("Pavilio")).resolves.toBe("b");
+    await expect(provider.findProject("Missing")).resolves.toBeNull();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
   it("ensureSection creates a missing section once", async () => {
     const sections: { id: string; name: string }[] = [{ id: "s1", name: "pavilio" }];
     const { fetchImpl, calls } = fakeFetch((c) => {
