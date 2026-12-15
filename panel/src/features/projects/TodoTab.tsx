@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { copyToClipboard } from "../../lib/clipboard";
 import { taskRunLine, todoRunObjective } from "./runPrompt";
+import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
 import {
@@ -127,11 +128,13 @@ interface RowProps {
   task: TodoTask;
   /** Why Run is disabled (the Plans Run hint), or null when the launcher is ready. */
   runBlocked: string | null;
+  /** A Run is still starting: every Run waits for it. */
+  launching: boolean;
   onRun: (task: TodoTask) => void;
   onClose: (task: TodoTask) => void;
 }
 
-function TodoRow({ projectName, task, runBlocked, onRun, onClose }: RowProps) {
+function TodoRow({ projectName, task, runBlocked, launching, onRun, onClose }: RowProps) {
   const firstLine = task.description.split("\n")[0]?.trim() ?? "";
   const comments = useRowComments(projectName, task.id);
   return (
@@ -175,7 +178,7 @@ function TodoRow({ projectName, task, runBlocked, onRun, onClose }: RowProps) {
           type="button"
           data-testid="todo-run"
           className={`${BUTTON} bg-(--accent-dim) border-(--accent) text-(--accent)`}
-          disabled={runBlocked !== null}
+          disabled={runBlocked !== null || launching}
           title={runBlocked ?? undefined}
           onClick={() => onRun(task)}
         >
@@ -351,17 +354,18 @@ export function TodoTab({ projectName }: Props) {
   const runBlocked = launcherBlockedReason(projectLauncher);
   const launchRun = useLaunchRun(projectName);
   const [runError, setRunError] = useState<string | null>(null);
+  // One Run at a time, as in the Plans banner: while a launch is pending every Run is disabled.
+  const gate = useLaunchGate();
   const { launcher } = projectLauncher;
-  const onRun = useCallback(
-    (task: TodoTask) => {
-      if (!launcher) return;
-      const line = taskRunLine(launcher, todoRunObjective(projectName, task));
-      if (line === null) return;
-      setRunError(null);
-      launchRun(line).catch((e: unknown) => setRunError(e instanceof Error ? e.message : String(e)));
-    },
-    [launcher, launchRun, projectName],
-  );
+  const onRun = (task: TodoTask) => {
+    if (!launcher) return;
+    const line = taskRunLine(launcher, todoRunObjective(projectName, task));
+    if (line === null) return;
+    setRunError(null);
+    gate.start(() =>
+      launchRun(line).catch((e: unknown) => setRunError(e instanceof Error ? e.message : String(e))),
+    );
+  };
   const onClose = useCallback(
     (task: TodoTask) => {
       close(task.id).catch((e: unknown) => {
@@ -405,6 +409,7 @@ export function TodoTab({ projectName }: Props) {
                 projectName={projectName}
                 task={t}
                 runBlocked={runBlocked}
+                launching={gate.busy}
                 onRun={onRun}
                 onClose={onClose}
               />

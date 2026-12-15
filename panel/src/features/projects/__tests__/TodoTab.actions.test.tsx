@@ -108,6 +108,27 @@ describe("TodoTab actions", () => {
     expect(launchProjects.every((p) => p === PROJECT)).toBe(true);
   });
 
+  it("Run starts one launch at a time: every Run is disabled while one is pending", async () => {
+    let settle!: () => void;
+    launch.mockImplementationOnce(() => new Promise<void>((r) => (settle = r)));
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    const runOf = (title: string) => within(row(title)).getByTestId("todo-run") as HTMLButtonElement;
+
+    fireEvent.click(runOf(ROTATE.title));
+    fireEvent.click(runOf(ROTATE.title));
+    fireEvent.click(runOf(SPIKE.title));
+    expect(launch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(runOf(ROTATE.title).disabled).toBe(true));
+    expect(runOf(SPIKE.title).disabled).toBe(true);
+
+    settle();
+    await waitFor(() => expect(runOf(ROTATE.title).disabled).toBe(false));
+    expect(runOf(SPIKE.title).disabled).toBe(false);
+    fireEvent.click(runOf(SPIKE.title));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+  });
+
   it("Run is disabled when the launcher is not ready", async () => {
     projectLauncher = pick(WHOLE_LINE);
     render(<TodoTab projectName={PROJECT} />);
