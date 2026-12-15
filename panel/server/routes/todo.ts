@@ -5,6 +5,7 @@ import {
   TODO_PROJECT,
   matchesPrefix,
   readSections,
+  sectionUrl,
   stripPrefix,
   todoSection,
 } from "../lib/todo/convention.js";
@@ -20,7 +21,8 @@ import {
  * The project Todo tab API, per the pavilio-todo convention. The Todoist key is
  * read from the workspace MCP config on every request and never serialised.
  *
- *   GET  /:project                      → { status: "ok" | "unconfigured" | "rejected", ... }
+ *   GET  /:project                      → { status: "ok", writeSection, sectionUrl, sections, tasks, warning? }
+ *                                          | { status: "unconfigured" | "rejected" }
  *   POST /:project/tasks/:id/close      → 204 | 404 (not in the read set) | 401 { status: "rejected" }
  *   GET  /:project/tasks/:id/comments   → TodoComment[] | 404
  *
@@ -37,6 +39,8 @@ export interface TodoRouterOptions {
 
 interface ReadSet {
   writeSection: string;
+  /** The Todoist link the empty state's "Open section in Todoist" opens. */
+  sectionUrl: string;
   sections: string[];
   tasks: TodoTask[];
   warning?: string;
@@ -96,7 +100,10 @@ async function loadReadSet(
   const tasks = raw
     .filter((t) => matchesPrefix(t.title, project))
     .map((t) => ({ ...t, title: stripPrefix(t.title, project) }));
-  return { projectId, set: { writeSection, sections, tasks, ...(warning ? { warning } : {}) } };
+  return {
+    projectId,
+    set: { writeSection, sectionUrl: sectionUrl(projectId), sections, tasks, ...(warning ? { warning } : {}) },
+  };
 }
 
 /** A provider failure as a response, with the key scrubbed from any message. */

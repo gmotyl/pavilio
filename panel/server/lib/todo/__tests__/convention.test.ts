@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { matchesPrefix, readSections, stripPrefix, taskUrl, todoSection, TODO_PROJECT } from "../convention.js";
+import {
+  matchesPrefix,
+  readSections,
+  sectionUrl,
+  stripPrefix,
+  taskUrl,
+  todoSection,
+  TODO_PROJECT,
+} from "../convention.js";
 
 describe("todo convention", () => {
   it("todoSection uses the group, else the project name", () => {
@@ -37,5 +45,9 @@ describe("todo convention", () => {
 
   it("taskUrl builds the app.todoist.com task link", () => {
     expect(taskUrl("123")).toBe("https://app.todoist.com/app/task/123");
+  });
+
+  it("sectionUrl links the write section's Todoist project", () => {
+    expect(sectionUrl("6Jf8VQXxpwv56VQ7")).toBe("https://app.todoist.com/app/project/6Jf8VQXxpwv56VQ7");
   });
 });

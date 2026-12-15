@@ -33,11 +33,16 @@ const PRIORITY_COLOR: Record<TodoTask["priority"], string> = {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** `2026-12-14` (or a datetime on that day) → `Dec 14`; anything unparseable stays as sent. */
+/**
+ * `2026-12-14` (or a datetime on that day) → `Dec 14`, with the year (`Dec 14, 2025`) when it is
+ * not the current one; anything unparseable stays as sent.
+ */
 function shortDate(date: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
   const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
-  return m && month ? `${month} ${Number(m[3])}` : date;
+  if (!m || !month) return date;
+  const day = `${month} ${Number(m[3])}`;
+  return Number(m[1]) === new Date().getFullYear() ? day : `${day}, ${m[1]}`;
 }
 
 function DueLabel({ due }: { due: TodoTask["due"] }) {
@@ -200,12 +205,8 @@ function TodoRow({ projectName, task, runBlocked, onRun, onClose }: RowProps) {
   );
 }
 
-/** Todoist's search for the write section; the list response carries no section id to link to. */
-function sectionSearchUrl(section: string): string {
-  return `https://app.todoist.com/app/search/${encodeURIComponent(`#Pavilio & /${section}`)}`;
-}
-
-function EmptyState({ projectName, writeSection }: { projectName: string; writeSection: string }) {
+function EmptyState({ projectName, list }: { projectName: string; list: OkList }) {
+  const { writeSection } = list;
   return (
     <div
       data-testid="todo-empty"
@@ -227,7 +228,7 @@ function EmptyState({ projectName, writeSection }: { projectName: string; writeS
       </p>
       <p className="mt-3">
         <a
-          href={sectionSearchUrl(writeSection)}
+          href={list.sectionUrl}
           target="_blank"
           rel="noopener"
           className={`${BUTTON} inline-block no-underline`}
@@ -395,7 +396,7 @@ export function TodoTab({ projectName }: Props) {
           </p>
         )}
         {data.tasks.length === 0 ? (
-          <EmptyState projectName={projectName} writeSection={data.writeSection} />
+          <EmptyState projectName={projectName} list={data} />
         ) : (
           <ul className="list-none m-0 p-0 border border-(--border-subtle) rounded-md">
             {data.tasks.map((t) => (

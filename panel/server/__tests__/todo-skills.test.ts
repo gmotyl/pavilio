@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+// The prompt the Todo tab's required-integration notice shows: the skill must carry the same text.
+import { TODOIST_SETUP_PROMPT } from "../../src/features/projects/useTodo";
 
 /**
  * `skills/pavilio-todo/SKILL.md` is the single todo convention every other skill cites. These
@@ -9,17 +11,6 @@ import { resolve } from "node:path";
 
 const ROOT = resolve(__dirname, "../../..");
 const read = (rel: string) => readFileSync(resolve(ROOT, rel), "utf8");
-
-/**
- * The Todoist install prompt, copied verbatim from the todo-tab design (§ Required-integration
- * notice). The Todo tab (TodoTab) must show exactly the same text; once the client exports it,
- * this constant should be replaced by that export so the two cannot drift.
- */
-const TODOIST_INSTALL_PROMPT =
-  'Add the Todoist MCP server to this workspace: in .mcp.json add a "todoist" server running ' +
-  "`npx -y @doist/todoist-ai` with env TODOIST_API_KEY, and the same server in the mcp block of " +
-  "opencode.json. Ask me for the API key (Todoist → Settings → Integrations → Developer) and do not " +
-  "print it back. Then tell me to restart the agent and reload the panel.";
 
 /** Collapse line wrapping and blockquote markers so prose wrapped in markdown still matches. */
 const flat = (text: string) =>
@@ -50,7 +41,7 @@ describe("pavilio-todo skill", () => {
   it("pavilio-todo carries the install prompt identical to the tab's", () => {
     const text = flat(skill());
     expect(text).toMatch(/Todoist is a required integration/);
-    expect(text).toContain(TODOIST_INSTALL_PROMPT);
+    expect(text).toContain(TODOIST_SETUP_PROMPT);
   });
 });
 

@@ -25,7 +25,15 @@ export interface TodoComment {
 
 /** `GET /api/todo/:project`. */
 export type TodoListResponse =
-  | { status: "ok"; writeSection: string; sections: string[]; tasks: TodoTask[]; warning?: string }
+  | {
+      status: "ok";
+      writeSection: string;
+      /** The Todoist link for the write section (its Todoist project). */
+      sectionUrl: string;
+      sections: string[];
+      tasks: TodoTask[];
+      warning?: string;
+    }
   | { status: "unconfigured" }
   | { status: "rejected" };
 
@@ -71,6 +79,9 @@ export function useTodo(projectName: string) {
   const [error, setError] = useState<string | null>(null);
   // Only the latest request may land.
   const latest = useRef(0);
+  // The project the current `data` was loaded for: on a project switch the old list is still
+  // in state for one render, and its count must not land under the new project.
+  const listProject = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     const id = ++latest.current;
@@ -80,6 +91,7 @@ export function useTodo(projectName: string) {
     try {
       const res = await apiGet<TodoListResponse>(`/api/todo/${encodeURIComponent(projectName)}`);
       if (!current()) return;
+      listProject.current = projectName;
       setData(res);
       setError(null);
       publishCount(projectName, res.status === "ok" ? res.tasks.length : undefined);
@@ -107,8 +119,10 @@ export function useTodo(projectName: string) {
           `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/close`,
         );
       } catch (e) {
+        // Not into another project's list (switched meanwhile), and not twice (a refresh brought it back).
+        const sameProject = listProject.current === projectName;
         setData((prev) => {
-          if (prev?.status !== "ok" || prev.tasks.some((t) => t.id === id)) return prev;
+          if (!sameProject || prev?.status !== "ok" || prev.tasks.some((t) => t.id === id)) return prev;
           const tasks = [...prev.tasks];
           tasks.splice(Math.min(index, tasks.length), 0, removed);
           return { ...prev, tasks };
@@ -119,8 +133,14 @@ export function useTodo(projectName: string) {
     [data, projectName],
   );
 
+  // The tab count follows the rows: an optimistic close lowers it, a rollback restores it.
+  useEffect(() => {
+    if (data?.status === "ok" && listProject.current === projectName) publishCount(projectName, data.tasks.length);
+  }, [data, projectName]);
+
   useEffect(() => {
     // Another project's list must never show under this one.
+    listProject.current = null;
     setData(null);
     setError(null);
     refresh();

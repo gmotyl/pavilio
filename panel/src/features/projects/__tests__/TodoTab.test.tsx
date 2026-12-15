@@ -12,6 +12,8 @@ vi.mock("../../../lib/clipboard", () => ({
 import { copyToClipboard } from "../../../lib/clipboard";
 
 const PROJECT = "pavilio";
+// Due dates in the current year show without one; fixtures follow the clock so this stays true.
+const YEAR = new Date().getFullYear();
 
 function task(over: Partial<TodoTask> & { id: string }): TodoTask {
   return {
@@ -29,7 +31,7 @@ const ROTATE = task({
   id: "t1",
   title: "Rotate the Todoist key committed in .mcp.json",
   description: "Check whether .mcp.json reaches the public repo.\nSecond line stays hidden.",
-  due: { date: "2026-12-14", isOverdue: true, isToday: false },
+  due: { date: `${YEAR}-12-14`, isOverdue: true, isToday: false },
   priority: 1,
   commentCount: 2,
   section: "workspace",
@@ -38,20 +40,27 @@ const ARCHIVE = task({
   id: "t2",
   title: "Archive pareto-06 change",
   description: "PRs #10 and #11 merged.",
-  due: { date: "2026-12-15", isOverdue: false, isToday: true },
+  due: { date: `${YEAR}-12-15`, isOverdue: false, isToday: true },
   priority: 2,
 });
 const SPIKE = task({ id: "t3", title: "Web push spike on Android Chrome", priority: 3, section: "pavilio" });
 const LATER = task({
   id: "t4",
   title: "Later thing",
-  due: { date: "2026-12-24", isOverdue: false, isToday: false },
+  due: { date: `${YEAR}-12-24`, isOverdue: false, isToday: false },
   priority: 4,
   section: "pavilio",
 });
 
 function ok(tasks: TodoTask[], extra: Partial<Extract<TodoListResponse, { status: "ok" }>> = {}): TodoListResponse {
-  return { status: "ok", writeSection: "workspace", sections: ["workspace", "pavilio"], tasks, ...extra };
+  return {
+    status: "ok",
+    writeSection: "workspace",
+    sectionUrl: "https://app.todoist.com/app/project/p1",
+    sections: ["workspace", "pavilio"],
+    tasks,
+    ...extra,
+  };
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -198,7 +207,8 @@ describe("TodoTab", () => {
     expect(within(empty).getByTestId("todo-empty-prefix").textContent).toBe("[pavilio]");
     const link = within(empty).getByRole("link", { name: "Open section in Todoist ↗" });
     expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("href")).toMatch(/^https:\/\/app\.todoist\.com\//);
+    expect(link.getAttribute("href")).toBe("https://app.todoist.com/app/project/p1");
+    expect(link.getAttribute("rel")).toBe("noopener");
     expect(screen.queryAllByTestId("todo-row")).toHaveLength(0);
     // The header still names the source.
     expect(screen.getByTestId("todo-header")).toBeTruthy();
@@ -233,6 +243,46 @@ describe("TodoTab", () => {
     expect(first.textContent).toBe("The key was rejected");
     expect(within(notice).getByRole("heading").textContent).toBe("Todoist is a required integration");
     expect(within(notice).getByTestId("todo-setup-prompt").textContent).toBe(TODOIST_SETUP_PROMPT);
+  });
+
+  it("shows the year on a due date outside the current year", async () => {
+    const NEXT = task({ id: "n1", due: { date: `${YEAR + 1}-01-03`, isOverdue: false, isToday: false } });
+    const PAST = task({ id: "p1", due: { date: `${YEAR - 1}-11-30`, isOverdue: true, isToday: false } });
+    answers = [() => json(ok([NEXT, PAST, LATER]))];
+    renderTab();
+    await screen.findAllByTestId("todo-row");
+    const [r1, r2, r3] = rows();
+    expect(within(r1!).getByTestId("todo-due").textContent).toBe(`Jan 3, ${YEAR + 1}`);
+    expect(within(r2!).getByTestId("todo-due").textContent).toBe(`Nov 30, ${YEAR - 1}`);
+    expect(within(r3!).getByTestId("todo-due").textContent).toBe("Dec 24");
+  });
+
+  it("explains a rejected key differently from a missing one", async () => {
+    answers = [() => json({ status: "unconfigured" })];
+    const first = renderTab();
+    const unconfigured = (await screen.findByTestId("todo-notice")).textContent;
+    first.unmount();
+
+    answers = [() => json({ status: "rejected" })];
+    renderTab();
+    const rejected = (await screen.findByTestId("todo-notice")).textContent;
+    expect(unconfigured).toContain("No Todoist MCP with an API key is configured in this workspace.");
+    expect(rejected).toContain("Todoist refused the API key configured in this workspace.");
+    expect(rejected).not.toContain("No Todoist MCP with an API key is configured");
+    expect(unconfigured).not.toContain("Todoist refused the API key");
+  });
+
+  it("refetches from the notice's refresh", async () => {
+    answers = [() => json({ status: "unconfigured" }), () => json(ok([ROTATE]))];
+    renderTab();
+    const notice = await screen.findByTestId("todo-notice");
+    const refresh = within(notice).getByRole("button", { name: "Refresh" });
+    expect(refresh.textContent).toBe("↻ Refresh");
+    fireEvent.click(refresh);
+    // A key added later loads the list without a panel restart.
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("todo-notice")).toBeNull();
   });
 
   it("keeps rows and shows retry when a refresh fails", async () => {

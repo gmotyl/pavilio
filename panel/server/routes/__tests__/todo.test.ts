@@ -132,6 +132,8 @@ describe("todo routes", () => {
     expect(res.body.status).toBe("ok");
     expect(res.body.writeSection).toBe("workspace");
     expect(res.body.sections).toEqual(["workspace", "pavilio"]);
+    // The write section's link: the Todoist project, since a section URL format is unverified.
+    expect(res.body.sectionUrl).toBe("https://app.todoist.com/app/project/p1");
     expect(res.body.tasks.map((t: TodoTask) => [t.id, t.title, t.section])).toEqual([
       ["1", "A", "workspace"],
       ["2", "B", "pavilio"],

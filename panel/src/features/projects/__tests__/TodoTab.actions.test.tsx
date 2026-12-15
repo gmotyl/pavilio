@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
 import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { TodoTab } from "../TodoTab";
 import { taskRunLine, todoRunObjective } from "../runPrompt";
 import { BLOCKED_TEXT, type ProjectLauncher } from "../useProjectLauncher";
-import type { TodoListResponse, TodoTask } from "../useTodo";
+import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { useProjectTabs } from "../useProjectTabs";
+import { ProjectTabsBar } from "../ProjectTabs";
 
 const launch = vi.fn(async (_line: string) => {});
 const launchProjects: string[] = [];
@@ -53,7 +56,13 @@ const ARCHIVE = task({ id: "t2", title: "Archive pareto-06" });
 const SPIKE = task({ id: "t3", title: "Web push spike" });
 
 function ok(tasks: TodoTask[]): TodoListResponse {
-  return { status: "ok", writeSection: "workspace", sections: ["workspace"], tasks };
+  return {
+    status: "ok",
+    writeSection: "workspace",
+    sectionUrl: "https://app.todoist.com/app/project/p1",
+    sections: ["workspace"],
+    tasks,
+  };
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -133,6 +142,35 @@ describe("TodoTab actions", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
     expect(globalThis.alert).toHaveBeenCalledTimes(1);
+  });
+
+  it("Close lowers the tab count and a failed close restores it", async () => {
+    function TabsWithTodo() {
+      const todoCount = useTodoCount(PROJECT);
+      const { tabs } = useProjectTabs({ projectName: PROJECT, section: "todo", hasRepos: false, todoCount });
+      return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
+    }
+    let settle!: (r: Response) => void;
+    routes[`POST /api/todo/${PROJECT}/tasks/t2/close`] = () => new Promise<Response>((r) => (settle = r));
+    render(
+      <MemoryRouter>
+        <TabsWithTodo />
+        <TodoTab projectName={PROJECT} />
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("todo-row");
+    const count = () => {
+      const link = screen.getByTestId("project-tabs-bar").querySelector(`a[href="/project/${PROJECT}/todo"]`)!;
+      return within(link as HTMLElement).queryByTestId("tab-count")?.textContent;
+    };
+    await waitFor(() => expect(count()).toBe("3"));
+
+    fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
+    await waitFor(() => expect(count()).toBe("2"));
+
+    settle(json({ error: "Todoist is down" }, 502));
+    await waitFor(() => expect(count()).toBe("3"));
+    expect(titles()).toHaveLength(3);
   });
 
   it("Open links to the task in a new tab", async () => {
