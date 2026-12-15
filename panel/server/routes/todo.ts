@@ -42,6 +42,12 @@ interface ReadSet {
   warning?: string;
 }
 
+/** A read set and the id of the Todoist project it was read from. */
+interface Loaded {
+  projectId: string;
+  set: ReadSet;
+}
+
 /**
  * The project's todos: prefix-matching open tasks from its read sections, titles
  * stripped. With `ensureWrite`, the Todoist project and write section are created
@@ -54,19 +60,19 @@ async function loadReadSet(
   project: string,
   group: string | null,
   ensureWrite: true,
-): Promise<ReadSet>;
+): Promise<Loaded>;
 async function loadReadSet(
   provider: TodoProvider,
   project: string,
   group: string | null,
   ensureWrite: false,
-): Promise<ReadSet | null>;
+): Promise<Loaded | null>;
 async function loadReadSet(
   provider: TodoProvider,
   project: string,
   group: string | null,
   ensureWrite: boolean,
-): Promise<ReadSet | null> {
+): Promise<Loaded | null> {
   const writeSection = todoSection(project, group);
   const sections = readSections(project, group);
   const projectId = ensureWrite
@@ -90,7 +96,7 @@ async function loadReadSet(
   const tasks = raw
     .filter((t) => matchesPrefix(t.title, project))
     .map((t) => ({ ...t, title: stripPrefix(t.title, project) }));
-  return { writeSection, sections, tasks, ...(warning ? { warning } : {}) };
+  return { projectId, set: { writeSection, sections, tasks, ...(warning ? { warning } : {}) } };
 }
 
 /** A provider failure as a response, with the key scrubbed from any message. */
@@ -124,7 +130,7 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
     const key = readTodoKey(workspaceRoot);
     if (!key) return res.json({ status: "unconfigured" });
     try {
-      const set = await loadReadSet(factory(key), project, found.group, true);
+      const { set } = await loadReadSet(factory(key), project, found.group, true);
       res.json({ status: "ok", ...set });
     } catch (err) {
       sendFailure(res, err, key, 200);
@@ -132,7 +138,9 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
   });
 
   /** Runs `action` on a task of the project's read set; 404 for any other task. */
-  function taskRoute(action: (provider: TodoProvider, id: string, res: Response) => Promise<void>) {
+  function taskRoute(
+    action: (provider: TodoProvider, id: string, projectId: string, res: Response) => Promise<void>,
+  ) {
     return async (req: { params: Record<string, string> }, res: Response) => {
       const { project, id } = req.params;
       const found = resolveProject(project, res);
@@ -141,11 +149,11 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
       if (!key) return void res.status(401).json({ status: "unconfigured" });
       try {
         const provider = factory(key);
-        const set = await loadReadSet(provider, project, found.group, false);
-        if (!set?.tasks.some((t) => t.id === id)) {
+        const loaded = await loadReadSet(provider, project, found.group, false);
+        if (!loaded?.set.tasks.some((t) => t.id === id)) {
           return void res.status(404).json({ error: `Task ${id} is not a todo of ${project}` });
         }
-        await action(provider, id, res);
+        await action(provider, id, loaded.projectId, res);
       } catch (err) {
         sendFailure(res, err, key, 401);
       }
@@ -154,7 +162,7 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
 
   router.post(
     "/:project/tasks/:id/close",
-    taskRoute(async (provider, id, res) => {
+    taskRoute(async (provider, id, _projectId, res) => {
       await provider.closeTask(id);
       res.status(204).end();
     }),
@@ -162,8 +170,8 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
 
   router.get(
     "/:project/tasks/:id/comments",
-    taskRoute(async (provider, id, res) => {
-      res.json(await provider.listComments(id));
+    taskRoute(async (provider, id, projectId, res) => {
+      res.json(await provider.listComments(id, projectId));
     }),
   );
 

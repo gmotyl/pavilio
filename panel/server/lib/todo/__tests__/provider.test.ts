@@ -198,17 +198,103 @@ describe("todoistProvider", () => {
     expect(calls[0].url).toBe(`${BASE}/tasks/t%201/close`);
   });
 
-  it("listComments maps author, time and content", async () => {
-    const { fetchImpl, calls } = fakeFetch(() => ({
-      json: page([
-        { id: "c1", content: "first", posted_at: "2026-12-14T10:00:00Z", posted_uid: "u1" },
-        { id: "c2", content: "second", posted_at: "2026-12-15T10:00:00Z" },
-      ]),
-    }));
-    await expect(todoistProvider(KEY, fetchImpl).listComments("t1")).resolves.toEqual([
-      { author: "u1", postedAt: "2026-12-14T10:00:00Z", content: "first" },
+  it("listComments maps author names, time and content", async () => {
+    const { fetchImpl, calls } = fakeFetch((c) => {
+      const url = new URL(c.url);
+      if (url.pathname.endsWith("/user")) return { json: { id: "u1", full_name: "Greg" } };
+      if (url.pathname.endsWith("/projects/p1/collaborators")) {
+        return url.searchParams.get("cursor") === "c2"
+          ? { json: page([{ id: "u3", name: "Bob" }]) }
+          : { json: page([{ id: "u2", name: "Ann" }], "c2") };
+      }
+      return {
+        json: page([
+          { id: "c1", content: "first", posted_at: "2026-12-14T10:00:00Z", posted_uid: "u1" },
+          { id: "c2", content: "second", posted_at: "2026-12-15T10:00:00Z" },
+          { id: "c3", content: "third", posted_at: "2026-12-15T11:00:00Z", posted_uid: "u2" },
+          { id: "c4", content: "fourth", posted_at: "2026-12-15T12:00:00Z", posted_uid: "u3" },
+          { id: "c5", content: "fifth", posted_at: "2026-12-15T13:00:00Z", posted_uid: "u9" },
+        ]),
+      };
+    });
+    const provider = todoistProvider(KEY, fetchImpl);
+    const expected = [
+      { author: "Greg", postedAt: "2026-12-14T10:00:00Z", content: "first" },
       { postedAt: "2026-12-15T10:00:00Z", content: "second" },
-    ]);
+      { author: "Ann", postedAt: "2026-12-15T11:00:00Z", content: "third" },
+      { author: "Bob", postedAt: "2026-12-15T12:00:00Z", content: "fourth" },
+      // An unknown uid never shows as a bare id.
+      { postedAt: "2026-12-15T13:00:00Z", content: "fifth" },
+    ];
+    await expect(provider.listComments("t1", "p1")).resolves.toEqual(expected);
+    await expect(provider.listComments("t1", "p1")).resolves.toEqual(expected);
     expect(calls[0].url).toBe(`${BASE}/comments?task_id=t1`);
+    // The user and the project's collaborators are fetched once per provider.
+    expect(calls.filter((c) => new URL(c.url).pathname.endsWith("/user"))).toHaveLength(1);
+    expect(calls.filter((c) => c.url.includes("/collaborators"))).toHaveLength(2); // two pages, once
+  });
+
+  it("listComments names only the user without a project or when collaborators fail", async () => {
+    const comments = page([
+      { id: "c1", content: "mine", posted_at: "2026-12-14T10:00:00Z", posted_uid: "u1" },
+      { id: "c2", content: "theirs", posted_at: "2026-12-14T11:00:00Z", posted_uid: "u2" },
+    ]);
+    const { fetchImpl, calls } = fakeFetch((c) => {
+      const url = new URL(c.url);
+      if (url.pathname.endsWith("/user")) return { json: { id: "u1", full_name: "Greg" } };
+      if (url.pathname.includes("/collaborators")) return { status: 403 };
+      return { json: comments };
+    });
+    const expected = [
+      { author: "Greg", postedAt: "2026-12-14T10:00:00Z", content: "mine" },
+      { postedAt: "2026-12-14T11:00:00Z", content: "theirs" },
+    ];
+    await expect(todoistProvider(KEY, fetchImpl).listComments("t1")).resolves.toEqual(expected);
+    expect(calls.some((c) => c.url.includes("/collaborators"))).toBe(false);
+    await expect(todoistProvider(KEY, fetchImpl).listComments("t1", "p1")).resolves.toEqual(expected);
+  });
+
+  it("listComments skips the collaborators call when the user wrote every comment", async () => {
+    const { fetchImpl, calls } = fakeFetch((c) =>
+      new URL(c.url).pathname.endsWith("/user")
+        ? { json: { id: "u1", full_name: "Greg" } }
+        : { json: page([{ id: "c1", content: "mine", posted_at: "2026-12-14T10:00:00Z", posted_uid: "u1" }]) },
+    );
+    await todoistProvider(KEY, fetchImpl).listComments("t1", "p1");
+    expect(calls.some((c) => c.url.includes("/collaborators"))).toBe(false);
+  });
+
+  it("due dates with a timezone compare by their local calendar day", async () => {
+    const savedTz = process.env.TZ;
+    process.env.TZ = "Europe/Warsaw";
+    try {
+      // 23:30 UTC on the 10th is 00:30 on the 11th in Warsaw.
+      const now = () => new Date(2031, 2, 11, 12, 0, 0);
+      const { fetchImpl } = fakeFetch((c) =>
+        new URL(c.url).pathname.endsWith("/sections")
+          ? { json: page([{ id: "s1", name: "pavilio" }]) }
+          : {
+              json: page([
+                { id: "z", content: "Z", due: { date: "2031-03-10T23:30:00Z" }, section_id: "s1" },
+                { id: "o", content: "O", due: { date: "2031-03-10T23:30:00-02:00" }, section_id: "s1" },
+                { id: "f", content: "F", due: { date: "2031-03-10T23:30:00" }, section_id: "s1" },
+                { id: "d", content: "D", due: { date: "2031-03-11" }, section_id: "s1" },
+              ]),
+            },
+      );
+      const tasks = await todoistProvider(KEY, fetchImpl, now).listTasks("p1", ["s1"]);
+      const flags = Object.fromEntries(tasks.map((t) => [t.id, [t.due?.isOverdue, t.due?.isToday]]));
+      expect(flags).toEqual({
+        z: [false, true],
+        o: [false, true],
+        // A floating datetime and a plain date keep their written day.
+        f: [true, false],
+        d: [false, true],
+      });
+      expect(tasks[0].due?.date).toBe("2031-03-10T23:30:00Z");
+    } finally {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    }
   });
 });

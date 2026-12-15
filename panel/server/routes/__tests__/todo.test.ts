@@ -184,6 +184,8 @@ describe("todo routes", () => {
     const comments = await request(app).get("/api/todo/pavilio/tasks/2/comments");
     expect(comments.status).toBe(200);
     expect(comments.body).toEqual([{ author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" }]);
+    // The Todoist project id is passed so author names can be resolved.
+    expect(provider.listComments).toHaveBeenCalledWith("2", "p1");
   });
 
   it("close and comments only look the project up, never create it", async () => {

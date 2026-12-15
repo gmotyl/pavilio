@@ -41,7 +41,11 @@ export interface TodoProvider {
   /** Open tasks of these sections, raw titles, in Todoist order (section by section). */
   listTasks(projectId: string, sectionIds: string[]): Promise<TodoTask[]>;
   closeTask(id: string): Promise<void>;
-  listComments(taskId: string): Promise<TodoComment[]>;
+  /**
+   * The task's comments. Authors are resolved to names from the current user and,
+   * given the task's project id, the project's collaborators; an unknown author is omitted.
+   */
+  listComments(taskId: string, projectId?: string): Promise<TodoComment[]>;
 }
 
 interface Named {
@@ -65,6 +69,16 @@ interface ApiComment {
   posted_uid?: string | null;
 }
 
+interface ApiUser {
+  id: string;
+  full_name?: string;
+}
+
+interface ApiCollaborator {
+  id: string;
+  name?: string;
+}
+
 interface Page<T> {
   results: T[];
   next_cursor?: string | null;
@@ -72,6 +86,18 @@ interface Page<T> {
 
 function scrub(message: string, key: string): string {
   return key ? message.split(key).join("***") : message;
+}
+
+/** A datetime with a zone designator (`Z` or an offset), as opposed to a floating one or a plain date. */
+const ZONED_DATETIME = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** The calendar day of a due date: zoned datetimes in local time, others as written. */
+function dueDay(date: string): string {
+  if (ZONED_DATETIME.test(date)) {
+    const parsed = new Date(date);
+    if (!Number.isNaN(parsed.getTime())) return localISODate(parsed);
+  }
+  return date.slice(0, 10);
 }
 
 function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
@@ -149,7 +175,7 @@ export function todoistProvider(
       url: taskUrl(t.id),
     };
     if (t.due?.date) {
-      const day = t.due.date.slice(0, 10);
+      const day = dueDay(t.due.date);
       const today = localISODate(now());
       task.due = { date: t.due.date, isOverdue: day < today, isToday: day === today };
     }
@@ -158,6 +184,41 @@ export function todoistProvider(
 
   async function findProject(name: string): Promise<string | null> {
     return (await listAll<Named>("/projects", {})).find((p) => p.name === name)?.id ?? null;
+  }
+
+  /** A name lookup whose non-auth failures fall back, so comments still load without names. */
+  async function lookupOr<T>(load: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await load();
+    } catch (err) {
+      if (err instanceof TodoAuthError) throw err;
+      return fallback;
+    }
+  }
+
+  let userNames: Promise<Map<string, string>> | undefined;
+  function currentUser(): Promise<Map<string, string>> {
+    userNames ??= lookupOr(async () => {
+      const user = await request<ApiUser>("GET", "/user");
+      return new Map(user?.id && user.full_name ? [[String(user.id), user.full_name]] : []);
+    }, new Map<string, string>());
+    return userNames;
+  }
+
+  const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
+  function collaborators(projectId: string): Promise<Map<string, string>> {
+    let found = collaboratorNames.get(projectId);
+    if (!found) {
+      found = lookupOr(async () => {
+        const list = await listAll<ApiCollaborator>(
+          `/projects/${encodeURIComponent(projectId)}/collaborators`,
+          {},
+        );
+        return new Map(list.filter((c) => c.name).map((c) => [String(c.id), c.name!]));
+      }, new Map<string, string>());
+      collaboratorNames.set(projectId, found);
+    }
+    return found;
   }
 
   return {
@@ -193,13 +254,17 @@ export function todoistProvider(
       await request<void>("POST", `/tasks/${encodeURIComponent(id)}/close`);
     },
 
-    async listComments(taskId) {
+    async listComments(taskId, projectId) {
       const comments = await listAll<ApiComment>("/comments", { task_id: taskId });
-      return comments.map((c) => ({
-        ...(c.posted_uid ? { author: c.posted_uid } : {}),
-        postedAt: c.posted_at,
-        content: c.content,
-      }));
+      const uids = new Set(comments.flatMap((c) => (c.posted_uid ? [String(c.posted_uid)] : [])));
+      const known = new Map(uids.size ? await currentUser() : []);
+      if (projectId && [...uids].some((uid) => !known.has(uid))) {
+        for (const [id, name] of await collaborators(projectId)) if (!known.has(id)) known.set(id, name);
+      }
+      return comments.map((c) => {
+        const author = c.posted_uid ? known.get(String(c.posted_uid)) : undefined;
+        return { ...(author ? { author } : {}), postedAt: c.posted_at, content: c.content };
+      });
     },
   };
 }
