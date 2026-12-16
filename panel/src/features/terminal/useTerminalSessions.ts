@@ -175,9 +175,19 @@ export function useTerminalSessions(project: string) {
   const ordering = useTerminalOrdering(project, sessions);
   const { syncIds, appendId, removeId } = ordering;
 
+  // Only the latest GET may set the list: an older one answering late (one
+  // sent before a create, or for the project the hook showed before a switch)
+  // would drop sessions the newer answer delivered. `listProject` is the
+  // project the hook shows now, set by the reset effect below.
+  const latestFetch = useRef(0);
+  const listProject = useRef(project);
+
   const fetchSessions = useCallback(async () => {
+    const seq = ++latestFetch.current;
+    const current = () => seq === latestFetch.current && listProject.current === project;
     try {
       const res = await fetch("/api/terminal/sessions");
+      if (!current()) return;
       if (!res.ok) {
         console.warn(
           `[terminal] GET /api/terminal/sessions returned ${res.status}`,
@@ -185,11 +195,17 @@ export function useTerminalSessions(project: string) {
         return;
       }
       const data: SessionMeta[] = await res.json();
+      if (!current()) return;
       const filtered = data.filter((s) => s.project === project);
       setSessions(filtered);
       syncIds(filtered.map((s) => s.id));
     } catch (err) {
       console.warn(`[terminal] fetch sessions failed:`, err);
+    } finally {
+      // A pending focus is settled by the latest answer only: every pending
+      // mark starts a GET, so the latest one was sent after it. If that answer
+      // still lacks the session, the adopt effect may fall back.
+      if (current()) setPendingFocusId(null);
     }
   }, [project, syncIds]);
 
@@ -232,6 +248,7 @@ export function useTerminalSessions(project: string) {
   // Order and layout reset themselves inside useTerminalOrdering, keyed on the
   // same project string.
   useEffect(() => {
+    listProject.current = project;
     setSessions([]);
     setPendingFocusId(null);
     setFocusedIdState(readTerminalFocus(project));
@@ -255,15 +272,12 @@ export function useTerminalSessions(project: string) {
       writeTerminalFocus(project, detail.sessionId);
       // Only refetch if the session isn't already in our list — covers
       // sidebar "+" creates and launched runs that haven't propagated to our
-      // local sessions yet. Until that refresh settles the focus is pending,
-      // so the adopt effect leaves it alone; if the refresh still lacks the
-      // session, clearing the pending mark lets the effect fall back.
+      // local sessions yet. Until the latest refresh settles the focus is
+      // pending, so the adopt effect leaves it alone; `fetchSessions` clears
+      // the mark when that answer lands.
       if (!sessionsRef.current.some((s) => s.id === detail.sessionId)) {
-        const id = detail.sessionId;
-        setPendingFocusId(id);
-        void fetchSessions().finally(() =>
-          setPendingFocusId((current) => (current === id ? null : current)),
-        );
+        setPendingFocusId(detail.sessionId);
+        void fetchSessions();
       }
     };
     window.addEventListener(TERMINAL_FOCUS_EVENT, handler);

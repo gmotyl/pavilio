@@ -100,3 +100,59 @@ describe("useTerminalSessions — focus the session actually on screen", () => {
     expect(readFocus()).toBeNull();
   });
 });
+
+describe("useTerminalSessions — superseded session-list responses", () => {
+  /** Every GET waits until the test answers it, so responses can land out of order. */
+  function deferredSessions() {
+    const answers: ((list: ReturnType<typeof session>[]) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise((resolve) => {
+            answers.push((list) => resolve({ ok: true, status: 200, json: async () => list }));
+          }),
+      ),
+    );
+    return answers;
+  }
+
+  it("an older list landing after a newer one is ignored", async () => {
+    const answers = deferredSessions();
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    // A run launched elsewhere hands focus to a session this list has not fetched yet.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(TERMINAL_FOCUS_EVENT, { detail: { project: "pavilio", sessionId: "c3" } }),
+      );
+    });
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    await act(async () => answers[1]([...SESSIONS, session("c3", "pavilio-run")]));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toContain("c3"));
+    // The GET sent before the create answers last, without the new session.
+    await act(async () => answers[0](SESSIONS));
+
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["a1", "b2", "c3"]);
+    expect(result.current.focusedId).toBe("c3");
+  });
+
+  it("a list asked for the previous project is ignored after a switch", async () => {
+    const answers = deferredSessions();
+    const { result, rerender } = renderHook(({ project }) => useTerminalSessions(project), {
+      initialProps: { project: "pavilio" },
+    });
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    rerender({ project: "motyl" });
+    await waitFor(() => expect(answers).toHaveLength(2));
+    const all = [...SESSIONS, session("m1", "motyl-1", "motyl")];
+    await act(async () => answers[1](all));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["m1"]));
+
+    await act(async () => answers[0](all));
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["m1"]);
+  });
+});
