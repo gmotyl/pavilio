@@ -5,6 +5,7 @@ import {
   readTerminalFocus,
   writeTerminalFocus,
   TERMINAL_FOCUS_EVENT,
+  SESSION_MOVED_EVENT,
   type TerminalFocusEventDetail,
 } from "../useTerminalSessions";
 import { preferences } from "../../../preferences/declarations";
@@ -154,5 +155,76 @@ describe("useTerminalSessions — superseded session-list responses", () => {
 
     await act(async () => answers[0](all));
     expect(result.current.sessions.map((s) => s.id)).toEqual(["m1"]);
+  });
+});
+
+describe("useTerminalSessions — a failed refresh keeps a launched terminal focused", () => {
+  type Answer = { ok: boolean; status: number; list?: ReturnType<typeof session>[]; error?: Error };
+  /** Every GET waits until the test answers it with a status, a list, or a network error. */
+  function deferredResponses() {
+    const answers: ((answer: Answer) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise((resolve, reject) => {
+            answers.push(({ ok, status, list, error }) =>
+              error ? reject(error) : resolve({ ok, status, json: async () => list ?? [] }),
+            );
+          }),
+      ),
+    );
+    return answers;
+  }
+
+  async function launchUnlisted(answers: ((answer: Answer) => void)[]) {
+    const view = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => answers[0]({ ok: true, status: 200, list: SESSIONS }));
+    await waitFor(() => expect(view.result.current.sessions).toHaveLength(2));
+    // A run launched elsewhere hands focus to a session this list has not fetched yet.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(TERMINAL_FOCUS_EVENT, { detail: { project: "pavilio", sessionId: "c3" } }),
+      );
+    });
+    await waitFor(() => expect(answers).toHaveLength(2));
+    return view;
+  }
+
+  it("a non-2xx refresh keeps focus on the launched session", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answers = deferredResponses();
+    const { result } = await launchUnlisted(answers);
+
+    await act(async () => answers[1]({ ok: false, status: 503 }));
+
+    expect(result.current.focusedId).toBe("c3");
+  });
+
+  it("a refresh that throws keeps focus on the launched session", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answers = deferredResponses();
+    const { result } = await launchUnlisted(answers);
+
+    await act(async () => answers[1]({ ok: false, status: 0, error: new Error("offline") }));
+
+    expect(result.current.focusedId).toBe("c3");
+  });
+
+  it("a later successful refresh still lacking the session settles focus", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answers = deferredResponses();
+    const { result } = await launchUnlisted(answers);
+    await act(async () => answers[1]({ ok: false, status: 503 }));
+    expect(result.current.focusedId).toBe("c3");
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(SESSION_MOVED_EVENT));
+    });
+    await waitFor(() => expect(answers).toHaveLength(3));
+    await act(async () => answers[2]({ ok: true, status: 200, list: SESSIONS }));
+
+    await waitFor(() => expect(result.current.focusedId).toBe("a1"));
   });
 });

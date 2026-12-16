@@ -199,13 +199,14 @@ export function useTerminalSessions(project: string) {
       const filtered = data.filter((s) => s.project === project);
       setSessions(filtered);
       syncIds(filtered.map((s) => s.id));
+      // A pending focus is settled by the latest successful answer only: every
+      // pending mark starts a GET, so the latest one was sent after it. If that
+      // answer still lacks the session, the adopt effect may fall back. A
+      // failed GET says nothing about the session, so focus stays on the
+      // launched terminal until a later list settles it.
+      setPendingFocusId(null);
     } catch (err) {
       console.warn(`[terminal] fetch sessions failed:`, err);
-    } finally {
-      // A pending focus is settled by the latest answer only: every pending
-      // mark starts a GET, so the latest one was sent after it. If that answer
-      // still lacks the session, the adopt effect may fall back.
-      if (current()) setPendingFocusId(null);
     }
   }, [project, syncIds]);
 
