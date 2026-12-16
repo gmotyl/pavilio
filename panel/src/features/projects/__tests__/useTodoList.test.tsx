@@ -202,4 +202,17 @@ describe("useTodoList", () => {
       await expect(result.current.close.mutateAsync("b")).rejects.toThrow("The key was rejected");
     });
   });
+
+  it("a write refused by the panel's own auth asks to sign in again, not that the key was rejected", async () => {
+    // The panel auth middleware answers an expired panel session with this body.
+    routes[`POST /api/todo/${PROJECT}/tasks/a/close`] = () => json({ error: "Unauthorized" }, 401);
+    const { result } = setup();
+    await waitFor(() => expect(ids(result.current.list.data)).toEqual(["a", "b", "c"]));
+
+    await act(async () => {
+      const failure = result.current.close.mutateAsync("a");
+      await expect(failure).rejects.toThrow("The panel session expired — sign in again");
+      await expect(failure).rejects.not.toThrow("The key was rejected");
+    });
+  });
 });

@@ -182,13 +182,16 @@ function messageOf(e: unknown): string {
 export const TODO_UNCONFIGURED = "No Todoist MCP with an API key is configured in this workspace.";
 
 /**
- * Why a task write failed, as the tab says it; a 409 keeps the server's reason. A 401 is either
- * no key at all (`{ status: "unconfigured" }`) or a key Todoist refused.
+ * Why a task write failed, as the tab says it; a 409 keeps the server's reason. A 401 is no key at
+ * all (`{ status: "unconfigured" }`), a key Todoist refused (`{ status: "rejected" }`), or any
+ * other body — the panel's own auth refusing an expired panel session (`{ error: "Unauthorized" }`).
  */
 function taskFailure(e: unknown): string {
   if (e instanceof ApiError && e.status === 401) {
     const body = e.body as { status?: unknown } | null;
-    return body?.status === "unconfigured" ? TODO_UNCONFIGURED : "The key was rejected";
+    if (body?.status === "unconfigured") return TODO_UNCONFIGURED;
+    if (body?.status === "rejected") return "The key was rejected";
+    return "The panel session expired — sign in again";
   }
   if (e instanceof ApiError && e.status === 404) return "The todo is no longer in this project's sections";
   return messageOf(e);
