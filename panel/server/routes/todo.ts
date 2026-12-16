@@ -33,11 +33,14 @@ import {
  *
  *   GET  /:project                      → { status: "ok", writeSection, sectionUrl, sections, tasks, warning? }
  *                                          | { status: "unconfigured" | "rejected" }
- *   POST /:project/tasks/:id/close      → 204 | 404 (not in the read set) | 401 { status: "rejected" }
+ *   POST /:project/tasks/:id/close      → 204 | 404 (not in the read set)
  *   GET  /:project/tasks/:id/comments   → TodoComment[] | 404
  *   POST /:project/tasks/:id/due        { day, dropRecurrence? } → 204 | 400 | 404
  *                                          | 409 (`none` on a recurring todo without dropRecurrence)
- *   POST /:project/tasks/:id/progress   { on } → 204 | 400 | 404 | 401 { status: "rejected" }
+ *   POST /:project/tasks/:id/progress   { on } → 204 | 400 | 404
+ *
+ * Every task route also answers 401 { status: "unconfigured" } when no key is set, 401
+ * { status: "rejected" } when Todoist refuses the key, and 502 { error } for any other failure.
  *
  * Task routes only look the Todoist project up; they never create anything.
  */
