@@ -11,6 +11,13 @@ interface Call {
   body: unknown;
 }
 
+/** A JSON body parsed; a form body kept as its encoded string. */
+function parseBody(init?: RequestInit): unknown {
+  if (typeof init?.body !== "string") return undefined;
+  const type = new Headers(init.headers).get("content-type") ?? "";
+  return type.includes("application/json") ? JSON.parse(init.body) : init.body;
+}
+
 type Route = (call: Call) => { status?: number; json?: unknown };
 
 function fakeFetch(route: Route): { fetchImpl: typeof fetch; calls: Call[] } {
@@ -20,7 +27,7 @@ function fakeFetch(route: Route): { fetchImpl: typeof fetch; calls: Call[] } {
       method: init?.method ?? "GET",
       url: String(input),
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      body: parseBody(init),
     };
     calls.push(call);
     const { status = 200, json } = route(call);
@@ -159,6 +166,9 @@ describe("todoistProvider", () => {
       if (url.pathname.endsWith("/labels")) {
         return { json: page([{ id: "l1", name: "important", color: "red" }]) };
       }
+      if (url.pathname.endsWith("/sync")) {
+        return { json: { notes: [{ id: "n1", item_id: "t1" }, { id: "n2", item_id: "t1" }] } };
+      }
       if (url.searchParams.get("section_id") === "s1") {
         return {
           json: page([
@@ -196,6 +206,104 @@ describe("todoistProvider", () => {
     expect(tasks[2].due).toEqual({ date: "2031-03-15", isOverdue: false, isToday: false });
     const taskCall = calls.find((c) => c.url.includes("/tasks?"));
     expect(new URL(taskCall!.url).searchParams.get("project_id")).toBe("p1");
+  });
+
+  /** Sections s1, tasks per the given list, and a sync answer for the notes request. */
+  const syncRoute = (tasks: unknown[], sync: { status?: number; json?: unknown }) =>
+    fakeFetch((c) => {
+      const url = new URL(c.url);
+      if (url.pathname.endsWith("/sections")) return { json: page([{ id: "s1", name: "workspace" }]) };
+      if (url.pathname.endsWith("/sync")) return sync;
+      return { json: page(tasks) };
+    });
+
+  it("listTasks counts comments from one sync notes request", async () => {
+    const { fetchImpl, calls } = syncRoute(
+      [
+        { id: "t1", content: "A", section_id: "s1", note_count: 9 },
+        { id: "t2", content: "B", section_id: "s1", note_count: 9 },
+        { id: "t3", content: "C", section_id: "s1" },
+      ],
+      {
+        json: {
+          notes: [
+            { id: "n1", item_id: "t1", is_deleted: false },
+            { id: "n2", item_id: "t2" },
+            { id: "n3", item_id: "t1" },
+            { id: "n4", item_id: "elsewhere" },
+          ],
+        },
+      },
+    );
+    const tasks = await todoistProvider(KEY, fetchImpl).listTasks("p1", ["s1"]);
+    // note_count is ignored; counts come from the sync notes.
+    expect(tasks.map((t) => [t.id, t.commentCount])).toEqual([
+      ["t1", 2],
+      ["t2", 1],
+      ["t3", 0],
+    ]);
+    const syncs = calls.filter((c) => new URL(c.url).pathname.endsWith("/sync"));
+    expect(syncs).toHaveLength(1);
+    expect(syncs[0].method).toBe("POST");
+    expect(syncs[0].url).toBe(`${BASE}/sync`);
+    expect(syncs[0].headers.authorization).toBe(`Bearer ${KEY}`);
+    const form = new URLSearchParams(syncs[0].body as string);
+    expect(form.get("sync_token")).toBe("*");
+    expect(JSON.parse(form.get("resource_types")!)).toEqual(["notes"]);
+  });
+
+  it("deleted notes are not counted", async () => {
+    const { fetchImpl } = syncRoute([{ id: "t1", content: "A", section_id: "s1" }], {
+      json: {
+        notes: [
+          { id: "n1", item_id: "t1", is_deleted: true },
+          { id: "n2", item_id: "t1", is_deleted: false },
+        ],
+      },
+    });
+    const tasks = await todoistProvider(KEY, fetchImpl).listTasks("p1", ["s1"]);
+    expect(tasks[0].commentCount).toBe(1);
+  });
+
+  it("a failed sync leaves counts at zero and still lists tasks", async () => {
+    const tasks = [
+      { id: "t1", content: "A", section_id: "s1", note_count: 3 },
+      { id: "t2", content: "B", section_id: "s1" },
+    ];
+    const failed = syncRoute(tasks, { status: 500 });
+    const listed = await todoistProvider(KEY, failed.fetchImpl).listTasks("p1", ["s1"]);
+    expect(listed.map((t) => [t.id, t.commentCount])).toEqual([
+      ["t1", 0],
+      ["t2", 0],
+    ]);
+
+    // A malformed answer is a failure too.
+    const odd = syncRoute(tasks, { json: { notes: "nope" } });
+    const oddListed = await todoistProvider(KEY, odd.fetchImpl).listTasks("p1", ["s1"]);
+    expect(oddListed.map((t) => t.commentCount)).toEqual([0, 0]);
+
+    // A 401 behaves like every other 401.
+    const denied = syncRoute(tasks, { status: 401 });
+    const err = await todoistProvider(KEY, denied.fetchImpl)
+      .listTasks("p1", ["s1"])
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TodoAuthError);
+  });
+
+  it("a recurring due sets recurring and keeps its string", async () => {
+    const now = () => new Date(2031, 2, 10, 12, 0, 0);
+    const { fetchImpl } = syncRoute(
+      [
+        { id: "t1", content: "A", section_id: "s1", due: { date: "2031-03-10", string: "every week", is_recurring: true } },
+        { id: "t2", content: "B", section_id: "s1", due: { date: "2031-03-10", string: "today", is_recurring: false } },
+      ],
+      { json: { notes: [] } },
+    );
+    const tasks = await todoistProvider(KEY, fetchImpl, now).listTasks("p1", ["s1"]);
+    expect(tasks[0].recurring).toBe(true);
+    expect(tasks[0].due).toEqual({ date: "2031-03-10", string: "every week", isOverdue: false, isToday: true });
+    expect(tasks[1].recurring).toBe(false);
+    expect(tasks[1].due).toEqual({ date: "2031-03-10", isOverdue: false, isToday: true });
   });
 
   it("colours labels from personal labels in Todoist hex, once per provider", async () => {

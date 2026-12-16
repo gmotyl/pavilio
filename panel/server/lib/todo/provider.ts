@@ -44,9 +44,14 @@ interface ApiTask {
   description?: string;
   priority?: number;
   due?: { date: string; string?: string; is_recurring?: boolean } | null;
-  note_count?: number;
   section_id?: string | null;
   labels?: string[];
+}
+
+/** A comment as the sync API lists it under `notes`. */
+interface ApiNote {
+  item_id?: string;
+  is_deleted?: boolean;
 }
 
 interface ApiLabel {
@@ -168,15 +173,17 @@ export function todoistProvider(
   fetchImpl: typeof fetch = fetch,
   now: () => Date = () => new Date(),
 ): TodoProvider {
+  /** A JSON request; a `URLSearchParams` body is sent form-encoded (the sync endpoint's format). */
   async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const form = body instanceof URLSearchParams;
+    if (body !== undefined) headers["Content-Type"] = form ? "application/x-www-form-urlencoded" : "application/json";
     let res: Response;
     try {
       res = await fetchImpl(`${BASE}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : form ? body.toString() : JSON.stringify(body),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -214,14 +221,14 @@ export function todoistProvider(
     return sections;
   }
 
-  function toTask(t: ApiTask, labelColors: Map<string, string>): TodoTask {
+  function toTask(t: ApiTask, labelColors: Map<string, string>, commentCounts: Map<string, number>): TodoTask {
     const task: TodoTask = {
       id: t.id,
       title: t.content,
       description: t.description ?? "",
       recurring: t.due?.is_recurring === true,
       priority: uiPriority(t.priority),
-      commentCount: t.note_count ?? 0,
+      commentCount: commentCounts.get(t.id) ?? 0,
       section: (t.section_id && sectionNames.get(t.section_id)) ?? "",
       labels: (t.labels ?? []).map((name) => {
         const color = labelColors.get(name);
@@ -281,6 +288,25 @@ export function todoistProvider(
     return labelHex;
   }
 
+  /**
+   * Live comment counts by task id, from one full sync of `notes` (a task's `note_count` is not
+   * reliable). Non-auth failures, a malformed answer included, leave every count at 0.
+   */
+  function commentCounts(): Promise<Map<string, number>> {
+    return lookupOr(async () => {
+      const form = new URLSearchParams({ sync_token: "*", resource_types: JSON.stringify(["notes"]) });
+      const res = await request<{ notes?: ApiNote[] }>("POST", "/sync", form);
+      if (!Array.isArray(res?.notes)) throw new Error("Todoist sync answered without notes");
+      const counts = new Map<string, number>();
+      for (const n of res.notes) {
+        if (n.is_deleted || !n.item_id) continue;
+        const id = String(n.item_id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      return counts;
+    }, new Map<string, number>());
+  }
+
   const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
   function collaborators(projectId: string): Promise<Map<string, string>> {
     let found = collaboratorNames.get(projectId);
@@ -322,8 +348,11 @@ export function todoistProvider(
       for (const sectionId of sectionIds) {
         raw.push(...(await listAll<ApiTask>("/tasks", { project_id: projectId, section_id: sectionId })));
       }
-      const colors = raw.some((t) => t.labels?.length) ? await labelColors() : new Map<string, string>();
-      return raw.map((t) => toTask(t, colors));
+      const [colors, counts] = await Promise.all([
+        raw.some((t) => t.labels?.length) ? labelColors() : new Map<string, string>(),
+        commentCounts(),
+      ]);
+      return raw.map((t) => toTask(t, colors, counts));
     },
 
     async closeTask(id) {

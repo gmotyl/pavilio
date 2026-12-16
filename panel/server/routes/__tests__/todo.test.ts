@@ -220,7 +220,8 @@ describe("todo routes", () => {
     const res = await request(app).get("/api/todo/pavilio");
     expect(res.body.status).toBe("ok");
     expect(calls.filter((c) => c === "GET /sections")).toHaveLength(1);
-    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    // Nothing is created; the sync notes read is a POST by API design.
+    expect(calls.filter((c) => c.startsWith("POST") && c !== "POST /sync")).toEqual([]);
   });
 
   it("ensures the write section and warns when that fails", async () => {
