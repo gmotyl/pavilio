@@ -519,6 +519,11 @@ describe("TodoTab task terminals", () => {
       routes[`GET /api/todo/${PROJECT}`] = () => json(ok([{ ...ROTATE, labels: [IN_PROGRESS] }, ARCHIVE, SPIKE]));
       return new Response(null, { status: 204 });
     };
+    // The launch creates the linked terminal, which then reaches the session store.
+    launch.mockImplementationOnce(async () => {
+      liveSessions = [...liveSessions, session("s3", `${ROTATE.title} (2)`, PROJECT, ROTATE.id)];
+      await refreshSessions();
+    });
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
     await act(() => refreshSessions());
@@ -582,9 +587,9 @@ describe("TodoTab task terminals", () => {
     expect(progressBodies(ROTATE.id)).toEqual([]);
   });
 
-  it("the spinning run without a live terminal offers run again and clear", async () => {
-    const running = { ...ROTATE, labels: [IN_PROGRESS] };
-    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
+  it("a labelled todo without a live terminal shows a plain Run with Clear in progress", async () => {
+    const labelled = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([labelled, ARCHIVE]));
     // Only another todo's task terminal is open — and, in another project, a task
     // terminal for a todo with the same task id, which is not this todo's.
     liveSessions = [
@@ -595,19 +600,60 @@ describe("TodoTab task terminals", () => {
     await screen.findAllByTestId("todo-row");
     await act(() => refreshSessions());
 
-    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
-    expect(show).not.toHaveBeenCalled();
-    expect(launch).not.toHaveBeenCalled();
-    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-again")).toBeTruthy();
-    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-clear")).toBeTruthy();
+    const run = within(row(ROTATE.title)).getByTestId("todo-run");
+    expect(run.textContent).toBe("▶ Run");
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    // The label still shows on the card.
+    expect(within(row(ROTATE.title)).getAllByTestId("todo-label").map((l) => l.textContent)).toEqual([
+      "◆in-progress",
+    ]);
 
-    // Run again starts a new task terminal.
-    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-again"));
+    // The menu offers Clear in progress beside the two runs.
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-plain")).toBeTruthy();
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-goal")).toBeTruthy();
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-clear"));
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: false }]));
+
+    // The main part starts a new task terminal; nothing is focused.
+    fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, running)), {
+    expect(show).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, labelled)), {
       name: ROTATE.title,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });
+  });
+
+  it("a live linked terminal spins Run even without the label", async () => {
+    liveSessions = [session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    expect(within(row(ROTATE.title)).getByTestId("todo-run").textContent).toBe("Running");
+    expect(within(row(ARCHIVE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    expect(show).toHaveBeenCalledWith(PROJECT, "s9");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("the spinner follows the linked terminal opening and closing", async () => {
+    const labelled = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([labelled, ARCHIVE]));
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+
+    liveSessions = [session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    await act(() => refreshSessions());
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-spinner")).toBeTruthy();
+
+    liveSessions = [];
+    await act(() => refreshSessions());
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    expect(within(row(ROTATE.title)).getByTestId("todo-run").textContent).toBe("▶ Run");
   });
 
   it("a failed label write keeps the terminal and alerts", async () => {
@@ -624,7 +670,7 @@ describe("TodoTab task terminals", () => {
     // The run itself started: no run error, and nothing closes the terminal.
     expect(screen.queryByTestId("todo-run-error")).toBeNull();
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
-    // The label is back off the card.
-    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    // No label: the card says not in progress.
+    expect(within(row(ROTATE.title)).queryAllByTestId("todo-label")).toEqual([]);
   });
 });

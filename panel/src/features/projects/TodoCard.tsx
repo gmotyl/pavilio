@@ -174,8 +174,13 @@ export interface TodoCardProps {
   onClose: (task: TodoTask) => void;
   onClearProgress: (task: TodoTask) => void;
   /**
+   * Whether a live task terminal is linked to the todo: only then does Run spin, whatever its
+   * labels say, so the board shows which todos are open in terminals.
+   */
+  runningOf?: (task: TodoTask) => boolean;
+  /**
    * The spinning Run's click: shows the todo's live task terminal and returns true, or returns
-   * false when it has none, and the Run again / Clear in progress menu opens instead.
+   * false when it has none (it just closed), and the Run menu opens instead.
    */
   onShowRunning?: (task: TodoTask) => boolean;
   /** An alert to show on the card, e.g. a run whose todo could not be marked in progress. */
@@ -194,22 +199,26 @@ export function TodoCard({
   onAskLang,
   onClose,
   onClearProgress,
+  runningOf,
   onShowRunning,
   alertOf,
 }: TodoCardProps) {
   const comments = useCardComments(projectName, task.id);
-  const inProgress = task.labels.some((l) => l.name === IN_PROGRESS_LABEL);
+  const labelled = task.labels.some((l) => l.name === IN_PROGRESS_LABEL);
+  // The spinner means a live linked terminal, not the label: a label left behind by a closed
+  // terminal gives a plain Run, and a terminal whose label write failed still spins.
+  const running = runningOf?.(task) ?? false;
   const blocked = runBlocked !== null || launching;
   const alert = alertOf?.(task) ?? null;
-  const runItems = inProgress
-    ? [
-        { key: "again", label: "Run again", onSelect: () => onRun(task, "plain") },
-        { key: "clear", label: "Clear in progress", onSelect: () => onClearProgress(task) },
-      ]
-    : [
-        { key: "plain", label: "▶ Run", hint: "plain prompt", onSelect: () => onRun(task, "plain") },
-        { key: "goal", label: "◎ Run with /goal", hint: "launcher run loop", onSelect: () => onRun(task, "goal") },
-      ];
+  const runItems = [
+    ...(running
+      ? [{ key: "again", label: "Run again", onSelect: () => onRun(task, "plain") }]
+      : [
+          { key: "plain", label: "▶ Run", hint: "plain prompt", onSelect: () => onRun(task, "plain") },
+          { key: "goal", label: "◎ Run with /goal", hint: "launcher run loop", onSelect: () => onRun(task, "goal") },
+        ]),
+    ...(labelled ? [{ key: "clear", label: "Clear in progress", onSelect: () => onClearProgress(task) }] : []),
+  ];
   return (
     <article
       data-testid="todo-row"
@@ -266,7 +275,7 @@ export function TodoCard({
         <SplitButton
           testId="todo-run"
           main={
-            inProgress ? (
+            running ? (
               <>
                 <span
                   data-testid="todo-run-spinner"
@@ -279,14 +288,13 @@ export function TodoCard({
               "▶ Run"
             )
           }
-          // In progress, the main part shows the live task terminal, else opens the Run again /
-          // Clear in progress menu.
-          onMain={inProgress ? () => onShowRunning?.(task) ?? false : () => onRun(task, "plain")}
+          // Running, the main part shows the live task terminal, else (it just closed) opens the menu.
+          onMain={running ? () => onShowRunning?.(task) ?? false : () => onRun(task, "plain")}
           caretLabel="More run options"
           menuLabel="Run"
           items={runItems}
           disabled={blocked}
-          title={runBlocked ?? (inProgress ? "In progress" : undefined)}
+          title={runBlocked ?? (running ? "Running in a terminal" : undefined)}
           partClass={`${BTN} ${RUN_TINT}`}
         />
         <SplitButton

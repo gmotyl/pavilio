@@ -261,9 +261,12 @@ export function TodoTab({ projectName }: Props) {
   const onAsk = (task: TodoTask, lang: StoryLanguage) => {
     if (launcher) launchTask(task, plainRunLine(launcher, todoAskObjective(projectName, task, lang)), "? ");
   };
+  // The todo's live task terminal: the store's list, so the spinner follows it opening and closing.
+  const liveSessionOf = (task: TodoTask) =>
+    sessions.find((s) => s.todo?.project === projectName && s.todo.taskId === task.id);
   // The spinning Run: the todo's live task terminal, when one is open, is shown; nothing starts.
   const onShowRunning = (task: TodoTask) => {
-    const live = sessions.find((s) => s.todo?.project === projectName && s.todo.taskId === task.id);
+    const live = liveSessionOf(task);
     if (!live) return false;
     showTerminal(live.project, live.id);
     return true;
@@ -296,6 +299,7 @@ export function TodoTab({ projectName }: Props) {
     onAskLang: setAskLang,
     onClose,
     onClearProgress,
+    runningOf: (task) => liveSessionOf(task) !== undefined,
     onShowRunning,
     alertOf: (task) => cardAlerts[task.id] ?? null,
   };

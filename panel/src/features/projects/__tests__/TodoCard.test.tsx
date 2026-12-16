@@ -206,9 +206,12 @@ describe("TodoCard", () => {
     expect(close.className).toContain("focus-visible:text-(--red)");
   });
 
-  it("an in-progress todo shows a spinning Run with Run again and Clear in progress", () => {
+  it("a live linked terminal shows a spinning Run with Run again and Clear in progress", () => {
+    const onShowRunning = vi.fn(() => true);
     const props = renderCard({
       task: task({ id: "t1", labels: [{ name: "in-progress", color: "#f2b33d" }] }),
+      runningOf: () => true,
+      onShowRunning,
     });
     const run = screen.getByTestId("todo-run");
     expect(run.textContent).toBe("Running");
@@ -218,6 +221,11 @@ describe("TodoCard", () => {
     expect(spinner.className).toContain("border-t-(--yellow)");
     // The in-progress label stays among the labels.
     expect(screen.getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["◆in-progress"]);
+
+    // The main part focuses the terminal and starts nothing.
+    fireEvent.click(run);
+    expect(onShowRunning).toHaveBeenCalledWith(props.task);
+    expect(props.onRun).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     const menu = screen.getByRole("menu", { name: "Run" });
@@ -231,6 +239,44 @@ describe("TodoCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Run again" }));
     expect(props.onRun).toHaveBeenLastCalledWith(props.task, "plain");
+  });
+
+  it("a labelled todo without a live terminal shows a plain Run with Clear in progress", () => {
+    const props = renderCard({
+      task: task({ id: "t1", labels: [{ name: "in-progress", color: "#f2b33d" }] }),
+      runningOf: () => false,
+    });
+    const run = screen.getByTestId("todo-run");
+    expect(run.textContent).toBe("▶ Run");
+    expect(within(run).queryByTestId("todo-run-spinner")).toBeNull();
+    expect(run.getAttribute("title")).toBeNull();
+    // The label still says it is in progress.
+    expect(screen.getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["◆in-progress"]);
+
+    fireEvent.click(run);
+    expect(props.onRun).toHaveBeenLastCalledWith(props.task, "plain");
+
+    fireEvent.click(screen.getByRole("button", { name: "More run options" }));
+    const menu = screen.getByRole("menu", { name: "Run" });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "▶ Runplain prompt",
+      "◎ Run with /goallauncher run loop",
+      "Clear in progress",
+    ]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Clear in progress" }));
+    expect(props.onClearProgress).toHaveBeenCalledWith(props.task);
+  });
+
+  it("a live linked terminal spins Run even without the label", () => {
+    renderCard({ task: task({ id: "t1" }), runningOf: () => true, onShowRunning: () => true });
+    const run = screen.getByTestId("todo-run");
+    expect(run.textContent).toBe("Running");
+    expect(within(run).getByTestId("todo-run-spinner")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "More run options" }));
+    const menu = screen.getByRole("menu", { name: "Run" });
+    // Nothing to clear without the label.
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Run again"]);
   });
 
   it("run and ask are disabled when the launcher is not ready", () => {
