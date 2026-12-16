@@ -27,8 +27,10 @@ function wrap({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-function openTaskClose() {
-  const onConfirm = vi.fn();
+/** A host whose kill succeeds: it resolves with every id it was asked to close. */
+const killsAll = () => vi.fn(async (ids: string[]) => ids);
+
+function openTaskClose(onConfirm = killsAll()) {
   const onCancel = vi.fn();
   render(<ConfirmCloseTerminalModal session={TASK_SESSION} onCancel={onCancel} onConfirm={onConfirm} />, {
     wrapper: wrap,
@@ -60,7 +62,7 @@ describe("CloseTaskDialog", () => {
 
   it("names the todo after the session when the todo list is not cached", () => {
     client.removeQueries({ queryKey: todoKey("pavilio") });
-    const onConfirm = vi.fn();
+    const onConfirm = killsAll();
     render(
       <ConfirmCloseTerminalModal
         session={{ id: "s2", name: "? Rotate key", todo: TODO }}
@@ -78,16 +80,16 @@ describe("CloseTaskDialog", () => {
     const { onConfirm } = openTaskClose();
     fireEvent.click(screen.getByRole("button", { name: "Yes — close task" }));
     expect(onConfirm).toHaveBeenCalledWith(["s1"]);
-    expect(api.close).toHaveBeenCalledWith("pavilio", "t1");
+    await waitFor(() => expect(api.close).toHaveBeenCalledWith("pavilio", "t1"));
     expect(api.progress).not.toHaveBeenCalled();
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: todoKey("pavilio") }));
   });
 
-  it("no clears in progress and closes the terminal", () => {
+  it("no clears in progress and closes the terminal", async () => {
     const { onConfirm } = openTaskClose();
     fireEvent.click(screen.getByRole("button", { name: "No — clear in progress" }));
     expect(onConfirm).toHaveBeenCalledWith(["s1"]);
-    expect(api.progress).toHaveBeenCalledWith("pavilio", "t1", { on: false });
+    await waitFor(() => expect(api.progress).toHaveBeenCalledWith("pavilio", "t1", { on: false }));
     expect(api.close).not.toHaveBeenCalled();
   });
 
@@ -111,8 +113,30 @@ describe("CloseTaskDialog", () => {
     expect(alert!.title).toContain("Rotate Todoist key in .mcp.json");
   });
 
+  it("the todo is settled only after its terminal was killed", async () => {
+    let kill!: (killed: string[]) => void;
+    const onConfirm = vi.fn(() => new Promise<string[]>((resolve) => (kill = resolve)));
+    openTaskClose(onConfirm);
+    fireEvent.click(screen.getByRole("button", { name: "Yes — close task" }));
+    expect(onConfirm).toHaveBeenCalledWith(["s1"]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.close).not.toHaveBeenCalled();
+    kill(["s1"]);
+    await waitFor(() => expect(api.close).toHaveBeenCalledWith("pavilio", "t1"));
+  });
+
+  it("a failed kill leaves the todo untouched", async () => {
+    const onConfirm = vi.fn(async (): Promise<string[]> => []);
+    openTaskClose(onConfirm);
+    fireEvent.click(screen.getByRole("button", { name: "Yes — close task" }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(["s1"]));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.close).not.toHaveBeenCalled();
+    expect(api.progress).not.toHaveBeenCalled();
+  });
+
   it("an ordinary terminal closes without the todo question", () => {
-    const onConfirm = vi.fn();
+    const onConfirm = killsAll();
     render(
       <ConfirmCloseTerminalModal session={{ id: "s3", name: "shell" }} onCancel={() => {}} onConfirm={onConfirm} />,
       { wrapper: wrap },

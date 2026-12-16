@@ -33,3 +33,12 @@ export async function killEach(
   }
   return failed;
 }
+
+/** Like `killEach`, but resolves with the ids that were killed, in order. */
+export async function killedOf(
+  ids: readonly string[],
+  kill: (id: string) => Promise<boolean | void> | boolean | void,
+): Promise<string[]> {
+  const failed = await killEach(ids, kill);
+  return ids.filter((id) => !failed.includes(id));
+}

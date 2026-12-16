@@ -54,12 +54,12 @@ export function useCloseFocusedShortcut({
   return createElement(ConfirmCloseTerminalModal, {
     session: target,
     onCancel: () => setTarget(null),
-    onConfirm: (ids: string[]) => {
+    onConfirm: async (ids: string[]) => {
       const name = target?.name ?? "";
       setTarget(null);
-      void killEach(ids, latest.current.kill).then((failed) =>
-        failed.forEach(() => alerts.error(`Couldn't close ${name}`, { detail: "The session could not be killed." })),
-      );
+      const failed = await killEach(ids, latest.current.kill);
+      failed.forEach(() => alerts.error(`Couldn't close ${name}`, { detail: "The session could not be killed." }));
+      return ids.filter((id) => !failed.includes(id));
     },
   });
 }

@@ -2,7 +2,7 @@
  * Alt+Shift+W: open the kill confirmation for the focused session of the
  * surface the keypress targets (same store as the fullscreen shortcuts).
  */
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useId } from "react";
 import { setSurfaceRoot, unregisterTerminalSurface } from "../focusedTerminalSurface";
@@ -86,8 +86,9 @@ describe("useCloseFocusedShortcut", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Yes — close task" }));
     });
-    expect(todoApi.close).toHaveBeenCalledWith("pavilio", "t3");
     expect(kill).toHaveBeenCalledWith("s3");
+    // The todo is settled once the kill succeeded.
+    await waitFor(() => expect(todoApi.close).toHaveBeenCalledWith("pavilio", "t3"));
     unmount();
   });
 

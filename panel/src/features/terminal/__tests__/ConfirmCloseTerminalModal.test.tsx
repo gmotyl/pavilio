@@ -8,7 +8,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={null}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -19,7 +19,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={{ id: "c", name: "claude-ch" }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
@@ -27,7 +27,7 @@ describe("ConfirmCloseTerminalModal", () => {
   });
 
   it("calls onConfirm when Close button clicked", () => {
-    const onConfirm = vi.fn();
+    const onConfirm = vi.fn(async (ids: string[]) => ids);
     render(
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
@@ -45,7 +45,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
         onCancel={onCancel}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
@@ -58,7 +58,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
         onCancel={onCancel}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     fireEvent.keyDown(window, { key: "Escape" });
@@ -66,7 +66,7 @@ describe("ConfirmCloseTerminalModal", () => {
   });
 
   it("Enter on window (no button focused) → onConfirm", () => {
-    const onConfirm = vi.fn();
+    const onConfirm = vi.fn(async (ids: string[]) => ids);
     render(
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
@@ -80,7 +80,7 @@ describe("ConfirmCloseTerminalModal", () => {
   });
 
   it("Enter with Cancel focused does NOT call onConfirm", () => {
-    const onConfirm = vi.fn();
+    const onConfirm = vi.fn(async (ids: string[]) => ids);
     render(
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
@@ -99,7 +99,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     const cancelBtn = screen.getByRole("button", { name: /cancel/i });
@@ -109,7 +109,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(document.activeElement).toBe(cancelBtn);
@@ -121,7 +121,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         session={{ id: "s1", name: "s1" }}
         onCancel={onCancel}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     fireEvent.click(screen.getByTestId("modal-backdrop"));
@@ -129,7 +129,7 @@ describe("ConfirmCloseTerminalModal", () => {
   });
 
   it("single close copy unchanged", () => {
-    const onConfirm = vi.fn();
+    const onConfirm = vi.fn(async (ids: string[]) => ids);
     render(
       <ConfirmCloseTerminalModal
         session={{ id: "id-1", name: "claude-ch" }}
@@ -162,7 +162,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         bulk={{ sessions: three.slice(0, 2), others: true }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(
@@ -175,7 +175,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         bulk={{ sessions: three, others: false }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(
@@ -188,7 +188,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         bulk={{ sessions: three, others: false }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
@@ -201,7 +201,7 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         bulk={{ sessions: three, others: false }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(screen.getByText(/2 have a working agent/)).toBeInTheDocument();
@@ -212,14 +212,14 @@ describe("ConfirmCloseTerminalModal", () => {
       <ConfirmCloseTerminalModal
         bulk={{ sessions: three.slice(0, 1), others: false }}
         onCancel={() => {}}
-        onConfirm={() => {}}
+        onConfirm={async () => []}
       />,
     );
     expect(screen.queryByText(/working agent/)).not.toBeInTheDocument();
   });
 
   it("Enter confirms bulk with all ids", () => {
-    const onConfirm = vi.fn();
+    const onConfirm = vi.fn(async (ids: string[]) => ids);
     render(
       <ConfirmCloseTerminalModal
         bulk={{ sessions: three, others: false }}

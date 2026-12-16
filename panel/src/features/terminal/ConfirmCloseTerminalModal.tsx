@@ -20,8 +20,11 @@ interface Props {
   /** Bulk close — takes precedence over `session` when set. */
   bulk?: BulkCloseTarget | null;
   onCancel: () => void;
-  /** Kills the sessions. Todo writes are fired here first and never hold the kill up. */
-  onConfirm: (ids: string[]) => void;
+  /**
+   * Kills the sessions and resolves with the ids that were actually killed. A task terminal's
+   * todo is settled only once its kill succeeded, so a failed kill leaves the todo as it was.
+   */
+  onConfirm: (ids: string[]) => Promise<readonly string[]>;
 }
 
 /**
@@ -44,8 +47,9 @@ export function ConfirmCloseTerminalModal(props: Props) {
         title={title}
         onCancel={onCancel}
         onChoose={(choice) => {
-          void settleTaskTodo(todo, title, choice, client);
-          onConfirm([id]);
+          void onConfirm([id]).then((killed) => {
+            if (killed.includes(id)) return settleTaskTodo(todo, title, choice, client);
+          });
         }}
       />
     );
@@ -55,11 +59,15 @@ export function ConfirmCloseTerminalModal(props: Props) {
     <PlainConfirm
       {...props}
       onConfirm={(ids) => {
-        for (const s of bulk?.sessions ?? []) {
-          if (!s.todo || !ids.includes(s.id)) continue;
-          void settleTaskTodo(s.todo, taskTodoTitle(client, s.todo, s.name), "clear", client);
-        }
-        onConfirm(ids);
+        // Titles are read now, while the cached list still names every todo.
+        const tasks = (bulk?.sessions ?? []).flatMap((s) =>
+          s.todo && ids.includes(s.id) ? [{ id: s.id, todo: s.todo, title: taskTodoTitle(client, s.todo, s.name) }] : [],
+        );
+        const killing = onConfirm(ids);
+        void killing.then((killed) => {
+          for (const t of tasks) if (killed.includes(t.id)) void settleTaskTodo(t.todo, t.title, "clear", client);
+        });
+        return killing;
       }}
     />
   );
@@ -106,7 +114,7 @@ function PlainConfirm({
         // otherwise pressing Enter with Cancel focused would confirm.
         if (document.activeElement?.tagName === "BUTTON") return;
         e.preventDefault();
-        onConfirmRef.current(idsRef.current);
+        void onConfirmRef.current(idsRef.current);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -190,7 +198,7 @@ function PlainConfirm({
             autoFocus
             type="button"
             data-testid="confirm-close-terminal-confirm"
-            onClick={() => onConfirm(ids)}
+            onClick={() => void onConfirm(ids)}
             className="px-3 py-1.5 rounded-md text-[12.5px] font-semibold"
             style={{
               background: "var(--red, #f7768e)",

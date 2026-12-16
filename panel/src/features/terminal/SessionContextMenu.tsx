@@ -321,12 +321,12 @@ export function useSessionContextMenu({
           setSingle(null);
           setBulk(null);
         }}
-        onConfirm={(ids) => {
+        onConfirm={async (ids) => {
           setSingle(null);
           setBulk(null);
-          void killEach(ids, kill).then((failed) =>
-            failed.forEach((id) => alerts.error(`Couldn't close ${nameOf(id)}`, { detail: "The session could not be killed." })),
-          );
+          const failed = await killEach(ids, kill);
+          failed.forEach((id) => alerts.error(`Couldn't close ${nameOf(id)}`, { detail: "The session could not be killed." }));
+          return ids.filter((id) => !failed.includes(id));
         }}
       />
     </>

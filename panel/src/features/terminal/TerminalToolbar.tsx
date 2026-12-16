@@ -21,6 +21,7 @@ import { ProjectMark } from "../projects/ProjectMark";
 import { nameColor, usePanelTheme } from "../projects/nameColor";
 import { TerminalDisconnectedBadge } from "./TerminalDisconnectedBadge";
 import { ConfirmCloseTerminalModal } from "./ConfirmCloseTerminalModal";
+import { killedOf } from "./bulkCloseTargets";
 import { LayoutPresetMenu } from "./LayoutPresetMenu";
 import { MinimisedTray } from "./MinimisedTray";
 import { useSessionContextMenu } from "./SessionContextMenu";
@@ -541,8 +542,8 @@ export function TerminalToolbar({
         }
         onCancel={() => setPendingCloseId(null)}
         onConfirm={(ids) => {
-          ids.forEach((id) => onDelete(id));
           setPendingCloseId(null);
+          return killedOf(ids, onDelete);
         }}
       />
     </div>
