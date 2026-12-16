@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import type { TodoCommentsResponse, TodoListResponse } from "../../shared/api/todo.js";
 import { isProjectDir } from "../lib/project-dir.js";
 import { projectGroup } from "../lib/projects/group.js";
 import {
@@ -15,7 +16,6 @@ import {
   compareTodos,
   todoistProvider,
   type TodoProvider,
-  type TodoTask,
 } from "../lib/todo/provider.js";
 
 /**
@@ -38,14 +38,8 @@ export interface TodoRouterOptions {
   providerFactory?: TodoProviderFactory;
 }
 
-interface ReadSet {
-  writeSection: string;
-  /** The Todoist link the empty state's "Open section in Todoist" opens. */
-  sectionUrl: string;
-  sections: string[];
-  tasks: TodoTask[];
-  warning?: string;
-}
+/** The `ok` list answer without its status; `sectionUrl` is what "Open section in Todoist" opens. */
+type ReadSet = Omit<Extract<TodoListResponse, { status: "ok" }>, "status">;
 
 /** A read set and the id of the Todoist project it was read from. */
 interface Loaded {
@@ -139,10 +133,10 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
     const found = resolveProject(project, res);
     if (!found) return;
     const key = readTodoKey(workspaceRoot);
-    if (!key) return res.json({ status: "unconfigured" });
+    if (!key) return res.json({ status: "unconfigured" } satisfies TodoListResponse);
     try {
       const { set } = await loadReadSet(factory(key), project, found.group, true);
-      res.json({ status: "ok", ...set });
+      res.json({ status: "ok", ...set } satisfies TodoListResponse);
     } catch (err) {
       sendFailure(res, err, key, 200);
     }
@@ -182,7 +176,7 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
   router.get(
     "/:project/tasks/:id/comments",
     taskRoute(async (provider, id, projectId, res) => {
-      res.json(await provider.listComments(id, projectId));
+      res.json((await provider.listComments(id, projectId)) satisfies TodoCommentsResponse);
     }),
   );
 

@@ -16,6 +16,7 @@ import tseslint from "typescript-eslint";
 const FAMILIES = [
   { family: "git", client: "gitApi" },
   { family: "projects", client: "projectsApi" },
+  { family: "todo", client: "todoApi" },
 ];
 
 // esquery regex literals end at the first `/`, so the slashes in the URL are written `\x2F`.

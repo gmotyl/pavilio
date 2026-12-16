@@ -27,6 +27,7 @@ function task(id: string, title: string, section: string): TodoTask {
     id,
     title,
     description: "",
+    recurring: false,
     priority: 4,
     commentCount: 0,
     section,

@@ -1,44 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ApiError, apiGet, apiPost } from "../../lib/api/client";
+import type { TodoComment, TodoListResponse } from "../../../shared/api/todo";
+import { ApiError } from "../../lib/api/client";
+import { todoApi } from "../../lib/api/todo";
 
-/** One todo row as `GET /api/todo/:project` sends it; the title is already prefix-stripped. */
-export interface TodoTask {
-  id: string;
-  title: string;
-  description: string;
-  /** `time` (local `HH:MM`) is present only when the due has a time of day. */
-  due?: { date: string; time?: string; isOverdue: boolean; isToday: boolean };
-  /** UI numbering: 1 is the highest. */
-  priority: 1 | 2 | 3 | 4;
-  commentCount: number;
-  /** The Todoist section the task was read from. */
-  section: string;
-  /** Todoist labels; `color` is a hex value, absent when Todoist gave none. */
-  labels: { name: string; color?: string }[];
-  url: string;
-}
-
-/** One comment as `GET /api/todo/:project/tasks/:id/comments` sends it. */
-export interface TodoComment {
-  /** The author's name, absent when Todoist could not resolve it. */
-  author?: string;
-  postedAt: string;
-  content: string;
-}
-
-/** `GET /api/todo/:project`. */
-export type TodoListResponse =
-  | {
-      status: "ok";
-      writeSection: string;
-      /** The Todoist link for the write section (its Todoist project). */
-      sectionUrl: string;
-      sections: string[];
-      tasks: TodoTask[];
-      warning?: string;
-    }
-  | { status: "unconfigured" }
-  | { status: "rejected" };
+export type { TodoComment, TodoListResponse, TodoTask } from "../../../shared/api/todo";
 
 // The last listed count per project. The tab row reads it, so the count shows without a second
 // Todoist request: it appears once the Todo tab has loaded the list.
@@ -104,7 +69,7 @@ export function useTodo(projectName: string) {
     };
     setLoading(true);
     try {
-      const res = await apiGet<TodoListResponse>(`/api/todo/${encodeURIComponent(projectName)}`);
+      const res = await todoApi.list(projectName);
       if (!current()) return;
       const list = res.status === "ok" ? { ...res, tasks: res.tasks.filter((t) => !staleClosed(t.id)) } : res;
       setStored({ project: projectName, list });
@@ -141,9 +106,7 @@ export function useTodo(projectName: string) {
       const { closing, closed } = booksOf(projectName);
       closing.add(id);
       try {
-        await apiPost<void>(
-          `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/close`,
-        );
+        await todoApi.close(projectName, id);
         closing.delete(id);
         closed.set(id, latest.current);
         // A list loaded after a switch away and back may hold the row again: drop it (editList only
@@ -198,7 +161,5 @@ function closeFailure(e: unknown): string {
 
 /** A todo's comments, read-only. */
 export function fetchTodoComments(projectName: string, id: string): Promise<TodoComment[]> {
-  return apiGet<TodoComment[]>(
-    `/api/todo/${encodeURIComponent(projectName)}/tasks/${encodeURIComponent(id)}/comments`,
-  );
+  return todoApi.comments(projectName, id);
 }

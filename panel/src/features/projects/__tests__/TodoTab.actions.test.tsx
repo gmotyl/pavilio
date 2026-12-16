@@ -39,6 +39,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
   return {
     title: `Task ${over.id}`,
     description: "",
+    recurring: false,
     priority: 4,
     commentCount: 0,
     section: "workspace",

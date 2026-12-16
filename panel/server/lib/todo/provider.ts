@@ -1,4 +1,5 @@
 import { localISODate } from "../dateLocal.js";
+import type { TodoComment, TodoTask } from "../../../shared/api/todo.js";
 import { taskUrl } from "./convention.js";
 
 /**
@@ -12,32 +13,7 @@ const BASE = "https://api.todoist.com/api/v1";
 /** Todoist rejected the key (401). */
 export class TodoAuthError extends Error {}
 
-export interface TodoTask {
-  id: string;
-  title: string;
-  description: string;
-  /**
-   * `date` is Todoist's value as sent; `time` (local `HH:MM`) is present only for a datetime:
-   * zoned ones in local time, floating ones as written.
-   */
-  due?: { date: string; time?: string; isOverdue: boolean; isToday: boolean };
-  /** UI numbering, 1 = highest (API priority 4). */
-  priority: 1 | 2 | 3 | 4;
-  commentCount: number;
-  section: string;
-  /**
-   * Todoist labels, in Todoist order; `color` is the personal label's hex colour, absent for
-   * a label without one (e.g. shared) or when the labels lookup failed.
-   */
-  labels: { name: string; color?: string }[];
-  url: string;
-}
-
-export interface TodoComment {
-  author?: string;
-  postedAt: string;
-  content: string;
-}
+export type { TodoComment, TodoTask } from "../../../shared/api/todo.js";
 
 export interface TodoProvider {
   /** The id of the project with this exact name, or null when there is none. Creates nothing. */
@@ -67,7 +43,7 @@ interface ApiTask {
   content: string;
   description?: string;
   priority?: number;
-  due?: { date: string } | null;
+  due?: { date: string; string?: string; is_recurring?: boolean } | null;
   note_count?: number;
   section_id?: string | null;
   labels?: string[];
@@ -243,6 +219,7 @@ export function todoistProvider(
       id: t.id,
       title: t.content,
       description: t.description ?? "",
+      recurring: t.due?.is_recurring === true,
       priority: uiPriority(t.priority),
       commentCount: t.note_count ?? 0,
       section: (t.section_id && sectionNames.get(t.section_id)) ?? "",
@@ -255,7 +232,13 @@ export function todoistProvider(
     if (t.due?.date) {
       const { day, time } = dueMoment(t.due.date);
       const today = localISODate(now());
-      task.due = { date: t.due.date, ...(time ? { time } : {}), isOverdue: day < today, isToday: day === today };
+      task.due = {
+        date: t.due.date,
+        ...(time ? { time } : {}),
+        ...(task.recurring && t.due.string ? { string: t.due.string } : {}),
+        isOverdue: day < today,
+        isToday: day === today,
+      };
     }
     return task;
   }
