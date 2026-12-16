@@ -9,11 +9,12 @@ import { dueDay } from "./todoColumns";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import {
   fetchTodoComments,
-  useTodo,
+  useCloseTodo,
+  useTodoList,
   type TodoComment,
   type TodoListResponse,
   type TodoTask,
-} from "./useTodo";
+} from "./useTodoList";
 
 interface Props {
   projectName: string;
@@ -360,7 +361,8 @@ function ErrorLine({ error, onRetry }: { error: string; onRetry: () => void }) {
 
 /** The project's Todo tab: its todos from Todoist by the pavilio-todo convention. */
 export function TodoTab({ projectName }: Props) {
-  const { data, loading, error, refresh, close } = useTodo(projectName);
+  const { data, loading, error, refresh } = useTodoList(projectName);
+  const { mutateAsync: close } = useCloseTodo(projectName);
   const onRefresh = () => void refresh();
 
   // Run goes the same path as the Plans Run: the project's Agent CLI, its run line, useLaunchRun.

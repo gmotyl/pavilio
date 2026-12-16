@@ -45,8 +45,7 @@ export interface TodoProvider {
   setLabel(id: string, label: string, on: boolean): Promise<void>;
 }
 
-/** The personal label that marks a todo as being worked on. */
-export const IN_PROGRESS_LABEL = "in-progress";
+export { IN_PROGRESS_LABEL } from "../../../shared/api/todo.js";
 
 interface Named {
   id: string;

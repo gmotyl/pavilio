@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
 import { TodoTab } from "../TodoTab";
 import { TODOIST_SETUP_PROMPT } from "../todoPrompt";
-import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
 
@@ -11,6 +13,9 @@ vi.mock("../../../lib/clipboard", () => ({
   copyToClipboard: vi.fn(async () => true),
 }));
 import { copyToClipboard } from "../../../lib/clipboard";
+
+/** Every render gets a fresh query cache, as the panel's one cache would hold. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 const PROJECT = "pavilio";
 // Due dates in the current year show without one; fixtures follow the clock so this stays true.

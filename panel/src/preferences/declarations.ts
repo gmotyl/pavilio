@@ -49,6 +49,7 @@ import { timePreferences } from "./time.preferences";
 import { wikiPreferences } from "./wiki.preferences";
 import { researchPreferences } from "./research.preferences";
 import { activityLedPreferences } from "./activityLed.preferences";
+import { todoPreferences } from "./todo.preferences";
 import type { PreferenceDef } from "./types";
 
 export * from "./alerts.preferences";
@@ -73,6 +74,7 @@ export * from "./time.preferences";
 export * from "./wiki.preferences";
 export * from "./research.preferences";
 export * from "./activityLed.preferences";
+export * from "./todo.preferences";
 
 /**
  * Every row of design.md's portability table is declared in the slice files.
@@ -135,6 +137,7 @@ export const preferences = {
   ...wikiPreferences,
   ...researchPreferences,
   ...activityLedPreferences,
+  ...todoPreferences,
 };
 
 /** Every slice by its key prefix: the value is that slice file's declaration object. */
@@ -163,6 +166,7 @@ export const PREFERENCE_SLICES: Readonly<
   wiki: wikiPreferences,
   research: researchPreferences,
   activityLed: activityLedPreferences,
+  todo: todoPreferences,
 };
 
 /** The whole table, for the registry's own invariants and the store's lookups. */

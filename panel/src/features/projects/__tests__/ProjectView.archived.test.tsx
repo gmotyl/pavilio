@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** ProjectView reads the todo count from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 vi.mock("../../realtime/useWebSocket", () => ({
   useWebSocket: () => ({ lastMessage: null }),

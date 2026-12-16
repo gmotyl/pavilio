@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLayoutEffect } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useLayoutEffect, type ReactElement } from "react";
+import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
 import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { TodoTab } from "../TodoTab";
 import { taskRunLine, todoRunObjective } from "../runPrompt";
 import { BLOCKED_TEXT, type ProjectLauncher } from "../useProjectLauncher";
-import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
 
@@ -25,6 +26,9 @@ vi.mock("../useProjectLauncher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useProjectLauncher")>()),
   useProjectLauncher: () => projectLauncher,
 }));
+
+/** Every render gets a fresh query cache, as the panel's one cache would hold. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 const PROJECT = "pavilio";
 
@@ -150,17 +154,21 @@ describe("TodoTab actions", () => {
     await screen.findAllByTestId("todo-row");
 
     fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
-    // Gone at once, before the server answers.
-    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
-    await waitFor(() => expect(calls(`POST /api/todo/${PROJECT}/tasks/t2/close`)).toHaveLength(1));
+    // Gone before the server answers (the cache notifies on the next tick).
+    await waitFor(() => expect(titles()).toEqual([ROTATE.title, SPIKE.title]));
+    expect(calls(`POST /api/todo/${PROJECT}/tasks/t2/close`)).toHaveLength(1);
 
     settle(json({ error: "Todoist is down" }, 502));
     // Back in its place, with the reason.
     await waitFor(() => expect(titles()).toEqual([ROTATE.title, ARCHIVE.title, SPIKE.title]));
     expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining("Todoist is down"));
 
-    // A close that succeeds keeps the row gone.
-    routes[`POST /api/todo/${PROJECT}/tasks/t2/close`] = () => new Response(null, { status: 204 });
+    // A close that succeeds keeps the row gone; the server stops listing it, and the settle-time
+    // refetch reads that.
+    routes[`POST /api/todo/${PROJECT}/tasks/t2/close`] = () => {
+      routes[`GET /api/todo/${PROJECT}`] = () => json(ok([ROTATE, SPIKE]));
+      return new Response(null, { status: 204 });
+    };
     fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
     await waitFor(() => expect(calls(`POST /api/todo/${PROJECT}/tasks/t2/close`)).toHaveLength(2));
     await new Promise((r) => setTimeout(r, 0));
@@ -273,6 +281,8 @@ describe("TodoTab actions", () => {
     await waitFor(() => expect(calls(`GET /api/todo/${A}`)).toHaveLength(2));
     await screen.findAllByTestId("todo-row");
 
+    // The close goes through: from now on Todoist no longer lists the task.
+    routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, SPIKE]));
     settle(new Response(null, { status: 204 }));
     await waitFor(() => expect(titles()).toEqual([ROTATE.title, SPIKE.title]));
     await waitFor(() => expect(countOf(A)).toBe("2"));
@@ -323,12 +333,13 @@ describe("TodoTab actions", () => {
       const { tabs } = useProjectTabs({ projectName: P, section: "todo", hasRepos: false, todoCount });
       return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
     }
-    let answerRefresh!: (r: Response) => void;
+    // Each GET after the first waits for the test to answer it, in order.
+    const answers: Array<(r: Response) => void> = [];
     let gets = 0;
     routes[`GET /api/todo/${P}`] = () => {
       gets += 1;
       if (gets === 1) return json(ok([ROTATE, ARCHIVE, SPIKE]));
-      return new Promise<Response>((r) => (answerRefresh = r));
+      return new Promise<Response>((r) => answers.push(r));
     };
     routes[`POST /api/todo/${P}/tasks/t2/close`] = () => new Response(null, { status: 204 });
     render(
@@ -354,8 +365,13 @@ describe("TodoTab actions", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(count()).toBe("2");
 
-    // The stale refresh answers with the task it read before the close.
-    answerRefresh(json(ok([ROTATE, ARCHIVE, SPIKE])));
+    // The stale refresh answers with the task it read before the close; the refetch the close
+    // settled with reads the list without it.
+    answers[0]!(json(ok([ROTATE, ARCHIVE, SPIKE])));
+    await waitFor(() => expect(gets).toBe(3));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
+    answers[1]!(json(ok([ROTATE, SPIKE])));
     await waitFor(() => expect((screen.getByTestId("todo-refresh") as HTMLButtonElement).disabled).toBe(false));
     expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
     expect(count()).toBe("2");

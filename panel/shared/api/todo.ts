@@ -34,6 +34,9 @@ export const progressBody = z.object(
 );
 export type ProgressBody = z.infer<typeof progressBody>;
 
+/** The personal label that marks a todo as being worked on. */
+export const IN_PROGRESS_LABEL = "in-progress";
+
 // --- Responses ---
 
 /** One todo row; in `GET /:project` its title is already prefix-stripped. */
