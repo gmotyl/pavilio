@@ -4,7 +4,8 @@ import { preferences, type StoryLanguage } from "../../preferences/declarations"
 import type { TodoView } from "../../preferences/todo.preferences";
 import { usePreference } from "../../preferences/usePreference";
 import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "./runPrompt";
-import { TodoCard, type RunMode } from "./TodoCard";
+import { TodoCard, type RunMode, type TodoCardProps } from "./TodoCard";
+import { TodoColumns } from "./TodoColumns";
 import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
@@ -212,7 +213,7 @@ export function TodoTab({ projectName }: Props) {
   };
   // The Ask language is the PR stories one: one choice for both.
   const [askLang, setAskLang] = usePreference(preferences.storyLanguage);
-  // Only the List renders yet; the switch already stores the choice.
+  // List or Columns, stored per machine.
   const [view, setView] = usePreference(preferences.todoView);
   const { mutateAsync: progress } = useTodoProgress(projectName);
   const onClearProgress = (task: TodoTask) => {
@@ -228,6 +229,18 @@ export function TodoTab({ projectName }: Props) {
     },
     [close],
   );
+
+  // What every card takes but its todo: the same in both views.
+  const card: Omit<TodoCardProps, "task" | "projectName"> = {
+    runBlocked,
+    launching: gate.busy,
+    askLang,
+    onRun,
+    onAsk,
+    onAskLang: setAskLang,
+    onClose,
+    onClearProgress,
+  };
 
   let body;
   if (!data) {
@@ -255,22 +268,12 @@ export function TodoTab({ projectName }: Props) {
         )}
         {data.tasks.length === 0 ? (
           <EmptyState projectName={projectName} list={data} />
+        ) : view === "columns" ? (
+          <TodoColumns projectName={projectName} tasks={data.tasks} card={card} />
         ) : (
           <div data-testid="todo-list" className="flex flex-col gap-2">
             {data.tasks.map((t) => (
-              <TodoCard
-                key={t.id}
-                projectName={projectName}
-                task={t}
-                runBlocked={runBlocked}
-                launching={gate.busy}
-                askLang={askLang}
-                onRun={onRun}
-                onAsk={onAsk}
-                onAskLang={setAskLang}
-                onClose={onClose}
-                onClearProgress={onClearProgress}
-              />
+              <TodoCard key={t.id} {...card} projectName={projectName} task={t} />
             ))}
           </div>
         )}
