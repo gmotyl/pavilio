@@ -13,8 +13,8 @@ export interface SplitItem {
 interface Props {
   /** The main part's content. */
   main: ReactNode;
-  /** The main part's click; absent → the main part opens the menu too. */
-  onMain?: () => void;
+  /** The main part's click; absent, or returning `false`, → the main part opens the menu too. */
+  onMain?: () => void | boolean;
   /** The main part's test id; the caret is `<testId>-caret`, a menu item `<testId>-item-<key>`. */
   testId: string;
   /** The caret's accessible name (it shows only `▾`). */
@@ -95,8 +95,7 @@ export function SplitButton({
         title={title}
         onClick={() => {
           if (disabled) return;
-          if (onMain) onMain();
-          else setOpen((o) => !o);
+          if (!onMain || onMain() === false) setOpen((o) => !o);
         }}
       >
         {main}

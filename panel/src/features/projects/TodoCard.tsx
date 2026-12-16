@@ -173,6 +173,13 @@ export interface TodoCardProps {
   onAskLang: (lang: StoryLanguage) => void;
   onClose: (task: TodoTask) => void;
   onClearProgress: (task: TodoTask) => void;
+  /**
+   * The spinning Run's click: shows the todo's live task terminal and returns true, or returns
+   * false when it has none, and the Run again / Clear in progress menu opens instead.
+   */
+  onShowRunning?: (task: TodoTask) => boolean;
+  /** An alert to show on the card, e.g. a run whose todo could not be marked in progress. */
+  alertOf?: (task: TodoTask) => string | null;
 }
 
 /** One todo, the same in the List and the Columns view (mockup). */
@@ -187,10 +194,13 @@ export function TodoCard({
   onAskLang,
   onClose,
   onClearProgress,
+  onShowRunning,
+  alertOf,
 }: TodoCardProps) {
   const comments = useCardComments(projectName, task.id);
   const inProgress = task.labels.some((l) => l.name === IN_PROGRESS_LABEL);
   const blocked = runBlocked !== null || launching;
+  const alert = alertOf?.(task) ?? null;
   const runItems = inProgress
     ? [
         { key: "again", label: "Run again", onSelect: () => onRun(task, "plain") },
@@ -269,8 +279,9 @@ export function TodoCard({
               "▶ Run"
             )
           }
-          // In progress, the main part opens the Run again / Clear in progress menu.
-          onMain={inProgress ? undefined : () => onRun(task, "plain")}
+          // In progress, the main part shows the live task terminal, else opens the Run again /
+          // Clear in progress menu.
+          onMain={inProgress ? () => onShowRunning?.(task) ?? false : () => onRun(task, "plain")}
           caretLabel="More run options"
           menuLabel="Run"
           items={runItems}
@@ -313,6 +324,11 @@ export function TodoCard({
           ↗ Open
         </a>
       </div>
+      {alert && (
+        <p data-testid="todo-card-alert" role="alert" className={`col-start-2 my-0 text-xs text-(--red) ${WRAP}`}>
+          {alert}
+        </p>
+      )}
       {comments.expanded && <CommentList comments={comments.comments} error={comments.error} />}
     </article>
   );

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { copyToClipboard } from "../../lib/clipboard";
 import { preferences, type StoryLanguage } from "../../preferences/declarations";
 import type { TodoView } from "../../preferences/todo.preferences";
@@ -6,8 +6,11 @@ import { usePreference } from "../../preferences/usePreference";
 import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "./runPrompt";
 import { TodoCard, type RunMode, type TodoCardProps } from "./TodoCard";
 import { TodoColumns } from "./TodoColumns";
+import { taskTerminalName } from "./taskTerminalName";
+import { getSessions, subscribeSessions } from "../terminal/sessionStore";
+import type { SessionMeta } from "../terminal/useTerminalSessions";
 import { useLaunchGate } from "./useLaunchGate";
-import { useLaunchRun } from "./useLaunchRun";
+import { useLaunchRun, useShowTerminal } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import { useCloseTodo, useTodoList, useTodoProgress, type TodoListResponse, type TodoTask } from "./useTodoList";
@@ -182,6 +185,13 @@ function ErrorLine({ error, onRetry }: { error: string; onRetry: () => void }) {
   );
 }
 
+/** The tab's live sessions, from the shared session store (every project). */
+function useLiveSessions(): SessionMeta[] {
+  const [sessions, setSessions] = useState<SessionMeta[]>(getSessions);
+  useEffect(() => subscribeSessions(setSessions), []);
+  return sessions;
+}
+
 /** The project's Todo tab: its todos from Todoist by the pavilio-todo convention. */
 export function TodoTab({ projectName }: Props) {
   const { data, loading, error, refresh } = useTodoList(projectName);
@@ -192,30 +202,69 @@ export function TodoTab({ projectName }: Props) {
   const projectLauncher = useProjectLauncher(projectName);
   const runBlocked = launcherBlockedReason(projectLauncher);
   const launchRun = useLaunchRun(projectName);
+  const showTerminal = useShowTerminal();
+  const sessions = useLiveSessions();
   const [runError, setRunError] = useState<string | null>(null);
+  // Per todo: a run that started but could not mark its todo in progress.
+  const [cardAlerts, setCardAlerts] = useState<Record<string, string>>({});
+  const setCardAlert = (id: string, message: string | null) =>
+    setCardAlerts((all) => {
+      if (message === null) {
+        if (!(id in all)) return all;
+        const { [id]: _gone, ...rest } = all;
+        return rest;
+      }
+      return { ...all, [id]: message };
+    });
   // One Run at a time, as in the Plans banner: while a launch is pending every Run is disabled.
   const gate = useLaunchGate();
   const { launcher } = projectLauncher;
-  const launch = (line: string | null) => {
+  const { mutateAsync: progress } = useTodoProgress(projectName);
+  /**
+   * Starts a task terminal for `task` typing `line`: named after the todo (`prefix` for Ask),
+   * linked to it, focused, and the todo then marked in progress. A label write that fails leaves
+   * the terminal running and says so on the card.
+   */
+  const launchTask = (task: TodoTask, line: string | null, prefix = "") => {
     if (line === null) return;
     setRunError(null);
+    setCardAlert(task.id, null);
+    const taken = sessions.filter((s) => s.project === projectName).map((s) => s.name);
+    const name = taskTerminalName(task.title, taken, prefix);
     gate.start(() =>
-      launchRun(line).catch((e: unknown) => setRunError(e instanceof Error ? e.message : String(e))),
+      launchRun(line, { name, todo: { project: projectName, taskId: task.id } }).then(
+        () => {
+          // Not awaited: the next launch need not wait for Todoist.
+          progress({ id: task.id, on: true }).catch((e: unknown) =>
+            setCardAlert(
+              task.id,
+              `The run started, but "${task.title}" is not marked in progress: ${e instanceof Error ? e.message : String(e)}`,
+            ),
+          );
+        },
+        (e: unknown) => setRunError(e instanceof Error ? e.message : String(e)),
+      ),
     );
   };
-  // Both Run modes still send the objective inside the run loop, as the single Run did; the
-  // plain-prompt Run comes with the linked task terminals.
-  const onRun = (task: TodoTask, _mode: RunMode) => {
-    if (launcher) launch(taskRunLine(launcher, todoRunObjective(projectName, task)));
+  const onRun = (task: TodoTask, mode: RunMode) => {
+    if (!launcher) return;
+    const objective = todoRunObjective(projectName, task);
+    launchTask(task, mode === "goal" ? taskRunLine(launcher, objective) : plainRunLine(launcher, objective));
   };
   const onAsk = (task: TodoTask, lang: StoryLanguage) => {
-    if (launcher) launch(plainRunLine(launcher, todoAskObjective(projectName, task, lang)));
+    if (launcher) launchTask(task, plainRunLine(launcher, todoAskObjective(projectName, task, lang)), "? ");
+  };
+  // The spinning Run: the todo's live task terminal, when one is open, is shown; nothing starts.
+  const onShowRunning = (task: TodoTask) => {
+    const live = sessions.find((s) => s.todo?.project === projectName && s.todo.taskId === task.id);
+    if (!live) return false;
+    showTerminal(live.project, live.id);
+    return true;
   };
   // The Ask language is the PR stories one: one choice for both.
   const [askLang, setAskLang] = usePreference(preferences.storyLanguage);
   // List or Columns, stored per machine.
   const [view, setView] = usePreference(preferences.todoView);
-  const { mutateAsync: progress } = useTodoProgress(projectName);
   const onClearProgress = (task: TodoTask) => {
     progress({ id: task.id, on: false }).catch((e: unknown) => {
       window.alert(`Couldn't clear in progress on "${task.title}": ${e instanceof Error ? e.message : String(e)}`);
@@ -240,6 +289,8 @@ export function TodoTab({ projectName }: Props) {
     onAskLang: setAskLang,
     onClose,
     onClearProgress,
+    onShowRunning,
+    alertOf: (task) => cardAlerts[task.id] ?? null,
   };
 
   let body;

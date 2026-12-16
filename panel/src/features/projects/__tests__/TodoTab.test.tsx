@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __resetSessionStoreForTests } from "../../terminal/sessionStore";
 import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { queryWrapper } from "../../../test-support/queryWrapper";
@@ -76,6 +77,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 /** Answers for `GET /api/todo/pavilio`, one per call; the last one repeats. */
 let answers: Array<() => Response | Promise<Response>>;
 let fetchMock: ReturnType<typeof vi.fn>;
+/** The list GETs so far; the tab also reads the shared session list for Run and Ask. */
+const listGets = () => fetchMock.mock.calls.filter(([url]) => String(url) === `/api/todo/${PROJECT}`).length;
 
 beforeEach(() => {
   answers = [];
@@ -91,6 +94,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  __resetSessionStoreForTests();
   vi.mocked(copyToClipboard).mockClear();
 });
 
@@ -151,7 +155,7 @@ describe("TodoTab", () => {
     answers = [() => json(ok([ROTATE, SPIKE]))];
     fireEvent.click(refresh);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(listGets()).toBe(2);
   });
 
   it("renders priority dot, stripped title, markdown description and due label", async () => {
@@ -334,7 +338,7 @@ describe("TodoTab", () => {
     fireEvent.click(refresh);
     // A key added later loads the list without a panel restart.
     await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(listGets()).toBe(2);
     expect(screen.queryByTestId("todo-notice")).toBeNull();
   });
 

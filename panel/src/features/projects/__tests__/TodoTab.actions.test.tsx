@@ -1,24 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useLayoutEffect, type ReactElement } from "react";
-import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
 import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { TodoTab } from "../TodoTab";
-import { taskRunLine, todoRunObjective } from "../runPrompt";
+import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "../runPrompt";
+import { preferences } from "../../../preferences/declarations";
+import { __resetPreferenceStoreForTests, readPreference } from "../../../preferences/store";
+import { __resetSessionStoreForTests, refreshSessions } from "../../terminal/sessionStore";
+import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import { BLOCKED_TEXT, type ProjectLauncher } from "../useProjectLauncher";
 import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
 
-const launch = vi.fn(async (_line: string) => {});
+const launch = vi.fn(async (_line: string, _opts?: unknown) => {});
+const show = vi.fn((_project: string, _sessionId: string) => {});
 const launchProjects: string[] = [];
 vi.mock("../useLaunchRun", () => ({
   useLaunchRun: (project: string) => {
     launchProjects.push(project);
     return launch;
   },
+  useShowTerminal: () => show,
 }));
 
 let projectLauncher: ProjectLauncher;
@@ -78,9 +84,19 @@ type Handler = (init?: RequestInit) => Response | Promise<Response>;
 let routes: Record<string, Handler>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
+let liveSessions: SessionMeta[];
+
 beforeEach(() => {
+  localStorage.clear();
+  __resetPreferenceStoreForTests();
+  __resetSessionStoreForTests();
   projectLauncher = pick(READY);
-  routes = { [`GET /api/todo/${PROJECT}`]: () => json(ok([ROTATE, ARCHIVE, SPIKE])) };
+  liveSessions = [];
+  routes = {
+    [`GET /api/todo/${PROJECT}`]: () => json(ok([ROTATE, ARCHIVE, SPIKE])),
+    "GET /api/terminal/sessions": () => json(liveSessions),
+    [`POST /api/todo/${PROJECT}/tasks/t1/progress`]: () => new Response(null, { status: 204 }),
+  };
   fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     const handler = routes[key];
@@ -93,7 +109,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  __resetSessionStoreForTests();
+  __resetPreferenceStoreForTests();
+  localStorage.clear();
   launch.mockClear();
+  show.mockClear();
   launchProjects.length = 0;
 });
 
@@ -111,7 +131,7 @@ describe("TodoTab actions", () => {
     expect(run.disabled).toBe(false);
     fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE)));
+    expect(launch.mock.calls[0]![0]).toBe(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)));
     expect(launchProjects.every((p) => p === PROJECT)).toBe(true);
   });
 
@@ -468,5 +488,139 @@ describe("TodoTab actions", () => {
     expect(within(row(ROTATE.title)).getByTestId("todo-comments-toggle").textContent).toBe("💬 2");
     expect(within(row(ARCHIVE.title)).queryByTestId("todo-comments-toggle")).toBeNull();
     expect(within(row(SPIKE.title)).queryByTestId("todo-comments-toggle")).toBeNull();
+  });
+});
+
+/** A live session of `project`, a task terminal when `taskId` is given. */
+function session(id: string, name: string, project = PROJECT, taskId?: string): SessionMeta {
+  return {
+    id,
+    name,
+    project,
+    cwd: "/srv",
+    pid: 1,
+    createdAt: "2026-12-16T10:00:00Z",
+    ...(taskId ? { todo: { project, taskId } } : {}),
+  };
+}
+
+const IN_PROGRESS = { name: "in-progress", color: "#e5a50a" };
+const progressBodies = (id: string) =>
+  calls(`POST /api/todo/${PROJECT}/tasks/${id}/progress`).map(([, init]) =>
+    JSON.parse(String((init as RequestInit).body)),
+  );
+
+describe("TodoTab task terminals", () => {
+  it("run starts a plain-prompt task terminal named after the todo", async () => {
+    // One terminal already carries the todo's name in this project; one elsewhere does not count.
+    liveSessions = [session("s1", ROTATE.title), session("s2", `${ROTATE.title} (2)`, "other")];
+    // Todoist lists the label once it is written.
+    routes[`POST /api/todo/${PROJECT}/tasks/t1/progress`] = () => {
+      routes[`GET /api/todo/${PROJECT}`] = () => json(ok([{ ...ROTATE, labels: [IN_PROGRESS] }, ARCHIVE, SPIKE]));
+      return new Response(null, { status: 204 });
+    };
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+      name: `${ROTATE.title} (2)`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    // Marked in progress once the terminal is up.
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+    await waitFor(() => expect(within(row(ROTATE.title)).getByTestId("todo-run-spinner")).toBeTruthy());
+  });
+
+  it("run with goal uses the launcher run loop", async () => {
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-goal"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+      name: ROTATE.title,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+  });
+
+  it("ask starts a linked terminal in the stories language", async () => {
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask-item-pl"));
+    expect(readPreference(preferences.storyLanguage)).toBe("pl");
+    expect(launch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoAskObjective(PROJECT, ROTATE, "pl")), {
+      name: `? ${ROTATE.title}`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+  });
+
+  it("the spinning run focuses the live task terminal", async () => {
+    const running = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
+    // A task terminal of another todo, and this todo's.
+    liveSessions = [session("s1", "Archive pareto-06", PROJECT, ARCHIVE.id), session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    expect(show).toHaveBeenCalledWith(PROJECT, "s9");
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-item-again")).toBeNull();
+    expect(progressBodies(ROTATE.id)).toEqual([]);
+  });
+
+  it("the spinning run without a live terminal offers run again and clear", async () => {
+    const running = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
+    // Only another todo's task terminal is open.
+    liveSessions = [session("s1", "Archive pareto-06", PROJECT, ARCHIVE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    expect(show).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-again")).toBeTruthy();
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-clear")).toBeTruthy();
+
+    // Run again starts a new task terminal.
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-again"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, running)), {
+      name: ROTATE.title,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+  });
+
+  it("a failed label write keeps the terminal and alerts", async () => {
+    routes[`POST /api/todo/${PROJECT}/tasks/t1/progress`] = () => json({ error: "Todoist is down" }, 502);
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    const alert = await within(row(ROTATE.title)).findByTestId("todo-card-alert");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("not marked in progress");
+    expect(alert.textContent).toContain("Todoist is down");
+    // The run itself started: no run error, and nothing closes the terminal.
+    expect(screen.queryByTestId("todo-run-error")).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
+    // The label is back off the card.
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
   });
 });
