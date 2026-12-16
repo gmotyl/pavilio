@@ -1,13 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { queryDefaults } from "../lib/query/queryClient";
 
 /**
- * A fresh query cache for one test: nothing is retried, so a failed read or write shows at once
- * instead of after the production client's backoff.
+ * A fresh query cache for one test, with the production client's defaults except that nothing is
+ * retried, so a failed read or write shows at once instead of after the backoff, and nothing stays
+ * fresh: every mount refetches, as a revisit does in production once the 30 s have passed. Tests
+ * of a revisit (e.g. a project switch away and back) rely on that refetch.
  */
 export function testQueryClient(): QueryClient {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: {
+      queries: { ...queryDefaults.queries, retry: false, staleTime: 0 },
+      mutations: { ...queryDefaults.mutations, retry: false },
+    },
   });
 }
 

@@ -153,4 +153,30 @@ describe("useOptimisticMutation", () => {
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: KEY });
   });
+
+  it("invalidates once when concurrent mutations on the key settle together", async () => {
+    const { client, wrapper } = setup();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    const server = deferred();
+    const { result } = renderHook(
+      () =>
+        useOptimisticMutation<string[], string>({
+          queryKey: KEY,
+          mutationFn: () => server.promise,
+          patch: append,
+        }),
+      { wrapper },
+    );
+
+    act(() => result.current.mutate("b"));
+    act(() => result.current.mutate("c"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "b", "c"]));
+
+    // Both answers land in the same tick: each onSettled runs while the other is still pending.
+    await act(async () => server.resolve());
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: KEY });
+  });
 });

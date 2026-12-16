@@ -1,9 +1,28 @@
 import {
+  hashKey,
   useMutation,
+  type QueryClient,
   useQueryClient,
   type QueryKey,
   type UseMutationResult,
 } from "@tanstack/react-query";
+
+/**
+ * Optimistic writes still pending, per client and per query key. Counted by hand rather than with
+ * `isMutating`: query-core awaits `onSettled` before it marks a mutation settled, so two writes
+ * answered in the same tick would each still see the other as pending and neither would
+ * invalidate. Scoped per client so separate caches (e.g. one per test) never share a count.
+ */
+const pendingWrites = new WeakMap<QueryClient, Map<string, number>>();
+
+function pendingOn(client: QueryClient): Map<string, number> {
+  let counts = pendingWrites.get(client);
+  if (!counts) {
+    counts = new Map();
+    pendingWrites.set(client, counts);
+  }
+  return counts;
+}
 
 interface OptimisticContext<TData> {
   snapshot: TData | undefined;
@@ -18,8 +37,8 @@ interface OptimisticContext<TData> {
  * pending mutation on it settles, so the server's view replaces the guess — not earlier, or a
  * refetch would briefly show the server without a later write still in flight.
  *
- * `mutationKey` names the mutation (e.g. for `useMutationState`); it must start with `queryKey`,
- * which is what counts it as a mutation on the key. It defaults to `queryKey`.
+ * `mutationKey` names the mutation (e.g. for `useMutationState`); it defaults to `queryKey`. What
+ * counts as a pending write on the key is every `useOptimisticMutation` on the same `queryKey`.
  */
 export function useOptimisticMutation<TData, TVars>(opts: {
   queryKey: QueryKey;
@@ -35,6 +54,10 @@ export function useOptimisticMutation<TData, TVars>(opts: {
     mutationKey,
     mutationFn,
     onMutate: async (vars) => {
+      // Counted before the first await, so a write is pending from the moment it starts.
+      const counts = pendingOn(client);
+      const hash = hashKey(queryKey);
+      counts.set(hash, (counts.get(hash) ?? 0) + 1);
       await client.cancelQueries({ queryKey });
       const snapshot = client.getQueryData<TData>(queryKey);
       client.setQueryData<TData>(queryKey, (old) => patch(old, vars));
@@ -49,8 +72,17 @@ export function useOptimisticMutation<TData, TVars>(opts: {
       }
       onError?.(err, vars);
     },
-    // A mutation is still pending while its own onSettled runs, so 1 means "this is the last".
-    onSettled: () =>
-      client.isMutating({ mutationKey: queryKey }) <= 1 ? client.invalidateQueries({ queryKey }) : undefined,
+    // Decremented synchronously, so of writes settling in the same tick exactly one sees zero.
+    onSettled: () => {
+      const counts = pendingOn(client);
+      const hash = hashKey(queryKey);
+      const left = (counts.get(hash) ?? 1) - 1;
+      if (left > 0) {
+        counts.set(hash, left);
+        return undefined;
+      }
+      counts.delete(hash);
+      return client.invalidateQueries({ queryKey });
+    },
   });
 }

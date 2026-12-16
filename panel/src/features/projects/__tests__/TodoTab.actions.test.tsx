@@ -280,6 +280,10 @@ describe("TodoTab actions", () => {
     rerender(<View project={A} />);
     await waitFor(() => expect(calls(`GET /api/todo/${A}`)).toHaveLength(2));
     await screen.findAllByTestId("todo-row");
+    // The close is still in flight, so the row stays hidden and the count leaves it out.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
+    expect(countOf(A)).toBe("2");
 
     // The close goes through: from now on Todoist no longer lists the task.
     routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, SPIKE]));

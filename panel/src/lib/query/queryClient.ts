@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, type DefaultOptions } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
 
 /**
@@ -17,13 +17,13 @@ function retry(failureCount: number, error: unknown): boolean {
  * needs fresher data invalidates its key when the push arrives. Mutations are not retried: a
  * write repeated blindly may apply twice.
  */
-export const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-      retry,
-    },
-    mutations: { retry: false },
+export const queryDefaults = {
+  queries: {
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry,
   },
-});
+  mutations: { retry: false },
+} satisfies DefaultOptions;
+
+export const queryClient = new QueryClient({ defaultOptions: queryDefaults });

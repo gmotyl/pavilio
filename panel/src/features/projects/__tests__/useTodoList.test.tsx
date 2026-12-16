@@ -142,6 +142,23 @@ describe("useTodoList", () => {
     await waitFor(() => expect(byId(result.current.list.data, "a").due).toBeUndefined());
   });
 
+  it("move to none ends the recurrence of a recurring todo", async () => {
+    const R = task({ id: "r", recurring: true, due: { date: "2020-01-01", isOverdue: true, isToday: false } });
+    routes[`GET /api/todo/${PROJECT}`] = () => json({ ...LIST, tasks: [R] });
+    const settle = pending(`POST /api/todo/${PROJECT}/tasks/r/due`);
+    const { result } = setup();
+    await waitFor(() => expect(ids(result.current.list.data)).toEqual(["r"]));
+
+    act(() => {
+      result.current.move.mutate({ id: "r", day: "none", dropRecurrence: true });
+    });
+    await waitFor(() => expect(byId(result.current.list.data, "r").due).toBeUndefined());
+    expect(byId(result.current.list.data, "r").recurring).toBe(false);
+
+    settle(new Response(null, { status: 204 }));
+    await waitFor(() => expect(result.current.move.isSuccess).toBe(true));
+  });
+
   it("progress toggles the in-progress label at once", async () => {
     const settleOn = pending(`POST /api/todo/${PROJECT}/tasks/c/progress`);
     const { result } = setup();
