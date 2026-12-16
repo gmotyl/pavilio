@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
@@ -38,6 +39,25 @@ const SLOW_SUITES = [
   "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime}.test.ts",
   "hooks/__tests__/*.test.ts",
 ];
+
+// Layout suites render components that fetch `/api/*` (e.g. `GET /api/skills`), and no
+// panel server answers in the test browser. Vite's SPA fallback used to answer such a GET
+// with index.html, and transforming that page pre-transforms `/src/main.tsx` — the whole
+// app graph. That crawl met deps no layout suite imports (@tanstack/react-query, zod),
+// re-optimized mid-run and reloaded the page, so whichever test file was importing at that
+// moment failed with "Failed to fetch dynamically imported module". Answer 404 instead,
+// as a missing route would, before the fallback sees the request.
+function layoutApiNotFound(): Plugin {
+  return {
+    name: "layout-api-not-found",
+    configureServer(server) {
+      server.middlewares.use("/api/", (_req, res) => {
+        res.statusCode = 404;
+        res.end();
+      });
+    },
+  };
+}
 
 export default defineConfig({
   test: {
@@ -92,13 +112,15 @@ export default defineConfig({
         },
       },
       {
-        plugins: [react(), tailwindcss()],
+        plugins: [react(), tailwindcss(), layoutApiNotFound()],
         // Pre-bundled up front: a dep first met mid-run makes Vite re-optimize
         // and reload the page, and the test file in flight fails to import.
         // `entries` does not help: a warm cache is reused even when new suites
         // appear. Keep this list in step with every layout suite's imports.
         optimizeDeps: {
           include: [
+            "@tanstack/react-query",
+            "zod",
             "@xterm/xterm",
             "@xterm/addon-fit",
             "@xterm/addon-web-links",
