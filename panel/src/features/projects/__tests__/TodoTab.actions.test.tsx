@@ -458,25 +458,11 @@ describe("TodoTab actions", () => {
     expect(calls(`GET /api/todo/${PROJECT}/tasks/t1/comments`)).toHaveLength(1);
   });
 
-  it("offers the comment toggle at N = 0, since Todoist's count can be 0 with comments present", async () => {
-    // Seen live: note_count 0 while /comments returned two.
-    routes[`GET /api/todo/${PROJECT}/tasks/t2/comments`] = () =>
-      json([{ postedAt: "2026-12-15T10:00:00Z", content: "Hidden by the count" }]);
-    routes[`GET /api/todo/${PROJECT}/tasks/t3/comments`] = () => json([]);
+  it("offers no comment toggle at N = 0, since the count now comes from the sync notes", async () => {
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
-
-    const toggle = within(row(ARCHIVE.title)).getByTestId("todo-comments-toggle");
-    // No number when the count is 0.
-    expect(toggle.textContent).toBe("💬");
-    fireEvent.click(toggle);
-    const list = await within(row(ARCHIVE.title)).findByTestId("todo-comments");
-    await waitFor(() =>
-      expect(within(list).getByTestId("todo-comment-content").textContent).toBe("Hidden by the count"),
-    );
-
-    fireEvent.click(within(row(SPIKE.title)).getByTestId("todo-comments-toggle"));
-    const empty = await within(row(SPIKE.title)).findByTestId("todo-comments");
-    await waitFor(() => expect(empty.textContent).toBe("No comments."));
+    expect(within(row(ROTATE.title)).getByTestId("todo-comments-toggle").textContent).toBe("💬 2");
+    expect(within(row(ARCHIVE.title)).queryByTestId("todo-comments-toggle")).toBeNull();
+    expect(within(row(SPIKE.title)).queryByTestId("todo-comments-toggle")).toBeNull();
   });
 });

@@ -127,15 +127,26 @@ describe("TodoTab", () => {
     expect(link.textContent).toBe("Todo3");
   });
 
-  it("renders the header with source chips and refresh", async () => {
+  it("header has the view switch and no section pills", async () => {
     answers = [() => json(ok([ROTATE]))];
     renderTab();
     await screen.findAllByTestId("todo-row");
     const header = screen.getByTestId("todo-header");
     expect(within(header).getByTestId("todo-source").textContent).toBe("Todoist · Pavilio");
-    expect(within(header).getAllByTestId("todo-chip").map((c) => c.textContent)).toEqual(["workspace", "pavilio"]);
+    // The sections the list reads are no longer shown as pills.
+    expect(within(header).queryAllByTestId("todo-chip")).toHaveLength(0);
+    expect(header.textContent).not.toContain("workspace");
+
+    const view = within(header).getByRole("group", { name: "View" });
+    const options = within(view).getAllByRole("button");
+    expect(options.map((b) => b.textContent)).toEqual(["List", "Columns"]);
+    // Nothing stored: List.
+    expect(options.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+
     const refresh = within(header).getByRole("button", { name: "Refresh" });
     expect(refresh.textContent).toBe("↻ Refresh");
+    // Order as in the mockup: source, view switch, refresh.
+    expect(header.lastElementChild).toBe(refresh);
 
     answers = [() => json(ok([ROTATE, SPIKE]))];
     fireEvent.click(refresh);
@@ -143,7 +154,7 @@ describe("TodoTab", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("renders priority dot, stripped title, description line, due label and section", async () => {
+  it("renders priority dot, stripped title, markdown description and due label", async () => {
     answers = [() => json(ok([ROTATE, ARCHIVE, SPIKE, LATER]))];
     renderTab();
     await screen.findAllByTestId("todo-row");
@@ -160,11 +171,10 @@ describe("TodoTab", () => {
     // Title as the server sent it (prefix already stripped).
     expect(within(r1!).getByTestId("todo-title").textContent).toBe(ROTATE.title);
 
-    // Description: only the first line, ellipsised by CSS.
+    // Description: the whole text as markdown; none at all when the todo has none.
     const desc = within(r1!).getByTestId("todo-desc");
-    expect(desc.textContent).toBe("Check whether .mcp.json reaches the public repo.");
-    expect(desc.className).toContain("truncate");
-    expect(within(r3!).getByTestId("todo-desc").textContent).toBe("—");
+    expect(desc.textContent).toBe("Check whether .mcp.json reaches the public repo.\nSecond line stays hidden.");
+    expect(within(r3!).queryByTestId("todo-desc")).toBeNull();
 
     // Due: overdue red, today green, otherwise the date, or "No date".
     const due = (r: HTMLElement) => within(r).getByTestId("todo-due");
@@ -176,21 +186,18 @@ describe("TodoTab", () => {
     expect(due(r4!).textContent).toBe("Dec 24");
     expect(due(r4!).style.color).toBe("");
 
-    // Source section.
-    expect(within(r1!).getByTestId("todo-section").textContent).toBe("workspace");
-    expect(within(r3!).getByTestId("todo-section").textContent).toBe("pavilio");
+    // The source section is not on the card (mockup).
+    expect(within(r1!).queryByTestId("todo-section")).toBeNull();
   });
 
-  it("orders actions Run, Close, Open", async () => {
+  it("orders actions Run, Ask, Close, Open", async () => {
     answers = [() => json(ok([ROTATE]))];
     renderTab();
     const [row] = await screen.findAllByTestId("todo-row");
     const actions = within(row!).getByTestId("todo-actions");
-    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run", "✓ Close", "Open ↗"]);
-    // The row wraps; at ≤520px the actions take their own full-width line, right-aligned.
-    expect(row!.className).toContain("flex-wrap");
-    expect(actions.className).toContain("max-[520px]:w-full");
-    expect(actions.className).toContain("max-[520px]:justify-end");
+    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run▾", "? Ask · EN▾", "✕", "↗ Open"]);
+    // The actions wrap onto more lines in a narrow pane.
+    expect(actions.className).toContain("flex-wrap");
   });
 
   it("keeps response order", async () => {

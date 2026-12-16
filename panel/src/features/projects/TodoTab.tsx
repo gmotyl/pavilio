@@ -1,20 +1,15 @@
 import { useCallback, useState } from "react";
-import { Tag } from "lucide-react";
 import { copyToClipboard } from "../../lib/clipboard";
-import { taskRunLine, todoRunObjective } from "./runPrompt";
+import { preferences, type StoryLanguage } from "../../preferences/declarations";
+import type { TodoView } from "../../preferences/todo.preferences";
+import { usePreference } from "../../preferences/usePreference";
+import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "./runPrompt";
+import { TodoCard, type RunMode } from "./TodoCard";
 import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
-import { dueDay } from "./todoColumns";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
-import {
-  fetchTodoComments,
-  useCloseTodo,
-  useTodoList,
-  type TodoComment,
-  type TodoListResponse,
-  type TodoTask,
-} from "./useTodoList";
+import { useCloseTodo, useTodoList, useTodoProgress, type TodoListResponse, type TodoTask } from "./useTodoList";
 
 interface Props {
   projectName: string;
@@ -26,202 +21,6 @@ const BUTTON =
   "text-[12.5px] px-2.5 py-1 rounded-md border border-(--border-default) bg-(--bg-elevated) " +
   "text-(--text-primary) hover:bg-(--bg-hover) focus-visible:outline-2 focus-visible:outline-(--accent) " +
   "focus-visible:outline-offset-2 cursor-pointer disabled:opacity-50 disabled:cursor-default";
-
-/** The priority dot's colour: p1 red, p2 amber, p3 blue, p4 grey. */
-const PRIORITY_COLOR: Record<TodoTask["priority"], string> = {
-  1: "var(--red)",
-  2: "var(--accent)",
-  3: "var(--blue)",
-  4: "var(--text-tertiary)",
-};
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/**
- * `2026-12-14` (or a datetime on that day) → `Dec 14`, with the year (`Dec 14, 2025`) when it is
- * not the current one; anything unparseable stays as sent.
- */
-function shortDate(date: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueDay(date));
-  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
-  if (!m || !month) return date;
-  const day = `${month} ${Number(m[3])}`;
-  return Number(m[1]) === new Date().getFullYear() ? day : `${day}, ${m[1]}`;
-}
-
-function DueLabel({ due }: { due: TodoTask["due"] }) {
-  if (!due) return <span data-testid="todo-due">No date</span>;
-  const color = due.isOverdue ? "var(--red)" : due.isToday ? "var(--green)" : undefined;
-  return (
-    <span data-testid="todo-due" style={color ? { color } : undefined}>
-      {due.isToday ? "Today" : shortDate(due.date)}
-      {due.time ? ` ${due.time}` : ""}
-    </span>
-  );
-}
-
-/** `2026-12-14T09:30:00Z` → a short local date and time; anything unparseable stays as sent. */
-function commentTime(postedAt: string): string {
-  const d = new Date(postedAt);
-  if (Number.isNaN(d.getTime())) return postedAt;
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-/** A todo's comments, read-only: author (when known), time, content. */
-function CommentList({ comments, error }: { comments: TodoComment[] | null; error: string | null }) {
-  return (
-    <div data-testid="todo-comments" className="basis-full pl-5.5 text-[13px]">
-      {error ? (
-        <p role="alert" className="my-1 text-(--red)">
-          Couldn't load comments: {error}
-        </p>
-      ) : comments === null ? (
-        <p className="my-1 text-(--text-tertiary)">Loading comments…</p>
-      ) : comments.length === 0 ? (
-        <p className="my-1 text-(--text-tertiary)">No comments.</p>
-      ) : (
-        <ul className="list-none m-0 p-0 flex flex-col gap-2">
-          {comments.map((c, i) => (
-            <li
-              key={i}
-              data-testid="todo-comment"
-              className="border-l-2 border-(--border-default) pl-2.5"
-            >
-              <div className="flex gap-2 text-xs text-(--text-tertiary)">
-                {c.author && (
-                  <span data-testid="todo-comment-author" className="font-medium text-(--text-secondary)">
-                    {c.author}
-                  </span>
-                )}
-                <time data-testid="todo-comment-time" dateTime={c.postedAt}>
-                  {commentTime(c.postedAt)}
-                </time>
-              </div>
-              <div data-testid="todo-comment-content" className="whitespace-pre-wrap text-(--text-primary)">
-                {c.content}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/** The row's comments: fetched on the first expand and kept; a failed fetch is retried on the next. */
-function useRowComments(projectName: string, id: string) {
-  const [expanded, setExpanded] = useState(false);
-  const [comments, setComments] = useState<TodoComment[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const toggle = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (!next || comments !== null || loading) return;
-    setError(null);
-    setLoading(true);
-    fetchTodoComments(projectName, id)
-      .then(setComments, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
-  };
-  return { expanded, comments, error, toggle };
-}
-
-interface RowProps {
-  projectName: string;
-  task: TodoTask;
-  /** Why Run is disabled (the Plans Run hint), or null when the launcher is ready. */
-  runBlocked: string | null;
-  /** A Run is still starting: every Run waits for it. */
-  launching: boolean;
-  onRun: (task: TodoTask) => void;
-  onClose: (task: TodoTask) => void;
-}
-
-function TodoRow({ projectName, task, runBlocked, launching, onRun, onClose }: RowProps) {
-  const firstLine = task.description.split("\n")[0]?.trim() ?? "";
-  const comments = useRowComments(projectName, task.id);
-  return (
-    <li
-      data-testid="todo-row"
-      className="flex flex-wrap gap-x-3 gap-y-1.5 items-start px-3 py-2.5 border-t border-(--border-subtle) first:border-t-0 hover:bg-(--bg-hover)"
-    >
-      <span
-        data-testid="todo-prio"
-        title={`Priority ${task.priority}`}
-        className="flex-none w-2.5 h-2.5 mt-1.5 rounded-full border-2"
-        style={{ borderColor: PRIORITY_COLOR[task.priority] }}
-      />
-      <div className="flex-[1_1_260px] min-w-0">
-        <div data-testid="todo-title" className="font-medium text-(--text-primary)">
-          {task.title}
-        </div>
-        <div data-testid="todo-desc" className="truncate text-[13px] text-(--text-secondary)">
-          {firstLine || "—"}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-0.5 text-xs text-(--text-tertiary)">
-          <DueLabel due={task.due} />
-          <span data-testid="todo-section">{task.section}</span>
-          {task.labels.map((label) => (
-            // Todoist style: tag icon + name in the label's colour; neutral when it has none.
-            <span
-              key={label.name}
-              data-testid="todo-label"
-              className={`inline-flex items-center gap-1 ${label.color ? "" : "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"}`}
-              style={label.color ? { color: label.color } : undefined}
-            >
-              <Tag aria-hidden="true" className="w-3 h-3 flex-none" />
-              {label.name}
-            </span>
-          ))}
-          {/* Always offered: Todoist's note_count can be 0 while the task has comments. */}
-          <button
-            type="button"
-            data-testid="todo-comments-toggle"
-            aria-expanded={comments.expanded}
-            title={comments.expanded ? "Hide comments" : "Show comments"}
-            className="cursor-pointer text-(--text-tertiary) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent)"
-            onClick={comments.toggle}
-          >
-            {task.commentCount > 0 ? `💬 ${task.commentCount}` : "💬"}
-          </button>
-        </div>
-      </div>
-      {/* At ≤520px the actions take their own line, right-aligned (mockup). */}
-      <div data-testid="todo-actions" className="flex flex-none gap-1.5 max-[520px]:w-full max-[520px]:justify-end">
-        <button
-          type="button"
-          data-testid="todo-run"
-          className={`${BUTTON} bg-(--accent-dim) border-(--accent) text-(--accent)`}
-          disabled={runBlocked !== null || launching}
-          title={runBlocked ?? undefined}
-          onClick={() => onRun(task)}
-        >
-          ▶ Run
-        </button>
-        <button
-          type="button"
-          data-testid="todo-close"
-          className={`${BUTTON} text-(--green)`}
-          onClick={() => onClose(task)}
-        >
-          ✓ Close
-        </button>
-        {/* Todoist stays the editor: Open is where a todo is changed. */}
-        <a
-          data-testid="todo-open"
-          href={task.url}
-          target="_blank"
-          rel="noopener"
-          className={`${BUTTON} inline-block no-underline`}
-        >
-          Open ↗
-        </a>
-      </div>
-      {comments.expanded && <CommentList comments={comments.comments} error={comments.error} />}
-    </li>
-  );
-}
 
 function EmptyState({ projectName, list }: { projectName: string; list: OkList }) {
   const { writeSection } = list;
@@ -313,27 +112,49 @@ function IntegrationNotice({
   );
 }
 
-function Header({ list, onRefresh, loading }: { list: OkList; onRefresh: () => void; loading: boolean }) {
+const VIEWS: { view: TodoView; label: string }[] = [
+  { view: "list", label: "List" },
+  { view: "columns", label: "Columns" },
+];
+
+interface HeaderProps {
+  list: OkList;
+  view: TodoView;
+  onView: (view: TodoView) => void;
+  onRefresh: () => void;
+  loading: boolean;
+}
+
+function Header({ list, view, onView, onRefresh, loading }: HeaderProps) {
   return (
-    <div data-testid="todo-header" className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
-      <span data-testid="todo-source" className="text-[13px] text-(--text-secondary)">
+    <div data-testid="todo-header" className="flex flex-wrap items-center gap-x-2.5 gap-y-2 mb-3">
+      <span data-testid="todo-source" className="text-[13px] text-(--text-tertiary)">
         Todoist · <b className="font-semibold text-(--text-primary)">Pavilio</b>
       </span>
-      {list.sections.map((s) => (
-        <span
-          key={s}
-          data-testid="todo-chip"
-          className="text-xs px-2 py-px rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"
-        >
-          {s}
-        </span>
-      ))}
       {list.warning && (
         <span data-testid="todo-warning" className="text-xs text-(--yellow)">
           ⚠ {list.warning}
         </span>
       )}
       <span className="flex-1" />
+      <div
+        role="group"
+        aria-label="View"
+        data-testid="todo-view"
+        className="inline-flex overflow-hidden rounded-md border border-(--border-default)"
+      >
+        {VIEWS.map((v) => (
+          <button
+            key={v.view}
+            type="button"
+            aria-pressed={view === v.view}
+            className="px-2.5 py-1 text-[13px] cursor-pointer bg-transparent text-(--text-secondary) hover:text-(--text-primary) aria-pressed:bg-(--bg-elevated) aria-pressed:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent) focus-visible:-outline-offset-2"
+            onClick={() => onView(v.view)}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
       <button
         type="button"
         data-testid="todo-refresh"
@@ -373,14 +194,30 @@ export function TodoTab({ projectName }: Props) {
   // One Run at a time, as in the Plans banner: while a launch is pending every Run is disabled.
   const gate = useLaunchGate();
   const { launcher } = projectLauncher;
-  const onRun = (task: TodoTask) => {
-    if (!launcher) return;
-    const line = taskRunLine(launcher, todoRunObjective(projectName, task));
+  const launch = (line: string | null) => {
     if (line === null) return;
     setRunError(null);
     gate.start(() =>
       launchRun(line).catch((e: unknown) => setRunError(e instanceof Error ? e.message : String(e))),
     );
+  };
+  // Both Run modes still send the objective inside the run loop, as the single Run did; the
+  // plain-prompt Run comes with the linked task terminals.
+  const onRun = (task: TodoTask, _mode: RunMode) => {
+    if (launcher) launch(taskRunLine(launcher, todoRunObjective(projectName, task)));
+  };
+  const onAsk = (task: TodoTask, lang: StoryLanguage) => {
+    if (launcher) launch(plainRunLine(launcher, todoAskObjective(projectName, task, lang)));
+  };
+  // The Ask language is the PR stories one: one choice for both.
+  const [askLang, setAskLang] = usePreference(preferences.storyLanguage);
+  // Only the List renders yet; the switch already stores the choice.
+  const [view, setView] = usePreference(preferences.todoView);
+  const { mutateAsync: progress } = useTodoProgress(projectName);
+  const onClearProgress = (task: TodoTask) => {
+    progress({ id: task.id, on: false }).catch((e: unknown) => {
+      window.alert(`Couldn't clear in progress on "${task.title}": ${e instanceof Error ? e.message : String(e)}`);
+    });
   };
   const onClose = useCallback(
     (task: TodoTask) => {
@@ -408,7 +245,7 @@ export function TodoTab({ projectName }: Props) {
   } else {
     body = (
       <>
-        <Header list={data} onRefresh={onRefresh} loading={loading} />
+        <Header list={data} view={view} onView={setView} onRefresh={onRefresh} loading={loading} />
         {error && <ErrorLine error={error} onRetry={onRefresh} />}
         {runError && (
           <p data-testid="todo-run-error" role="alert" className="mb-3 text-[13px] text-(--red)">
@@ -418,19 +255,23 @@ export function TodoTab({ projectName }: Props) {
         {data.tasks.length === 0 ? (
           <EmptyState projectName={projectName} list={data} />
         ) : (
-          <ul className="list-none m-0 p-0 border border-(--border-subtle) rounded-md">
+          <div data-testid="todo-list" className="flex flex-col gap-2">
             {data.tasks.map((t) => (
-              <TodoRow
+              <TodoCard
                 key={t.id}
                 projectName={projectName}
                 task={t}
                 runBlocked={runBlocked}
                 launching={gate.busy}
+                askLang={askLang}
                 onRun={onRun}
+                onAsk={onAsk}
+                onAskLang={setAskLang}
                 onClose={onClose}
+                onClearProgress={onClearProgress}
               />
             ))}
-          </ul>
+          </div>
         )}
       </>
     );
