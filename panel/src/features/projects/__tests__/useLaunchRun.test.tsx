@@ -22,10 +22,11 @@ vi.mock("../../terminal/useTerminalSessions", async (importOriginal) => ({
   ),
 }));
 
-import { useLaunchRun } from "../useLaunchRun";
+import { useLaunchRun, useShowTerminal } from "../useLaunchRun";
 import { startTaskRun } from "../startTaskRun";
 import {
   dispatchTerminalFocus,
+  readTerminalFocus,
   useTerminalSessions,
   type SessionMeta,
 } from "../../terminal/useTerminalSessions";
@@ -85,6 +86,47 @@ function serveSessions(next: () => Promise<SessionMeta[]>) {
     vi.fn(async () => ({ ok: true, status: 200, json: next })),
   );
 }
+
+function setupShow() {
+  return renderHook(() => ({ show: useShowTerminal(), path: useLocation().pathname }), {
+    wrapper,
+  });
+}
+
+describe("useShowTerminal — an existing session", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    drawer.visible = false;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("with the drawer hidden stores the focus and navigates to the project's terminals", () => {
+    const { result } = setupShow();
+
+    act(() => result.current.show("my proj", "b2"));
+
+    // The Terminals page the navigation mounts reads the stored focus.
+    expect(readTerminalFocus("my proj")).toBe("b2");
+    expect(result.current.path).toBe("/project/my%20proj/iterm");
+  });
+
+  it("with the drawer visible focuses the existing session in the drawer without navigating", async () => {
+    drawer.visible = true;
+    serveSessions(async () => [meta("a1"), meta("b2")]);
+    const surface = renderHook(() => useTerminalSessions("my proj"));
+    await waitFor(() => expect(surface.result.current.focusedId).toBe("a1"));
+    const { result } = setupShow();
+
+    act(() => result.current.show("my proj", "b2"));
+
+    await waitFor(() => expect(surface.result.current.focusedId).toBe("b2"));
+    expect(result.current.path).toBe("/home");
+  });
+});
 
 describe("useLaunchRun — with the terminal drawer open", () => {
   beforeEach(() => {

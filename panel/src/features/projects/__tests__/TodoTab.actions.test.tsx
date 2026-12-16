@@ -585,8 +585,12 @@ describe("TodoTab task terminals", () => {
   it("the spinning run without a live terminal offers run again and clear", async () => {
     const running = { ...ROTATE, labels: [IN_PROGRESS] };
     routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
-    // Only another todo's task terminal is open.
-    liveSessions = [session("s1", "Archive pareto-06", PROJECT, ARCHIVE.id)];
+    // Only another todo's task terminal is open — and, in another project, a task
+    // terminal for a todo with the same task id, which is not this todo's.
+    liveSessions = [
+      session("s1", "Archive pareto-06", PROJECT, ARCHIVE.id),
+      session("s7", ROTATE.title, "other", ROTATE.id),
+    ];
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
     await act(() => refreshSessions());
