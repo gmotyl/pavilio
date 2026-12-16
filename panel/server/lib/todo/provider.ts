@@ -275,6 +275,24 @@ function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
   }
 }
 
+/**
+ * The tail of the pending label writes per (API key, task). Providers are created per request,
+ * so a read-modify-write of a task's labels is chained here at module level: writes for one task
+ * run in arrival order and the last requested state wins. An entry is dropped once idle.
+ */
+const labelWrites = new Map<string, Promise<void>>();
+
+function serializedLabelWrite(key: string, id: string, write: () => Promise<void>): Promise<void> {
+  const slot = `${key}\u0000${id}`;
+  const run = (labelWrites.get(slot) ?? Promise.resolve()).then(write);
+  const tail = run.catch(() => {});
+  labelWrites.set(slot, tail);
+  void tail.then(() => {
+    if (labelWrites.get(slot) === tail) labelWrites.delete(slot);
+  });
+  return run;
+}
+
 export function todoistProvider(
   key: string,
   fetchImpl: typeof fetch = fetch,
@@ -500,13 +518,15 @@ export function todoistProvider(
       await syncCommand("item_update", { id, due: movedDue(task?.due, day) });
     },
 
-    async setLabel(id, label, on) {
-      const path = `/tasks/${encodeURIComponent(id)}`;
-      const labels = (await request<ApiTask>("GET", path))?.labels ?? [];
-      if (labels.includes(label) === on) return;
-      if (on) await ensureLabel(label);
-      const next = on ? [...labels, label] : labels.filter((l) => l !== label);
-      await request<ApiTask>("POST", path, { labels: next });
+    setLabel(id, label, on) {
+      return serializedLabelWrite(key, id, async () => {
+        const path = `/tasks/${encodeURIComponent(id)}`;
+        const labels = (await request<ApiTask>("GET", path))?.labels ?? [];
+        if (labels.includes(label) === on) return;
+        if (on) await ensureLabel(label);
+        const next = on ? [...labels, label] : labels.filter((l) => l !== label);
+        await request<ApiTask>("POST", path, { labels: next });
+      });
     },
 
     async listComments(taskId, projectId) {

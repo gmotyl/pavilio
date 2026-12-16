@@ -775,5 +775,37 @@ describe("todoistProvider", () => {
       await todoistProvider(KEY, already.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
       expect(updatesOf(already.calls)).toHaveLength(0);
     });
+
+    it("setLabel writes for one task run in arrival order across providers", async () => {
+      // A stateful Todoist: task updates change the stored labels; listing personal labels waits
+      // on `release`, so an `on` request pauses in label creation while an `off` arrives.
+      let taskLabels: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const method = init?.method ?? "GET";
+        let json: unknown;
+        if (url.pathname.endsWith("/labels")) {
+          if (method === "GET") await gate;
+          json = method === "GET" ? page([]) : { id: "lnew", name: IN_PROGRESS_LABEL };
+        } else {
+          if (method === "POST") taskLabels = (parseBody(init) as { labels: string[] }).labels;
+          json = { id: "t1", content: "A", labels: taskLabels };
+        }
+        return new Response(JSON.stringify(json), { headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+      const on = todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      await tick();
+      const off = todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
+      await tick();
+      release();
+      await Promise.all([on, off]);
+
+      // The later `off` wins: the todo is not left in progress.
+      expect(taskLabels).toEqual([]);
+    });
   });
 });
