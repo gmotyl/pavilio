@@ -50,6 +50,13 @@ export default defineConfig({
         test: {
           name: "browser",
           environment: "jsdom",
+          // jsdom's default origin is http://localhost:3000, so every `new WebSocket(...)` built
+          // from `window.location.host` dialled whatever dev server held port 3000 — and its
+          // events, from another realm, made undici throw unhandled errors that failed the run.
+          // Port 1 (tcpmux) has nothing listening on a dev machine: the dial is refused at once.
+          environmentOptions: {
+            jsdom: { url: "http://localhost:1/" },
+          },
           sequence: {
             groupOrder: 0,
           },
