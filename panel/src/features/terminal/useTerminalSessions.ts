@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { preferences } from "../../preferences/declarations";
 import { clearPreference, readPreference, writePreference } from "../../preferences/store";
 import { isPreferenceScope } from "../../preferences/types";
@@ -144,6 +144,14 @@ export function useTerminalSessions(project: string) {
   const [focusedId, setFocusedIdState] = useState<string | null>(() =>
     readTerminalFocus(project),
   );
+  // A focus broadcast that named a session this list has not fetched yet (a
+  // run launched while the surface is mounted): the adopt effect below must
+  // not snap focus back to a listed session before the refresh lands.
+  const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+  const sessionsRef = useRef<SessionMeta[]>(sessions);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
 
   const setFocusedId = useCallback(
     (id: string | null) => {
@@ -202,6 +210,9 @@ export function useTerminalSessions(project: string) {
     const open = ordering.orderedSessions;
     if (open.length === 0) return;
     if (focusedId && open.some((s) => s.id === focusedId)) return;
+    // Focus was just handed to a session the refresh has not delivered yet;
+    // adopting now would steal it from the terminal the user launched.
+    if (focusedId && focusedId === pendingFocusId) return;
     // setFocusedId persists and broadcasts, which is how the sidebar and the
     // mobile rail find out — they never read this hook's state directly.
     // A visible session: focus on a minimised one restores it, and a fallback
@@ -209,7 +220,7 @@ export function useTerminalSessions(project: string) {
     // never left empty), so `open[0]` is only a defensive fallback.
     const visible = open.find((s) => !ordering.minimisedIds.includes(s.id));
     setFocusedId((visible ?? open[0]).id);
-  }, [ordering.orderedSessions, ordering.minimisedIds, focusedId, setFocusedId]);
+  }, [ordering.orderedSessions, ordering.minimisedIds, focusedId, pendingFocusId, setFocusedId]);
 
   // When the project changes (no remount — same component instance reused
   // across route navigations), reset state to the new project's stored values.
@@ -217,6 +228,7 @@ export function useTerminalSessions(project: string) {
   // same project string.
   useEffect(() => {
     setSessions([]);
+    setPendingFocusId(null);
     setFocusedIdState(readTerminalFocus(project));
   }, [project]);
 
@@ -237,13 +249,17 @@ export function useTerminalSessions(project: string) {
       );
       writeTerminalFocus(project, detail.sessionId);
       // Only refetch if the session isn't already in our list — covers
-      // sidebar "+" creates that haven't propagated to our local sessions yet.
-      setSessions((prev) => {
-        if (!prev.some((s) => s.id === detail.sessionId)) {
-          fetchSessions();
-        }
-        return prev;
-      });
+      // sidebar "+" creates and launched runs that haven't propagated to our
+      // local sessions yet. Until that refresh settles the focus is pending,
+      // so the adopt effect leaves it alone; if the refresh still lacks the
+      // session, clearing the pending mark lets the effect fall back.
+      if (!sessionsRef.current.some((s) => s.id === detail.sessionId)) {
+        const id = detail.sessionId;
+        setPendingFocusId(id);
+        void fetchSessions().finally(() =>
+          setPendingFocusId((current) => (current === id ? null : current)),
+        );
+      }
     };
     window.addEventListener(TERMINAL_FOCUS_EVENT, handler);
     return () => window.removeEventListener(TERMINAL_FOCUS_EVENT, handler);
