@@ -4,6 +4,7 @@ import { clearPreference, readPreference, writePreference } from "../../preferen
 import { isPreferenceScope } from "../../preferences/types";
 import { destroyTerminal } from "./terminalInstances";
 import { useTerminalOrdering } from "./useTerminalOrdering";
+import type { TodoLink } from "../../../shared/api/terminal";
 
 export const TERMINAL_FOCUS_EVENT = "panel-terminal-focus";
 
@@ -70,6 +71,8 @@ export interface SessionMeta {
    * field. Absent until something in the terminal sets one.
    */
   title?: string;
+  /** The todo this is a task terminal for; absent for a plain session. Never changes. */
+  todo?: TodoLink;
 }
 
 export interface CreateSessionOpts {
@@ -77,6 +80,8 @@ export interface CreateSessionOpts {
   cwd?: string;
   name?: string;
   runAsUser?: string;
+  /** Links the new session to a todo, making it a task terminal. */
+  todo?: TodoLink;
 }
 
 /**
@@ -279,6 +284,7 @@ export function useTerminalSessions(project: string) {
             name: derivedName,
             project: targetProject,
             runAsUser: opts.runAsUser,
+            todo: opts.todo,
           }),
         });
         if (!res.ok) {

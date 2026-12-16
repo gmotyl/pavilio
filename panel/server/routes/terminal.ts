@@ -19,6 +19,8 @@ import { getDefaultUser } from "../lib/project-default-user.js";
 import { isProjectDir } from "../lib/project-dir.js";
 import { isDirectoryOnThisMachine } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
+import { parseBody } from "../lib/api/parse-body.js";
+import { createSessionBody } from "../../shared/api/terminal.js";
 
 /**
  * The single expansion used for a requested directory: the presence check, the
@@ -42,6 +44,11 @@ router.get("/os-users", (_req, res) => {
 });
 
 router.post("/sessions", (req, res) => {
+  // Only `todo` goes through the contract; the other fields keep their
+  // historical lenient handling below.
+  const parsed = parseBody(createSessionBody, req, res);
+  if (parsed === null) return;
+  const todo = parsed?.todo;
   const { cwd, cols = 80, rows = 24, project = "", name, runAsUser } = req.body ?? {};
   const effectiveCwd =
     cwd && typeof cwd === "string"
@@ -71,6 +78,7 @@ router.post("/sessions", (req, res) => {
       project,
       name,
       runAsUser: effectiveRunAsUser,
+      ...(todo ? { todo } : {}),
     });
     res.status(201).json(session);
   } catch (err) {

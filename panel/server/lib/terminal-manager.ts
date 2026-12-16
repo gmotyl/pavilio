@@ -18,6 +18,7 @@ import { nextSessionName, removeName, writeName } from "./terminal-identity";
 import { createTitleState, scanTitle, type TitleState } from "./terminal-title";
 import { listOsUsers, hasGitBindMount } from "./os-users";
 import { translateCwd, buildRunAsSpawnCommand } from "./terminal-run-as";
+import type { TodoLink } from "../../shared/api/terminal.js";
 import { descendants, readProcessTable, type ProcessTable } from "./session-tree";
 
 export interface TerminalSession {
@@ -53,6 +54,11 @@ export interface TerminalSession {
    * `undefined` where the host has no POSIX uids at all (win32).
    */
   owner?: TerminalOwner;
+  /**
+   * The todo this session is a task terminal for — set at create, never
+   * changed, gone with the session. Absent (no key at all) for a plain one.
+   */
+  todo?: TodoLink;
   _suppressRecordUntil?: number;
 }
 
@@ -148,6 +154,7 @@ export function createSession(opts: {
   project: string;
   name?: string;
   runAsUser?: string;
+  todo?: TodoLink;
 }): TerminalSessionMeta {
   if (closingForShutdown) throw new PanelShuttingDownError();
   const id = randomUUID();
@@ -237,6 +244,8 @@ export function createSession(opts: {
     // runAsUser, an unknown one, or the owner's own username) spawns
     // directly and therefore runs as the panel process itself.
     owner: targetUser ? { uid: targetUser.uid, gid: targetUser.gid } : panelOwner(),
+    // Copied, so a caller mutating its object later cannot change the link.
+    ...(opts.todo ? { todo: { project: opts.todo.project, taskId: opts.todo.taskId } } : {}),
   };
 
   sessions.set(id, session);

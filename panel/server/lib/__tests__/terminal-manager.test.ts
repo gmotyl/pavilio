@@ -248,6 +248,24 @@ describe("default session names", () => {
   })
 })
 
+describe("todo link", () => {
+  it("a session created with a todo link lists it", () => {
+    const todo = { project: "pavilio", taskId: "6j9g" }
+    const meta = createSession({ cwd: process.cwd(), cols: 80, rows: 24, project: "pavilio", todo })
+    const listed = listSessions().find((s) => s.id === meta.id)
+    expect(listed?.todo).toEqual(todo)
+    destroySession(meta.id)
+  })
+
+  it("a session without a todo link has no todo field", () => {
+    const meta = createSession({ cwd: process.cwd(), cols: 80, rows: 24, project: "pavilio" })
+    const listed = listSessions().find((s) => s.id === meta.id)
+    expect(listed).toBeDefined()
+    expect("todo" in listed!).toBe(false)
+    destroySession(meta.id)
+  })
+})
+
 describe("session name allocator persists across the process", () => {
   // Isolate each test from the assigned-name record left behind by every
   // other test in this file — the record is deliberately never pruned in
