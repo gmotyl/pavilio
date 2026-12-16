@@ -227,4 +227,98 @@ describe("useOptimisticMutation", () => {
     await act(async () => first.reject(new Error("boom")));
     await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a"]));
   });
+
+  function threePendingWrites() {
+    const { client, wrapper } = setup();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    const servers = [deferred(), deferred(), deferred()];
+    const queue = [...servers];
+    const { result } = renderHook(
+      () =>
+        useOptimisticMutation<string[], string>({
+          queryKey: KEY,
+          mutationFn: () => queue.shift()!.promise,
+          patch: append,
+        }),
+      { wrapper },
+    );
+    return { client, invalidate, servers, result };
+  }
+
+  async function mutateThree({ client, result }: ReturnType<typeof threePendingWrites>) {
+    act(() => result.current.mutate("A"));
+    act(() => result.current.mutate("B"));
+    act(() => result.current.mutate("C"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A", "B", "C"]));
+  }
+
+  it("the middle of three pending writes fails, then the others settle", async () => {
+    const writes = threePendingWrites();
+    const { client, invalidate, servers } = writes;
+    await mutateThree(writes);
+    await act(async () => servers[1].reject(new Error("x")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A", "C"]));
+    await act(async () => servers[0].resolve());
+    expect(client.getQueryData(KEY)).toEqual(["a", "A", "C"]);
+    expect(invalidate).not.toHaveBeenCalled();
+    await act(async () => servers[2].reject(new Error("y")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A"]));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  });
+
+  it("the first of three succeeds, then the last fails, then the middle fails", async () => {
+    const writes = threePendingWrites();
+    const { client, invalidate, servers } = writes;
+    await mutateThree(writes);
+    await act(async () => servers[0].resolve());
+    await act(async () => servers[2].reject(new Error("x")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A", "B"]));
+    await act(async () => servers[1].reject(new Error("y")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A"]));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  });
+
+  it("the first of three fails and the rest succeed", async () => {
+    const writes = threePendingWrites();
+    const { client, invalidate, servers } = writes;
+    await mutateThree(writes);
+    await act(async () => servers[0].reject(new Error("x")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "B", "C"]));
+    await act(async () => servers[2].resolve());
+    await act(async () => servers[1].resolve());
+    expect(client.getQueryData(KEY)).toEqual(["a", "B", "C"]);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  });
+
+  it("a failed write keeps data that landed from outside before it started", async () => {
+    const { client, invalidate, servers, result } = threePendingWrites();
+    act(() => result.current.mutate("A"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A"]));
+    // A refetch lands with the server's view: A already applied there, plus S from elsewhere.
+    act(() => client.setQueryData(KEY, ["a", "A", "S"]));
+    act(() => result.current.mutate("B"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A", "S", "B"]));
+
+    await act(async () => servers[1].reject(new Error("x")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A", "S"]));
+
+    await act(async () => servers[0].resolve());
+    expect(client.getQueryData(KEY)).toEqual(["a", "A", "S"]);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  });
+
+  it("a failed write keeps data that landed from outside while it was pending", async () => {
+    const { client, servers, result } = threePendingWrites();
+    act(() => result.current.mutate("A"));
+    act(() => result.current.mutate("B"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "A", "B"]));
+    act(() => client.setQueryData(KEY, ["a", "A", "B", "S"]));
+
+    // The outside view is kept as it is: B cannot be taken back out of data the hook did not write,
+    // and the invalidate once the last write settles brings the server's truth.
+    await act(async () => servers[1].reject(new Error("x")));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(client.getQueryData(KEY)).toEqual(["a", "A", "B", "S"]);
+    await act(async () => servers[0].resolve());
+  });
 });
