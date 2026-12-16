@@ -600,7 +600,7 @@ describe("todoistProvider", () => {
         ]);
         expect(floating.calls[1].headers["content-type"]).toBe("application/x-www-form-urlencoded");
         expect(commandsOf(floating.calls[1])).toEqual([
-          { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: { date: "2026-12-16T14:00:00" } } },
+          { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: { date: "2026-12-16T14:00:00", lang: "en" } } },
         ]);
 
         // 13:00Z is 14:00 in Warsaw: the new instant is 14:00 local on the 16th, zone kept.
@@ -612,7 +612,7 @@ describe("todoistProvider", () => {
         await todoistProvider(KEY, zoned.fetchImpl).setDue("t2", "2026-12-16", { dropRecurrence: false });
         expect(commandsOf(zoned.calls[1])[0].args).toEqual({
           id: "t2",
-          due: { date: "2026-12-16T13:00:00Z", timezone: "Europe/Warsaw" },
+          due: { date: "2026-12-16T13:00:00Z", timezone: "Europe/Warsaw", lang: "en" },
         });
 
         const allDay = dueRoute({ id: "t3", content: "C", due: { date: "2026-12-15", string: "Dec 15", is_recurring: false } });
@@ -622,6 +622,41 @@ describe("todoistProvider", () => {
         const undated = dueRoute({ id: "t4", content: "D", due: null });
         await todoistProvider(KEY, undated.fetchImpl).setDue("t4", "2026-12-16", { dropRecurrence: false });
         expect(commandsOf(undated.calls[1])[0].args).toEqual({ id: "t4", due: { date: "2026-12-16" } });
+      } finally {
+        if (savedTz === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTz;
+      }
+    });
+
+    it("setDue moves a zoned due in the task's timezone", async () => {
+      // The server's own zone must not leak in: run on UTC.
+      const savedTz = process.env.TZ;
+      process.env.TZ = "UTC";
+      try {
+        // 13:00Z is 14:00 in Warsaw (CET); across the DST switch 14:00 CEST is 12:00Z.
+        const warsaw = dueRoute({
+          id: "t1",
+          content: "A",
+          due: { date: "2026-03-27T13:00:00Z", string: "Mar 27 2pm", is_recurring: false, timezone: "Europe/Warsaw" },
+        });
+        await todoistProvider(KEY, warsaw.fetchImpl).setDue("t1", "2026-03-30", { dropRecurrence: false });
+        expect(commandsOf(warsaw.calls[1])[0].args).toEqual({
+          id: "t1",
+          due: { date: "2026-03-30T12:00:00Z", timezone: "Europe/Warsaw" },
+        });
+
+        // Doist's moveFixedDateTime example: 02:00Z on Dec 11 is 9pm Dec 10 in New York;
+        // moved to Dec 12 it is 9pm Dec 12 NY, i.e. 02:00Z on Dec 13.
+        const newYork = dueRoute({
+          id: "t2",
+          content: "B",
+          due: { date: "2026-12-11T02:00:00Z", string: "Dec 10 9pm", is_recurring: false, timezone: "America/New_York" },
+        });
+        await todoistProvider(KEY, newYork.fetchImpl).setDue("t2", "2026-12-12", { dropRecurrence: false });
+        expect(commandsOf(newYork.calls[1])[0].args).toEqual({
+          id: "t2",
+          due: { date: "2026-12-13T02:00:00Z", timezone: "America/New_York" },
+        });
       } finally {
         if (savedTz === undefined) delete process.env.TZ;
         else process.env.TZ = savedTz;

@@ -185,9 +185,59 @@ interface SyncDue {
   lang?: string;
 }
 
+/** `at` moved to `day` at the same clock time in the server's own zone (zone unknown). */
+function movedLocally(at: Date, day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  const out = new Date(at);
+  out.setFullYear(y!, m! - 1, d!);
+  return out;
+}
+
+/** The wall clock of `at` in `zone`, as UTC fields; null when the zone is invalid. */
+function wallClock(at: Date, zone: string): number[] | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    }).formatToParts(at);
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return [get("year"), get("month"), get("day"), get("hour"), get("minute"), get("second")];
+  } catch {
+    return null;
+  }
+}
+
+/** The offset of `zone` from UTC at `at`, in ms. */
+function zoneOffset(at: Date, zone: string): number {
+  const [y, mo, d, h, mi, s] = wallClock(at, zone)!;
+  return Date.UTC(y!, mo! - 1, d!, h!, mi!, s!) - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/**
+ * `at` moved to `day` keeping its wall-clock time in `zone`, using the zone's offset on the
+ * target date (re-checked once, so a DST switch in between shifts the instant, not the clock).
+ * Null when the zone is invalid.
+ */
+function movedInZone(at: Date, day: string, zone: string): Date | null {
+  const clock = wallClock(at, zone);
+  if (!clock || clock.some(Number.isNaN)) return null;
+  const [, , , h, mi, s] = clock;
+  const [y, mo, d] = day.split("-").map(Number);
+  const wall = Date.UTC(y!, mo! - 1, d!, h!, mi!, s!);
+  let instant = wall - zoneOffset(at, zone);
+  instant = wall - zoneOffset(new Date(instant), zone);
+  return new Date(instant);
+}
+
 /**
  * The due that moves `due` to `day`: a datetime keeps its time of day — a floating one as
- * written, a zoned one at the same local clock, as an instant in UTC — and its zone. A
+ * written, a zoned one at the same wall clock in the task's zone, as an instant in UTC — and its zone. A
  * recurring due re-sends its recurrence string, so Todoist moves this iteration and keeps the
  * rule (a date alone would make it a one-off task). This is what Todoist's own reschedule
  * sends (`item_update` with `date` + `string` + `is_recurring` + `timezone` + `lang`).
@@ -198,9 +248,8 @@ function movedDue(due: ApiTask["due"], day: string): SyncDue {
   if (ZONED_DATETIME.test(due.date)) {
     const at = new Date(due.date);
     if (!Number.isNaN(at.getTime())) {
-      const [y, m, d] = day.split("-").map(Number);
-      at.setFullYear(y!, m! - 1, d!);
-      out.date = at.toISOString().replace(/\.000Z$/, "Z");
+      const moved = (due.timezone ? movedInZone(at, day, due.timezone) : null) ?? movedLocally(at, day);
+      out.date = moved.toISOString().replace(/\.000Z$/, "Z");
     }
   } else if (due.date.length > 10) {
     out.date = day + due.date.slice(10);
@@ -210,7 +259,7 @@ function movedDue(due: ApiTask["due"], day: string): SyncDue {
     out.is_recurring = true;
   }
   if (due.timezone) out.timezone = due.timezone;
-  if (due.is_recurring && due.lang) out.lang = due.lang;
+  if (due.lang) out.lang = due.lang;
   return out;
 }
 
@@ -446,6 +495,7 @@ export function todoistProvider(
     },
 
     async setDue(id, day) {
+      // dropRecurrence is enforced by the route (409 when removing a recurring todo's date without it).
       if (day === null) return syncCommand("item_update", { id, due: null });
       const task = await request<ApiTask>("GET", `/tasks/${encodeURIComponent(id)}`);
       await syncCommand("item_update", { id, due: movedDue(task?.due, day) });
