@@ -3,6 +3,7 @@ import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
+import { isApiPath } from "./server/lib/api-path";
 
 // Four test projects, run one after the other (`sequence.groupOrder`).
 //
@@ -46,12 +47,19 @@ const SLOW_SUITES = [
 // app graph. That crawl met deps no layout suite imports (@tanstack/react-query, zod),
 // re-optimized mid-run and reloaded the page, so whichever test file was importing at that
 // moment failed with "Failed to fetch dynamically imported module". Answer 404 instead,
-// as a missing route would, before the fallback sees the request.
+// as a missing route would, before the fallback sees the request. Unmounted and matched
+// with the production server's own `isApiPath`: a connect mount path is case-insensitive
+// and also takes `/api.<anything>`, which the production server serves as an SPA route.
 function layoutApiNotFound(): Plugin {
   return {
     name: "layout-api-not-found",
     configureServer(server) {
-      server.middlewares.use("/api/", (_req, res) => {
+      server.middlewares.use((req, res, next) => {
+        const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+        if (!isApiPath(pathname)) {
+          next();
+          return;
+        }
         res.statusCode = 404;
         res.end();
       });
