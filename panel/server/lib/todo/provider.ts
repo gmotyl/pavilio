@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { localISODate } from "../dateLocal.js";
 import type { TodoComment, TodoTask } from "../../../shared/api/todo.js";
 import { taskUrl } from "./convention.js";
@@ -31,6 +32,12 @@ export interface TodoProvider {
    * given the task's project id, the project's collaborators; an unknown author is omitted.
    */
   listComments(taskId: string, projectId?: string): Promise<TodoComment[]>;
+  /**
+   * Reschedules a task to `day` (`YYYY-MM-DD`, local), keeping its time of day, zone and
+   * recurrence; `null` removes the date (and with it any recurrence — callers confirm that
+   * first and say so with `dropRecurrence`).
+   */
+  setDue(id: string, day: string | null, opts: { dropRecurrence: boolean }): Promise<void>;
 }
 
 interface Named {
@@ -43,7 +50,13 @@ interface ApiTask {
   content: string;
   description?: string;
   priority?: number;
-  due?: { date: string; string?: string; is_recurring?: boolean } | null;
+  due?: {
+    date: string;
+    string?: string;
+    is_recurring?: boolean;
+    timezone?: string | null;
+    lang?: string | null;
+  } | null;
   section_id?: string | null;
   labels?: string[];
 }
@@ -153,6 +166,44 @@ export function compareTodos(a: TodoTask, b: TodoTask): number {
     return ka < kb ? -1 : 1;
   }
   return a.priority - b.priority;
+}
+
+/** A sync API `due` argument (see "Due dates" in the Todoist API v1 docs). */
+interface SyncDue {
+  date: string;
+  string?: string;
+  is_recurring?: boolean;
+  timezone?: string;
+  lang?: string;
+}
+
+/**
+ * The due that moves `due` to `day`: a datetime keeps its time of day — a floating one as
+ * written, a zoned one at the same local clock, as an instant in UTC — and its zone. A
+ * recurring due re-sends its recurrence string, so Todoist moves this iteration and keeps the
+ * rule (a date alone would make it a one-off task). This is what Todoist's own reschedule
+ * sends (`item_update` with `date` + `string` + `is_recurring` + `timezone` + `lang`).
+ */
+function movedDue(due: ApiTask["due"], day: string): SyncDue {
+  const out: SyncDue = { date: day };
+  if (!due?.date) return out;
+  if (ZONED_DATETIME.test(due.date)) {
+    const at = new Date(due.date);
+    if (!Number.isNaN(at.getTime())) {
+      const [y, m, d] = day.split("-").map(Number);
+      at.setFullYear(y!, m! - 1, d!);
+      out.date = at.toISOString().replace(/\.000Z$/, "Z");
+    }
+  } else if (due.date.length > 10) {
+    out.date = day + due.date.slice(10);
+  }
+  if (due.is_recurring) {
+    if (due.string) out.string = due.string;
+    out.is_recurring = true;
+  }
+  if (due.timezone) out.timezone = due.timezone;
+  if (due.is_recurring && due.lang) out.lang = due.lang;
+  return out;
 }
 
 function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
@@ -307,6 +358,18 @@ export function todoistProvider(
     }, new Map<string, number>());
   }
 
+  /** Runs one sync command; a command Todoist refuses in `sync_status` throws. */
+  async function syncCommand(type: string, args: Record<string, unknown>): Promise<void> {
+    const uuid = randomUUID();
+    const form = new URLSearchParams({ commands: JSON.stringify([{ type, uuid, args }]) });
+    const res = await request<{ sync_status?: Record<string, unknown> }>("POST", "/sync", form);
+    const status = res?.sync_status?.[uuid];
+    if (status === "ok") return;
+    const reason =
+      status && typeof status === "object" && "error" in status ? String(status.error) : "no status";
+    throw new Error(scrub(`Todoist ${type} failed: ${reason}`, key));
+  }
+
   const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
   function collaborators(projectId: string): Promise<Map<string, string>> {
     let found = collaboratorNames.get(projectId);
@@ -357,6 +420,12 @@ export function todoistProvider(
 
     async closeTask(id) {
       await request<void>("POST", `/tasks/${encodeURIComponent(id)}/close`);
+    },
+
+    async setDue(id, day) {
+      if (day === null) return syncCommand("item_update", { id, due: null });
+      const task = await request<ApiTask>("GET", `/tasks/${encodeURIComponent(id)}`);
+      await syncCommand("item_update", { id, due: movedDue(task?.due, day) });
     },
 
     async listComments(taskId, projectId) {

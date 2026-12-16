@@ -562,4 +562,115 @@ describe("todoistProvider", () => {
       else process.env.TZ = savedTz;
     }
   });
+
+  describe("setDue", () => {
+    /** The sync commands of a form-encoded `/sync` call. */
+    const commandsOf = (call: Call) =>
+      JSON.parse(new URLSearchParams(call.body as string).get("commands") ?? "null") as {
+        type: string;
+        uuid: string;
+        args: Record<string, unknown>;
+      }[];
+
+    /**
+     * A fake Todoist answering `GET /tasks/:id` with `task` and every sync command with
+     * `status` (recorded shape: `{ sync_status: { <uuid>: "ok" }, temp_id_mapping: {} }`).
+     */
+    function dueRoute(task: unknown, status: unknown = "ok") {
+      return fakeFetch((c) => {
+        if (c.method === "GET") return { json: task };
+        const sync_status = Object.fromEntries(commandsOf(c).map((cmd) => [cmd.uuid, status]));
+        return { json: { sync_status, temp_id_mapping: {}, full_sync: false, sync_token: "tok" } };
+      });
+    }
+
+    it("setDue keeps the time of day", async () => {
+      const savedTz = process.env.TZ;
+      process.env.TZ = "Europe/Warsaw";
+      try {
+        const floating = dueRoute({
+          id: "t1",
+          content: "A",
+          due: { date: "2026-12-15T14:00:00", string: "Dec 15 2pm", lang: "en", is_recurring: false, timezone: null },
+        });
+        await todoistProvider(KEY, floating.fetchImpl).setDue("t1", "2026-12-16", { dropRecurrence: false });
+        expect(floating.calls.map((c) => [c.method, c.url])).toEqual([
+          ["GET", `${BASE}/tasks/t1`],
+          ["POST", `${BASE}/sync`],
+        ]);
+        expect(floating.calls[1].headers["content-type"]).toBe("application/x-www-form-urlencoded");
+        expect(commandsOf(floating.calls[1])).toEqual([
+          { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: { date: "2026-12-16T14:00:00" } } },
+        ]);
+
+        // 13:00Z is 14:00 in Warsaw: the new instant is 14:00 local on the 16th, zone kept.
+        const zoned = dueRoute({
+          id: "t2",
+          content: "B",
+          due: { date: "2026-12-15T13:00:00Z", string: "Dec 15 2pm", lang: "en", is_recurring: false, timezone: "Europe/Warsaw" },
+        });
+        await todoistProvider(KEY, zoned.fetchImpl).setDue("t2", "2026-12-16", { dropRecurrence: false });
+        expect(commandsOf(zoned.calls[1])[0].args).toEqual({
+          id: "t2",
+          due: { date: "2026-12-16T13:00:00Z", timezone: "Europe/Warsaw" },
+        });
+
+        const allDay = dueRoute({ id: "t3", content: "C", due: { date: "2026-12-15", string: "Dec 15", is_recurring: false } });
+        await todoistProvider(KEY, allDay.fetchImpl).setDue("t3", "2026-12-16", { dropRecurrence: false });
+        expect(commandsOf(allDay.calls[1])[0].args).toEqual({ id: "t3", due: { date: "2026-12-16" } });
+
+        const undated = dueRoute({ id: "t4", content: "D", due: null });
+        await todoistProvider(KEY, undated.fetchImpl).setDue("t4", "2026-12-16", { dropRecurrence: false });
+        expect(commandsOf(undated.calls[1])[0].args).toEqual({ id: "t4", due: { date: "2026-12-16" } });
+      } finally {
+        if (savedTz === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTz;
+      }
+    });
+
+    it("setDue keeps the recurrence of a recurring todo", async () => {
+      // Recorded `GET /api/v1/tasks/:id` due of a recurring todo.
+      const { fetchImpl, calls } = dueRoute({
+        id: "6X7rM8997g3RQmvh",
+        content: "Water plants",
+        due: { date: "2026-12-15T14:00:00", string: "every day at 14:00", lang: "en", is_recurring: true, timezone: null },
+      });
+      await todoistProvider(KEY, fetchImpl).setDue("6X7rM8997g3RQmvh", "2026-12-16", { dropRecurrence: false });
+      // The exact Todoist call: a sync item_update moving this iteration's date while
+      // re-sending the recurrence string (what Todoist's own reschedule does).
+      expect(calls[1].method).toBe("POST");
+      expect(calls[1].url).toBe(`${BASE}/sync`);
+      expect(commandsOf(calls[1])).toEqual([
+        {
+          type: "item_update",
+          uuid: expect.any(String),
+          args: {
+            id: "6X7rM8997g3RQmvh",
+            due: { date: "2026-12-16T14:00:00", string: "every day at 14:00", is_recurring: true, lang: "en" },
+          },
+        },
+      ]);
+
+      // A command Todoist refuses in sync_status is an error, not a silent success.
+      const refused = dueRoute(
+        { id: "t1", content: "A", due: { date: "2026-12-15", string: "every day", is_recurring: true } },
+        { error_code: 20, error: "Item not found" },
+      );
+      const err = await todoistProvider(KEY, refused.fetchImpl)
+        .setDue("t1", "2026-12-16", { dropRecurrence: false })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain("Item not found");
+    });
+
+    it("setDue null removes the date", async () => {
+      const { fetchImpl, calls } = dueRoute({ id: "t1", content: "A" });
+      await todoistProvider(KEY, fetchImpl).setDue("t1", null, { dropRecurrence: true });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe(`${BASE}/sync`);
+      expect(commandsOf(calls[0])).toEqual([
+        { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: null } },
+      ]);
+    });
+  });
 });
