@@ -15,8 +15,9 @@ const BTN =
 /**
  * Asks before a recurring todo is dropped on Other (mockup): removing its date ends the
  * recurrence. Same modal shape as `ActionModal`: portalled, Escape (capture phase) and a
- * backdrop click cancel, Tab cycles inside, focus returns to the opener on close. Focus starts
- * on Cancel, the safe choice.
+ * backdrop click cancel, Tab cycles inside. On close, focus goes back to whatever held it when
+ * the dialog opened, if that element is still in the document — after a mouse drop that is
+ * usually the body, so nothing visible is refocused. Focus starts on Cancel, the safe choice.
  */
 export function RecurrenceDialog({ task, onCancel, onConfirm }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { preferences } from "../../../preferences/declarations";
@@ -148,6 +148,16 @@ function dropOn(c: (typeof COLUMN_IDS)[number], dataTransfer: ReturnType<typeof 
   return accepted;
 }
 
+/**
+ * Leave a column for `to`. `fireEvent.dragLeave` drops `relatedTarget`, so the handler's
+ * "moved onto a child" check would never see it; jsdom has no DragEvent, hence a MouseEvent.
+ */
+function leave(c: (typeof COLUMN_IDS)[number], to: Element) {
+  act(() => {
+    col(c).dispatchEvent(new MouseEvent("dragleave", { bubbles: true, relatedTarget: to }));
+  });
+}
+
 /** No column carries a drag cue: no dashed outline, dimming, hint or ghost. */
 function expectAtRest() {
   for (const c of COLUMN_IDS) {
@@ -208,10 +218,14 @@ describe("TodoColumns", () => {
     expect(fireEvent.dragOver(col("other"), { dataTransfer: dt })).toBe(false);
     expect(within(col("other")).getByTestId("todo-col-ghost")).toBeTruthy();
     expect(screen.getAllByTestId("todo-col-ghost")).toHaveLength(1);
+    // Moving onto a child of the hovered column is not leaving it: the ghost stays.
+    const ghost = within(col("other")).getByTestId("todo-col-ghost");
+    leave("other", ghost);
+    expect(within(col("other")).getByTestId("todo-col-ghost")).toBeTruthy();
     // Hovering a refusing column neither accepts nor moves the ghost.
     expect(fireEvent.dragOver(col("future"), { dataTransfer: dt })).toBe(true);
     expect(within(col("future")).queryByTestId("todo-col-ghost")).toBeNull();
-    fireEvent.dragLeave(col("other"), { dataTransfer: dt, relatedTarget: col("future") });
+    leave("other", col("future"));
     expect(screen.queryByTestId("todo-col-ghost")).toBeNull();
 
     fireEvent.dragEnd(dragOf(OVERDUE), { dataTransfer: dt });
