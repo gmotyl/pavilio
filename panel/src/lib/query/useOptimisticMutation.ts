@@ -24,8 +24,44 @@ function pendingOn(client: QueryClient): Map<string, number> {
   return counts;
 }
 
-interface OptimisticContext<TData> {
-  snapshot: TData | undefined;
+/**
+ * An optimistic write whose patch is in the cache, in the order the patches were applied:
+ * `snapshot` is the cache just before its own patch.
+ */
+interface PendingPatch {
+  snapshot: unknown;
+  apply: (old: unknown) => unknown;
+}
+
+/** Patches still pending, per client and per query key, oldest first. */
+const pendingPatches = new WeakMap<QueryClient, Map<string, PendingPatch[]>>();
+
+function patchesOn(client: QueryClient, hash: string): PendingPatch[] {
+  let byKey = pendingPatches.get(client);
+  if (!byKey) {
+    byKey = new Map();
+    pendingPatches.set(client, byKey);
+  }
+  let patches = byKey.get(hash);
+  if (!patches) {
+    patches = [];
+    byKey.set(hash, patches);
+  }
+  return patches;
+}
+
+/** Drops `entry` from its key's pending patches (a no-op once dropped). */
+function dropPatch(client: QueryClient, hash: string, entry: PendingPatch): void {
+  const byKey = pendingPatches.get(client);
+  const patches = byKey?.get(hash);
+  const at = patches?.indexOf(entry) ?? -1;
+  if (!byKey || !patches || at < 0) return;
+  patches.splice(at, 1);
+  if (patches.length === 0) byKey.delete(hash);
+}
+
+interface OptimisticContext {
+  entry: PendingPatch;
 }
 
 /**
@@ -33,7 +69,8 @@ interface OptimisticContext<TData> {
  *
  * On mutate, in-flight reads of `queryKey` are cancelled (so a stale answer cannot overwrite the
  * patch) and the cache is set to `patch(old, vars)`. On failure the cache returns to the snapshot
- * taken before the patch and `onError` runs. Either way, the key is invalidated once the last
+ * taken before the oldest pending patch, the patches of the other writes still pending on the key
+ * are re-applied in the order they started, and `onError` runs. Either way, the key is invalidated once the last
  * pending mutation on it settles, so the server's view replaces the guess — not earlier, or a
  * refetch would briefly show the server without a later write still in flight.
  *
@@ -50,7 +87,7 @@ export function useOptimisticMutation<TData, TVars>(opts: {
   const { queryKey, mutationKey = queryKey, mutationFn, patch, onError } = opts;
   const client = useQueryClient();
 
-  return useMutation<unknown, unknown, TVars, OptimisticContext<TData>>({
+  return useMutation<unknown, unknown, TVars, OptimisticContext>({
     mutationKey,
     mutationFn,
     onMutate: async (vars) => {
@@ -59,23 +96,38 @@ export function useOptimisticMutation<TData, TVars>(opts: {
       const hash = hashKey(queryKey);
       counts.set(hash, (counts.get(hash) ?? 0) + 1);
       await client.cancelQueries({ queryKey });
-      const snapshot = client.getQueryData<TData>(queryKey);
+      const entry: PendingPatch = {
+        snapshot: client.getQueryData<TData>(queryKey),
+        apply: (old) => patch(old as TData | undefined, vars),
+      };
+      patchesOn(client, hash).push(entry);
       client.setQueryData<TData>(queryKey, (old) => patch(old, vars));
-      return { snapshot };
+      return { entry };
     },
     onError: (err, vars, context) => {
       if (context) {
-        // `setQueryData(key, undefined)` is a no-op, so an empty snapshot is restored by removing
+        const hash = hashKey(queryKey);
+        const patches = pendingPatches.get(client)?.get(hash) ?? [];
+        // Rebuilt from the oldest pending write's snapshot (the failed one's when it is the oldest)
+        // so a still-pending write keeps its patch; each survivor's snapshot is rebased on the way.
+        let data = (patches[0] ?? context.entry).snapshot;
+        dropPatch(client, hash, context.entry);
+        for (const other of patches) {
+          other.snapshot = data;
+          data = other.apply(data);
+        }
+        // `setQueryData(key, undefined)` is a no-op, so an empty result is restored by removing
         // the query the patch created.
-        if (context.snapshot === undefined) client.removeQueries({ queryKey, exact: true });
-        else client.setQueryData<TData>(queryKey, context.snapshot);
+        if (data === undefined) client.removeQueries({ queryKey, exact: true });
+        else client.setQueryData(queryKey, data);
       }
       onError?.(err, vars);
     },
     // Decremented synchronously, so of writes settling in the same tick exactly one sees zero.
-    onSettled: () => {
-      const counts = pendingOn(client);
+    onSettled: (_data, _err, _vars, context) => {
       const hash = hashKey(queryKey);
+      if (context) dropPatch(client, hash, context.entry);
+      const counts = pendingOn(client);
       const left = (counts.get(hash) ?? 1) - 1;
       if (left > 0) {
         counts.set(hash, left);

@@ -179,4 +179,52 @@ describe("useOptimisticMutation", () => {
     expect(invalidate).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: KEY });
   });
+
+  function twoPendingWrites() {
+    const { client, wrapper } = setup();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    const first = deferred();
+    const second = deferred();
+    const servers = [first, second];
+    const { result } = renderHook(
+      () =>
+        useOptimisticMutation<string[], string>({
+          queryKey: KEY,
+          mutationFn: () => servers.shift()!.promise,
+          patch: append,
+        }),
+      { wrapper },
+    );
+    return { client, invalidate, first, second, result };
+  }
+
+  it("a failed write keeps a later pending write's patch", async () => {
+    const { client, invalidate, first, second, result } = twoPendingWrites();
+    act(() => result.current.mutate("b"));
+    act(() => result.current.mutate("c"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "b", "c"]));
+
+    await act(async () => first.reject(new Error("boom")));
+    // "b" is rolled back; "c" is still in flight, so its patch stays.
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "c"]));
+    expect(invalidate).not.toHaveBeenCalled();
+
+    await act(async () => second.resolve());
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(KEY)).toEqual(["a", "c"]);
+  });
+
+  it("a failed later write keeps an earlier pending write's patch", async () => {
+    const { client, first, second, result } = twoPendingWrites();
+    act(() => result.current.mutate("b"));
+    act(() => result.current.mutate("c"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "b", "c"]));
+
+    await act(async () => second.reject(new Error("boom")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "b"]));
+
+    // Then the earlier write fails too: nothing of either is left.
+    await act(async () => first.reject(new Error("boom")));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a"]));
+  });
 });
