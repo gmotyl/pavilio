@@ -146,6 +146,7 @@ function Header({ list, view, onView, onRefresh, loading }: HeaderProps) {
         {VIEWS.map((v) => (
           <button
             key={v.view}
+            data-testid={`todo-view-${v.view}`}
             type="button"
             aria-pressed={view === v.view}
             className="px-2.5 py-1 text-[13px] cursor-pointer bg-transparent text-(--text-secondary) hover:text-(--text-primary) aria-pressed:bg-(--bg-elevated) aria-pressed:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent) focus-visible:-outline-offset-2"

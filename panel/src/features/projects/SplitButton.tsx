@@ -15,7 +15,8 @@ interface Props {
   main: ReactNode;
   /** The main part's click; absent → the main part opens the menu too. */
   onMain?: () => void;
-  mainTestId?: string;
+  /** The main part's test id; the caret is `<testId>-caret`, a menu item `<testId>-item-<key>`. */
+  testId: string;
   /** The caret's accessible name (it shows only `▾`). */
   caretLabel: string;
   /** The menu's accessible name. */
@@ -43,7 +44,7 @@ const CARET = "rounded-l-none border-l-0 px-1.5";
 export function SplitButton({
   main,
   onMain,
-  mainTestId,
+  testId,
   caretLabel,
   menuLabel,
   items,
@@ -88,7 +89,7 @@ export function SplitButton({
     <span className="group relative inline-flex">
       <button
         type="button"
-        data-testid={mainTestId}
+        data-testid={testId}
         className={`${partClass} ${MAIN}`}
         disabled={disabled}
         title={title}
@@ -101,6 +102,7 @@ export function SplitButton({
         {main}
       </button>
       <button
+        data-testid={`${testId}-caret`}
         ref={caret}
         type="button"
         className={`${partClass} ${CARET}`}
@@ -125,6 +127,7 @@ export function SplitButton({
             {items.map((item, i) => (
               <button
                 key={item.key}
+                data-testid={`${testId}-item-${item.key}`}
                 ref={(el) => {
                   refs.current[i] = el;
                 }}

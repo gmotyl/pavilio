@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Tag } from "lucide-react";
 import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
 import type { StoryLanguage } from "../../preferences/declarations";
@@ -30,6 +29,36 @@ const RUN_TINT =
 const CLOSE_TINT =
   "hover:bg-(--red-dim) hover:border-(--red) hover:text-(--red) " +
   "focus-visible:bg-(--red-dim) focus-visible:border-(--red) focus-visible:text-(--red)";
+
+/**
+ * The description's compact markdown (mockup): the renderer's `prose` would set 16px / 1.75,
+ * 1.25em paragraph and list margins and backticks around inline code. These descendant
+ * overrides outrank its `:where()` rules and keep the card's 13px secondary text.
+ */
+export const DESC_COMPACT = [
+  "[&_.prose]:text-[13px]",
+  "[&_.prose]:leading-normal",
+  "[&_.prose]:text-(--text-secondary)",
+  "[&_p]:my-1",
+  "[&_ul]:my-1",
+  "[&_ol]:my-1",
+  "[&_ul]:pl-[18px]",
+  "[&_ol]:pl-[18px]",
+  "[&_li]:my-0.5",
+  "[&_a]:text-(--accent)",
+  "[&_code]:before:content-none",
+  "[&_code]:after:content-none",
+  "[&_code]:font-normal",
+  "[&_code]:text-[12px]",
+  "[&_code]:px-1",
+  "[&_code]:rounded",
+  "[&_code]:bg-(--bg-elevated)",
+  "[&_pre_code]:bg-transparent",
+  "[&_pre_code]:p-0",
+].join(" ");
+
+/** Long words and URLs wrap instead of widening the card (390px). */
+const WRAP = "break-words [overflow-wrap:anywhere]";
 
 /** The priority dot's colour: p1 red, p2 amber, p3 blue, p4 grey. */
 const PRIORITY_COLOR: Record<TodoTask["priority"], string> = {
@@ -182,11 +211,14 @@ export function TodoCard({
         className="w-2.5 h-2.5 mt-1.5 rounded-full border-2"
         style={{ borderColor: PRIORITY_COLOR[task.priority] }}
       />
-      <div data-testid="todo-title" className="font-semibold text-(--text-primary)">
+      <div data-testid="todo-title" className={`font-semibold text-(--text-primary) ${WRAP}`}>
         {task.title}
       </div>
       {task.description.trim() && (
-        <div data-testid="todo-desc" className="col-start-2 max-w-[80ch] text-[13px] text-(--text-secondary)">
+        <div
+          data-testid="todo-desc"
+          className={`col-start-2 min-w-0 max-w-[80ch] text-[13px] text-(--text-secondary) ${WRAP} ${DESC_COMPACT}`}
+        >
           {/* Todoist text: links resolve against the task and open outside the panel. */}
           <MarkdownRenderer content={task.description} untrusted={{ linkBase: task.url }} />
         </div>
@@ -194,14 +226,16 @@ export function TodoCard({
       <div className="col-start-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-(--text-tertiary)">
         <DueLabel task={task} />
         {task.labels.map((label) => (
-          // Todoist style: tag icon + name in the label's colour; neutral when it has none.
+          // Mockup: a `◆` and the name in the label's colour; a neutral chip when it has none.
           <span
             key={label.name}
             data-testid="todo-label"
-            className={`inline-flex items-center gap-1 ${label.color ? "" : "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"}`}
+            className={`inline-flex items-center gap-[3px] ${label.color ? "" : "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"}`}
             style={label.color ? { color: label.color } : undefined}
           >
-            <Tag aria-hidden="true" className="w-3 h-3 flex-none" />
+            <span aria-hidden="true" data-testid="todo-label-glyph">
+              ◆
+            </span>
             {label.name}
           </span>
         ))}
@@ -220,7 +254,7 @@ export function TodoCard({
       </div>
       <div data-testid="todo-actions" className="col-start-2 flex flex-wrap gap-1.5 mt-1.5">
         <SplitButton
-          mainTestId="todo-run"
+          testId="todo-run"
           main={
             inProgress ? (
               <>
@@ -245,7 +279,7 @@ export function TodoCard({
           partClass={`${BTN} ${RUN_TINT}`}
         />
         <SplitButton
-          mainTestId="todo-ask"
+          testId="todo-ask"
           main={`? Ask · ${askLang.toUpperCase()}`}
           onMain={() => onAsk(task, askLang)}
           caretLabel="Ask language"

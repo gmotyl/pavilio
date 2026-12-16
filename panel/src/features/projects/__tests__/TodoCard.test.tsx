@@ -75,6 +75,22 @@ describe("TodoCard", () => {
     expect(link.getAttribute("href")).toBe("https://example.com/note");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(desc.className).not.toContain("truncate");
+    // Compact, not the renderer's prose sizes: 13px secondary text, small margins, a code chip
+    // without backticks; long words wrap at 390px.
+    for (const cls of [
+      "[&_.prose]:text-[13px]",
+      "[&_.prose]:leading-normal",
+      "[&_.prose]:text-(--text-secondary)",
+      "[&_p]:my-1",
+      "[&_ul]:my-1",
+      "[&_code]:before:content-none",
+      "[&_code]:after:content-none",
+      "[&_code]:bg-(--bg-elevated)",
+      "[overflow-wrap:anywhere]",
+    ]) {
+      expect(desc.classList.contains(cls), cls).toBe(true);
+    }
+    expect(within(card).getByTestId("todo-title").classList.contains("[overflow-wrap:anywhere]")).toBe(true);
   });
 
   it("card meta shows due time, recurrence and coloured labels", () => {
@@ -92,7 +108,9 @@ describe("TodoCard", () => {
     expect(due.textContent).toBe("Dec 14 15:00");
     expect(due.style.color).toBe("var(--red)");
     const labels = screen.getAllByTestId("todo-label");
-    expect(labels.map((l) => l.textContent)).toEqual(["backend", "in-progress"]);
+    // Mockup: a `◆` in the label's colour before the name.
+    expect(labels.map((l) => l.textContent)).toEqual(["◆backend", "◆in-progress"]);
+    expect(labels.map((l) => l.querySelector("svg"))).toEqual([null, null]);
     expect(labels.map((l) => l.style.color)).toEqual(["rgb(255, 153, 51)", "rgb(242, 179, 61)"]);
     cleanup();
 
@@ -199,7 +217,7 @@ describe("TodoCard", () => {
     expect(spinner.className).toContain("motion-reduce:animate-none");
     expect(spinner.className).toContain("border-t-(--yellow)");
     // The in-progress label stays among the labels.
-    expect(screen.getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["in-progress"]);
+    expect(screen.getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["◆in-progress"]);
 
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     const menu = screen.getByRole("menu", { name: "Run" });
