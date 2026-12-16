@@ -1,3 +1,4 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { FaviconUpdater } from "./features/favicon/FaviconUpdater";
 import { MobileAuthBootstrap } from "./features/mobile-auth/MobileAuthBootstrap";
@@ -24,6 +25,7 @@ import PreferencesReadOnlyAlert from "./features/alerts/PreferencesReadOnlyAlert
 import { TimeTrackingProvider } from "./features/time/TimeTrackingProvider";
 import { TerminalSpeechHost } from "./features/terminal/TerminalSpeechHost";
 import { Notifier } from "./features/notifications/useNotifier";
+import { queryClient } from "./lib/query/queryClient";
 
 function AppShell() {
   const { authRequired, authenticated, loading, recheck } = useAuthStatus();
@@ -99,8 +101,10 @@ export default function App() {
   useVisualViewport();
   useHostModeRoot();
   return (
-    <MobileAuthBootstrap>
-      <AppShell />
-    </MobileAuthBootstrap>
+    <QueryClientProvider client={queryClient}>
+      <MobileAuthBootstrap>
+        <AppShell />
+      </MobileAuthBootstrap>
+    </QueryClientProvider>
   );
 }
