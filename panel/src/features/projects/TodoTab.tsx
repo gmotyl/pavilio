@@ -5,6 +5,7 @@ import { taskRunLine, todoRunObjective } from "./runPrompt";
 import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
+import { dueDay } from "./todoColumns";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import {
   fetchTodoComments,
@@ -34,17 +35,6 @@ const PRIORITY_COLOR: Record<TodoTask["priority"], string> = {
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** A datetime with a zone designator (`Z` or an offset): its calendar day is the local one. */
-const ZONED_DATETIME = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i;
-
-/** The `YYYY-MM-DD` day of a due date: zoned datetimes in local time, others as written. */
-function dueDay(date: string): string {
-  const parsed = ZONED_DATETIME.test(date) ? new Date(date) : null;
-  if (!parsed || Number.isNaN(parsed.getTime())) return date;
-  const pad2 = (n: number) => String(n).padStart(2, "0");
-  return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`;
-}
 
 /**
  * `2026-12-14` (or a datetime on that day) → `Dec 14`, with the year (`Dec 14, 2025`) when it is
