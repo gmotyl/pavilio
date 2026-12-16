@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TodoAuthError, compareTodos, todoistProvider, type TodoTask } from "../provider.js";
+import { IN_PROGRESS_LABEL, TodoAuthError, compareTodos, todoistProvider, type TodoTask } from "../provider.js";
 
 const KEY = "secret-todoist-key-123";
 const BASE = "https://api.todoist.com/api/v1";
@@ -11,6 +11,13 @@ interface Call {
   body: unknown;
 }
 
+/** A JSON body parsed; a form body kept as its encoded string. */
+function parseBody(init?: RequestInit): unknown {
+  if (typeof init?.body !== "string") return undefined;
+  const type = new Headers(init.headers).get("content-type") ?? "";
+  return type.includes("application/json") ? JSON.parse(init.body) : init.body;
+}
+
 type Route = (call: Call) => { status?: number; json?: unknown };
 
 function fakeFetch(route: Route): { fetchImpl: typeof fetch; calls: Call[] } {
@@ -20,7 +27,7 @@ function fakeFetch(route: Route): { fetchImpl: typeof fetch; calls: Call[] } {
       method: init?.method ?? "GET",
       url: String(input),
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      body: parseBody(init),
     };
     calls.push(call);
     const { status = 200, json } = route(call);
@@ -159,6 +166,9 @@ describe("todoistProvider", () => {
       if (url.pathname.endsWith("/labels")) {
         return { json: page([{ id: "l1", name: "important", color: "red" }]) };
       }
+      if (url.pathname.endsWith("/sync")) {
+        return { json: { notes: [{ id: "n1", item_id: "t1" }, { id: "n2", item_id: "t1" }] } };
+      }
       if (url.searchParams.get("section_id") === "s1") {
         return {
           json: page([
@@ -178,6 +188,7 @@ describe("todoistProvider", () => {
       title: "[pavilio] A",
       description: "d",
       due: { date: "2031-03-09", isOverdue: true, isToday: false },
+      recurring: false,
       priority: 1,
       commentCount: 2,
       section: "workspace",
@@ -195,6 +206,104 @@ describe("todoistProvider", () => {
     expect(tasks[2].due).toEqual({ date: "2031-03-15", isOverdue: false, isToday: false });
     const taskCall = calls.find((c) => c.url.includes("/tasks?"));
     expect(new URL(taskCall!.url).searchParams.get("project_id")).toBe("p1");
+  });
+
+  /** Sections s1, tasks per the given list, and a sync answer for the notes request. */
+  const syncRoute = (tasks: unknown[], sync: { status?: number; json?: unknown }) =>
+    fakeFetch((c) => {
+      const url = new URL(c.url);
+      if (url.pathname.endsWith("/sections")) return { json: page([{ id: "s1", name: "workspace" }]) };
+      if (url.pathname.endsWith("/sync")) return sync;
+      return { json: page(tasks) };
+    });
+
+  it("listTasks counts comments from one sync notes request", async () => {
+    const { fetchImpl, calls } = syncRoute(
+      [
+        { id: "t1", content: "A", section_id: "s1", note_count: 9 },
+        { id: "t2", content: "B", section_id: "s1", note_count: 9 },
+        { id: "t3", content: "C", section_id: "s1" },
+      ],
+      {
+        json: {
+          notes: [
+            { id: "n1", item_id: "t1", is_deleted: false },
+            { id: "n2", item_id: "t2" },
+            { id: "n3", item_id: "t1" },
+            { id: "n4", item_id: "elsewhere" },
+          ],
+        },
+      },
+    );
+    const tasks = await todoistProvider(KEY, fetchImpl).listTasks("p1", ["s1"]);
+    // note_count is ignored; counts come from the sync notes.
+    expect(tasks.map((t) => [t.id, t.commentCount])).toEqual([
+      ["t1", 2],
+      ["t2", 1],
+      ["t3", 0],
+    ]);
+    const syncs = calls.filter((c) => new URL(c.url).pathname.endsWith("/sync"));
+    expect(syncs).toHaveLength(1);
+    expect(syncs[0].method).toBe("POST");
+    expect(syncs[0].url).toBe(`${BASE}/sync`);
+    expect(syncs[0].headers.authorization).toBe(`Bearer ${KEY}`);
+    const form = new URLSearchParams(syncs[0].body as string);
+    expect(form.get("sync_token")).toBe("*");
+    expect(JSON.parse(form.get("resource_types")!)).toEqual(["notes"]);
+  });
+
+  it("deleted notes are not counted", async () => {
+    const { fetchImpl } = syncRoute([{ id: "t1", content: "A", section_id: "s1" }], {
+      json: {
+        notes: [
+          { id: "n1", item_id: "t1", is_deleted: true },
+          { id: "n2", item_id: "t1", is_deleted: false },
+        ],
+      },
+    });
+    const tasks = await todoistProvider(KEY, fetchImpl).listTasks("p1", ["s1"]);
+    expect(tasks[0].commentCount).toBe(1);
+  });
+
+  it("a failed sync leaves counts at zero and still lists tasks", async () => {
+    const tasks = [
+      { id: "t1", content: "A", section_id: "s1", note_count: 3 },
+      { id: "t2", content: "B", section_id: "s1" },
+    ];
+    const failed = syncRoute(tasks, { status: 500 });
+    const listed = await todoistProvider(KEY, failed.fetchImpl).listTasks("p1", ["s1"]);
+    expect(listed.map((t) => [t.id, t.commentCount])).toEqual([
+      ["t1", 0],
+      ["t2", 0],
+    ]);
+
+    // A malformed answer is a failure too.
+    const odd = syncRoute(tasks, { json: { notes: "nope" } });
+    const oddListed = await todoistProvider(KEY, odd.fetchImpl).listTasks("p1", ["s1"]);
+    expect(oddListed.map((t) => t.commentCount)).toEqual([0, 0]);
+
+    // A 401 behaves like every other 401.
+    const denied = syncRoute(tasks, { status: 401 });
+    const err = await todoistProvider(KEY, denied.fetchImpl)
+      .listTasks("p1", ["s1"])
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TodoAuthError);
+  });
+
+  it("a recurring due sets recurring and keeps its string", async () => {
+    const now = () => new Date(2031, 2, 10, 12, 0, 0);
+    const { fetchImpl } = syncRoute(
+      [
+        { id: "t1", content: "A", section_id: "s1", due: { date: "2031-03-10", string: "every week", is_recurring: true } },
+        { id: "t2", content: "B", section_id: "s1", due: { date: "2031-03-10", string: "today", is_recurring: false } },
+      ],
+      { json: { notes: [] } },
+    );
+    const tasks = await todoistProvider(KEY, fetchImpl, now).listTasks("p1", ["s1"]);
+    expect(tasks[0].recurring).toBe(true);
+    expect(tasks[0].due).toEqual({ date: "2031-03-10", string: "every week", isOverdue: false, isToday: true });
+    expect(tasks[1].recurring).toBe(false);
+    expect(tasks[1].due).toEqual({ date: "2031-03-10", isOverdue: false, isToday: true });
   });
 
   it("colours labels from personal labels in Todoist hex, once per provider", async () => {
@@ -411,6 +520,7 @@ describe("todoistProvider", () => {
         id,
         title: id,
         description: "",
+        recurring: false,
         priority: 4,
         commentCount: 0,
         section: "s",
@@ -435,6 +545,7 @@ describe("todoistProvider", () => {
         id,
         title: id,
         description: "",
+        recurring: false,
         priority,
         commentCount: 0,
         section: "s",
@@ -450,5 +561,251 @@ describe("todoistProvider", () => {
       if (savedTz === undefined) delete process.env.TZ;
       else process.env.TZ = savedTz;
     }
+  });
+
+  describe("setDue", () => {
+    /** The sync commands of a form-encoded `/sync` call. */
+    const commandsOf = (call: Call) =>
+      JSON.parse(new URLSearchParams(call.body as string).get("commands") ?? "null") as {
+        type: string;
+        uuid: string;
+        args: Record<string, unknown>;
+      }[];
+
+    /**
+     * A fake Todoist answering `GET /tasks/:id` with `task` and every sync command with
+     * `status` (recorded shape: `{ sync_status: { <uuid>: "ok" }, temp_id_mapping: {} }`).
+     */
+    function dueRoute(task: unknown, status: unknown = "ok") {
+      return fakeFetch((c) => {
+        if (c.method === "GET") return { json: task };
+        const sync_status = Object.fromEntries(commandsOf(c).map((cmd) => [cmd.uuid, status]));
+        return { json: { sync_status, temp_id_mapping: {}, full_sync: false, sync_token: "tok" } };
+      });
+    }
+
+    it("setDue keeps the time of day", async () => {
+      const savedTz = process.env.TZ;
+      process.env.TZ = "Europe/Warsaw";
+      try {
+        const floating = dueRoute({
+          id: "t1",
+          content: "A",
+          due: { date: "2026-12-15T14:00:00", string: "Dec 15 2pm", lang: "en", is_recurring: false, timezone: null },
+        });
+        await todoistProvider(KEY, floating.fetchImpl).setDue("t1", "2026-12-16", { dropRecurrence: false });
+        expect(floating.calls.map((c) => [c.method, c.url])).toEqual([
+          ["GET", `${BASE}/tasks/t1`],
+          ["POST", `${BASE}/sync`],
+        ]);
+        expect(floating.calls[1].headers["content-type"]).toBe("application/x-www-form-urlencoded");
+        expect(commandsOf(floating.calls[1])).toEqual([
+          { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: { date: "2026-12-16T14:00:00", lang: "en" } } },
+        ]);
+
+        // 13:00Z is 14:00 in Warsaw: the new instant is 14:00 local on the 16th, zone kept.
+        const zoned = dueRoute({
+          id: "t2",
+          content: "B",
+          due: { date: "2026-12-15T13:00:00Z", string: "Dec 15 2pm", lang: "en", is_recurring: false, timezone: "Europe/Warsaw" },
+        });
+        await todoistProvider(KEY, zoned.fetchImpl).setDue("t2", "2026-12-16", { dropRecurrence: false });
+        expect(commandsOf(zoned.calls[1])[0].args).toEqual({
+          id: "t2",
+          due: { date: "2026-12-16T13:00:00Z", timezone: "Europe/Warsaw", lang: "en" },
+        });
+
+        const allDay = dueRoute({ id: "t3", content: "C", due: { date: "2026-12-15", string: "Dec 15", is_recurring: false } });
+        await todoistProvider(KEY, allDay.fetchImpl).setDue("t3", "2026-12-16", { dropRecurrence: false });
+        expect(commandsOf(allDay.calls[1])[0].args).toEqual({ id: "t3", due: { date: "2026-12-16" } });
+
+        const undated = dueRoute({ id: "t4", content: "D", due: null });
+        await todoistProvider(KEY, undated.fetchImpl).setDue("t4", "2026-12-16", { dropRecurrence: false });
+        expect(commandsOf(undated.calls[1])[0].args).toEqual({ id: "t4", due: { date: "2026-12-16" } });
+      } finally {
+        if (savedTz === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTz;
+      }
+    });
+
+    it("setDue moves a zoned due in the task's timezone", async () => {
+      // The server's own zone must not leak in: run on UTC.
+      const savedTz = process.env.TZ;
+      process.env.TZ = "UTC";
+      try {
+        // 13:00Z is 14:00 in Warsaw (CET); across the DST switch 14:00 CEST is 12:00Z.
+        const warsaw = dueRoute({
+          id: "t1",
+          content: "A",
+          due: { date: "2026-03-27T13:00:00Z", string: "Mar 27 2pm", is_recurring: false, timezone: "Europe/Warsaw" },
+        });
+        await todoistProvider(KEY, warsaw.fetchImpl).setDue("t1", "2026-03-30", { dropRecurrence: false });
+        expect(commandsOf(warsaw.calls[1])[0].args).toEqual({
+          id: "t1",
+          due: { date: "2026-03-30T12:00:00Z", timezone: "Europe/Warsaw" },
+        });
+
+        // Doist's moveFixedDateTime example: 02:00Z on Dec 11 is 9pm Dec 10 in New York;
+        // moved to Dec 12 it is 9pm Dec 12 NY, i.e. 02:00Z on Dec 13.
+        const newYork = dueRoute({
+          id: "t2",
+          content: "B",
+          due: { date: "2026-12-11T02:00:00Z", string: "Dec 10 9pm", is_recurring: false, timezone: "America/New_York" },
+        });
+        await todoistProvider(KEY, newYork.fetchImpl).setDue("t2", "2026-12-12", { dropRecurrence: false });
+        expect(commandsOf(newYork.calls[1])[0].args).toEqual({
+          id: "t2",
+          due: { date: "2026-12-13T02:00:00Z", timezone: "America/New_York" },
+        });
+      } finally {
+        if (savedTz === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTz;
+      }
+    });
+
+    it("setDue keeps the recurrence of a recurring todo", async () => {
+      // Recorded `GET /api/v1/tasks/:id` due of a recurring todo.
+      const { fetchImpl, calls } = dueRoute({
+        id: "6X7rM8997g3RQmvh",
+        content: "Water plants",
+        due: { date: "2026-12-15T14:00:00", string: "every day at 14:00", lang: "en", is_recurring: true, timezone: null },
+      });
+      await todoistProvider(KEY, fetchImpl).setDue("6X7rM8997g3RQmvh", "2026-12-16", { dropRecurrence: false });
+      // The exact Todoist call: a sync item_update moving this iteration's date while
+      // re-sending the recurrence string (what Todoist's own reschedule does).
+      expect(calls[1].method).toBe("POST");
+      expect(calls[1].url).toBe(`${BASE}/sync`);
+      expect(commandsOf(calls[1])).toEqual([
+        {
+          type: "item_update",
+          uuid: expect.any(String),
+          args: {
+            id: "6X7rM8997g3RQmvh",
+            due: { date: "2026-12-16T14:00:00", string: "every day at 14:00", is_recurring: true, lang: "en" },
+          },
+        },
+      ]);
+
+      // A command Todoist refuses in sync_status is an error, not a silent success.
+      const refused = dueRoute(
+        { id: "t1", content: "A", due: { date: "2026-12-15", string: "every day", is_recurring: true } },
+        { error_code: 20, error: "Item not found" },
+      );
+      const err = await todoistProvider(KEY, refused.fetchImpl)
+        .setDue("t1", "2026-12-16", { dropRecurrence: false })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain("Item not found");
+    });
+
+    it("setDue null removes the date", async () => {
+      const { fetchImpl, calls } = dueRoute({ id: "t1", content: "A" });
+      await todoistProvider(KEY, fetchImpl).setDue("t1", null, { dropRecurrence: true });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe(`${BASE}/sync`);
+      expect(commandsOf(calls[0])).toEqual([
+        { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: null } },
+      ]);
+    });
+  });
+
+  describe("setLabel", () => {
+    /**
+     * A fake Todoist with personal `labels` and one task `t1` carrying `taskLabels`; it records
+     * calls and answers label creation and task updates like v1 (the created / updated object).
+     */
+    function labelRoute(labels: string[], taskLabels: string[]) {
+      return fakeFetch((c) => {
+        const url = new URL(c.url);
+        if (url.pathname.endsWith("/labels")) {
+          if (c.method === "GET") return { json: page(labels.map((name, i) => ({ id: `l${i}`, name }))) };
+          return { json: { id: "lnew", ...(c.body as object) } };
+        }
+        if (c.method === "GET") return { json: { id: "t1", content: "A", labels: taskLabels } };
+        return { json: { id: "t1", content: "A", ...(c.body as object) } };
+      });
+    }
+    const updatesOf = (calls: Call[]) =>
+      calls.filter((c) => c.method === "POST" && new URL(c.url).pathname.endsWith("/tasks/t1"));
+
+    it("setLabel creates the in-progress label when missing, once", async () => {
+      const { fetchImpl, calls } = labelRoute(["MIT"], []);
+      const provider = todoistProvider(KEY, fetchImpl);
+      await provider.setLabel("t1", IN_PROGRESS_LABEL, true);
+      await provider.setLabel("t1", IN_PROGRESS_LABEL, true);
+      const labelCalls = calls.filter((c) => new URL(c.url).pathname.endsWith("/labels"));
+      expect(labelCalls.map((c) => [c.method, c.body])).toEqual([
+        ["GET", undefined],
+        ["POST", { name: "in-progress" }],
+      ]);
+      expect(updatesOf(calls).map((c) => c.body)).toEqual([{ labels: ["in-progress"] }, { labels: ["in-progress"] }]);
+
+      // An existing personal label is not created again.
+      const existing = labelRoute(["in-progress"], []);
+      await todoistProvider(KEY, existing.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      expect(existing.calls.some((c) => c.method === "POST" && c.url.endsWith("/labels"))).toBe(false);
+      expect(updatesOf(existing.calls)).toHaveLength(1);
+    });
+
+    it("setLabel adds without dropping other labels", async () => {
+      const { fetchImpl, calls } = labelRoute(["MIT", "in-progress"], ["MIT", "WnP"]);
+      await todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      expect(calls[0].method).toBe("GET");
+      expect(calls[0].url).toBe(`${BASE}/tasks/t1`);
+      const updates = updatesOf(calls);
+      expect(updates).toHaveLength(1);
+      expect(updates[0].url).toBe(`${BASE}/tasks/t1`);
+      expect(updates[0].body).toEqual({ labels: ["MIT", "WnP", "in-progress"] });
+
+      // Already on: no task update is sent.
+      const already = labelRoute(["in-progress"], ["MIT", "in-progress"]);
+      await todoistProvider(KEY, already.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      expect(updatesOf(already.calls)).toHaveLength(0);
+    });
+
+    it("setLabel off removes only in-progress", async () => {
+      const { fetchImpl, calls } = labelRoute(["in-progress"], ["MIT", "in-progress", "WnP"]);
+      await todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
+      expect(updatesOf(calls).map((c) => c.body)).toEqual([{ labels: ["MIT", "WnP"] }]);
+      // Turning a label off never needs the personal labels.
+      expect(calls.some((c) => c.url.includes("/labels"))).toBe(false);
+
+      // Already off: no task update is sent.
+      const already = labelRoute([], ["MIT"]);
+      await todoistProvider(KEY, already.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
+      expect(updatesOf(already.calls)).toHaveLength(0);
+    });
+
+    it("setLabel writes for one task run in arrival order across providers", async () => {
+      // A stateful Todoist: task updates change the stored labels; listing personal labels waits
+      // on `release`, so an `on` request pauses in label creation while an `off` arrives.
+      let taskLabels: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const method = init?.method ?? "GET";
+        let json: unknown;
+        if (url.pathname.endsWith("/labels")) {
+          if (method === "GET") await gate;
+          json = method === "GET" ? page([]) : { id: "lnew", name: IN_PROGRESS_LABEL };
+        } else {
+          if (method === "POST") taskLabels = (parseBody(init) as { labels: string[] }).labels;
+          json = { id: "t1", content: "A", labels: taskLabels };
+        }
+        return new Response(JSON.stringify(json), { headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+      const on = todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      await tick();
+      const off = todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
+      await tick();
+      release();
+      await Promise.all([on, off]);
+
+      // The later `off` wins: the todo is not left in progress.
+      expect(taskLabels).toEqual([]);
+    });
   });
 });

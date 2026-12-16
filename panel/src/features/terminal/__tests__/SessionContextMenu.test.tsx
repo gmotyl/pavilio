@@ -31,6 +31,8 @@ vi.mock("../../projects/useProjects", () => ({
     { name: "northwind", group: null, repos: [] },
   ],
 }));
+const todoApi = vi.hoisted(() => ({ close: vi.fn(async () => undefined), progress: vi.fn(async () => undefined) }));
+vi.mock("../../../lib/api/todo", () => ({ todoApi }));
 const store = vi.hoisted(() => ({ refresh: vi.fn(async () => {}) }));
 vi.mock("../sessionStore", async (orig) => ({
   ...(await orig<typeof import("../sessionStore")>()),
@@ -144,6 +146,29 @@ describe("SessionContextMenu", () => {
     const dialog = screen.getByRole("alertdialog");
     expect(dialog.textContent).toContain("Close 2 other terminals?");
     expect(dialog.textContent).toContain("m3");
+  });
+
+  it("a task terminal's close asks about its todo from the chip and the menu; close all clears it", async () => {
+    const task = { ...mk("t1"), name: "Rotate key", todo: { project: "motyl", taskId: "x1" } };
+    const onDelete = vi.fn(async () => true);
+    renderToolbar({ sessions: [task, mk("m2")], onDelete });
+    const asked = () => screen.queryByRole("dialog", { name: "Close the task too?" });
+
+    fireEvent.click(screen.getByTestId("terminal-toolbar-close-t1"));
+    expect(asked()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(asked()).toBeNull();
+
+    rightClickChip("t1");
+    fireEvent.click(within(menu()!).getByText("Close"));
+    expect(asked()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    rightClickChip("m2");
+    fireEvent.click(within(menu()!).getByText("Close all"));
+    fireEvent.click(screen.getByRole("button", { name: "Close 2" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(2));
+    expect(todoApi.progress).toHaveBeenCalledWith("motyl", "x1", { on: false });
   });
 
   it("close others disabled when alone", () => {

@@ -62,6 +62,7 @@
   "terminal.order@golden-project": [],
   "time.form.resetAutoOnSave@golden-project": false,
   "time.report@golden-project": {"period":"this-week","format":"text","detail":"detailed"},
+  "todo.view": "list",
   "wiki.sessionStartIngest": true,
   "wiki.writerModel": "haiku"
 }

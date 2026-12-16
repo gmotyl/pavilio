@@ -1,7 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
+import { isApiPath } from "./server/lib/api-path";
 
 // Four test projects, run one after the other (`sequence.groupOrder`).
 //
@@ -39,6 +41,32 @@ const SLOW_SUITES = [
   "hooks/__tests__/*.test.ts",
 ];
 
+// Layout suites render components that fetch `/api/*` (e.g. `GET /api/skills`), and no
+// panel server answers in the test browser. Vite's SPA fallback used to answer such a GET
+// with index.html, and transforming that page pre-transforms `/src/main.tsx` — the whole
+// app graph. That crawl met deps no layout suite imports (@tanstack/react-query, zod),
+// re-optimized mid-run and reloaded the page, so whichever test file was importing at that
+// moment failed with "Failed to fetch dynamically imported module". Answer 404 instead,
+// as a missing route would, before the fallback sees the request. Unmounted and matched
+// with the production server's own `isApiPath`: a connect mount path is case-insensitive
+// and also takes `/api.<anything>`, which the production server serves as an SPA route.
+function layoutApiNotFound(): Plugin {
+  return {
+    name: "layout-api-not-found",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+        if (!isApiPath(pathname)) {
+          next();
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   test: {
     projects: [
@@ -50,6 +78,13 @@ export default defineConfig({
         test: {
           name: "browser",
           environment: "jsdom",
+          // jsdom's default origin is http://localhost:3000, so every `new WebSocket(...)` built
+          // from `window.location.host` dialled whatever dev server held port 3000 — and its
+          // events, from another realm, made undici throw unhandled errors that failed the run.
+          // Port 1 (tcpmux) has nothing listening on a dev machine: the dial is refused at once.
+          environmentOptions: {
+            jsdom: { url: "http://localhost:1/" },
+          },
           sequence: {
             groupOrder: 0,
           },
@@ -85,13 +120,15 @@ export default defineConfig({
         },
       },
       {
-        plugins: [react(), tailwindcss()],
+        plugins: [react(), tailwindcss(), layoutApiNotFound()],
         // Pre-bundled up front: a dep first met mid-run makes Vite re-optimize
         // and reload the page, and the test file in flight fails to import.
         // `entries` does not help: a warm cache is reused even when new suites
         // appear. Keep this list in step with every layout suite's imports.
         optimizeDeps: {
           include: [
+            "@tanstack/react-query",
+            "zod",
             "@xterm/xterm",
             "@xterm/addon-fit",
             "@xterm/addon-web-links",

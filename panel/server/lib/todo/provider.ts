@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { localISODate } from "../dateLocal.js";
+import type { TodoComment, TodoTask } from "../../../shared/api/todo.js";
 import { taskUrl } from "./convention.js";
 
 /**
@@ -12,32 +14,7 @@ const BASE = "https://api.todoist.com/api/v1";
 /** Todoist rejected the key (401). */
 export class TodoAuthError extends Error {}
 
-export interface TodoTask {
-  id: string;
-  title: string;
-  description: string;
-  /**
-   * `date` is Todoist's value as sent; `time` (local `HH:MM`) is present only for a datetime:
-   * zoned ones in local time, floating ones as written.
-   */
-  due?: { date: string; time?: string; isOverdue: boolean; isToday: boolean };
-  /** UI numbering, 1 = highest (API priority 4). */
-  priority: 1 | 2 | 3 | 4;
-  commentCount: number;
-  section: string;
-  /**
-   * Todoist labels, in Todoist order; `color` is the personal label's hex colour, absent for
-   * a label without one (e.g. shared) or when the labels lookup failed.
-   */
-  labels: { name: string; color?: string }[];
-  url: string;
-}
-
-export interface TodoComment {
-  author?: string;
-  postedAt: string;
-  content: string;
-}
+export type { TodoComment, TodoTask } from "../../../shared/api/todo.js";
 
 export interface TodoProvider {
   /** The id of the project with this exact name, or null when there is none. Creates nothing. */
@@ -55,7 +32,20 @@ export interface TodoProvider {
    * given the task's project id, the project's collaborators; an unknown author is omitted.
    */
   listComments(taskId: string, projectId?: string): Promise<TodoComment[]>;
+  /**
+   * Reschedules a task to `day` (`YYYY-MM-DD`, local), keeping its time of day, zone and
+   * recurrence; `null` removes the date (and with it any recurrence — callers confirm that
+   * first and say so with `dropRecurrence`).
+   */
+  setDue(id: string, day: string | null, opts: { dropRecurrence: boolean }): Promise<void>;
+  /**
+   * Adds (`on`) or removes `label` on a task, keeping its other labels; a label already in the
+   * wanted state sends no update. Adding creates the personal label first when it is missing.
+   */
+  setLabel(id: string, label: string, on: boolean): Promise<void>;
 }
+
+export { IN_PROGRESS_LABEL } from "../../../shared/api/todo.js";
 
 interface Named {
   id: string;
@@ -67,10 +57,21 @@ interface ApiTask {
   content: string;
   description?: string;
   priority?: number;
-  due?: { date: string } | null;
-  note_count?: number;
+  due?: {
+    date: string;
+    string?: string;
+    is_recurring?: boolean;
+    timezone?: string | null;
+    lang?: string | null;
+  } | null;
   section_id?: string | null;
   labels?: string[];
+}
+
+/** A comment as the sync API lists it under `notes`. */
+interface ApiNote {
+  item_id?: string;
+  is_deleted?: boolean;
 }
 
 interface ApiLabel {
@@ -174,6 +175,93 @@ export function compareTodos(a: TodoTask, b: TodoTask): number {
   return a.priority - b.priority;
 }
 
+/** A sync API `due` argument (see "Due dates" in the Todoist API v1 docs). */
+interface SyncDue {
+  date: string;
+  string?: string;
+  is_recurring?: boolean;
+  timezone?: string;
+  lang?: string;
+}
+
+/** `at` moved to `day` at the same clock time in the server's own zone (zone unknown). */
+function movedLocally(at: Date, day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  const out = new Date(at);
+  out.setFullYear(y!, m! - 1, d!);
+  return out;
+}
+
+/** The wall clock of `at` in `zone`, as UTC fields; null when the zone is invalid. */
+function wallClock(at: Date, zone: string): number[] | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    }).formatToParts(at);
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return [get("year"), get("month"), get("day"), get("hour"), get("minute"), get("second")];
+  } catch {
+    return null;
+  }
+}
+
+/** The offset of `zone` from UTC at `at`, in ms. */
+function zoneOffset(at: Date, zone: string): number {
+  const [y, mo, d, h, mi, s] = wallClock(at, zone)!;
+  return Date.UTC(y!, mo! - 1, d!, h!, mi!, s!) - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/**
+ * `at` moved to `day` keeping its wall-clock time in `zone`, using the zone's offset on the
+ * target date (re-checked once, so a DST switch in between shifts the instant, not the clock).
+ * Null when the zone is invalid.
+ */
+function movedInZone(at: Date, day: string, zone: string): Date | null {
+  const clock = wallClock(at, zone);
+  if (!clock || clock.some(Number.isNaN)) return null;
+  const [, , , h, mi, s] = clock;
+  const [y, mo, d] = day.split("-").map(Number);
+  const wall = Date.UTC(y!, mo! - 1, d!, h!, mi!, s!);
+  let instant = wall - zoneOffset(at, zone);
+  instant = wall - zoneOffset(new Date(instant), zone);
+  return new Date(instant);
+}
+
+/**
+ * The due that moves `due` to `day`: a datetime keeps its time of day — a floating one as
+ * written, a zoned one at the same wall clock in the task's zone, as an instant in UTC — and its zone. A
+ * recurring due re-sends its recurrence string, so Todoist moves this iteration and keeps the
+ * rule (a date alone would make it a one-off task). This is what Todoist's own reschedule
+ * sends (`item_update` with `date` + `string` + `is_recurring` + `timezone` + `lang`).
+ */
+function movedDue(due: ApiTask["due"], day: string): SyncDue {
+  const out: SyncDue = { date: day };
+  if (!due?.date) return out;
+  if (ZONED_DATETIME.test(due.date)) {
+    const at = new Date(due.date);
+    if (!Number.isNaN(at.getTime())) {
+      const moved = (due.timezone ? movedInZone(at, day, due.timezone) : null) ?? movedLocally(at, day);
+      out.date = moved.toISOString().replace(/\.000Z$/, "Z");
+    }
+  } else if (due.date.length > 10) {
+    out.date = day + due.date.slice(10);
+  }
+  if (due.is_recurring) {
+    if (due.string) out.string = due.string;
+    out.is_recurring = true;
+  }
+  if (due.timezone) out.timezone = due.timezone;
+  if (due.lang) out.lang = due.lang;
+  return out;
+}
+
 function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
   switch (api) {
     case 4:
@@ -187,20 +275,40 @@ function uiPriority(api: number | undefined): 1 | 2 | 3 | 4 {
   }
 }
 
+/**
+ * The tail of the pending label writes per (API key, task). Providers are created per request,
+ * so a read-modify-write of a task's labels is chained here at module level: writes for one task
+ * run in arrival order and the last requested state wins. An entry is dropped once idle.
+ */
+const labelWrites = new Map<string, Promise<void>>();
+
+function serializedLabelWrite(key: string, id: string, write: () => Promise<void>): Promise<void> {
+  const slot = `${key}\u0000${id}`;
+  const run = (labelWrites.get(slot) ?? Promise.resolve()).then(write);
+  const tail = run.catch(() => {});
+  labelWrites.set(slot, tail);
+  void tail.then(() => {
+    if (labelWrites.get(slot) === tail) labelWrites.delete(slot);
+  });
+  return run;
+}
+
 export function todoistProvider(
   key: string,
   fetchImpl: typeof fetch = fetch,
   now: () => Date = () => new Date(),
 ): TodoProvider {
+  /** A JSON request; a `URLSearchParams` body is sent form-encoded (the sync endpoint's format). */
   async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const form = body instanceof URLSearchParams;
+    if (body !== undefined) headers["Content-Type"] = form ? "application/x-www-form-urlencoded" : "application/json";
     let res: Response;
     try {
       res = await fetchImpl(`${BASE}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : form ? body.toString() : JSON.stringify(body),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -238,13 +346,14 @@ export function todoistProvider(
     return sections;
   }
 
-  function toTask(t: ApiTask, labelColors: Map<string, string>): TodoTask {
+  function toTask(t: ApiTask, labelColors: Map<string, string>, commentCounts: Map<string, number>): TodoTask {
     const task: TodoTask = {
       id: t.id,
       title: t.content,
       description: t.description ?? "",
+      recurring: t.due?.is_recurring === true,
       priority: uiPriority(t.priority),
-      commentCount: t.note_count ?? 0,
+      commentCount: commentCounts.get(t.id) ?? 0,
       section: (t.section_id && sectionNames.get(t.section_id)) ?? "",
       labels: (t.labels ?? []).map((name) => {
         const color = labelColors.get(name);
@@ -255,7 +364,13 @@ export function todoistProvider(
     if (t.due?.date) {
       const { day, time } = dueMoment(t.due.date);
       const today = localISODate(now());
-      task.due = { date: t.due.date, ...(time ? { time } : {}), isOverdue: day < today, isToday: day === today };
+      task.due = {
+        date: t.due.date,
+        ...(time ? { time } : {}),
+        ...(task.recurring && t.due.string ? { string: t.due.string } : {}),
+        isOverdue: day < today,
+        isToday: day === today,
+      };
     }
     return task;
   }
@@ -296,6 +411,52 @@ export function todoistProvider(
       );
     }, new Map<string, string>());
     return labelHex;
+  }
+
+  /**
+   * Live comment counts by task id, from one full sync of `notes` (a task's `note_count` is not
+   * reliable). Non-auth failures, a malformed answer included, leave every count at 0.
+   */
+  function commentCounts(): Promise<Map<string, number>> {
+    return lookupOr(async () => {
+      const form = new URLSearchParams({ sync_token: "*", resource_types: JSON.stringify(["notes"]) });
+      const res = await request<{ notes?: ApiNote[] }>("POST", "/sync", form);
+      if (!Array.isArray(res?.notes)) throw new Error("Todoist sync answered without notes");
+      const counts = new Map<string, number>();
+      for (const n of res.notes) {
+        if (n.is_deleted || !n.item_id) continue;
+        const id = String(n.item_id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      return counts;
+    }, new Map<string, number>());
+  }
+
+  /** Runs one sync command; a command Todoist refuses in `sync_status` throws. */
+  async function syncCommand(type: string, args: Record<string, unknown>): Promise<void> {
+    const uuid = randomUUID();
+    const form = new URLSearchParams({ commands: JSON.stringify([{ type, uuid, args }]) });
+    const res = await request<{ sync_status?: Record<string, unknown> }>("POST", "/sync", form);
+    const status = res?.sync_status?.[uuid];
+    if (status === "ok") return;
+    const reason =
+      status && typeof status === "object" && "error" in status ? String(status.error) : "no status";
+    throw new Error(scrub(`Todoist ${type} failed: ${reason}`, key));
+  }
+
+  const ensuredLabels = new Map<string, Promise<void>>();
+  /** Creates the personal label `name` unless it exists; once per provider (a failure retries). */
+  function ensureLabel(name: string): Promise<void> {
+    let found = ensuredLabels.get(name);
+    if (!found) {
+      found = (async () => {
+        const labels = await listAll<ApiLabel>("/labels", {});
+        if (!labels.some((l) => l.name === name)) await request<ApiLabel>("POST", "/labels", { name });
+      })();
+      found.catch(() => ensuredLabels.delete(name));
+      ensuredLabels.set(name, found);
+    }
+    return found;
   }
 
   const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
@@ -339,12 +500,33 @@ export function todoistProvider(
       for (const sectionId of sectionIds) {
         raw.push(...(await listAll<ApiTask>("/tasks", { project_id: projectId, section_id: sectionId })));
       }
-      const colors = raw.some((t) => t.labels?.length) ? await labelColors() : new Map<string, string>();
-      return raw.map((t) => toTask(t, colors));
+      const [colors, counts] = await Promise.all([
+        raw.some((t) => t.labels?.length) ? labelColors() : new Map<string, string>(),
+        commentCounts(),
+      ]);
+      return raw.map((t) => toTask(t, colors, counts));
     },
 
     async closeTask(id) {
       await request<void>("POST", `/tasks/${encodeURIComponent(id)}/close`);
+    },
+
+    async setDue(id, day) {
+      // dropRecurrence is enforced by the route (409 when removing a recurring todo's date without it).
+      if (day === null) return syncCommand("item_update", { id, due: null });
+      const task = await request<ApiTask>("GET", `/tasks/${encodeURIComponent(id)}`);
+      await syncCommand("item_update", { id, due: movedDue(task?.due, day) });
+    },
+
+    setLabel(id, label, on) {
+      return serializedLabelWrite(key, id, async () => {
+        const path = `/tasks/${encodeURIComponent(id)}`;
+        const labels = (await request<ApiTask>("GET", path))?.labels ?? [];
+        if (labels.includes(label) === on) return;
+        if (on) await ensureLabel(label);
+        const next = on ? [...labels, label] : labels.filter((l) => l !== label);
+        await request<ApiTask>("POST", path, { labels: next });
+      });
     },
 
     async listComments(taskId, projectId) {

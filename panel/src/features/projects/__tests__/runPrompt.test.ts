@@ -6,6 +6,8 @@ import {
   ARCHIVE_OBJECTIVE,
   archiveRunLine,
   explainRunLine,
+  plainRunLine,
+  todoAskObjective,
   composeRunLine,
   resolveObjective,
   runLineParts,
@@ -358,5 +360,45 @@ describe("todoRunObjective", () => {
     );
     // A blank first line counts as no description.
     expect(todoRunObjective("pavilio", { ...TASK, description: "  \nbody" })).toBe(objective);
+  });
+});
+
+describe("plainRunLine", () => {
+  it("plainRunLine sends the objective without the run loop", () => {
+    const ready = { name: "mine", command: "claude", runLoop: "/goal {prompt}", promptFlag: "" };
+    expect(plainRunLine(ready, "Explain it's done")).toBe(`claude 'Explain it'\\''s done'`);
+    expect(plainRunLine({ ...ready, command: "tool", promptFlag: "--prompt" }, "a\nb")).toBe(
+      "tool --prompt 'a b'",
+    );
+    // Same quoting as the Archive line.
+    const change = "2026-11-09-run-banner-archive-button";
+    expect(plainRunLine(ready, ARCHIVE_OBJECTIVE.replace("{change}", change))).toBe(
+      archiveRunLine(ready, change),
+    );
+    expect(plainRunLine({ name: "mine", command: "claude", runLoop: 'claude "/goal {prompt}"' }, "go")).toBeNull();
+    expect(plainRunLine({ name: "mine", command: "tool" }, "go")).toBeNull();
+  });
+});
+
+describe("todoAskObjective", () => {
+  it("todoAskObjective names the todo and the language", () => {
+    const task = {
+      id: "8123",
+      title: "Rotate key",
+      description: "ignored",
+      recurring: false,
+      priority: 1 as const,
+      commentCount: 0,
+      section: "",
+      labels: [],
+      url: "https://app.todoist.com/app/task/8123",
+    };
+    const body =
+      "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +
+      'pavilio Explain the todo "Rotate key" (Todoist task 8123: https://app.todoist.com/app/task/8123; ' +
+      "read its description and comments via the Todoist MCP) and check against the project's notes and code " +
+      "whether it is still current. Change nothing. End with one recommendation: close it, update it, or keep it.";
+    expect(todoAskObjective("pavilio", task, "pl")).toBe(`${body} Answer in Polish.`);
+    expect(todoAskObjective("pavilio", task, "en")).toBe(`${body} Answer in English.`);
   });
 });

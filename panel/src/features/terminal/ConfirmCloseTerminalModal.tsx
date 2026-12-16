@@ -1,21 +1,79 @@
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import type { TodoLink } from "../../../shared/api/terminal";
+import { CloseTaskDialog } from "./CloseTaskDialog";
+import { settleTaskTodo, taskTodoTitle } from "./taskTerminalTodo";
 
 export interface BulkCloseTarget {
-  sessions: { id: string; name: string; working: boolean }[];
+  /** `todo` marks a task terminal: closing it clears its todo's `in-progress`. */
+  sessions: { id: string; name: string; working: boolean; todo?: TodoLink }[];
   /** true for "Close others", false for "Close all". */
   others: boolean;
 }
 
 interface Props {
-  /** Single-session close (unchanged copy). */
-  session?: { id: string; name: string } | null;
+  /**
+   * Single-session close (unchanged copy). With a `todo` link (a task terminal) the
+   * `CloseTaskDialog` question replaces the plain confirmation.
+   */
+  session?: { id: string; name: string; todo?: TodoLink } | null;
   /** Bulk close — takes precedence over `session` when set. */
   bulk?: BulkCloseTarget | null;
   onCancel: () => void;
-  onConfirm: (ids: string[]) => void;
+  /**
+   * Kills the sessions and resolves with the ids that were actually killed. A task terminal's
+   * todo is settled only once its kill succeeded, so a failed kill leaves the todo as it was.
+   */
+  onConfirm: (ids: string[]) => Promise<readonly string[]>;
 }
 
-export function ConfirmCloseTerminalModal({
+/**
+ * The confirmation every panel close goes through. A single task terminal asks what happens to
+ * its todo instead; a bulk close keeps its one confirmation and clears `in-progress` on the todo
+ * of every task terminal it closes. A failed todo write alerts; the terminal closes regardless.
+ * The query cache is optional (read through the context, not `useQueryClient`): without one the
+ * writes still go out, only the cached todo list is not refreshed.
+ */
+export function ConfirmCloseTerminalModal(props: Props) {
+  const client = useContext(QueryClientContext);
+  const { session, bulk, onCancel, onConfirm } = props;
+
+  if (!bulk && session?.todo) {
+    const { id, name, todo } = session;
+    const title = taskTodoTitle(client, todo, name);
+    return (
+      <CloseTaskDialog
+        key={id}
+        title={title}
+        onCancel={onCancel}
+        onChoose={(choice) => {
+          void onConfirm([id]).then((killed) => {
+            if (killed.includes(id)) return settleTaskTodo(todo, title, choice, client);
+          });
+        }}
+      />
+    );
+  }
+
+  return (
+    <PlainConfirm
+      {...props}
+      onConfirm={(ids) => {
+        // Titles are read now, while the cached list still names every todo.
+        const tasks = (bulk?.sessions ?? []).flatMap((s) =>
+          s.todo && ids.includes(s.id) ? [{ id: s.id, todo: s.todo, title: taskTodoTitle(client, s.todo, s.name) }] : [],
+        );
+        const killing = onConfirm(ids);
+        void killing.then((killed) => {
+          for (const t of tasks) if (killed.includes(t.id)) void settleTaskTodo(t.todo, t.title, "clear", client);
+        });
+        return killing;
+      }}
+    />
+  );
+}
+
+function PlainConfirm({
   session = null,
   bulk = null,
   onCancel,
@@ -56,7 +114,7 @@ export function ConfirmCloseTerminalModal({
         // otherwise pressing Enter with Cancel focused would confirm.
         if (document.activeElement?.tagName === "BUTTON") return;
         e.preventDefault();
-        onConfirmRef.current(idsRef.current);
+        void onConfirmRef.current(idsRef.current);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -140,7 +198,7 @@ export function ConfirmCloseTerminalModal({
             autoFocus
             type="button"
             data-testid="confirm-close-terminal-confirm"
-            onClick={() => onConfirm(ids)}
+            onClick={() => void onConfirm(ids)}
             className="px-3 py-1.5 rounded-md text-[12.5px] font-semibold"
             style={{
               background: "var(--red, #f7768e)",

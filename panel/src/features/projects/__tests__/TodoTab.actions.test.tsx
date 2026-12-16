@@ -1,23 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLayoutEffect } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useLayoutEffect, type ReactElement } from "react";
+import { act, cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
 import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { TodoTab } from "../TodoTab";
-import { taskRunLine, todoRunObjective } from "../runPrompt";
+import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "../runPrompt";
+import { preferences } from "../../../preferences/declarations";
+import { __resetPreferenceStoreForTests, readPreference } from "../../../preferences/store";
+import { __resetSessionStoreForTests, refreshSessions } from "../../terminal/sessionStore";
+import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import { BLOCKED_TEXT, type ProjectLauncher } from "../useProjectLauncher";
-import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
 
-const launch = vi.fn(async (_line: string) => {});
+const launch = vi.fn(async (_line: string, _opts?: unknown) => {});
+const show = vi.fn((_project: string, _sessionId: string) => {});
 const launchProjects: string[] = [];
 vi.mock("../useLaunchRun", () => ({
   useLaunchRun: (project: string) => {
     launchProjects.push(project);
     return launch;
   },
+  useShowTerminal: () => show,
 }));
 
 let projectLauncher: ProjectLauncher;
@@ -25,6 +32,9 @@ vi.mock("../useProjectLauncher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useProjectLauncher")>()),
   useProjectLauncher: () => projectLauncher,
 }));
+
+/** Every render gets a fresh query cache, as the panel's one cache would hold. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 const PROJECT = "pavilio";
 
@@ -39,6 +49,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
   return {
     title: `Task ${over.id}`,
     description: "",
+    recurring: false,
     priority: 4,
     commentCount: 0,
     section: "workspace",
@@ -73,9 +84,19 @@ type Handler = (init?: RequestInit) => Response | Promise<Response>;
 let routes: Record<string, Handler>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
+let liveSessions: SessionMeta[];
+
 beforeEach(() => {
+  localStorage.clear();
+  __resetPreferenceStoreForTests();
+  __resetSessionStoreForTests();
   projectLauncher = pick(READY);
-  routes = { [`GET /api/todo/${PROJECT}`]: () => json(ok([ROTATE, ARCHIVE, SPIKE])) };
+  liveSessions = [];
+  routes = {
+    [`GET /api/todo/${PROJECT}`]: () => json(ok([ROTATE, ARCHIVE, SPIKE])),
+    "GET /api/terminal/sessions": () => json(liveSessions),
+    [`POST /api/todo/${PROJECT}/tasks/t1/progress`]: () => new Response(null, { status: 204 }),
+  };
   fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     const handler = routes[key];
@@ -88,7 +109,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  __resetSessionStoreForTests();
+  __resetPreferenceStoreForTests();
+  localStorage.clear();
   launch.mockClear();
+  show.mockClear();
   launchProjects.length = 0;
 });
 
@@ -106,7 +131,7 @@ describe("TodoTab actions", () => {
     expect(run.disabled).toBe(false);
     fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE)));
+    expect(launch.mock.calls[0]![0]).toBe(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)));
     expect(launchProjects.every((p) => p === PROJECT)).toBe(true);
   });
 
@@ -149,17 +174,21 @@ describe("TodoTab actions", () => {
     await screen.findAllByTestId("todo-row");
 
     fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
-    // Gone at once, before the server answers.
-    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
-    await waitFor(() => expect(calls(`POST /api/todo/${PROJECT}/tasks/t2/close`)).toHaveLength(1));
+    // Gone before the server answers (the cache notifies on the next tick).
+    await waitFor(() => expect(titles()).toEqual([ROTATE.title, SPIKE.title]));
+    expect(calls(`POST /api/todo/${PROJECT}/tasks/t2/close`)).toHaveLength(1);
 
     settle(json({ error: "Todoist is down" }, 502));
     // Back in its place, with the reason.
     await waitFor(() => expect(titles()).toEqual([ROTATE.title, ARCHIVE.title, SPIKE.title]));
     expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining("Todoist is down"));
 
-    // A close that succeeds keeps the row gone.
-    routes[`POST /api/todo/${PROJECT}/tasks/t2/close`] = () => new Response(null, { status: 204 });
+    // A close that succeeds keeps the row gone; the server stops listing it, and the settle-time
+    // refetch reads that.
+    routes[`POST /api/todo/${PROJECT}/tasks/t2/close`] = () => {
+      routes[`GET /api/todo/${PROJECT}`] = () => json(ok([ROTATE, SPIKE]));
+      return new Response(null, { status: 204 });
+    };
     fireEvent.click(within(row(ARCHIVE.title)).getByTestId("todo-close"));
     await waitFor(() => expect(calls(`POST /api/todo/${PROJECT}/tasks/t2/close`)).toHaveLength(2));
     await new Promise((r) => setTimeout(r, 0));
@@ -271,7 +300,13 @@ describe("TodoTab actions", () => {
     rerender(<View project={A} />);
     await waitFor(() => expect(calls(`GET /api/todo/${A}`)).toHaveLength(2));
     await screen.findAllByTestId("todo-row");
+    // The close is still in flight, so the row stays hidden and the count leaves it out.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
+    expect(countOf(A)).toBe("2");
 
+    // The close goes through: from now on Todoist no longer lists the task.
+    routes[`GET /api/todo/${A}`] = () => json(ok([ROTATE, SPIKE]));
     settle(new Response(null, { status: 204 }));
     await waitFor(() => expect(titles()).toEqual([ROTATE.title, SPIKE.title]));
     await waitFor(() => expect(countOf(A)).toBe("2"));
@@ -322,12 +357,13 @@ describe("TodoTab actions", () => {
       const { tabs } = useProjectTabs({ projectName: P, section: "todo", hasRepos: false, todoCount });
       return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
     }
-    let answerRefresh!: (r: Response) => void;
+    // Each GET after the first waits for the test to answer it, in order.
+    const answers: Array<(r: Response) => void> = [];
     let gets = 0;
     routes[`GET /api/todo/${P}`] = () => {
       gets += 1;
       if (gets === 1) return json(ok([ROTATE, ARCHIVE, SPIKE]));
-      return new Promise<Response>((r) => (answerRefresh = r));
+      return new Promise<Response>((r) => answers.push(r));
     };
     routes[`POST /api/todo/${P}/tasks/t2/close`] = () => new Response(null, { status: 204 });
     render(
@@ -353,8 +389,13 @@ describe("TodoTab actions", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(count()).toBe("2");
 
-    // The stale refresh answers with the task it read before the close.
-    answerRefresh(json(ok([ROTATE, ARCHIVE, SPIKE])));
+    // The stale refresh answers with the task it read before the close; the refetch the close
+    // settled with reads the list without it.
+    answers[0]!(json(ok([ROTATE, ARCHIVE, SPIKE])));
+    await waitFor(() => expect(gets).toBe(3));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
+    answers[1]!(json(ok([ROTATE, SPIKE])));
     await waitFor(() => expect((screen.getByTestId("todo-refresh") as HTMLButtonElement).disabled).toBe(false));
     expect(titles()).toEqual([ROTATE.title, SPIKE.title]);
     expect(count()).toBe("2");
@@ -441,25 +482,195 @@ describe("TodoTab actions", () => {
     expect(calls(`GET /api/todo/${PROJECT}/tasks/t1/comments`)).toHaveLength(1);
   });
 
-  it("offers the comment toggle at N = 0, since Todoist's count can be 0 with comments present", async () => {
-    // Seen live: note_count 0 while /comments returned two.
-    routes[`GET /api/todo/${PROJECT}/tasks/t2/comments`] = () =>
-      json([{ postedAt: "2026-12-15T10:00:00Z", content: "Hidden by the count" }]);
-    routes[`GET /api/todo/${PROJECT}/tasks/t3/comments`] = () => json([]);
+  it("offers no comment toggle at N = 0, since the count now comes from the sync notes", async () => {
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    expect(within(row(ROTATE.title)).getByTestId("todo-comments-toggle").textContent).toBe("💬 2");
+    expect(within(row(ARCHIVE.title)).queryByTestId("todo-comments-toggle")).toBeNull();
+    expect(within(row(SPIKE.title)).queryByTestId("todo-comments-toggle")).toBeNull();
+  });
+});
+
+/** A live session of `project`, a task terminal when `taskId` is given. */
+function session(id: string, name: string, project = PROJECT, taskId?: string): SessionMeta {
+  return {
+    id,
+    name,
+    project,
+    cwd: "/srv",
+    pid: 1,
+    createdAt: "2026-12-16T10:00:00Z",
+    ...(taskId ? { todo: { project, taskId } } : {}),
+  };
+}
+
+const IN_PROGRESS = { name: "in-progress", color: "#e5a50a" };
+const progressBodies = (id: string) =>
+  calls(`POST /api/todo/${PROJECT}/tasks/${id}/progress`).map(([, init]) =>
+    JSON.parse(String((init as RequestInit).body)),
+  );
+
+describe("TodoTab task terminals", () => {
+  it("run starts a plain-prompt task terminal named after the todo", async () => {
+    // One terminal already carries the todo's name in this project; one elsewhere does not count.
+    liveSessions = [session("s1", ROTATE.title), session("s2", `${ROTATE.title} (2)`, "other")];
+    // Todoist lists the label once it is written.
+    routes[`POST /api/todo/${PROJECT}/tasks/t1/progress`] = () => {
+      routes[`GET /api/todo/${PROJECT}`] = () => json(ok([{ ...ROTATE, labels: [IN_PROGRESS] }, ARCHIVE, SPIKE]));
+      return new Response(null, { status: 204 });
+    };
+    // The launch creates the linked terminal, which then reaches the session store.
+    launch.mockImplementationOnce(async () => {
+      liveSessions = [...liveSessions, session("s3", `${ROTATE.title} (2)`, PROJECT, ROTATE.id)];
+      await refreshSessions();
+    });
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+      name: `${ROTATE.title} (2)`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    // Marked in progress once the terminal is up.
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+    await waitFor(() => expect(within(row(ROTATE.title)).getByTestId("todo-run-spinner")).toBeTruthy());
+  });
+
+  it("run with goal uses the launcher run loop", async () => {
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
 
-    const toggle = within(row(ARCHIVE.title)).getByTestId("todo-comments-toggle");
-    // No number when the count is 0.
-    expect(toggle.textContent).toBe("💬");
-    fireEvent.click(toggle);
-    const list = await within(row(ARCHIVE.title)).findByTestId("todo-comments");
-    await waitFor(() =>
-      expect(within(list).getByTestId("todo-comment-content").textContent).toBe("Hidden by the count"),
-    );
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-goal"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+      name: ROTATE.title,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+  });
 
-    fireEvent.click(within(row(SPIKE.title)).getByTestId("todo-comments-toggle"));
-    const empty = await within(row(SPIKE.title)).findByTestId("todo-comments");
-    await waitFor(() => expect(empty.textContent).toBe("No comments."));
+  it("ask starts a linked terminal in the stories language", async () => {
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask-item-pl"));
+    expect(readPreference(preferences.storyLanguage)).toBe("pl");
+    expect(launch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoAskObjective(PROJECT, ROTATE, "pl")), {
+      name: `? ${ROTATE.title}`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+  });
+
+  it("the spinning run focuses the live task terminal", async () => {
+    const running = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
+    // A task terminal of another todo, and this todo's.
+    liveSessions = [session("s1", "Archive pareto-06", PROJECT, ARCHIVE.id), session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    expect(show).toHaveBeenCalledWith(PROJECT, "s9");
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-item-again")).toBeNull();
+    expect(progressBodies(ROTATE.id)).toEqual([]);
+  });
+
+  it("a labelled todo without a live terminal shows a plain Run with Clear in progress", async () => {
+    const labelled = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([labelled, ARCHIVE]));
+    // Only another todo's task terminal is open — and, in another project, a task
+    // terminal for a todo with the same task id, which is not this todo's.
+    liveSessions = [
+      session("s1", "Archive pareto-06", PROJECT, ARCHIVE.id),
+      session("s7", ROTATE.title, "other", ROTATE.id),
+    ];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    const run = within(row(ROTATE.title)).getByTestId("todo-run");
+    expect(run.textContent).toBe("▶ Run");
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    // The label still shows on the card.
+    expect(within(row(ROTATE.title)).getAllByTestId("todo-label").map((l) => l.textContent)).toEqual([
+      "◆in-progress",
+    ]);
+
+    // The menu offers Clear in progress beside the two runs.
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-plain")).toBeTruthy();
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-item-goal")).toBeTruthy();
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-clear"));
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: false }]));
+
+    // The main part starts a new task terminal; nothing is focused.
+    fireEvent.click(run);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(show).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, labelled)), {
+      name: ROTATE.title,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+  });
+
+  it("a live linked terminal spins Run even without the label", async () => {
+    liveSessions = [session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    expect(within(row(ROTATE.title)).getByTestId("todo-run").textContent).toBe("Running");
+    expect(within(row(ARCHIVE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    expect(show).toHaveBeenCalledWith(PROJECT, "s9");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("the spinner follows the linked terminal opening and closing", async () => {
+    const labelled = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([labelled, ARCHIVE]));
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+
+    liveSessions = [session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    await act(() => refreshSessions());
+    expect(within(row(ROTATE.title)).getByTestId("todo-run-spinner")).toBeTruthy();
+
+    liveSessions = [];
+    await act(() => refreshSessions());
+    expect(within(row(ROTATE.title)).queryByTestId("todo-run-spinner")).toBeNull();
+    expect(within(row(ROTATE.title)).getByTestId("todo-run").textContent).toBe("▶ Run");
+  });
+
+  it("a failed label write keeps the terminal and alerts", async () => {
+    routes[`POST /api/todo/${PROJECT}/tasks/t1/progress`] = () => json({ error: "Todoist is down" }, 502);
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    const alert = await within(row(ROTATE.title)).findByTestId("todo-card-alert");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("not marked in progress");
+    expect(alert.textContent).toContain("Todoist is down");
+    // The run itself started: no run error, and nothing closes the terminal.
+    expect(screen.queryByTestId("todo-run-error")).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
+    // No label: the card says not in progress.
+    expect(within(row(ROTATE.title)).queryAllByTestId("todo-label")).toEqual([]);
   });
 });

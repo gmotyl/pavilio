@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderUi, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
 import { installMatchMedia } from "../../../test-utils";
 import { makeSpeech, synthMock } from "../../speech/__tests__/speech.harness";
 import type { AnswerWaitingPort, SpeechHost } from "../../speech/useSpeechHost";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** ProjectView reads the todo count from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 /**
  * A project tab's page speech row is drawn in the host ProjectView mounts in

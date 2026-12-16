@@ -1,4 +1,13 @@
 import { Router, type Response } from "express";
+import {
+  dueBody,
+  progressBody,
+  type TodoCommentsResponse,
+  type TodoListResponse,
+  type TodoTask,
+} from "../../shared/api/todo.js";
+import { parseBody } from "../lib/api/parse-body.js";
+import { localISODate } from "../lib/dateLocal.js";
 import { isProjectDir } from "../lib/project-dir.js";
 import { projectGroup } from "../lib/projects/group.js";
 import {
@@ -11,11 +20,11 @@ import {
 } from "../lib/todo/convention.js";
 import { readTodoKey } from "../lib/todo/mcpKey.js";
 import {
+  IN_PROGRESS_LABEL,
   TodoAuthError,
   compareTodos,
   todoistProvider,
   type TodoProvider,
-  type TodoTask,
 } from "../lib/todo/provider.js";
 
 /**
@@ -24,8 +33,14 @@ import {
  *
  *   GET  /:project                      → { status: "ok", writeSection, sectionUrl, sections, tasks, warning? }
  *                                          | { status: "unconfigured" | "rejected" }
- *   POST /:project/tasks/:id/close      → 204 | 404 (not in the read set) | 401 { status: "rejected" }
+ *   POST /:project/tasks/:id/close      → 204 | 404 (not in the read set)
  *   GET  /:project/tasks/:id/comments   → TodoComment[] | 404
+ *   POST /:project/tasks/:id/due        { day, dropRecurrence? } → 204 | 400 | 404
+ *                                          | 409 (`none` on a recurring todo without dropRecurrence)
+ *   POST /:project/tasks/:id/progress   { on } → 204 | 400 | 404
+ *
+ * Every task route also answers 401 { status: "unconfigured" } when no key is set, 401
+ * { status: "rejected" } when Todoist refuses the key, and 502 { error } for any other failure.
  *
  * Task routes only look the Todoist project up; they never create anything.
  */
@@ -36,16 +51,12 @@ export interface TodoRouterOptions {
   workspaceRoot: string;
   projectsDir: string;
   providerFactory?: TodoProviderFactory;
+  /** The clock "today" and "tomorrow" are read from (server local time). */
+  now?: () => Date;
 }
 
-interface ReadSet {
-  writeSection: string;
-  /** The Todoist link the empty state's "Open section in Todoist" opens. */
-  sectionUrl: string;
-  sections: string[];
-  tasks: TodoTask[];
-  warning?: string;
-}
+/** The `ok` list answer without its status; `sectionUrl` is what "Open section in Todoist" opens. */
+type ReadSet = Omit<Extract<TodoListResponse, { status: "ok" }>, "status">;
 
 /** A read set and the id of the Todoist project it was read from. */
 interface Loaded {
@@ -123,6 +134,7 @@ function sendFailure(res: Response, err: unknown, key: string, authStatus: numbe
 export function createTodoRouter(options: TodoRouterOptions): Router {
   const { workspaceRoot, projectsDir } = options;
   const factory = options.providerFactory ?? ((key: string) => todoistProvider(key));
+  const now = options.now ?? (() => new Date());
   const router = Router();
 
   /** The project's group, or undefined when it is not a live project (after answering 404). */
@@ -139,10 +151,10 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
     const found = resolveProject(project, res);
     if (!found) return;
     const key = readTodoKey(workspaceRoot);
-    if (!key) return res.json({ status: "unconfigured" });
+    if (!key) return res.json({ status: "unconfigured" } satisfies TodoListResponse);
     try {
       const { set } = await loadReadSet(factory(key), project, found.group, true);
-      res.json({ status: "ok", ...set });
+      res.json({ status: "ok", ...set } satisfies TodoListResponse);
     } catch (err) {
       sendFailure(res, err, key, 200);
     }
@@ -150,7 +162,13 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
 
   /** Runs `action` on a task of the project's read set; 404 for any other task. */
   function taskRoute(
-    action: (provider: TodoProvider, id: string, projectId: string, res: Response) => Promise<void>,
+    action: (
+      provider: TodoProvider,
+      id: string,
+      projectId: string,
+      res: Response,
+      task: TodoTask,
+    ) => Promise<void>,
   ) {
     return async (req: { params: Record<string, string> }, res: Response) => {
       const { project, id } = req.params;
@@ -161,10 +179,11 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
       try {
         const provider = factory(key);
         const loaded = await loadReadSet(provider, project, found.group, false);
-        if (!loaded?.set.tasks.some((t) => t.id === id)) {
+        const task = loaded?.set.tasks.find((t) => t.id === id);
+        if (!loaded || !task) {
           return void res.status(404).json({ error: `Task ${id} is not a todo of ${project}` });
         }
-        await action(provider, id, loaded.projectId, res);
+        await action(provider, id, loaded.projectId, res, task);
       } catch (err) {
         sendFailure(res, err, key, 401);
       }
@@ -182,9 +201,40 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
   router.get(
     "/:project/tasks/:id/comments",
     taskRoute(async (provider, id, projectId, res) => {
-      res.json(await provider.listComments(id, projectId));
+      res.json((await provider.listComments(id, projectId)) satisfies TodoCommentsResponse);
     }),
   );
 
+  router.post("/:project/tasks/:id/due", async (req, res) => {
+    const body = parseBody(dueBody, req, res);
+    if (!body) return;
+    const dropRecurrence = body.dropRecurrence ?? false;
+    await taskRoute(async (provider, id, _projectId, res, task) => {
+      if (body.day === "none" && task.recurring && !dropRecurrence) {
+        return void res
+          .status(409)
+          .json({ error: "Removing the date ends the recurrence; resend with dropRecurrence" });
+      }
+      await provider.setDue(id, localDay(body.day, now()), { dropRecurrence });
+      res.status(204).end();
+    })(req, res);
+  });
+
+  router.post("/:project/tasks/:id/progress", async (req, res) => {
+    const body = parseBody(progressBody, req, res);
+    if (!body) return;
+    await taskRoute(async (provider, id, _projectId, res) => {
+      await provider.setLabel(id, IN_PROGRESS_LABEL, body.on);
+      res.status(204).end();
+    })(req, res);
+  });
+
   return router;
+}
+
+/** The local `YYYY-MM-DD` of "today" / "tomorrow" on `now`'s calendar; `none` is null. */
+function localDay(day: "today" | "tomorrow" | "none", now: Date): string | null {
+  if (day === "none") return null;
+  const offset = day === "tomorrow" ? 1 : 0;
+  return localISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset));
 }

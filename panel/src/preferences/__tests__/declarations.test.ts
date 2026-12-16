@@ -66,6 +66,7 @@ const PORTABLE = [
   "terminal.maximized",
   "time.form.resetAutoOnSave",
   "time.report",
+  "todo.view",
   "wiki.sessionStartIngest",
   "wiki.writerModel",
 ];
@@ -276,6 +277,7 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
     { period: "this-week", format: "text", detail: "detailed" },
     "project",
   ],
+  ["todo.view", "list", "global"],
   // On unless the user opts out: design.md's Cost section names `false` as the escape hatch.
   ["wiki.sessionStartIngest", true, "global"],
   ["wiki.writerModel", "haiku", "global"],
@@ -686,6 +688,19 @@ describe("the wiki's preferences", () => {
     expect(model.default).toBe("haiku");
     expect(preferences.wikiSessionStartIngest).toBe(ingest);
     expect(preferences.wikiWriterModel).toBe(model);
+  });
+});
+
+describe("the Todo tab's view", () => {
+  it("todo.view defaults to list", () => {
+    // A machine preference (design.md D10): global, in the machine's preferences file.
+    const view = keyOf("todo.view");
+    expect(view).toBe(preferences.todoView);
+    expect(view.scope).toBe("global");
+    expect(view.portable).toBe(true);
+    expect(view.default).toBe("list");
+    expect(readPreference(preferences.todoView)).toBe("list");
+    expect(view.codec.parse("columns")).toBe("columns");
   });
 });
 

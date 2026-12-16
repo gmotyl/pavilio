@@ -174,6 +174,18 @@ describe("TerminalLayoutGrid — confirm close flow", () => {
     expect(onExit).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
+
+  it("a task session's × asks about its todo instead of the plain confirmation", () => {
+    const onExit = vi.fn();
+    const task = makeSession({ id: "t1", name: "Rotate key", todo: { project: "motyl", taskId: "x1" } });
+    renderGrid({ sessions: [task], focusedId: task.id, onExit });
+
+    fireEvent.click(screen.getAllByTitle("Kill session")[0]);
+
+    expect(screen.getByRole("dialog", { name: "Close the task too?" })).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onExit).not.toHaveBeenCalled();
+  });
 });
 
 describe("TerminalLayoutGrid — viewport reader (printer button + Cmd/Ctrl+U)", () => {

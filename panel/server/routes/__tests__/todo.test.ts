@@ -27,6 +27,7 @@ function task(id: string, title: string, section: string): TodoTask {
     id,
     title,
     description: "",
+    recurring: false,
     priority: 4,
     commentCount: 0,
     section,
@@ -63,6 +64,8 @@ function fakeProvider(opts: {
     listSections: vi.fn<TodoProvider["listSections"]>(async () => [...sections]),
     listTasks: vi.fn<TodoProvider["listTasks"]>(async (_p, ids) => ids.flatMap((id) => tasks[id] ?? [])),
     closeTask: vi.fn<TodoProvider["closeTask"]>(async () => {}),
+    setDue: vi.fn<TodoProvider["setDue"]>(async () => {}),
+    setLabel: vi.fn<TodoProvider["setLabel"]>(async () => {}),
     listComments: vi.fn<TodoProvider["listComments"]>(async () => [
       { author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" },
     ]),
@@ -70,10 +73,10 @@ function fakeProvider(opts: {
   return provider;
 }
 
-function appWith(provider: TodoProvider) {
+function appWith(provider: TodoProvider, now?: () => Date) {
   const factory = vi.fn<TodoProviderFactory>(() => provider);
   const app = makeApp(
-    createTodoRouter({ workspaceRoot: ws.root(), projectsDir: ws.dir(), providerFactory: factory }),
+    createTodoRouter({ workspaceRoot: ws.root(), projectsDir: ws.dir(), providerFactory: factory, now }),
     "/api/todo",
   );
   return { app, factory };
@@ -219,7 +222,8 @@ describe("todo routes", () => {
     const res = await request(app).get("/api/todo/pavilio");
     expect(res.body.status).toBe("ok");
     expect(calls.filter((c) => c === "GET /sections")).toHaveLength(1);
-    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    // Nothing is created; the sync notes read is a POST by API design.
+    expect(calls.filter((c) => c.startsWith("POST") && c !== "POST /sync")).toEqual([]);
   });
 
   it("ensures the write section and warns when that fails", async () => {
@@ -319,5 +323,139 @@ describe("todo routes", () => {
     bodies.push(rejected.text);
 
     for (const body of bodies) expect(body).not.toContain(KEY);
+  });
+
+  describe("due route", () => {
+    /** Task 1 is a plain todo, task 2 a recurring one; both in pavilio's read set. */
+    function dueProvider() {
+      return fakeProvider({
+        tasks: {
+          "s-ws": [task("1", "[pavilio] A", "workspace"), task("3", "[ai-server-agent] C", "workspace")],
+          "s-pv": [{ ...task("2", "[pavilio] B", "pavilio"), recurring: true }],
+        },
+      });
+    }
+
+    it("due route maps today and tomorrow to local dates", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = dueProvider();
+      // 23:30 local on the last day of the year: tomorrow rolls the month and the year.
+      const { app } = appWith(provider, () => new Date(2026, 11, 31, 23, 30));
+      const today = await request(app).post("/api/todo/pavilio/tasks/1/due").send({ day: "today" });
+      expect(today.status).toBe(204);
+      expect(provider.setDue).toHaveBeenLastCalledWith("1", "2026-12-31", { dropRecurrence: false });
+      const tomorrow = await request(app).post("/api/todo/pavilio/tasks/2/due").send({ day: "tomorrow" });
+      expect(tomorrow.status).toBe(204);
+      expect(provider.setDue).toHaveBeenLastCalledWith("2", "2027-01-01", { dropRecurrence: false });
+      const none = await request(app).post("/api/todo/pavilio/tasks/1/due").send({ day: "none" });
+      expect(none.status).toBe(204);
+      expect(provider.setDue).toHaveBeenLastCalledWith("1", null, { dropRecurrence: false });
+
+      const rejecting = dueProvider();
+      rejecting.setDue.mockRejectedValue(new TodoAuthError("rejected"));
+      const rejected = await request(appWith(rejecting).app)
+        .post("/api/todo/pavilio/tasks/1/due")
+        .send({ day: "today" });
+      expect(rejected.status).toBe(401);
+      expect(rejected.body).toEqual({ status: "rejected" });
+    });
+
+    it("due route answers 409 for none on a recurring todo without dropRecurrence", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = dueProvider();
+      const { app } = appWith(provider);
+      const refused = await request(app).post("/api/todo/pavilio/tasks/2/due").send({ day: "none" });
+      expect(refused.status).toBe(409);
+      expect(provider.setDue).not.toHaveBeenCalled();
+
+      const dropped = await request(app)
+        .post("/api/todo/pavilio/tasks/2/due")
+        .send({ day: "none", dropRecurrence: true });
+      expect(dropped.status).toBe(204);
+      expect(provider.setDue).toHaveBeenCalledWith("2", null, { dropRecurrence: true });
+    });
+
+    it("due route answers 404 outside the read set", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = dueProvider();
+      const { app } = appWith(provider);
+      expect((await request(app).post("/api/todo/pavilio/tasks/3/due").send({ day: "today" })).status).toBe(404);
+      expect((await request(app).post("/api/todo/pavilio/tasks/999/due").send({ day: "today" })).status).toBe(404);
+      expect((await request(app).post("/api/todo/nope/tasks/1/due").send({ day: "today" })).status).toBe(404);
+      expect(provider.setDue).not.toHaveBeenCalled();
+    });
+
+    it("due route answers 400 for a malformed body", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = dueProvider();
+      const { app, factory } = appWith(provider);
+      const badDay = await request(app).post("/api/todo/pavilio/tasks/1/due").send({ day: "yesterday" });
+      expect(badDay.status).toBe(400);
+      expect(badDay.body.error).toMatch(/day must be/);
+      const badFlag = await request(app)
+        .post("/api/todo/pavilio/tasks/2/due")
+        .send({ day: "none", dropRecurrence: "yes" });
+      expect(badFlag.status).toBe(400);
+      expect((await request(app).post("/api/todo/pavilio/tasks/1/due")).status).toBe(400);
+      expect(factory).not.toHaveBeenCalled();
+      expect(provider.setDue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("progress route", () => {
+    function progressProvider() {
+      return fakeProvider({
+        tasks: { "s-ws": [task("1", "[pavilio] A", "workspace"), task("3", "[ai-server-agent] C", "workspace")] },
+      });
+    }
+
+    it("progress route sets and clears the in-progress label", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = progressProvider();
+      const { app } = appWith(provider);
+      const on = await request(app).post("/api/todo/pavilio/tasks/1/progress").send({ on: true });
+      expect(on.status).toBe(204);
+      expect(provider.setLabel).toHaveBeenLastCalledWith("1", "in-progress", true);
+      const off = await request(app).post("/api/todo/pavilio/tasks/1/progress").send({ on: false });
+      expect(off.status).toBe(204);
+      expect(provider.setLabel).toHaveBeenLastCalledWith("1", "in-progress", false);
+
+      const rejecting = progressProvider();
+      rejecting.setLabel.mockRejectedValue(new TodoAuthError("rejected"));
+      const rejected = await request(appWith(rejecting).app)
+        .post("/api/todo/pavilio/tasks/1/progress")
+        .send({ on: true });
+      expect(rejected.status).toBe(401);
+      expect(rejected.body).toEqual({ status: "rejected" });
+    });
+
+    it("progress route answers 404 outside the read set", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = progressProvider();
+      const { app } = appWith(provider);
+      expect((await request(app).post("/api/todo/pavilio/tasks/3/progress").send({ on: true })).status).toBe(404);
+      expect((await request(app).post("/api/todo/pavilio/tasks/999/progress").send({ on: true })).status).toBe(404);
+      expect((await request(app).post("/api/todo/nope/tasks/1/progress").send({ on: true })).status).toBe(404);
+      expect(provider.setLabel).not.toHaveBeenCalled();
+    });
+
+    it("progress route answers 400 for a malformed body", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = progressProvider();
+      const { app, factory } = appWith(provider);
+      const bad = await request(app).post("/api/todo/pavilio/tasks/1/progress").send({ on: "yes" });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toMatch(/on must be a boolean/);
+      expect((await request(app).post("/api/todo/pavilio/tasks/1/progress")).status).toBe(400);
+      expect(factory).not.toHaveBeenCalled();
+      expect(provider.setLabel).not.toHaveBeenCalled();
+    });
   });
 });

@@ -9,7 +9,7 @@
  *   (b) ProjectRedirect redirects to stored path
  *   (c) per-project isolation
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { render as renderUi, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
 import ProjectRedirect from "../ProjectRedirect";
@@ -17,6 +17,11 @@ import ProjectView from "../ProjectView";
 import { useLastPath } from "../../shell/useLastPath";
 import { readLastPath, writeLastPath } from "../../shell/lastPath";
 import { jsonResponse, stubFetch } from "../../../test-utils";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** ProjectView reads the todo count from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 /** Minimal stand-in for ProjectView: just calls useLastPath so storage is written. */
 function FakeProjectView() {

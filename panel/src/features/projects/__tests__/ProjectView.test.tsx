@@ -1,11 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useContext } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render as renderUi, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import ProjectView from "../ProjectView";
 import { FloatingActionProvider } from "../../shell/Layout";
 import { FloatingActionContext } from "../../shell/Layout/FloatingActionProvider";
 import { mockFetchResponses } from "../../../test-utils";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** ProjectView reads the todo count from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 // The repos tab is covered by its own suite; here it only has to mount, unless a test asks for the real one.
 let realReposTab = false;

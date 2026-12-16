@@ -28,7 +28,7 @@ export async function createTerminalSession(
     const res = await fetch("/api/terminal/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: opts.cwd, name, project }),
+      body: JSON.stringify({ cwd: opts.cwd, name, project, todo: opts.todo }),
     });
     if (!res.ok) return null;
     created = (await res.json()) as SessionMeta;

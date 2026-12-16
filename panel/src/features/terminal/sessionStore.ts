@@ -24,14 +24,23 @@ function notify(listener: Listener): void {
   }
 }
 
+/** By value: every payload carries a fresh `todo` object, so `===` would never hold. */
+function sameTodo(a: SessionMeta["todo"], b: SessionMeta["todo"]): boolean {
+  if (!a || !b) return a === b;
+  return a.project === b.project && a.taskId === b.taskId;
+}
+
 /**
- * Shallow per-field, because every `SessionMeta` field is a primitive — and
- * generic over the keys so a field added later is compared too.
+ * Shallow per-field, because every `SessionMeta` field is a primitive except
+ * `todo`, which is compared by value — and generic over the keys so a field
+ * added later is compared too (a new object field must get its own case here).
  */
 function sameSession(a: SessionMeta, b: SessionMeta): boolean {
   const keys = Object.keys(a) as (keyof SessionMeta)[];
   if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => a[key] === b[key]);
+  return keys.every((key) =>
+    key === "todo" ? sameTodo(a.todo, b.todo) : a[key] === b[key],
+  );
 }
 
 /**

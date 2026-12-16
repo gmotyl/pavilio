@@ -116,6 +116,17 @@ describe("startTaskRun", () => {
     expect("runAsUser" in body).toBe(false);
   });
 
+  it("startTaskRun creates the session with the given name and todo", async () => {
+    const todo = { project: "pavilio", taskId: "6j9g" };
+    const run = startTaskRun({ project: "pavilio", runLine: RUN_LINE, name: "fix the board", todo });
+    await openSocket("new-1");
+    await run;
+
+    const body = JSON.parse(postCalls()[0][1].body as string);
+    expect(body.name).toBe("fix the board");
+    expect(body.todo).toEqual(todo);
+  });
+
   it("writes the run line to the new session only", async () => {
     const run = startTaskRun({ project: "pavilio", runLine: RUN_LINE });
     await openSocket("new-1");

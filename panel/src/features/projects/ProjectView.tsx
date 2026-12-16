@@ -17,7 +17,7 @@ import { useMockupDrop } from "./useMockupImport";
 import ContextTab from "./ContextTab";
 import PlansTab from "./PlansTab";
 import { TodoTab } from "./TodoTab";
-import { useTodoCount } from "./useTodo";
+import { useTodoCount } from "./useTodoList";
 import WikiTab from "./WikiTab";
 import ReviewRules from "../qa/ReviewRules";
 import { SPECIAL_SECTIONS } from "./sections";

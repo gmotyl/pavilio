@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { __resetSessionStoreForTests } from "../../terminal/sessionStore";
+import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
 import { TodoTab } from "../TodoTab";
 import { TODOIST_SETUP_PROMPT } from "../todoPrompt";
-import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodo";
+import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
 
@@ -11,6 +14,9 @@ vi.mock("../../../lib/clipboard", () => ({
   copyToClipboard: vi.fn(async () => true),
 }));
 import { copyToClipboard } from "../../../lib/clipboard";
+
+/** Every render gets a fresh query cache, as the panel's one cache would hold. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 const PROJECT = "pavilio";
 // Due dates in the current year show without one; fixtures follow the clock so this stays true.
@@ -20,6 +26,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
   return {
     title: `Task ${over.id}`,
     description: "",
+    recurring: false,
     priority: 4,
     commentCount: 0,
     section: "workspace",
@@ -70,6 +77,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 /** Answers for `GET /api/todo/pavilio`, one per call; the last one repeats. */
 let answers: Array<() => Response | Promise<Response>>;
 let fetchMock: ReturnType<typeof vi.fn>;
+/** The list GETs so far; the tab also reads the shared session list for Run and Ask. */
+const listGets = () => fetchMock.mock.calls.filter(([url]) => String(url) === `/api/todo/${PROJECT}`).length;
 
 beforeEach(() => {
   answers = [];
@@ -85,6 +94,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  __resetSessionStoreForTests();
   vi.mocked(copyToClipboard).mockClear();
 });
 
@@ -121,23 +131,34 @@ describe("TodoTab", () => {
     expect(link.textContent).toBe("Todo3");
   });
 
-  it("renders the header with source chips and refresh", async () => {
+  it("header has the view switch and no section pills", async () => {
     answers = [() => json(ok([ROTATE]))];
     renderTab();
     await screen.findAllByTestId("todo-row");
     const header = screen.getByTestId("todo-header");
     expect(within(header).getByTestId("todo-source").textContent).toBe("Todoist · Pavilio");
-    expect(within(header).getAllByTestId("todo-chip").map((c) => c.textContent)).toEqual(["workspace", "pavilio"]);
+    // The sections the list reads are no longer shown as pills.
+    expect(within(header).queryAllByTestId("todo-chip")).toHaveLength(0);
+    expect(header.textContent).not.toContain("workspace");
+
+    const view = within(header).getByRole("group", { name: "View" });
+    const options = within(view).getAllByRole("button");
+    expect(options.map((b) => b.textContent)).toEqual(["List", "Columns"]);
+    // Nothing stored: List.
+    expect(options.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+
     const refresh = within(header).getByRole("button", { name: "Refresh" });
     expect(refresh.textContent).toBe("↻ Refresh");
+    // Order as in the mockup: source, view switch, refresh.
+    expect(header.lastElementChild).toBe(refresh);
 
     answers = [() => json(ok([ROTATE, SPIKE]))];
     fireEvent.click(refresh);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(listGets()).toBe(2);
   });
 
-  it("renders priority dot, stripped title, description line, due label and section", async () => {
+  it("renders priority dot, stripped title, markdown description and due label", async () => {
     answers = [() => json(ok([ROTATE, ARCHIVE, SPIKE, LATER]))];
     renderTab();
     await screen.findAllByTestId("todo-row");
@@ -154,11 +175,10 @@ describe("TodoTab", () => {
     // Title as the server sent it (prefix already stripped).
     expect(within(r1!).getByTestId("todo-title").textContent).toBe(ROTATE.title);
 
-    // Description: only the first line, ellipsised by CSS.
+    // Description: the whole text as markdown; none at all when the todo has none.
     const desc = within(r1!).getByTestId("todo-desc");
-    expect(desc.textContent).toBe("Check whether .mcp.json reaches the public repo.");
-    expect(desc.className).toContain("truncate");
-    expect(within(r3!).getByTestId("todo-desc").textContent).toBe("—");
+    expect(desc.textContent).toBe("Check whether .mcp.json reaches the public repo.\nSecond line stays hidden.");
+    expect(within(r3!).queryByTestId("todo-desc")).toBeNull();
 
     // Due: overdue red, today green, otherwise the date, or "No date".
     const due = (r: HTMLElement) => within(r).getByTestId("todo-due");
@@ -170,21 +190,18 @@ describe("TodoTab", () => {
     expect(due(r4!).textContent).toBe("Dec 24");
     expect(due(r4!).style.color).toBe("");
 
-    // Source section.
-    expect(within(r1!).getByTestId("todo-section").textContent).toBe("workspace");
-    expect(within(r3!).getByTestId("todo-section").textContent).toBe("pavilio");
+    // The source section is not on the card (mockup).
+    expect(within(r1!).queryByTestId("todo-section")).toBeNull();
   });
 
-  it("orders actions Run, Close, Open", async () => {
+  it("orders actions Run, Ask, Close, Open", async () => {
     answers = [() => json(ok([ROTATE]))];
     renderTab();
     const [row] = await screen.findAllByTestId("todo-row");
     const actions = within(row!).getByTestId("todo-actions");
-    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run", "✓ Close", "Open ↗"]);
-    // The row wraps; at ≤520px the actions take their own full-width line, right-aligned.
-    expect(row!.className).toContain("flex-wrap");
-    expect(actions.className).toContain("max-[520px]:w-full");
-    expect(actions.className).toContain("max-[520px]:justify-end");
+    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run▾", "? Ask · EN▾", "✕", "↗ Open"]);
+    // The actions wrap onto more lines in a narrow pane.
+    expect(actions.className).toContain("flex-wrap");
   });
 
   it("keeps response order", async () => {
@@ -287,14 +304,14 @@ describe("TodoTab", () => {
     renderTab();
     await screen.findAllByTestId("todo-row");
     const [r1, r2] = rows();
-    expect(within(r1!).getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["important", "next"]);
+    expect(within(r1!).getAllByTestId("todo-label").map((l) => l.textContent)).toEqual(["◆important", "◆next"]);
     expect(within(r2!).queryAllByTestId("todo-label")).toHaveLength(0);
-    // A coloured label carries its Todoist colour (icon and name); an uncoloured one stays neutral.
+    // A coloured label carries its Todoist colour (glyph and name); an uncoloured one stays neutral.
     const [coloured, neutral] = within(r1!).getAllByTestId("todo-label");
     expect(coloured!.style.color).toBe("rgb(224, 81, 148)");
-    expect(coloured!.querySelector("svg")).not.toBeNull();
+    expect(within(coloured!).getByTestId("todo-label-glyph").textContent).toBe("◆");
     expect(neutral!.style.color).toBe("");
-    expect(neutral!.querySelector("svg")).not.toBeNull();
+    expect(within(neutral!).getByTestId("todo-label-glyph").textContent).toBe("◆");
   });
 
   it("explains a rejected key differently from a missing one", async () => {
@@ -321,7 +338,7 @@ describe("TodoTab", () => {
     fireEvent.click(refresh);
     // A key added later loads the list without a panel restart.
     await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(listGets()).toBe(2);
     expect(screen.queryByTestId("todo-notice")).toBeNull();
   });
 

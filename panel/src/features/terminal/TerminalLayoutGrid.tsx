@@ -23,6 +23,7 @@ import { CellSpeakButton } from "./CellSpeakButton";
 import { dismissAttentionOnArrival } from "./attentionArrival";
 import { CellSpeechControlsToggle } from "./CellSpeechControlsToggle";
 import { ConfirmCloseTerminalModal } from "./ConfirmCloseTerminalModal";
+import { killedOf } from "./bulkCloseTargets";
 import { useSessionContextMenu } from "./SessionContextMenu";
 import { TerminalViewportModal } from "./TerminalViewportModal";
 import { visibleSessionId } from "./visibleSession";
@@ -191,11 +192,15 @@ export function TerminalLayoutGrid({
     <>
     {sessionMenu.element}
     <ConfirmCloseTerminalModal
-      session={pendingSession ? { id: pendingSession.id, name: pendingSession.name } : null}
+      session={
+        pendingSession
+          ? { id: pendingSession.id, name: pendingSession.name, todo: pendingSession.todo }
+          : null
+      }
       onCancel={() => setPendingCloseId(null)}
       onConfirm={(ids) => {
-        ids.forEach((id) => onExit(id));
         setPendingCloseId(null);
+        return killedOf(ids, onExit);
       }}
     />
     </>

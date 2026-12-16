@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import express, { type Express } from "express";
+import { isApiPath } from "./api-path.js";
 
 /**
  * Where `vite build` puts hashed chunks inside the bundle (Vite's default
@@ -47,7 +48,7 @@ export function mountStaticFrontend(app: Express, distDir: string): void {
     // An unknown /api path must 404 rather than answer with the app shell —
     // API routers are mounted before this, so anything left here is unmatched.
     // `/api` itself counts; `/apifoo` does not — that is a legitimate SPA route.
-    if (req.path === "/api" || req.path.startsWith("/api/")) {
+    if (isApiPath(req.path)) {
       next();
       return;
     }

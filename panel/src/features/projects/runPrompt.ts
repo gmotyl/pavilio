@@ -8,6 +8,7 @@
  * variables (this change, this file, this project) and the launcher's wrapper.
  */
 
+import type { TodoTask } from "../../../shared/api/todo";
 import type { StoryLanguage, TerminalLauncher } from "../../preferences/declarations";
 import { resolveRunLoop } from "../agents/launcherRunLoop";
 
@@ -141,6 +142,19 @@ export function taskRunLine(launcher: TerminalLauncher, objective: string): stri
 }
 
 /**
+ * The line a plain run types for `launcher`: `command [promptFlag] '<objective>'` — the
+ * objective as the start prompt on its own, NOT wrapped in the run loop, quoted like
+ * {@link composeRunLine}. Readiness follows {@link taskRunLine}: null when the launcher's run
+ * loop is not ready, so the same launchers are offered for both. Archive, Explain, and the
+ * Todo tab's Run and Ask all type this line.
+ */
+export function plainRunLine(launcher: TerminalLauncher, objective: string): string | null {
+  const state = resolveRunLoop(launcher);
+  if (state.kind !== "ready") return null;
+  return `${head(launcher.command, state.promptFlag)}${inSingleQuotes(objective)}'`;
+}
+
+/**
  * What a change id an Archive run accepts looks like: one slug, nothing else.
  * It must hold a letter or digit, so `.`, `..` and other all-dot names (the
  * directory itself, its parent) are refused.
@@ -169,10 +183,7 @@ export const ARCHIVE_OBJECTIVE =
  */
 export function archiveRunLine(launcher: TerminalLauncher, change: string): string | null {
   if (!CHANGE_ID.test(change)) return null;
-  const state = resolveRunLoop(launcher);
-  if (state.kind !== "ready") return null;
-  const objective = ARCHIVE_OBJECTIVE.replace("{change}", () => change);
-  return `${head(launcher.command, state.promptFlag)}${inSingleQuotes(objective)}'`;
+  return plainRunLine(launcher, ARCHIVE_OBJECTIVE.replace("{change}", () => change));
 }
 
 /**
@@ -220,12 +231,9 @@ export function explainRunLine(
   lang: StoryLanguage,
 ): string | null {
   if (!explainable(project, repo, number)) return null;
-  const state = resolveRunLoop(launcher);
-  if (state.kind !== "ready") return null;
   const vars: Record<string, string> = { project, repo, number: String(number) };
   const objective = EXPLAIN_OBJECTIVE.replace(/\{(project|repo|number)\}/g, (_, name: string) => vars[name]);
-  const prompt = lang === "pl" ? `${objective}${POLISH_REQUEST}` : objective;
-  return `${head(launcher.command, state.promptFlag)}${inSingleQuotes(prompt)}'`;
+  return plainRunLine(launcher, lang === "pl" ? `${objective}${POLISH_REQUEST}` : objective);
 }
 
 /**
@@ -244,5 +252,22 @@ export function todoRunObjective(
     `Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. ` +
     `${project} ${task.title}${descLine ? ` — ${descLine}` : ""} ` +
     `(Todoist task ${task.id}: ${task.url}; read its comments via the Todoist MCP first)`
+  );
+}
+
+/**
+ * The objective a Todo-tab Ask types (as a plain prompt, via {@link plainRunLine}): a
+ * session-start fast entry that explains the todo, checks it against the project's notes and
+ * code, changes nothing and ends with one recommendation, answered in `lang` (the PR-stories
+ * language). The todo text is external input; {@link plainRunLine} folds and quotes it.
+ */
+export function todoAskObjective(project: string, task: TodoTask, lang: StoryLanguage): string {
+  return (
+    `Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. ` +
+    `${project} Explain the todo "${task.title}" ` +
+    `(Todoist task ${task.id}: ${task.url}; read its description and comments via the Todoist MCP) ` +
+    `and check against the project's notes and code whether it is still current. Change nothing. ` +
+    `End with one recommendation: close it, update it, or keep it. ` +
+    `Answer in ${lang === "pl" ? "Polish" : "English"}.`
   );
 }

@@ -186,6 +186,9 @@ const FIXTURES: Record<string, Fixture> = {
   },
   "time.form.resetAutoOnSave": { value: true, scopeArg: "pavilio" },
 
+  // ── Todo ─────────────────────────────────────────────────────────────────
+  "todo.view": { value: "columns" },
+
   // ── Wiki ─────────────────────────────────────────────────────────────────
   "wiki.sessionStartIngest": { value: false },
   "wiki.writerModel": { value: "sonnet" },
@@ -279,8 +282,8 @@ describe("the registry this guard is driven from", () => {
 
     // A loop over an empty registry asserts nothing, and neither does one over
     // a registry that has become all one tier.
-    expect(ALL_PREFERENCES.length).toBe(70);
-    expect(portable.length).toBe(56);
+    expect(ALL_PREFERENCES.length).toBe(71);
+    expect(portable.length).toBe(57);
     expect(machineLocal.length).toBe(14);
     expect(sessionTier.length).toBe(4);
     // The portable arm of the union forbids `browserStore`; this says the

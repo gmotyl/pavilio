@@ -8,6 +8,7 @@ import {
   type LiveTerminal,
 } from "../terminal/terminalInstances";
 import type { SessionMeta } from "../terminal/useTerminalSessions";
+import type { TodoLink } from "../../../shared/api/terminal";
 
 /** `WebSocket.OPEN`, spelled out so this module does not need the global. */
 const WS_OPEN = 1;
@@ -77,13 +78,22 @@ function submit(sessionId: string, live: LiveTerminal, runLine: string): Promise
 }
 
 /** Creates a session for `project` — no cwd, so the server's default and the project's default
- *  user both apply — then writes the composed run line to it. Resolves with the new session id. */
-export async function startTaskRun(opts: { project: string; runLine: string }): Promise<string> {
-  const { project, runLine } = opts;
+ *  user both apply — named `name` (else the next `<project>-N`) and linked to `todo` when given,
+ *  then writes the composed run line to it. Resolves with the new session id. */
+export async function startTaskRun(opts: {
+  project: string;
+  runLine: string;
+  name?: string;
+  todo?: TodoLink;
+}): Promise<string> {
+  const { project, runLine, name, todo } = opts;
   // No `cwd` in the options: `createTerminalSession` sends `cwd: undefined`,
   // which JSON drops, and it never sends `runAsUser` — so the server applies
   // the workspace root and `getDefaultUser(project)`.
-  const created = await createTerminalSession(project, await projectSessions(project));
+  const created = await createTerminalSession(project, await projectSessions(project), {
+    name,
+    todo,
+  });
   if (!created) throw new Error("Could not create a terminal for the run");
 
   // Held only while writing; released, the instance parks in the pool's hidden
