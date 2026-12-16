@@ -2,11 +2,14 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { TaskTodoChoice } from "./taskTerminalTodo";
 
+/** `keep` closes only the terminal and leaves the todo as it is. */
+export type CloseTaskChoice = TaskTodoChoice | "keep";
+
 interface Props {
   /** The todo the terminal was started for, as the dialog names it. */
   title: string;
   onCancel: () => void;
-  onChoose: (choice: TaskTodoChoice) => void;
+  onChoose: (choice: CloseTaskChoice) => void;
 }
 
 const BTN =
@@ -15,7 +18,8 @@ const BTN =
 
 /**
  * Asks, when one task terminal is closed from the panel, what happens to its todo (mockup):
- * Yes completes it, No only removes `in-progress`, Cancel keeps the terminal. It replaces the
+ * Yes completes it, No only removes `in-progress`, Close kills the terminal and leaves the todo
+ * as it is (the plain confirmation's red Close), Cancel keeps the terminal. It replaces the
  * plain kill confirmation for that terminal. Same modal shape as `RecurrenceDialog`: portalled,
  * Escape (capture phase) and a backdrop click cancel, Tab cycles inside. On close, focus goes
  * back to whatever held it when the dialog opened, if still in the document. Focus starts on
@@ -98,6 +102,14 @@ export function CloseTaskDialog({ title, onCancel, onChoose }: Props) {
             className={`${BTN} border-(--border-default) bg-transparent text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)`}
           >
             Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="close-task-keep"
+            onClick={() => onChoose("keep")}
+            className={`${BTN} font-semibold border-(--red) bg-(--red) text-white`}
+          >
+            Close
           </button>
           <button
             type="button"

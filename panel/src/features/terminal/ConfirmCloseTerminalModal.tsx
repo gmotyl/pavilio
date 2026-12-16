@@ -48,7 +48,7 @@ export function ConfirmCloseTerminalModal(props: Props) {
         onCancel={onCancel}
         onChoose={(choice) => {
           void onConfirm([id]).then((killed) => {
-            if (killed.includes(id)) return settleTaskTodo(todo, title, choice, client);
+            if (choice !== "keep" && killed.includes(id)) return settleTaskTodo(todo, title, choice, client);
           });
         }}
       />

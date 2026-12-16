@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render as renderUi, screen, waitFor, within } from 
 import type { ReactElement } from "react";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
+import { todoistAddUrl } from "../todoistLinks";
 import { TodoTab } from "../TodoTab";
 import { TODOIST_SETUP_PROMPT } from "../todoPrompt";
 import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
@@ -149,8 +150,12 @@ describe("TodoTab", () => {
 
     const refresh = within(header).getByRole("button", { name: "Refresh" });
     expect(refresh.textContent).toBe("↻ Refresh");
-    // Order as in the mockup: source, view switch, refresh.
-    expect(header.lastElementChild).toBe(refresh);
+    // Source, view switch, refresh, then add: the Todoist app's add view, prefilled.
+    const add = within(header).getByRole("link", { name: "Add todo in Todoist" });
+    expect(add.textContent).toBe("+");
+    expect(add.getAttribute("href")).toBe(todoistAddUrl(PROJECT, "workspace"));
+    expect(refresh.nextElementSibling).toBe(add);
+    expect(header.lastElementChild).toBe(add);
 
     answers = [() => json(ok([ROTATE, SPIKE]))];
     fireEvent.click(refresh);

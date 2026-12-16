@@ -93,6 +93,20 @@ describe("CloseTaskDialog", () => {
     expect(api.close).not.toHaveBeenCalled();
   });
 
+  it("close kills the terminal and leaves the todo untouched", async () => {
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { onConfirm } = openTaskClose();
+    const close = screen.getByRole("button", { name: "Close" });
+    // The same red Close as the plain kill confirmation.
+    expect(close.classList.contains("bg-(--red)")).toBe(true);
+    fireEvent.click(close);
+    expect(onConfirm).toHaveBeenCalledWith(["s1"]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.close).not.toHaveBeenCalled();
+    expect(api.progress).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it("cancel keeps the terminal and writes nothing", () => {
     const { onConfirm, onCancel } = openTaskClose();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
