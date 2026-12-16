@@ -188,4 +188,18 @@ describe("useTodoList", () => {
     await expect(off).rejects.toThrow("Todoist is down");
     await waitFor(() => expect(labels()).toEqual(["urgent", "in-progress"]));
   });
+
+  it("a write with no key configured says so, not that the key was rejected", async () => {
+    routes[`POST /api/todo/${PROJECT}/tasks/a/close`] = () => json({ status: "unconfigured" }, 401);
+    routes[`POST /api/todo/${PROJECT}/tasks/b/close`] = () => json({ status: "rejected" }, 401);
+    const { result } = setup();
+    await waitFor(() => expect(ids(result.current.list.data)).toEqual(["a", "b", "c"]));
+
+    await act(async () => {
+      await expect(result.current.close.mutateAsync("a")).rejects.toThrow(
+        "No Todoist MCP with an API key is configured in this workspace.",
+      );
+      await expect(result.current.close.mutateAsync("b")).rejects.toThrow("The key was rejected");
+    });
+  });
 });

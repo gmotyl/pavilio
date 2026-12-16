@@ -178,9 +178,18 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Why a task write failed, as the tab says it; a 409 keeps the server's reason. */
+/** What the Todo tab says when the workspace has no Todoist key. */
+export const TODO_UNCONFIGURED = "No Todoist MCP with an API key is configured in this workspace.";
+
+/**
+ * Why a task write failed, as the tab says it; a 409 keeps the server's reason. A 401 is either
+ * no key at all (`{ status: "unconfigured" }`) or a key Todoist refused.
+ */
 function taskFailure(e: unknown): string {
-  if (e instanceof ApiError && e.status === 401) return "The key was rejected";
+  if (e instanceof ApiError && e.status === 401) {
+    const body = e.body as { status?: unknown } | null;
+    return body?.status === "unconfigured" ? TODO_UNCONFIGURED : "The key was rejected";
+  }
   if (e instanceof ApiError && e.status === 404) return "The todo is no longer in this project's sections";
   return messageOf(e);
 }

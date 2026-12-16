@@ -13,7 +13,14 @@ import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun, useShowTerminal } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
-import { useCloseTodo, useTodoList, useTodoProgress, type TodoListResponse, type TodoTask } from "./useTodoList";
+import {
+  TODO_UNCONFIGURED,
+  useCloseTodo,
+  useTodoList,
+  useTodoProgress,
+  type TodoListResponse,
+  type TodoTask,
+} from "./useTodoList";
 
 interface Props {
   projectName: string;
@@ -87,7 +94,7 @@ function IntegrationNotice({
         todos through the Todoist MCP server.{" "}
         {rejected
           ? "Todoist refused the API key configured in this workspace."
-          : "No Todoist MCP with an API key is configured in this workspace."}
+          : TODO_UNCONFIGURED}
       </p>
       <p className="my-1">Paste this into an agent terminal to set it up:</p>
       <pre
