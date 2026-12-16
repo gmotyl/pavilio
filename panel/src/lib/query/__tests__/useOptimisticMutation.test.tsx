@@ -1,7 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { useOptimisticMutation } from "../useOptimisticMutation";
 
 const KEY = ["todo", "proj"];
@@ -23,13 +22,8 @@ function deferred(): Deferred {
 }
 
 function setup() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const { client, wrapper } = queryWrapper();
   client.setQueryData<string[]>(KEY, ["a"]);
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
   return { client, wrapper };
 }
 
@@ -103,6 +97,60 @@ describe("useOptimisticMutation", () => {
       await result.current.mutateAsync("b");
     });
 
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: KEY });
+  });
+
+  it("rollback clears an optimistic write on an empty cache", async () => {
+    const { client, wrapper } = queryWrapper();
+    const server = deferred();
+    vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    const { result } = renderHook(
+      () =>
+        useOptimisticMutation<string[], string>({
+          queryKey: KEY,
+          mutationFn: () => server.promise,
+          patch: append,
+        }),
+      { wrapper },
+    );
+
+    act(() => result.current.mutate("b"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["b"]));
+
+    await act(async () => server.reject(new Error("boom")));
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    // Nothing was cached before the patch, so nothing may be cached after the rollback.
+    expect(client.getQueryData(KEY)).toBeUndefined();
+  });
+
+  it("invalidates only when the last pending mutation on the key settles", async () => {
+    const { client, wrapper } = setup();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    const first = deferred();
+    const second = deferred();
+    const servers = [first, second];
+    const { result } = renderHook(
+      () =>
+        useOptimisticMutation<string[], string>({
+          queryKey: KEY,
+          mutationFn: () => servers.shift()!.promise,
+          patch: append,
+        }),
+      { wrapper },
+    );
+
+    act(() => result.current.mutate("b"));
+    act(() => result.current.mutate("c"));
+    await waitFor(() => expect(client.getQueryData(KEY)).toEqual(["a", "b", "c"]));
+
+    // The first answer lands while the second write is still out: a refetch now would show the
+    // server without "c" until the second answer, so it waits.
+    await act(async () => first.resolve());
+    expect(invalidate).not.toHaveBeenCalled();
+
+    await act(async () => second.resolve());
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: KEY });
   });
 });
