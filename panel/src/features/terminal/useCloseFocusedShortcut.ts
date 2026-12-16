@@ -1,4 +1,5 @@
 import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
+import type { TodoLink } from "../../../shared/api/terminal";
 import { alerts } from "../alerts/store";
 import { useIsMobile } from "../shell/useIsMobile";
 import { ConfirmCloseTerminalModal } from "./ConfirmCloseTerminalModal";
@@ -12,6 +13,7 @@ import { focusedCellOf, shortcutTarget, surfaceRootOf } from "./focusedTerminalS
  * names that cell; otherwise the surface's last focused cell. No focused
  * session, a hidden surface, or a phone viewport: nothing happens and the key
  * passes through. Capture phase on `window`, so xterm never sees a match.
+ * A task terminal (one with a `todo` link) gets the close-the-task question instead.
  */
 export function useCloseFocusedShortcut({
   surfaceId,
@@ -19,11 +21,11 @@ export function useCloseFocusedShortcut({
   kill,
 }: {
   surfaceId: string;
-  sessions: readonly { id: string; name: string }[];
+  sessions: readonly { id: string; name: string; todo?: TodoLink }[];
   kill: (id: string) => Promise<boolean | void> | boolean | void;
 }): ReactNode {
   const isMobile = useIsMobile();
-  const [target, setTarget] = useState<{ id: string; name: string } | null>(null);
+  const [target, setTarget] = useState<{ id: string; name: string; todo?: TodoLink } | null>(null);
   const latest = useRef({ sessions, kill });
   latest.current = { sessions, kill };
 
@@ -43,7 +45,7 @@ export function useCloseFocusedShortcut({
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      setTarget({ id: session.id, name: session.name });
+      setTarget({ id: session.id, name: session.name, todo: session.todo });
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);

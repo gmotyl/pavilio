@@ -534,7 +534,11 @@ export function TerminalToolbar({
 
       {sessionMenu.element}
       <ConfirmCloseTerminalModal
-        session={pendingSession ? { id: pendingSession.id, name: pendingSession.name } : null}
+        session={
+        pendingSession
+          ? { id: pendingSession.id, name: pendingSession.name, todo: pendingSession.todo }
+          : null
+      }
         onCancel={() => setPendingCloseId(null)}
         onConfirm={(ids) => {
           ids.forEach((id) => onDelete(id));

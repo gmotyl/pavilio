@@ -8,9 +8,13 @@ import { useId } from "react";
 import { setSurfaceRoot, unregisterTerminalSurface } from "../focusedTerminalSurface";
 import { useCloseFocusedShortcut } from "../useCloseFocusedShortcut";
 
+const todoApi = vi.hoisted(() => ({ close: vi.fn(async () => undefined), progress: vi.fn(async () => undefined) }));
+vi.mock("../../../lib/api/todo", () => ({ todoApi }));
+
 const sessions = [
   { id: "s1", name: "alpha" },
   { id: "s2", name: "beta" },
+  { id: "s3", name: "? Spike", todo: { project: "pavilio", taskId: "t3" } },
 ];
 
 function Surface({ kill, hidden = false, tag }: { kill: (id: string) => void; hidden?: boolean; tag: string }) {
@@ -67,6 +71,23 @@ describe("useCloseFocusedShortcut", () => {
     expect(screen.getByText(/beta/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^close/i }));
     expect(kill).toHaveBeenCalledWith("s2");
+    unmount();
+  });
+
+  it("alt shift w on a task terminal asks about its todo", async () => {
+    const kill = vi.fn();
+    const { unmount } = render(<Surface kill={kill} tag="a" />);
+    const xterm = screen.getByTestId("a-xterm-s3");
+    act(() => xterm.focus());
+    press(xterm);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const dialog = screen.getByRole("dialog", { name: "Close the task too?" });
+    expect(dialog.querySelector("b")?.textContent).toBe("Spike");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Yes — close task" }));
+    });
+    expect(todoApi.close).toHaveBeenCalledWith("pavilio", "t3");
+    expect(kill).toHaveBeenCalledWith("s3");
     unmount();
   });
 

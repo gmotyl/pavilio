@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { TodoLink } from "../../../shared/api/terminal";
 import { useIsMobile } from "../shell/useIsMobile";
 import { useProjects } from "../projects/useProjects";
 import { ProjectMark } from "../projects/ProjectMark";
@@ -14,6 +15,8 @@ export interface MenuSession {
   id: string;
   name: string;
   project: string;
+  /** Set on a task terminal; its close asks about the todo. */
+  todo?: TodoLink;
 }
 
 type Action = "close" | BulkCloseMode | "move";
@@ -248,9 +251,10 @@ export function useSessionContextMenu({
 }): { onContextMenu: (e: React.MouseEvent, session: MenuSession) => void; element: ReactNode } {
   const isMobile = useIsMobile();
   const [menu, setMenu] = useState<{ session: MenuSession; x: number; y: number } | null>(null);
-  const [single, setSingle] = useState<{ id: string; name: string } | null>(null);
+  const [single, setSingle] = useState<{ id: string; name: string; todo?: TodoLink } | null>(null);
   const [bulk, setBulk] = useState<BulkCloseTarget | null>(null);
   const nameOf = (id: string) => strip.find((s) => s.id === id)?.name ?? id;
+  const todoOf = (id: string) => strip.find((s) => s.id === id)?.todo;
 
   const onContextMenu = (e: React.MouseEvent, session: MenuSession) => {
     if (isMobile) return;
@@ -294,7 +298,7 @@ export function useSessionContextMenu({
             const s = menu.session;
             setMenu(null);
             if (a === "close") {
-              setSingle({ id: s.id, name: s.name });
+              setSingle({ id: s.id, name: s.name, todo: s.todo });
               return;
             }
             setBulk({
@@ -303,6 +307,7 @@ export function useSessionContextMenu({
                 id,
                 name: nameOf(id),
                 working: getActivityState(id) === "busy",
+                todo: todoOf(id),
               })),
             });
           }}
