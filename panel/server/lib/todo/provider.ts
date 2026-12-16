@@ -38,7 +38,15 @@ export interface TodoProvider {
    * first and say so with `dropRecurrence`).
    */
   setDue(id: string, day: string | null, opts: { dropRecurrence: boolean }): Promise<void>;
+  /**
+   * Adds (`on`) or removes `label` on a task, keeping its other labels; a label already in the
+   * wanted state sends no update. Adding creates the personal label first when it is missing.
+   */
+  setLabel(id: string, label: string, on: boolean): Promise<void>;
 }
+
+/** The personal label that marks a todo as being worked on. */
+export const IN_PROGRESS_LABEL = "in-progress";
 
 interface Named {
   id: string;
@@ -370,6 +378,21 @@ export function todoistProvider(
     throw new Error(scrub(`Todoist ${type} failed: ${reason}`, key));
   }
 
+  const ensuredLabels = new Map<string, Promise<void>>();
+  /** Creates the personal label `name` unless it exists; once per provider (a failure retries). */
+  function ensureLabel(name: string): Promise<void> {
+    let found = ensuredLabels.get(name);
+    if (!found) {
+      found = (async () => {
+        const labels = await listAll<ApiLabel>("/labels", {});
+        if (!labels.some((l) => l.name === name)) await request<ApiLabel>("POST", "/labels", { name });
+      })();
+      found.catch(() => ensuredLabels.delete(name));
+      ensuredLabels.set(name, found);
+    }
+    return found;
+  }
+
   const collaboratorNames = new Map<string, Promise<Map<string, string>>>();
   function collaborators(projectId: string): Promise<Map<string, string>> {
     let found = collaboratorNames.get(projectId);
@@ -426,6 +449,15 @@ export function todoistProvider(
       if (day === null) return syncCommand("item_update", { id, due: null });
       const task = await request<ApiTask>("GET", `/tasks/${encodeURIComponent(id)}`);
       await syncCommand("item_update", { id, due: movedDue(task?.due, day) });
+    },
+
+    async setLabel(id, label, on) {
+      const path = `/tasks/${encodeURIComponent(id)}`;
+      const labels = (await request<ApiTask>("GET", path))?.labels ?? [];
+      if (labels.includes(label) === on) return;
+      if (on) await ensureLabel(label);
+      const next = on ? [...labels, label] : labels.filter((l) => l !== label);
+      await request<ApiTask>("POST", path, { labels: next });
     },
 
     async listComments(taskId, projectId) {

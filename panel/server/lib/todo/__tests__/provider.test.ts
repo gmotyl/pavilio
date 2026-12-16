@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TodoAuthError, compareTodos, todoistProvider, type TodoTask } from "../provider.js";
+import { IN_PROGRESS_LABEL, TodoAuthError, compareTodos, todoistProvider, type TodoTask } from "../provider.js";
 
 const KEY = "secret-todoist-key-123";
 const BASE = "https://api.todoist.com/api/v1";
@@ -671,6 +671,74 @@ describe("todoistProvider", () => {
       expect(commandsOf(calls[0])).toEqual([
         { type: "item_update", uuid: expect.any(String), args: { id: "t1", due: null } },
       ]);
+    });
+  });
+
+  describe("setLabel", () => {
+    /**
+     * A fake Todoist with personal `labels` and one task `t1` carrying `taskLabels`; it records
+     * calls and answers label creation and task updates like v1 (the created / updated object).
+     */
+    function labelRoute(labels: string[], taskLabels: string[]) {
+      return fakeFetch((c) => {
+        const url = new URL(c.url);
+        if (url.pathname.endsWith("/labels")) {
+          if (c.method === "GET") return { json: page(labels.map((name, i) => ({ id: `l${i}`, name }))) };
+          return { json: { id: "lnew", ...(c.body as object) } };
+        }
+        if (c.method === "GET") return { json: { id: "t1", content: "A", labels: taskLabels } };
+        return { json: { id: "t1", content: "A", ...(c.body as object) } };
+      });
+    }
+    const updatesOf = (calls: Call[]) =>
+      calls.filter((c) => c.method === "POST" && new URL(c.url).pathname.endsWith("/tasks/t1"));
+
+    it("setLabel creates the in-progress label when missing, once", async () => {
+      const { fetchImpl, calls } = labelRoute(["MIT"], []);
+      const provider = todoistProvider(KEY, fetchImpl);
+      await provider.setLabel("t1", IN_PROGRESS_LABEL, true);
+      await provider.setLabel("t1", IN_PROGRESS_LABEL, true);
+      const labelCalls = calls.filter((c) => new URL(c.url).pathname.endsWith("/labels"));
+      expect(labelCalls.map((c) => [c.method, c.body])).toEqual([
+        ["GET", undefined],
+        ["POST", { name: "in-progress" }],
+      ]);
+      expect(updatesOf(calls).map((c) => c.body)).toEqual([{ labels: ["in-progress"] }, { labels: ["in-progress"] }]);
+
+      // An existing personal label is not created again.
+      const existing = labelRoute(["in-progress"], []);
+      await todoistProvider(KEY, existing.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      expect(existing.calls.some((c) => c.method === "POST" && c.url.endsWith("/labels"))).toBe(false);
+      expect(updatesOf(existing.calls)).toHaveLength(1);
+    });
+
+    it("setLabel adds without dropping other labels", async () => {
+      const { fetchImpl, calls } = labelRoute(["MIT", "in-progress"], ["MIT", "WnP"]);
+      await todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      expect(calls[0].method).toBe("GET");
+      expect(calls[0].url).toBe(`${BASE}/tasks/t1`);
+      const updates = updatesOf(calls);
+      expect(updates).toHaveLength(1);
+      expect(updates[0].url).toBe(`${BASE}/tasks/t1`);
+      expect(updates[0].body).toEqual({ labels: ["MIT", "WnP", "in-progress"] });
+
+      // Already on: no task update is sent.
+      const already = labelRoute(["in-progress"], ["MIT", "in-progress"]);
+      await todoistProvider(KEY, already.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, true);
+      expect(updatesOf(already.calls)).toHaveLength(0);
+    });
+
+    it("setLabel off removes only in-progress", async () => {
+      const { fetchImpl, calls } = labelRoute(["in-progress"], ["MIT", "in-progress", "WnP"]);
+      await todoistProvider(KEY, fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
+      expect(updatesOf(calls).map((c) => c.body)).toEqual([{ labels: ["MIT", "WnP"] }]);
+      // Turning a label off never needs the personal labels.
+      expect(calls.some((c) => c.url.includes("/labels"))).toBe(false);
+
+      // Already off: no task update is sent.
+      const already = labelRoute([], ["MIT"]);
+      await todoistProvider(KEY, already.fetchImpl).setLabel("t1", IN_PROGRESS_LABEL, false);
+      expect(updatesOf(already.calls)).toHaveLength(0);
     });
   });
 });

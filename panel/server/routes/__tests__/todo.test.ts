@@ -65,6 +65,7 @@ function fakeProvider(opts: {
     listTasks: vi.fn<TodoProvider["listTasks"]>(async (_p, ids) => ids.flatMap((id) => tasks[id] ?? [])),
     closeTask: vi.fn<TodoProvider["closeTask"]>(async () => {}),
     setDue: vi.fn<TodoProvider["setDue"]>(async () => {}),
+    setLabel: vi.fn<TodoProvider["setLabel"]>(async () => {}),
     listComments: vi.fn<TodoProvider["listComments"]>(async () => [
       { author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" },
     ]),
@@ -402,6 +403,59 @@ describe("todo routes", () => {
       expect((await request(app).post("/api/todo/pavilio/tasks/1/due")).status).toBe(400);
       expect(factory).not.toHaveBeenCalled();
       expect(provider.setDue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("progress route", () => {
+    function progressProvider() {
+      return fakeProvider({
+        tasks: { "s-ws": [task("1", "[pavilio] A", "workspace"), task("3", "[ai-server-agent] C", "workspace")] },
+      });
+    }
+
+    it("progress route sets and clears the in-progress label", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = progressProvider();
+      const { app } = appWith(provider);
+      const on = await request(app).post("/api/todo/pavilio/tasks/1/progress").send({ on: true });
+      expect(on.status).toBe(204);
+      expect(provider.setLabel).toHaveBeenLastCalledWith("1", "in-progress", true);
+      const off = await request(app).post("/api/todo/pavilio/tasks/1/progress").send({ on: false });
+      expect(off.status).toBe(204);
+      expect(provider.setLabel).toHaveBeenLastCalledWith("1", "in-progress", false);
+
+      const rejecting = progressProvider();
+      rejecting.setLabel.mockRejectedValue(new TodoAuthError("rejected"));
+      const rejected = await request(appWith(rejecting).app)
+        .post("/api/todo/pavilio/tasks/1/progress")
+        .send({ on: true });
+      expect(rejected.status).toBe(401);
+      expect(rejected.body).toEqual({ status: "rejected" });
+    });
+
+    it("progress route answers 404 outside the read set", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = progressProvider();
+      const { app } = appWith(provider);
+      expect((await request(app).post("/api/todo/pavilio/tasks/3/progress").send({ on: true })).status).toBe(404);
+      expect((await request(app).post("/api/todo/pavilio/tasks/999/progress").send({ on: true })).status).toBe(404);
+      expect((await request(app).post("/api/todo/nope/tasks/1/progress").send({ on: true })).status).toBe(404);
+      expect(provider.setLabel).not.toHaveBeenCalled();
+    });
+
+    it("progress route answers 400 for a malformed body", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = progressProvider();
+      const { app, factory } = appWith(provider);
+      const bad = await request(app).post("/api/todo/pavilio/tasks/1/progress").send({ on: "yes" });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toMatch(/on must be a boolean/);
+      expect((await request(app).post("/api/todo/pavilio/tasks/1/progress")).status).toBe(400);
+      expect(factory).not.toHaveBeenCalled();
+      expect(provider.setLabel).not.toHaveBeenCalled();
     });
   });
 });

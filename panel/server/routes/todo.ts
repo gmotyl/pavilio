@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import {
   dueBody,
+  progressBody,
   type TodoCommentsResponse,
   type TodoListResponse,
   type TodoTask,
@@ -19,6 +20,7 @@ import {
 } from "../lib/todo/convention.js";
 import { readTodoKey } from "../lib/todo/mcpKey.js";
 import {
+  IN_PROGRESS_LABEL,
   TodoAuthError,
   compareTodos,
   todoistProvider,
@@ -35,6 +37,7 @@ import {
  *   GET  /:project/tasks/:id/comments   → TodoComment[] | 404
  *   POST /:project/tasks/:id/due        { day, dropRecurrence? } → 204 | 400 | 404
  *                                          | 409 (`none` on a recurring todo without dropRecurrence)
+ *   POST /:project/tasks/:id/progress   { on } → 204 | 400 | 404 | 401 { status: "rejected" }
  *
  * Task routes only look the Todoist project up; they never create anything.
  */
@@ -210,6 +213,15 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
           .json({ error: "Removing the date ends the recurrence; resend with dropRecurrence" });
       }
       await provider.setDue(id, localDay(body.day, now()), { dropRecurrence });
+      res.status(204).end();
+    })(req, res);
+  });
+
+  router.post("/:project/tasks/:id/progress", async (req, res) => {
+    const body = parseBody(progressBody, req, res);
+    if (!body) return;
+    await taskRoute(async (provider, id, _projectId, res) => {
+      await provider.setLabel(id, IN_PROGRESS_LABEL, body.on);
       res.status(204).end();
     })(req, res);
   });
