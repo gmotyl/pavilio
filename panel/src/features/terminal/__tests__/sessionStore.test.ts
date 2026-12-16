@@ -197,6 +197,46 @@ describe("terminal session store", () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
+  it("republishes the same array reference when a todo-linked session is unchanged", async () => {
+    // A fresh `todo` object arrives with every payload, equal in value only.
+    const linked = (id: string, taskId = "6j9g"): SessionMeta => ({
+      ...session(id),
+      todo: { project: "pavilio", taskId },
+    });
+    respond([linked("a"), session("b")]);
+    const listener = vi.fn();
+    subscribeSessions(listener);
+    await flush();
+
+    const loaded = getSessions();
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    respond([linked("a"), session("b")]);
+    await refreshSessions();
+
+    expect(getSessions()).toBe(loaded);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("publishes a new list when a session's todo link changes", async () => {
+    const linked = (id: string, taskId: string): SessionMeta => ({
+      ...session(id),
+      todo: { project: "pavilio", taskId },
+    });
+    respond([linked("a", "6j9g"), session("b")]);
+    const listener = vi.fn();
+    subscribeSessions(listener);
+    await flush();
+    const loaded = getSessions();
+
+    respond([linked("a", "7k0h"), session("b")]);
+    await refreshSessions();
+
+    expect(getSessions()).not.toBe(loaded);
+    expect(getSessions()[0].todo).toEqual({ project: "pavilio", taskId: "7k0h" });
+    expect(listener).toHaveBeenCalledTimes(3);
+  });
+
   it("publishes a new list when a session is added, removed or reordered", async () => {
     respond([session("a"), session("b")]);
     const listener = vi.fn();

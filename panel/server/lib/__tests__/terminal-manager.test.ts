@@ -257,6 +257,15 @@ describe("todo link", () => {
     destroySession(meta.id)
   })
 
+  it("stores a copy of the todo link, not the caller's object", () => {
+    const todo = { project: "pavilio", taskId: "6j9g" }
+    const meta = createSession({ cwd: process.cwd(), cols: 80, rows: 24, project: "pavilio", todo })
+    todo.taskId = "mutated"
+    const listed = listSessions().find((s) => s.id === meta.id)
+    expect(listed?.todo).toEqual({ project: "pavilio", taskId: "6j9g" })
+    destroySession(meta.id)
+  })
+
   it("a session without a todo link has no todo field", () => {
     const meta = createSession({ cwd: process.cwd(), cols: 80, rows: 24, project: "pavilio" })
     const listed = listSessions().find((s) => s.id === meta.id)
