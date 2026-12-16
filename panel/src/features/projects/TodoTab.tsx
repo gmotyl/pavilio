@@ -6,6 +6,7 @@ import { usePreference } from "../../preferences/usePreference";
 import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "./runPrompt";
 import { TodoCard, type RunMode, type TodoCardProps } from "./TodoCard";
 import { TodoColumns } from "./TodoColumns";
+import { todoistAddUrl } from "./todoistLinks";
 import { taskTerminalName } from "./taskTerminalName";
 import { getSessions, subscribeSessions } from "../terminal/sessionStore";
 import type { SessionMeta } from "../terminal/useTerminalSessions";
@@ -129,6 +130,7 @@ const VIEWS: { view: TodoView; label: string }[] = [
 ];
 
 interface HeaderProps {
+  projectName: string;
   list: OkList;
   view: TodoView;
   onView: (view: TodoView) => void;
@@ -136,7 +138,7 @@ interface HeaderProps {
   loading: boolean;
 }
 
-function Header({ list, view, onView, onRefresh, loading }: HeaderProps) {
+function Header({ projectName, list, view, onView, onRefresh, loading }: HeaderProps) {
   return (
     <div data-testid="todo-header" className="flex flex-wrap items-center gap-x-2.5 gap-y-2 mb-3">
       <span data-testid="todo-source" className="text-[13px] text-(--text-tertiary)">
@@ -177,6 +179,15 @@ function Header({ list, view, onView, onRefresh, loading }: HeaderProps) {
       >
         ↻ Refresh
       </button>
+      <a
+        data-testid="todo-add"
+        href={todoistAddUrl(projectName, list.writeSection)}
+        className={`${BUTTON} bg-transparent no-underline`}
+        aria-label="Add todo in Todoist"
+        title="Add todo in Todoist"
+      >
+        +
+      </a>
     </div>
   );
 }
@@ -321,7 +332,7 @@ export function TodoTab({ projectName }: Props) {
   } else {
     body = (
       <>
-        <Header list={data} view={view} onView={setView} onRefresh={onRefresh} loading={loading} />
+        <Header projectName={projectName} list={data} view={view} onView={setView} onRefresh={onRefresh} loading={loading} />
         {error && <ErrorLine error={error} onRetry={onRefresh} />}
         {runError && (
           <p data-testid="todo-run-error" role="alert" className="mb-3 text-[13px] text-(--red)">

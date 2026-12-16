@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { todoistTaskUrl } from "./todoistLinks";
 import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
 import type { StoryLanguage } from "../../preferences/declarations";
@@ -231,7 +232,11 @@ export function TodoCard({
         style={{ borderColor: PRIORITY_COLOR[task.priority] }}
       />
       <div data-testid="todo-title" className={`font-semibold text-(--text-primary) ${WRAP}`}>
-        {task.title}
+        {/* The title opens the task in the Todoist app; Open stays the web link. Not draggable:
+            a drag from the title moves the card in Columns, not the URL. */}
+        <a data-testid="todo-title-link" href={todoistTaskUrl(task.id)} draggable={false} className="text-inherit no-underline hover:underline">
+          {task.title}
+        </a>
       </div>
       {task.description.trim() && (
         <div

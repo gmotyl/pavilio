@@ -184,6 +184,9 @@ describe("TodoCard", () => {
     expect(open.textContent).toBe("↗ Open");
     expect(open.getAttribute("href")).toBe(props.task.url);
     expect(open.getAttribute("target")).toBe("_blank");
+    // The title opens the task in the Todoist app.
+    const title = within(screen.getByTestId("todo-title")).getByRole("link", { name: props.task.title });
+    expect(title.getAttribute("href")).toBe(`todoist://task?id=${props.task.id}`);
   });
 
   it("run and close are neutral at rest", () => {
