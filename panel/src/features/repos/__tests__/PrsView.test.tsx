@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
@@ -14,6 +16,17 @@ import { __resetExplainingForTests, EXPLAIN_TIMEOUT_MS } from "../explainingStor
 import ReposTab from "../ReposTab";
 import type { PrsResponse } from "../usePrs";
 import { ME, PRS, pr } from "./prFixtures";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** The cache the latest render reads from, so a test can refresh the file index in it. */
+let renderedClient: QueryClient | undefined;
+
+/** The PRs view reads the file index from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => {
+  const { client, wrapper } = queryWrapper();
+  renderedClient = client;
+  return renderUi(ui, { wrapper });
+};
 
 // Opening a PR mounts the Review view; its description needs the speech host (PrDescription.test).
 vi.mock("../PrDescription", () => ({ default: () => null }));
@@ -564,7 +577,7 @@ describe("PrsView", () => {
     it("unsafe repo name gets no story controls", async () => {
       renderPrs(one({ number: 7, repo: "bad repo" }), "pavilio", "?view=prs", ["pavilio/qa/stories/bad repo-pr-7.md"]);
       const r = await row();
-      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/files/index"));
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/files/index", expect.anything()));
       expect(within(r).queryByRole("button", { name: "Explain" })).toBeNull();
       expect(within(r).queryByRole("button", { name: "Story" })).toBeNull();
       expect(within(r).queryByRole("button", { name: /Rebuild/ })).toBeNull();
@@ -717,7 +730,7 @@ describe("PrsView", () => {
       /** Re-reads the file index and waits until the fetch has been answered. */
       const refreshIndex = async () => {
         const before = indexCalls();
-        await act(async () => refreshFileIndex());
+        await act(async () => refreshFileIndex(renderedClient));
         await waitFor(() => expect(indexCalls()).toBe(before + 1));
         await act(async () => {});
       };

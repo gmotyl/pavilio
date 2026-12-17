@@ -2,6 +2,12 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import SectionFilesList, { sectionRows, visibleSectionRows } from "../SectionFilesList";
 
+const refreshFileIndex = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../../explorer/useFileIndex", async (orig) => ({
+  ...(await orig<typeof import("../../explorer/useFileIndex")>()),
+  refreshFileIndex,
+}));
+
 const files = [
   { relativePath: "p/notes/a.md", modified: Date.parse("2026-07-14T00:00:00.000Z") },
   { relativePath: "p/notes/b.md", modified: Date.parse("2026-07-15T00:00:00.000Z") },
@@ -430,16 +436,14 @@ describe("SectionFilesList qa stories and delete", () => {
   it("first click arms Delete?, second within 4s deletes a story", async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
-    const refreshed = vi.fn();
-    window.addEventListener("pavilio:file-index-refresh", refreshed);
+    refreshFileIndex.mockClear();
     const { onSelect, rerender } = mountQa();
     const del = screen.getByTestId(`${storyId}-delete`);
     fireEvent.click(del);
     expect(del.textContent).toBe("Delete?");
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(del);
-    await waitFor(() => expect(refreshed).toHaveBeenCalled());
-    window.removeEventListener("pavilio:file-index-refresh", refreshed);
+    await waitFor(() => expect(refreshFileIndex).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/p/qa/stories/pavilio-pr-237.md", {
       method: "DELETE",
     });

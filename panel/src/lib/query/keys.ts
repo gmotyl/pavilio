@@ -76,6 +76,16 @@ export const filesQueries = {
       queryFn: ({ signal }) => apiGet<FileIndexEntry[]>("/api/files/index", { signal }),
       ...PUSH_FRESH,
     }),
+  /**
+   * The file listing of a root other than projects (skills, command dirs), same entry shape as
+   * the index. A timed read: the watcher covers only the projects root, so no push ever says a
+   * listing changed.
+   */
+  listing: (root: string) =>
+    queryOptions({
+      queryKey: ["files", "listing", root] as const,
+      queryFn: ({ signal }) => apiGet<FileIndexEntry[]>(`/api/files/listing?root=${root}`, { signal }),
+    }),
   /** A file's contents as text; `path` is relative to the projects root and sent unencoded, as before. */
   read: (path: string) =>
     queryOptions({

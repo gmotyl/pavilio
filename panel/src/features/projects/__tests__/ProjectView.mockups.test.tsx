@@ -6,10 +6,24 @@ import ProjectView from "../ProjectView";
 import { PAVILIO_FILE_MIME_TYPE } from "../../explorer/useFileDrag";
 import { mockFetchResponses } from "../../../test-utils";
 import type { ReactElement } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 
-/** ProjectView reads the todo count from the query cache: each render gets a fresh one. */
-const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
+/** The cache the latest render reads from. */
+const rendered = vi.hoisted(() => ({ client: undefined as QueryClient | undefined }));
+
+// An import refreshes the file index in the app's cache; point that refresh at the test's cache.
+vi.mock("../../explorer/useFileIndex", async (orig) => {
+  const actual = await orig<typeof import("../../explorer/useFileIndex")>();
+  return { ...actual, refreshFileIndex: () => actual.refreshFileIndex(rendered.client) };
+});
+
+/** ProjectView reads the todo count and the file index from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => {
+  const { client, wrapper } = queryWrapper();
+  rendered.client = client;
+  return renderUi(ui, { wrapper });
+};
 
 const MODIFIED = Date.parse("2026-09-20T10:00:00Z");
 

@@ -1,4 +1,5 @@
 import { act, render } from "@testing-library/react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { jsonResponse, stubFetch, type FetchHandler } from "../../../test-utils";
 import ReposTab from "../ReposTab";
@@ -147,7 +148,8 @@ export function renderCode(search = "?view=code", routes: Record<string, FetchHa
       </Routes>
     </MemoryRouter>
   );
-  const utils = render(tree(initial));
+  // ReposTab reads the file index from the query cache: each render gets a fresh one.
+  const utils = render(tree(initial), { wrapper: queryWrapper().wrapper });
   /** Same mounted tree, new linked repos (as when the project's repo list refreshes). */
   const setRepos = (repos: RepoEntry[]) => utils.rerender(tree(repos));
   return { fetch, setRepos, ...utils };

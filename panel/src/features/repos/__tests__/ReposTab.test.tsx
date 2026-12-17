@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { stubFetch } from "../../../test-utils";
@@ -6,6 +6,11 @@ import { preferences } from "../../../preferences/declarations";
 import { readPreference, writePreference } from "../../../preferences/store";
 import ReposTab from "../ReposTab";
 import { ME, pr } from "./prFixtures";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** The tab reads the file index from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 const REPOS = [{ name: "pavilio", path: "/root/git/prv/pavilio", present: true }];
 

@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import QuickFinder from "../QuickFinder";
 import { renderWithRouter, mockFetchResponses } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { preferences } from "../../../preferences/declarations";
 import {
   PREFERENCE_PATCH_DEBOUNCE_MS,
@@ -28,17 +29,11 @@ const mockFiles = [
   },
 ];
 
-// Stub WebSocket since useFileIndex depends on useWebSocket
-class MockWebSocket {
-  onmessage: ((e: any) => void) | null = null;
-  onclose: ((e: any) => void) | null = null;
-  onerror: ((e: any) => void) | null = null;
-  close() {}
-}
+/** QuickFinder reads the file index from the query cache: each render gets a fresh one. */
+const renderFinder = () => renderWithRouter(<QuickFinder />, { wrapper: queryWrapper().wrapper });
 
 describe("QuickFinder integration", () => {
   beforeEach(() => {
-    vi.stubGlobal("WebSocket", MockWebSocket);
     mockFetchResponses({
       "/api/files/index": mockFiles,
     });
@@ -46,7 +41,7 @@ describe("QuickFinder integration", () => {
 
   it("opens on Cmd+P and shows files", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     // Trigger Cmd+P
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
@@ -59,7 +54,7 @@ describe("QuickFinder integration", () => {
 
   it("filters files by typing", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/Search files/)).toBeInTheDocument();
@@ -76,7 +71,7 @@ describe("QuickFinder integration", () => {
 
   it("closes on Escape", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/Search files/)).toBeInTheDocument();
@@ -90,7 +85,7 @@ describe("QuickFinder integration", () => {
 
   it("opens as a modal-tier dialog, above a fullscreen mockup", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
 
     const dialog = await screen.findByRole("dialog", { name: "Quick finder" });
@@ -103,7 +98,7 @@ describe("QuickFinder integration", () => {
 
   it("marks Escape as handled so a fullscreen mockup stays up", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     const input = await screen.findByPlaceholderText(/Search files/);
     let prevented: boolean | undefined;
@@ -122,7 +117,7 @@ describe("QuickFinder integration", () => {
   });
 
   it("opens on pavilio:open-quick-finder event", async () => {
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     expect(
       screen.queryByPlaceholderText(/Search files/),
     ).not.toBeInTheDocument();
@@ -135,7 +130,7 @@ describe("QuickFinder integration", () => {
   });
 
   it("does not intercept Cmd+F", async () => {
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
 
     let defaultPrevented: boolean | null = null;
     const listener = (e: KeyboardEvent) => {
@@ -177,7 +172,6 @@ describe("QuickFinder archived toggle", () => {
   ];
 
   beforeEach(() => {
-    vi.stubGlobal("WebSocket", MockWebSocket);
     localStorage.clear();
   });
 
@@ -186,7 +180,7 @@ describe("QuickFinder archived toggle", () => {
       "/api/files/index": archiveFiles,
     });
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
       expect(screen.getByText("alpha/notes/a.md")).toBeInTheDocument();
@@ -216,7 +210,7 @@ describe("QuickFinder archived toggle", () => {
       "/api/files/index": archiveFiles,
     });
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
       expect(screen.getByText("alpha/notes/a.md")).toBeInTheDocument();
@@ -243,7 +237,7 @@ describe("QuickFinder archived toggle", () => {
       "/api/files/index": archiveFiles,
     });
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
       expect(screen.getByText("alpha/notes/a.md")).toBeInTheDocument();
@@ -261,7 +255,7 @@ describe("QuickFinder archived toggle", () => {
       "/api/search/grep": [],
     });
     const user = userEvent.setup();
-    renderWithRouter(<QuickFinder />);
+    renderFinder();
     await user.keyboard("{Meta>}p{/Meta}");
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/Search files/)).toBeInTheDocument();

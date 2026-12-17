@@ -1,9 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import QuickFinder from "../../search/QuickFinder";
 import ReposTab from "../ReposTab";
 import { codeFetch, DrivenResizeObserver, REPOS } from "./codeHarness";
+import type { ReactElement } from "react";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+
+/** The tab reads the file index from the query cache: each render gets a fresh one. */
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
 class MockWebSocket {
   onmessage: ((e: unknown) => void) | null = null;
