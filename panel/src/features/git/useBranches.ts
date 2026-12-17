@@ -1,11 +1,17 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { RemoteBranch } from "../../../shared/api/git";
-import { gitQueries, gitRepoKey } from "../../lib/query/keys";
+import { gitQueries } from "../../lib/query/keys";
 
 export type { RemoteBranch };
 
 const NONE: never[] = [];
+
+/**
+ * The repo segment a null root observes: no checkout path (absolute) nor the workspace repo (`""`)
+ * can equal it, so a null root never observes, or runs, a real checkout's reads.
+ */
+const NO_ROOT = "(no root)";
 
 /**
  * Local and remote branches of one checkout, plus `fetch()` (`git fetch` all remotes, then
@@ -18,9 +24,10 @@ const NONE: never[] = [];
  */
 export function useBranches(root: string | null) {
   const client = useQueryClient();
-  const { data } = useQuery({ ...gitQueries.branches(root ?? ""), enabled: !!root });
+  // No root reads nothing: a null root must not observe the workspace repo's `""` key.
+  const { data } = useQuery({ ...gitQueries.branches(root ?? NO_ROOT), ...(root ? {} : { queryFn: skipToken }) });
   // Only observed, never run from here: `fetch()` runs it (see `gitQueries.remoteFetch`).
-  const remote = useQuery({ ...gitQueries.remoteFetch(root ?? ""), enabled: false });
+  const remote = useQuery({ ...gitQueries.remoteFetch(root ?? NO_ROOT), enabled: false });
   const fetching = !!root && remote.fetchStatus === "fetching";
 
   const fetchRemotes = useCallback(
@@ -36,9 +43,10 @@ export function useBranches(root: string | null) {
         // Shown through the observed query's error; last-good branches stay.
         return;
       }
-      // The refs moved: re-list. The refetch cancels any listing issued before it, so a
-      // pre-fetch answer can't land after the post-fetch one.
-      await client.invalidateQueries({ queryKey: gitRepoKey(root) });
+      // The refs moved: re-list the branches (nothing else of the checkout reads remote refs).
+      // The refetch cancels any listing issued before it, so a pre-fetch answer can't land
+      // after the post-fetch one.
+      await client.invalidateQueries({ queryKey: gitQueries.branches(root).queryKey });
     },
     [client, root],
   );

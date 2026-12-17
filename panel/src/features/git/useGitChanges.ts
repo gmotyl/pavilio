@@ -29,13 +29,19 @@ async function mutate(send: () => Promise<unknown>, fallback: string): Promise<v
  * The reads live in the query cache (`gitQueries`), shared with every other view of the same
  * checkout; the realtime bridge refreshes them on `git-change`, and a write here invalidates this
  * repo's git reads (`gitRepoKey`) and no other's. A failed read keeps the last good answer.
+ * `refetchOnMount: "always"` re-reads them on every mount even within the 30 s freshness, for
+ * the /git page: an agent's edit emits only `file-change`, so a cached status could be stale.
  */
-export function useGitChanges(repo?: string, { branches: listBranches = true }: { branches?: boolean } = {}) {
+export function useGitChanges(
+  repo?: string,
+  { branches: listBranches = true, refetchOnMount }: { branches?: boolean; refetchOnMount?: "always" } = {},
+) {
   const client = useQueryClient();
-  const files = useQuery(gitQueries.status(repo)).data ?? NO_FILES;
-  const branch = useQuery(gitQueries.branch(repo)).data ?? "";
-  const suggestion = useQuery(gitQueries.suggestMessage(repo)).data ?? "";
-  const listed = useQuery({ ...gitQueries.branches(repo), enabled: listBranches }).data?.branches;
+  const onMount = refetchOnMount ? { refetchOnMount } : {};
+  const files = useQuery({ ...gitQueries.status(repo), ...onMount }).data ?? NO_FILES;
+  const branch = useQuery({ ...gitQueries.branch(repo), ...onMount }).data ?? "";
+  const suggestion = useQuery({ ...gitQueries.suggestMessage(repo), ...onMount }).data ?? "";
+  const listed = useQuery({ ...gitQueries.branches(repo), ...onMount, enabled: listBranches }).data?.branches;
   const branches = listBranches && Array.isArray(listed) ? listed : NO_BRANCHES;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [commitMsg, setCommitMsg] = useState("");

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { waitFor, act } from "@testing-library/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { renderHookWithQuery, testQueryClient } from "../../../test-support/queryWrapper";
+import { gitQueries } from "../../../lib/query/keys";
 import { useBranches } from "../useBranches";
 
 /** The cache every hook of a test renders against, fresh per test. */
@@ -401,5 +402,24 @@ describe("useBranches", () => {
     await act(async () => releaseMid());
     expect(result.current.local).toEqual(["fresh"]);
     expect(result.current.current).toBe("fresh");
+  });
+
+  it("a null root registers nothing on the workspace key", () => {
+    stubServer({});
+    renderHook(() => useBranches(null));
+    expect(client.getQueryCache().findAll({ queryKey: ["git", ""] })).toEqual([]);
+  });
+
+  it("a fetch re-lists only the branches of its root", async () => {
+    stubServer({ "/r/narrow": listing("main", ["main"]) });
+    const { result } = renderHook(() => useBranches("/r/narrow"));
+    await waitFor(() => expect(result.current.local).toEqual(["main"]));
+    // Another read of the same checkout, already in the cache (the Code tab's file tree).
+    client.setQueryData(gitQueries.workTree("/r/narrow").queryKey, []);
+
+    await act(() => result.current.fetch());
+
+    expect(client.getQueryState(gitQueries.workTree("/r/narrow").queryKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(gitQueries.branches("/r/narrow").queryKey)?.isInvalidated).toBe(false);
   });
 });

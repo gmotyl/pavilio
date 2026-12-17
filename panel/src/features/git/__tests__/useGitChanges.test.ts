@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { gitQueries } from "../../../lib/query/keys";
 import { queryDefaults } from "../../../lib/query/queryClient";
 import { jsonResponse, stubFetch } from "../../../test-utils";
 import { renderHookWithQuery, testQueryClient } from "../../../test-support/queryWrapper";
@@ -116,5 +117,25 @@ describe("useGitChanges on the query cache", () => {
     expect(again.result.current.changes.files).toEqual([{ status: "M", path: "x.ts" }]);
     await waitFor(() => expect(again.result.current.changes.files).toEqual([]));
     expect(readsOf(fetch, A).some((u) => u.startsWith("/api/git/status"))).toBe(true);
+  });
+
+  it("a malformed 200 is not retried; a 5xx is, per the client default", async () => {
+    // The app's retry policy, without the backoff wait.
+    const client = new QueryClient({ defaultOptions: { queries: { ...queryDefaults.queries, retryDelay: 0 } } });
+    let answer: () => Response = () => jsonResponse({ unexpected: true });
+    const fetch = stubFetch({}, () => answer());
+    const statusCalls = () => fetch.mock.calls.filter(([u]) => String(u).startsWith("/api/git/status")).length;
+    const branchCalls = () => fetch.mock.calls.filter(([u]) => String(u).startsWith("/api/git/branch?")).length;
+    const suggestCalls = () => fetch.mock.calls.filter(([u]) => String(u).startsWith("/api/git/suggest-message")).length;
+
+    await expect(client.fetchQuery(gitQueries.status(A))).rejects.toThrow(/Unexpected/);
+    await expect(client.fetchQuery(gitQueries.branch(A))).rejects.toThrow(/Unexpected/);
+    await expect(client.fetchQuery(gitQueries.suggestMessage(A))).rejects.toThrow(/Unexpected/);
+    expect([statusCalls(), branchCalls(), suggestCalls()]).toEqual([1, 1, 1]);
+
+    fetch.mockClear();
+    answer = () => jsonResponse({ error: "boom" }, { status: 500 });
+    await expect(client.fetchQuery(gitQueries.status(B))).rejects.toThrow();
+    expect(statusCalls()).toBe(3);
   });
 });
