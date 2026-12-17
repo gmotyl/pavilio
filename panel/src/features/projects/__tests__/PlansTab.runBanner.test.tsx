@@ -249,6 +249,7 @@ describe("PlansTab run banner", () => {
     expect(vi.mocked(startTaskRun).mock.calls[0][0]).toEqual({
       project: "contoso",
       runLine: `opencode --prompt '${objective.value}'`,
+      name: "Live change",
     });
   });
 
@@ -325,6 +326,7 @@ describe("PlansTab run banner", () => {
     expect(vi.mocked(startTaskRun).mock.calls[0][0]).toEqual({
       project: "contoso",
       runLine: archiveRunLine(LAUNCHERS[0], "live-change"),
+      name: "📦 Live change",
     });
     await waitFor(() =>
       expect(vi.mocked(dispatchTerminalFocus)).toHaveBeenCalledWith("contoso", "new-1"),
