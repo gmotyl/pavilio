@@ -396,6 +396,23 @@ describe("realtime bridge", () => {
     unsubscribe();
   });
 
+  // A watcher burst can span several ticks: each flush sees the same first load, and one
+  // follow-up per flush would restart the refetch the previous one started.
+  it("frames over several ticks during a first load queue one follow-up", async () => {
+    const { queryFn, observer, unsubscribe, channel, release } = firstLoadInFlight();
+    for (let tick = 0; tick < 3; tick++) {
+      channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/wiki/a.md" });
+      await settle();
+    }
+    release("old");
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("new"));
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
+    await settle();
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(observer.getCurrentResult().data).toBe("new");
+    unsubscribe();
+  });
+
   it("stop before a first load settles queues no follow-up", async () => {
     const { client, queryFn, observer, unsubscribe, channel, release } = firstLoadInFlight();
     channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/wiki/a.md" });

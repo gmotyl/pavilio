@@ -1,4 +1,10 @@
-import { useQueryClient, type InvalidateQueryFilters, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  useQueryClient,
+  type InvalidateQueryFilters,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { useEffect } from "react";
 
 /**
@@ -145,7 +151,12 @@ function addFrame(pending: Pending, frame: RealtimeFrameLike): boolean {
   }
 }
 
-function flush(client: QueryClient, pending: Pending, live: () => boolean): void {
+function flush(
+  client: QueryClient,
+  pending: Pending,
+  live: () => boolean,
+  followUps: WeakSet<Query>,
+): void {
   const paths = [...pending.paths];
   const filters: InvalidateQueryFilters = pending.all
     ? {}
@@ -157,18 +168,25 @@ function flush(client: QueryClient, pending: Pending, live: () => boolean): void
   // reuses the in-flight request instead of cancelling it, and that request's success clears
   // `isInvalidated`. If it read the file before this change, a push-fresh read would keep the old
   // content until another frame. So each such first load gets one follow-up invalidation once it
-  // settles; it is not a flush, so it queues none of its own.
+  // settles; it is not a flush, so it queues none of its own. A burst spanning several ticks
+  // flushes several times before that load settles: `followUps` holds the first loads that already
+  // have one, so later flushes add none, and the second would only restart the refetch the first
+  // started.
   const firstLoads = client
     .getQueryCache()
     .findAll(filters)
-    .filter((query) => query.state.fetchStatus === "fetching" && query.state.data === undefined)
+    .filter(
+      (query) => query.state.fetchStatus === "fetching" && query.state.data === undefined && !followUps.has(query),
+    )
     .map((query) => ({ query, inFlight: query.promise }));
   void client.invalidateQueries(filters);
   for (const { query, inFlight } of firstLoads) {
     if (!inFlight) continue;
+    followUps.add(query);
     void inFlight
       .catch(() => undefined)
       .then(() => {
+        followUps.delete(query);
         // Not after `stop()`, nor once the query has left the cache. The default refetchType
         // ('active') leaves a query nobody observes any more just marked stale.
         if (!live() || client.getQueryCache().get(query.queryHash) !== query) return;
@@ -186,13 +204,15 @@ export function startRealtimeBridge(client: QueryClient, subscribe: SubscribeRea
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const live = () => !stopped;
+  // First loads with a follow-up already queued, so a later flush queues no second one.
+  const followUps = new WeakSet<Query>();
   const unsubscribe = subscribe((frame) => {
     if (!addFrame(pending, frame) || timer !== undefined) return;
     timer = setTimeout(() => {
       timer = undefined;
       const batch = pending;
       pending = emptyPending();
-      flush(client, batch, live);
+      flush(client, batch, live, followUps);
     }, 0);
   });
   return () => {
