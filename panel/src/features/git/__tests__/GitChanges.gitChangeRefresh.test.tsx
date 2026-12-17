@@ -1,22 +1,23 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { screen, waitFor, act } from "@testing-library/react";
 import GitChanges from "../GitChanges";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { renderWithRouter, mockFetchResponses } from "../../../test-utils";
+import { useRealtimeBridge, type RealtimeFrameLike, type RealtimeListener } from "../../../lib/query/realtimeBridge";
 
-// Stateful stub of the realtime channel so tests can push messages.
-const ws = vi.hoisted(() => ({ setLast: (_m: unknown) => {} }));
-vi.mock("../../realtime/useWebSocket", () => {
-  const React = require("react");
-  return {
-    useWebSocket: () => {
-      const [lastMessage, setLastMessage] = React.useState(null);
-      React.useEffect(() => {
-        ws.setLast = setLastMessage;
-      }, []);
-      return { lastMessage };
-    },
-  };
-});
+// A stand-in for the realtime channel: `push` delivers a frame to the bridge, as the server would.
+let listener: RealtimeListener = () => {};
+const subscribe = (l: RealtimeListener) => {
+  listener = l;
+  return () => {};
+};
+const push = (frame: RealtimeFrameLike) => act(() => listener(frame));
+
+/** The app's realtime bridge, which turns `git-change` into a refetch of every git read. */
+function Bridge() {
+  useRealtimeBridge(subscribe);
+  return null;
+}
 
 /**
  * Regression: auto-sync commits and pushes the data paths, but only broadcast
@@ -36,7 +37,13 @@ describe("GitChanges refreshes on git-change", () => {
   });
 
   it("refetches the file list when the server broadcasts git-change", async () => {
-    renderWithRouter(<GitChanges showCommit />);
+    renderWithRouter(
+      <>
+        <Bridge />
+        <GitChanges showCommit />
+      </>,
+      { wrapper: queryWrapper().wrapper },
+    );
     await waitFor(() =>
       expect(screen.getByText("projects/p/note.md")).toBeInTheDocument(),
     );
@@ -50,7 +57,7 @@ describe("GitChanges refreshes on git-change", () => {
       "/api/git/worktrees": [],
     });
 
-    act(() => ws.setLast({ type: "git-change" }));
+    push({ type: "git-change" });
 
     await waitFor(() =>
       expect(screen.queryByText("projects/p/note.md")).not.toBeInTheDocument(),
@@ -59,7 +66,13 @@ describe("GitChanges refreshes on git-change", () => {
   });
 
   it("ignores unrelated realtime messages", async () => {
-    renderWithRouter(<GitChanges showCommit />);
+    renderWithRouter(
+      <>
+        <Bridge />
+        <GitChanges showCommit />
+      </>,
+      { wrapper: queryWrapper().wrapper },
+    );
     await waitFor(() =>
       expect(screen.getByText("projects/p/note.md")).toBeInTheDocument(),
     );
@@ -72,7 +85,7 @@ describe("GitChanges refreshes on git-change", () => {
       "/api/git/worktrees": [],
     });
 
-    act(() => ws.setLast({ type: "sync-status", state: "synced" }));
+    push({ type: "sync-status", state: "synced" });
 
     // sync-status must not trigger a refetch on its own — the list is unchanged.
     expect(screen.getByText("projects/p/note.md")).toBeInTheDocument();

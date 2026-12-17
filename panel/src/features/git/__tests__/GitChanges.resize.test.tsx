@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import GitChanges from "../GitChanges";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference } from "../../../preferences/store";
@@ -25,7 +26,7 @@ const GIT_ROUTES = {
  * rather than clicked to first.
  */
 async function renderTree() {
-  const view = render(
+  const view = renderWithQuery(
     <GitChanges showListSidebar repo="/repo" openFile="src/a.ts" />,
   );
   await screen.findByTestId("git-changes-tree");

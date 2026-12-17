@@ -114,7 +114,7 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
   const [bodyRef, width] = useWidth<HTMLDivElement>();
   const askedCmp = params.get("cmp");
   const cmp = commit ? null : askedCmp;
-  const { files: commitFiles, error: commitError, loading: commitLoading } = useCommitFiles(root, commit?.sha ?? null, attempt);
+  const { files: commitFiles, error: commitError, loading: commitLoading, reload: reloadCommitFiles } = useCommitFiles(root, commit?.sha ?? null);
   const { lastMessage } = useWebSocket();
   // One instance for the toolbar picker and the Changes panel, so a switch from either shows in both.
   // The picker lists branches through useBranches, so the flat list is not read here.
@@ -297,6 +297,7 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
           data-testid="code-tree-retry"
           onClick={() => {
             if (!cmp && !commit) setFiles(null);
+            if (commit) reloadCommitFiles();
             setAttempt((n) => n + 1);
           }}
         >

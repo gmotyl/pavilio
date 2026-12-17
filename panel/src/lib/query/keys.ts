@@ -1,7 +1,9 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { PrState, PullRequest } from "../../../server/lib/prs/provider";
-import { apiGet, isClientError } from "../api/client";
+import { ApiError, apiGet, bodyError, isClientError } from "../api/client";
+import { gitApi } from "../api/git";
 import { projectsApi } from "../api/projects";
+import type { BranchesResponse, CommitFile, LogCommit, StatusEntry, Worktree } from "../../../shared/api/git";
 
 /**
  * The query key factory: the one module that names every cached read's key and fetch function.
@@ -190,6 +192,110 @@ export const prsQueries = {
         return apiGet<OnePr>(`/api/prs/one?${qs}`, { signal });
       },
       staleTime: PR_FRESH_MS,
+      retry: false,
+    }),
+};
+
+/**
+ * A git read's repo segment: the checkout's absolute path, which names one repo however many
+ * projects link a repo of the same name; `""` is the workspace repo (what an absent `repo` reads).
+ */
+const repoSegment = (repo: string | undefined) => repo || "";
+
+/** Every git read of one checkout, the prefix a git write invalidates. */
+export const gitRepoKey = (repo: string | undefined) => ["git", repoSegment(repo)] as const;
+
+/** An answer of an unexpected shape fails the read, so the cache keeps the last good one. */
+function shaped<T>(ok: boolean, value: T, what: string): T {
+  if (!ok) throw new Error(`Unexpected ${what} answer`);
+  return value;
+}
+
+/**
+ * Git reads of one checkout, keyed `["git", repo, …]` (see `gitRepoKey`). Timed reads (the client
+ * default 30 s): `git-change` is broadcast only by the panel's own git routes, so a commit made in
+ * a terminal reaches the cache only when a read goes stale. A read pinned to a commit SHA never
+ * changes, so it is fresh forever. The status, branch and suggestion reads are shape-checked: the
+ * Code view mounts them with every checkout, so an odd answer must fail the read, not the view.
+ */
+export const gitQueries = {
+  status: (repo?: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "status"] as const,
+      queryFn: async (): Promise<StatusEntry[]> => {
+        const status: unknown = await gitApi.status(repo);
+        return shaped(Array.isArray(status), status as StatusEntry[], "git status");
+      },
+    }),
+  /** The checked-out branch's name (`HEAD` when detached). */
+  branch: (repo?: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "branch"] as const,
+      queryFn: async (): Promise<string> => {
+        const head: { branch?: unknown } | null = await gitApi.branch(repo);
+        return shaped(typeof head?.branch === "string", head?.branch as string, "git branch");
+      },
+    }),
+  /** The commit message the server suggests for the working-tree changes (a cheap heuristic). */
+  suggestMessage: (repo?: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "suggestMessage"] as const,
+      queryFn: async (): Promise<string> => {
+        const suggest: { suggestion?: unknown } | null = await gitApi.suggestMessage(repo);
+        return shaped(typeof suggest?.suggestion === "string", suggest?.suggestion as string, "commit suggestion");
+      },
+    }),
+  /** Local and remote branches; the body is left for each hook to read, as each did before. */
+  branches: (repo?: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "branches"] as const,
+      queryFn: (): Promise<BranchesResponse | null> => gitApi.branches(repo),
+    }),
+  log: (repo: string | undefined, limit: number) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "log", limit] as const,
+      queryFn: (): Promise<LogCommit[]> => gitApi.log(limit, repo),
+    }),
+  /** Files one commit touched: pinned to its SHA, so never stale. */
+  commitFiles: (repo: string | undefined, sha: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "commitFiles", sha] as const,
+      queryFn: (): Promise<CommitFile[]> => gitApi.commitFiles(sha, repo),
+      ...PUSH_FRESH,
+    }),
+  /**
+   * A repo's checkouts, main first. Never fails: a failed or empty listing reads as the main
+   * checkout alone, so the switcher always has a row to offer.
+   */
+  worktrees: (path: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(path), "worktrees"] as const,
+      queryFn: async (): Promise<Worktree[]> => {
+        const fallback = [{ path, head: "", branch: null }];
+        try {
+          const list: Worktree[] | null = await gitApi.worktrees(path);
+          return Array.isArray(list) && list.length ? list : fallback;
+        } catch {
+          return fallback;
+        }
+      },
+    }),
+  /**
+   * `git fetch` of every remote of a checkout, held as a query only for its run state: its time
+   * (`dataUpdatedAt`), whether it runs, and its failure, per checkout and for the page's lifetime
+   * (`gcTime: Infinity`, one entry per checkout), so a remount still knows when it last ran.
+   * Observers keep it disabled: it never runs on mount, on staleness or on an invalidation, only
+   * through `fetchQuery`. Not retried: a fetch is a network write to the remotes' refs.
+   */
+  remoteFetch: (repo: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "remoteFetch"] as const,
+      queryFn: () =>
+        gitApi.fetch({ repo }).catch((e: unknown) => {
+          // The server's `error`, or a generic line when it sent none.
+          throw e instanceof ApiError ? new Error(bodyError(e.body) || "Fetch failed") : e;
+        }),
+      gcTime: Infinity,
       retry: false,
     }),
 };

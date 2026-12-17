@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import userEvent from "@testing-library/user-event";
 import GitChanges from "../GitChanges";
 
@@ -37,7 +38,7 @@ describe("GitChanges push failure", () => {
 
   it("keeps a rejected push visible once the commit leaves no changes", async () => {
     const user = userEvent.setup();
-    render(<GitChanges showCommit />);
+    renderWithQuery(<GitChanges showCommit />);
     await waitFor(() => expect(screen.getByPlaceholderText("Commit message...")).toHaveValue("update: note"));
     await user.click(screen.getByTestId("git-changes-commit-and-push-workspace"));
     await waitFor(() => expect(screen.getByText("No changes")).toBeInTheDocument());
@@ -46,7 +47,7 @@ describe("GitChanges push failure", () => {
 
   it("drops the push error once a checkout to another branch succeeds", async () => {
     const user = userEvent.setup();
-    render(<GitChanges showCommit />);
+    renderWithQuery(<GitChanges showCommit />);
     await waitFor(() => expect(screen.getByPlaceholderText("Commit message...")).toHaveValue("update: note"));
     await user.click(screen.getByTestId("git-changes-commit-and-push-workspace"));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("push rejected"));

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { statusMessage } from "../../lib/api/client";
-import { gitApi } from "../../lib/api/git";
+import { gitQueries } from "../../lib/query/keys";
 
 export interface Commit {
   sha: string;
@@ -20,44 +20,32 @@ export type GitLog =
   | { status: "error"; error: string }
   | { status: "ready"; commits: Commit[] };
 
-/** The latest commits of a repo (workspace repo when undefined); a new `attempt` refetches. */
-export function useGitLog(repo?: string, limit = 30, attempt = 0): GitLog {
-  const [log, setLog] = useState<GitLog>({ status: "loading" });
-  useEffect(() => {
-    let cancelled = false;
-    setLog({ status: "loading" });
-    gitApi
-      .log(limit, repo)
-      .then(
-        (commits) => !cancelled && setLog({ status: "ready", commits }),
-        (e: unknown) => !cancelled && setLog({ status: "error", error: statusMessage(e) }),
-      );
-    return () => {
-      cancelled = true;
-    };
-  }, [repo, limit, attempt]);
-  return log;
+/**
+ * The latest commits of a repo (workspace repo when undefined), from the cached
+ * `gitQueries.log` read; `reload()` asks again (e.g. a Retry after a failure). Cached commits
+ * stay shown while a refetch runs; a failed read with nothing cached is an error, and a retry
+ * of it reads as loading until it answers.
+ */
+export function useGitLog(repo?: string, limit = 30): GitLog & { reload: () => void } {
+  const { data, error, isFetching, refetch } = useQuery(gitQueries.log(repo, limit));
+  const reload = () => void refetch();
+  if (data) return { status: "ready", commits: data, reload };
+  if (error && !isFetching) return { status: "error", error: statusMessage(error), reload };
+  return { status: "loading", reload };
 }
 
 const NONE: CommitFile[] = [];
 
-/** Files one commit touched; empty (and loading) until the answer for this sha arrives. A new `attempt` refetches. */
-export function useCommitFiles(repo: string | undefined, sha: string | null, attempt = 0) {
-  const [got, setGot] = useState<{ key: string; files: CommitFile[]; error?: string } | null>(null);
-  const key = sha ? `${repo ?? ""}\0${sha}` : null;
-  useEffect(() => {
-    if (!sha || !key) return;
-    let cancelled = false;
-    gitApi
-      .commitFiles(sha, repo)
-      .then(
-        (files) => !cancelled && setGot({ key, files }),
-        (e: unknown) => !cancelled && setGot({ key, files: NONE, error: statusMessage(e) }),
-      );
-    return () => {
-      cancelled = true;
-    };
-  }, [key, attempt]);
-  const ready = !!key && got?.key === key;
-  return { files: ready ? got.files : NONE, error: ready ? got.error : undefined, loading: !!key && !ready };
+/**
+ * Files one commit touched; empty (and loading) until the answer for this sha arrives. Cached
+ * per sha for good (a commit never changes); `reload()` re-asks after a failure.
+ */
+export function useCommitFiles(repo: string | undefined, sha: string | null) {
+  const { data, error, refetch } = useQuery({ ...gitQueries.commitFiles(repo, sha ?? ""), enabled: !!sha });
+  return {
+    files: (sha && data) || NONE,
+    error: sha && error ? statusMessage(error) : undefined,
+    loading: !!sha && data === undefined && !error,
+    reload: () => void refetch(),
+  };
 }
