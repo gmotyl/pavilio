@@ -40,6 +40,35 @@ export const PUSH_FRESH = { staleTime: Infinity } as const;
  */
 const SHA_PINNED = { staleTime: "static" } as const;
 
+/**
+ * How long a read that lists or holds a linked repository's files stays fresh (the client default).
+ * The watcher covers only the projects root, so no `file-change` ever names a file in a linked repo:
+ * push-fresh, such a read would never refresh. Timed, a revisit after 30 s re-reads it, as every
+ * visit did before the cache.
+ */
+export const LINKED_REPO_FRESH_MS = 30_000;
+
+/**
+ * Whether a listed source is a linked repository's rather than the project's own: the server names
+ * them `repo:<name>` (Context tab) and `openspec:repo:<name>[@<worktree>]` (Plans tab).
+ */
+export function isLinkedRepoSource(id: string): boolean {
+  return id.startsWith("repo:") || id.startsWith("openspec:repo:");
+}
+
+/**
+ * A listing's staleTime: push-fresh while every source it lists is the project's own, timed once
+ * one is a linked repo (judged on the last answer; none yet means push-fresh).
+ */
+function freshUnlessLinked(listing: { sources: { id: string }[] } | undefined): number {
+  return listing?.sources.some((s) => isLinkedRepoSource(s.id)) ? LINKED_REPO_FRESH_MS : Infinity;
+}
+
+/** A file read's staleTime: push-fresh under the watched projects root, timed in a linked repo. */
+function fileFreshness(linked: boolean) {
+  return { staleTime: linked ? LINKED_REPO_FRESH_MS : Infinity };
+}
+
 /** Timed read for pull requests: stale after 15 s (the window `usePrs` kept fresh before the cache). */
 const PR_FRESH_MS = 15_000;
 
@@ -95,13 +124,13 @@ export const projectsQueries = {
     queryOptions({
       queryKey: ["projects", p, "plans"] as const,
       queryFn: () => projectsApi.plansTree(p),
-      ...PUSH_FRESH,
+      staleTime: (query) => freshUnlessLinked(query.state.data),
     }),
   context: (p: string) =>
     queryOptions({
       queryKey: ["projects", p, "context"] as const,
       queryFn: () => projectsApi.context(p),
-      ...PUSH_FRESH,
+      staleTime: (query) => freshUnlessLinked(query.state.data),
     }),
   wiki: (p: string) =>
     queryOptions({
@@ -113,20 +142,21 @@ export const projectsQueries = {
    * One file the Plans tab opens, by the absolute path the plans tree lists (it may lie in a
    * linked repo outside the projects root). Its own key segment, not one under `plans`, so the
    * tree and the open file are invalidated apart; the realtime bridge matches a `file-change`
-   * on the whole absolute path.
+   * on the whole absolute path. `linked`: the file lies in a linked repo, where no `file-change`
+   * reaches, so the read is timed instead of push-fresh (the key is the same either way).
    */
-  planFile: (p: string, absolutePath: string) =>
+  planFile: (p: string, absolutePath: string, linked = false) =>
     queryOptions({
       queryKey: ["projects", p, "planFile", absolutePath] as const,
       queryFn: ({ signal }) => projectsApi.planFile(p, absolutePath, { signal }),
-      ...PUSH_FRESH,
+      ...fileFreshness(linked),
     }),
-  /** One file the Context tab opens, by absolute path; cached and invalidated as `planFile` is. */
-  contextFile: (p: string, absolutePath: string) =>
+  /** One file the Context tab opens, by absolute path; cached, invalidated and timed as `planFile` is. */
+  contextFile: (p: string, absolutePath: string, linked = false) =>
     queryOptions({
       queryKey: ["projects", p, "contextFile", absolutePath] as const,
       queryFn: ({ signal }) => projectsApi.contextFile(p, absolutePath, { signal }),
-      ...PUSH_FRESH,
+      ...fileFreshness(linked),
     }),
   mockupsToday: (p: string) =>
     queryOptions({

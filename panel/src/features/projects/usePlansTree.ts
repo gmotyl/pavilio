@@ -108,14 +108,36 @@ export function usePlansTree(projectName: string | undefined) {
   };
 }
 
+/** Whether the cached tree lists `absolutePath` as a file outside the projects root (a linked repo's). */
+function listsAsLinked(tree: PlansTreeResponse, absolutePath: string | null): boolean {
+  for (const source of tree.sources) {
+    const files = isOpenSpecSource(source)
+      ? source.changes.flatMap((c) => c.artifacts)
+      : isInvalidOpenSpecSource(source)
+        ? []
+        : source.files;
+    const file = files.find((f) => f.absolutePath === absolutePath);
+    if (file) return file.relativeToProjectsDir === null;
+  }
+  return false;
+}
+
 /**
  * The content of the plan open in the Plans tab, by the absolute path the tree lists, from the
- * query cache; the realtime bridge refreshes it when that file changes. A failed read reports its
- * error only while nothing was read: a failed refresh keeps the page as it is.
+ * query cache; the realtime bridge refreshes it when that file changes. A file the cached tree
+ * lists in a linked repo gets no such push, so its read is timed instead (re-read on a revisit
+ * after 30 s). A failed read reports its error only while nothing was read: a failed refresh keeps
+ * the page as it is.
  */
 export function usePlanFile(projectName: string, absolutePath: string | null) {
+  // Reads the tree the tab already holds; never fetches it.
+  const { data: linked = false } = useQuery({
+    ...projectsQueries.plans(projectName),
+    enabled: false,
+    select: (tree) => listsAsLinked(tree, absolutePath),
+  });
   const read = useQuery({
-    ...projectsQueries.planFile(projectName, absolutePath ?? ""),
+    ...projectsQueries.planFile(projectName, absolutePath ?? "", linked),
     enabled: !!absolutePath,
   });
   return {
