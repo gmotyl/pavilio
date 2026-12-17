@@ -1,6 +1,9 @@
-import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, type FetchHandler } from "../../../test-utils";
+import { QueryClient } from "@tanstack/react-query";
+import { queryDefaults } from "../../../lib/query/queryClient";
+import { renderHookWithQuery } from "../../../test-support/queryWrapper";
 import { useDefinitionNav } from "../useDefinitionNav";
 import { calls, DrivenResizeObserver, MAIN, renderCode, urlParams } from "./codeHarness";
 
@@ -228,7 +231,7 @@ describe("useDefinitionNav", () => {
   it("the Back stack keeps the latest 50 entries", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ locations: [{ path: "far.ts", line: 1, col: 1 }] })));
     const open = vi.fn();
-    const { result, rerender } = renderHook(({ file }) => useDefinitionNav({ root: MAIN, file, open }), {
+    const { result, rerender } = renderHookWithQuery(({ file }) => useDefinitionNav({ root: MAIN, file, open }), {
       initialProps: { file: "f0.ts" },
     });
     for (let i = 0; i < 60; i++) {
@@ -265,7 +268,7 @@ describe("useDefinitionNav", () => {
   it("a lookup still in flight when the checkout unmounts never navigates", async () => {
     const { releaseAll } = deferredDefinitions();
     const open = vi.fn();
-    const { result, unmount } = renderHook(() => useDefinitionNav({ root: MAIN, file: "a.ts", open }));
+    const { result, unmount } = renderHookWithQuery(() => useDefinitionNav({ root: MAIN, file: "a.ts", open }));
     act(() => result.current.onIdentifierClick({ line: 1, col: 1 }));
     unmount();
     await act(async () => {
@@ -278,7 +281,7 @@ describe("useDefinitionNav", () => {
   it("Back cancels a lookup still in flight", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ locations: [{ path: "a.ts", line: 40, col: 1 }] })));
     const open = vi.fn();
-    const { result } = renderHook(() => useDefinitionNav({ root: MAIN, file: "a.ts", open }));
+    const { result } = renderHookWithQuery(() => useDefinitionNav({ root: MAIN, file: "a.ts", open }));
     // A same-file jump: the file never changes, so only Back can retire the next lookup.
     await act(async () => {
       result.current.onIdentifierClick({ line: 1, col: 1 });
@@ -295,5 +298,44 @@ describe("useDefinitionNav", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(open).toHaveBeenLastCalledWith("a.ts", 1);
+  });
+
+  it("definition lookup is aborted on symbol change", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        signals.push(init?.signal ?? undefined);
+        return new Promise<Response>(() => {});
+      }),
+    );
+    const open = vi.fn();
+    const { result } = renderHookWithQuery(() => useDefinitionNav({ root: MAIN, file: "a.ts", open }));
+    act(() => result.current.onIdentifierClick({ line: 1, col: 1 }));
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    act(() => result.current.onIdentifierClick({ line: 2, col: 5 }));
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+  });
+
+  it("a repeated definition lookup is served from cache", async () => {
+    const fetch = vi.fn(async () => jsonResponse({ locations: [{ path: "b.ts", line: 7, col: 1 }] }));
+    vi.stubGlobal("fetch", fetch);
+    const open = vi.fn();
+    // The production defaults: a lookup stays fresh for 30 s.
+    const client = new QueryClient({ defaultOptions: queryDefaults });
+    const { result } = renderHookWithQuery(() => useDefinitionNav({ root: MAIN, file: "a.ts", open }), { client });
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        result.current.onIdentifierClick({ line: 1, col: 1 });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    }
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith("b.ts", 7);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

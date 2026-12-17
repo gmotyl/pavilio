@@ -9,6 +9,7 @@ import type {
   ChangedResponse,
   CommitFile,
   DiffResponse,
+  GrepResult,
   LogCommit,
   StatusEntry,
   TreeEntry,
@@ -376,6 +377,19 @@ export const gitQueries = {
       ...SHA_PINNED,
     }),
   /**
+   * `git grep` of the working tree for `q`, each result tagged with the repo it came from. A timed
+   * read: repeating a search within 30 s asks nothing. A failure (e.g. a pattern git refuses)
+   * fails the read; the caller decides what to show for it.
+   */
+  grep: (repo: string, q: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "grep", q] as const,
+      queryFn: async ({ signal }): Promise<GrepResult[]> => {
+        const results: unknown = await gitApi.grep(repo, q, { signal });
+        return Array.isArray(results) ? (results as GrepResult[]).map((r) => ({ ...r, project: repo })) : [];
+      },
+    }),
+  /**
    * A repo's checkouts, main first. Never fails: a failed or empty listing reads as the main
    * checkout alone, so the switcher always has a row to offer.
    */
@@ -408,6 +422,35 @@ export const gitQueries = {
           throw e instanceof ApiError ? new Error(bodyError(e.body) || "Fetch failed") : e;
         }),
       gcTime: Infinity,
+      retry: false,
+    }),
+};
+
+/** One place `GET /api/code/definition` names for a symbol. */
+export interface DefinitionLocation {
+  path: string;
+  line: number;
+  col: number;
+}
+
+/**
+ * Code-navigation lookups, keyed `["code", …]`. Timed reads (the client default 30 s): the
+ * answer follows the working tree, which no push reports, so it is trusted only that long.
+ */
+export const codeQueries = {
+  /**
+   * Where the symbol at `line`:`col` of `path` (relative to `root`) is defined. Not retried: a
+   * failed lookup shows its notice at once, and the next click asks again.
+   */
+  definition: (root: string, path: string, line: number, col: number) =>
+    queryOptions({
+      queryKey: ["code", "definition", root, path, line, col] as const,
+      queryFn: async ({ signal }): Promise<DefinitionLocation[]> => {
+        const q = encodeURIComponent;
+        const url = `/api/code/definition?repo=${q(root)}&path=${q(path)}&line=${line}&col=${col}`;
+        const body = await apiGet<{ locations?: DefinitionLocation[] } | null>(url, { signal });
+        return body?.locations ?? [];
+      },
       retry: false,
     }),
 };

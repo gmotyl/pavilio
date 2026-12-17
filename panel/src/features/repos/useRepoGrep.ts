@@ -1,49 +1,31 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ApiError } from "../../lib/api/client";
-import { gitApi } from "../../lib/api/git";
+import { gitQueries } from "../../lib/query/keys";
 import type { GrepResult } from "../search/grep";
 
 const DEBOUNCE_MS = 250;
 const MIN_QUERY = 2;
-
-/** `gitApi.grep` in one repo or worktree; `files` narrows it to those paths, else the whole tree. */
-export async function grepRepo(repo: string, query: string, opts: { files?: string[]; signal?: AbortSignal } = {}): Promise<GrepResult[]> {
-  let results: GrepResult[] | null;
-  try {
-    results = await gitApi.grep(repo, query, opts);
-  } catch (e) {
-    // A failed search finds nothing; network errors and aborts still reject.
-    if (e instanceof ApiError) return [];
-    throw e;
-  }
-  return Array.isArray(results) ? results.map((r) => ({ ...r, project: repo })) : [];
-}
+const NONE: GrepResult[] = [];
 
 /**
  * Debounced whole-tree grep of `repo`; idle (empty) while inactive or under two characters.
- * Results are tagged with the repo and query they answer, so a newer query never exposes older hits.
+ * The read is keyed by the query as typed, so a keystroke leaves the previous query without an
+ * observer (which aborts its request) and a newer query never exposes older hits; the request is
+ * sent only once the query has held still for the debounce. A query answered within the last
+ * 30 s shows at once from the cache. A failed search finds nothing.
  */
 export function useRepoGrep(repo: string | null, query: string, active: boolean) {
-  const [answer, setAnswer] = useState<{ key: string; results: GrepResult[] } | null>(null);
   const idle = !active || !repo || query.length < MIN_QUERY;
   const key = `${repo}\0${query}`;
+  const [settled, setSettled] = useState<string | null>(null);
 
   useEffect(() => {
-    if (idle || !repo) return;
-    const abort = new AbortController();
-    const timer = setTimeout(() => {
-      grepRepo(repo, query, { signal: abort.signal })
-        .then((r) => !abort.signal.aborted && setAnswer({ key, results: r }))
-        .catch((e: unknown) => {
-          if ((e as Error)?.name !== "AbortError") setAnswer({ key, results: [] });
-        });
-    }, DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, [repo, query, idle, key]);
+    if (idle) return;
+    const timer = setTimeout(() => setSettled(key), DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [idle, key]);
 
-  const current = !idle && answer?.key === key;
-  return { results: current ? answer.results : [], loading: !idle && !current };
+  const grep = useQuery({ ...gitQueries.grep(repo ?? "", query), enabled: !idle && settled === key });
+  if (idle) return { results: NONE, loading: false };
+  return { results: grep.data ?? NONE, loading: grep.data === undefined && !grep.isError };
 }
