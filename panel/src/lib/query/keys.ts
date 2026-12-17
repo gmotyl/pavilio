@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
 import { projectsApi } from "../api/projects";
+import { isClientError } from "./queryClient";
 
 /**
  * The query key factory: the one module that names every cached read's key and fetch function.
@@ -20,6 +21,24 @@ export const PUSH_FRESH = { staleTime: Infinity } as const;
 
 /** Timed read for pull requests: stale after 15 s (the window `usePrs` kept fresh before the cache). */
 export const PR_FRESH_MS = 15_000;
+
+/**
+ * How long a failed file-list load waits before the next try, by failure count: 2 s, 5 s, 10 s,
+ * then every 30 s until one succeeds.
+ */
+const FILE_LIST_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000];
+
+/**
+ * Retry policy of the file index and the listings: keep retrying (the server may still be
+ * building its index at startup) on a bounded backoff, except on a 4xx. Set on the query options
+ * rather than in a hook, so every observer of the key runs the same policy.
+ */
+const FILE_LIST_RETRY = {
+  retry: (_failureCount: number, error: unknown) => !isClientError(error),
+  // TanStack counts failures from 0 when it asks for the delay before the next try.
+  retryDelay: (failureCount: number) =>
+    FILE_LIST_RETRY_DELAYS_MS[Math.min(failureCount, FILE_LIST_RETRY_DELAYS_MS.length - 1)],
+};
 
 /** One entry of `GET /api/files/index`, as the server sends it. */
 export interface FileIndexEntry {
@@ -84,6 +103,7 @@ export const filesQueries = {
       queryKey: ["files", "index"] as const,
       queryFn: ({ signal }) => apiGet<FileIndexEntry[]>("/api/files/index", { signal }),
       ...PUSH_FRESH,
+      ...FILE_LIST_RETRY,
     }),
   /**
    * The file listing of a root other than projects (skills, command dirs), same entry shape as
@@ -95,6 +115,7 @@ export const filesQueries = {
     queryOptions({
       queryKey: ["files", "listing", root] as const,
       queryFn: ({ signal }) => apiGet<FileIndexEntry[]>(`/api/files/listing?root=${root}`, { signal }),
+      ...FILE_LIST_RETRY,
     }),
   /**
    * A file's contents and absolute path; `path` is relative to the projects root and sent

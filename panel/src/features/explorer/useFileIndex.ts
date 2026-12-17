@@ -1,6 +1,5 @@
 import { useQuery, type QueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { ApiError } from "../../lib/api/client";
 import { filesQueries, type FileIndexEntry } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
 
@@ -23,22 +22,6 @@ export interface FileEntry {
 export function refreshFileIndex(client: QueryClient = queryClient): Promise<void> {
   return client.invalidateQueries({ queryKey: filesQueries.index().queryKey });
 }
-
-/**
- * How long a failed load waits before the next try, by failure count:
- * 2s, 5s, 10s, then every 30s until one succeeds.
- */
-const RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000];
-
-/** TanStack counts failures from 0 when it asks for the delay before the next try. */
-const retryDelay = (failureCount: number) => RETRY_DELAYS_MS[Math.min(failureCount, RETRY_DELAYS_MS.length - 1)];
-
-/**
- * Keep retrying (the server may still be building its index at startup), except on a 4xx: a
- * client error does not heal by asking again.
- */
-const retry = (_failureCount: number, error: unknown) =>
-  !(error instanceof ApiError && error.status >= 400 && error.status < 500);
 
 /**
  * The projects root reads the file index; every other root its listing. The two differ only in
@@ -70,14 +53,15 @@ function toEntries(raw: FileIndexEntry[], root: RootId): FileEntry[] {
  * is an empty placeholder, not "no files", so a caller that reads absence as
  * meaning (e.g. "this PR has no story") must wait for `loaded`. `error` is
  * true while the latest fetch failed (non-OK, network error or bad JSON); a
- * failed load retries on a bounded backoff until one succeeds.
+ * failed load retries on a bounded backoff until one succeeds (the policy lives on the query
+ * options in `keys.ts`).
  *
  * Shared through the query cache: one request however many readers mount
- * together. The projects index is kept fresh by the realtime bridge; other
- * roots read their listing as a timed read.
+ * together. The realtime bridge refreshes the projects index on a change to
+ * it and every other root's listing on any file change.
  */
 export function useFileIndexState(root: RootId = "projects"): { files: FileEntry[]; loaded: boolean; error: boolean } {
-  const query = useQuery({ ...fileListQuery(root), retry, retryDelay });
+  const query = useQuery(fileListQuery(root));
   const files = useMemo(() => (query.data ? toEntries(query.data, root) : NO_FILES), [query.data, root]);
   // Loaded once stays loaded: a later failed refetch keeps the last index.
   return { files, loaded: query.data !== undefined, error: query.failureCount > 0 || query.isError };
