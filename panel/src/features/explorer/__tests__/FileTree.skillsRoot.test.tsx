@@ -1,25 +1,17 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import FileTree from "../FileTree";
 import { renderWithRouter, mockFetchResponses } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 
 const skillsFiles = [
   { relativePath: "memo/SKILL.md", modified: 1 },
   { relativePath: "memo/EXTRA.md", modified: 1 },
 ];
 
-// Stub WebSocket since useFileIndex depends on useWebSocket
-class MockWebSocket {
-  onmessage: ((e: unknown) => void) | null = null;
-  onclose: ((e: unknown) => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  close() {}
-}
-
 describe("FileTree root=skills", () => {
   beforeEach(() => {
-    vi.stubGlobal("WebSocket", MockWebSocket);
     mockFetchResponses({
       "/api/files/listing?root=skills": skillsFiles,
       "/api/git/status": [],
@@ -28,7 +20,7 @@ describe("FileTree root=skills", () => {
   });
 
   it("renders memo as a folder header", async () => {
-    renderWithRouter(<FileTree root="skills" />);
+    renderWithRouter(<FileTree root="skills" />, { wrapper: queryWrapper().wrapper });
     await waitFor(() => {
       expect(screen.getByTestId("file-tree-project-memo")).toBeInTheDocument();
     });
@@ -36,7 +28,7 @@ describe("FileTree root=skills", () => {
 
   it("shows SKILL.md and EXTRA.md when the memo folder is expanded", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<FileTree root="skills" />);
+    renderWithRouter(<FileTree root="skills" />, { wrapper: queryWrapper().wrapper });
     await waitFor(() => {
       expect(screen.getByTestId("file-tree-project-memo")).toBeInTheDocument();
     });

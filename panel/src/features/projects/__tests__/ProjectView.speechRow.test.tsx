@@ -51,7 +51,6 @@ vi.mock("../PlansTab", async () => {
 });
 
 import ProjectView from "../ProjectView";
-import { refreshProjects } from "../useProjects";
 import { Layout, FloatingActionProvider } from "../../shell/Layout";
 import { BreadcrumbActionsProvider } from "../../shell/Breadcrumbs";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
@@ -143,7 +142,6 @@ describe("ProjectView page speech row", () => {
       </MemoryRouter>,
     );
     await act(async () => {
-      refreshProjects();
       await new Promise((r) => setTimeout(r, 20));
     });
 

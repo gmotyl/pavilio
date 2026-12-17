@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { screen, waitFor, fireEvent, within, cleanup } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 import { installMatchMedia, mockFetchResponses, renderWithRouter } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 
 vi.mock("../../realtime/useWebSocket", () => ({
   useWebSocket: () => ({ lastMessage: null }),
@@ -206,7 +207,7 @@ function renderTab(search = "") {
       <WikiTab projectName={PROJECT} />
       <LocationProbe />
     </>,
-    { initialEntries: [`/project/${PROJECT}/wiki${search}`] },
+    { initialEntries: [`/project/${PROJECT}/wiki${search}`], wrapper: queryWrapper().wrapper },
   );
 }
 

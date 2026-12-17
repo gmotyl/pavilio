@@ -1,0 +1,195 @@
+import { queryOptions } from "@tanstack/react-query";
+import type { PrState, PullRequest } from "../../../server/lib/prs/provider";
+import { apiGet, isClientError } from "../api/client";
+import { projectsApi } from "../api/projects";
+
+/**
+ * The query key factory: the one module that names every cached read's key and fetch function.
+ * A key's first segment is its domain (`projects`, `files`, `scripts`, …), so the realtime bridge
+ * and write call sites can invalidate a whole domain, or one project, by prefix.
+ *
+ * Every `queryFn` sends the request its hook sent before the cache: through the family client
+ * where one exists, else `apiGet` with the URL built here. The query `signal` is
+ * passed through wherever the call accepts one.
+ */
+
+/**
+ * Push-fresh: the read never goes stale on its own; it is refreshed only when the realtime channel
+ * reports a change to its data (or a write invalidates it).
+ */
+export const PUSH_FRESH = { staleTime: Infinity } as const;
+
+/** Timed read for pull requests: stale after 15 s (the window `usePrs` kept fresh before the cache). */
+const PR_FRESH_MS = 15_000;
+
+/**
+ * How long a failed file-list load waits before the next try, by failure count: 2 s, 5 s, 10 s,
+ * then every 30 s until one succeeds.
+ */
+const FILE_LIST_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000];
+
+/**
+ * Retry policy of the file index and the listings: keep retrying (the server may still be
+ * building its index at startup) on a bounded backoff, except on a 4xx. Set on the query options
+ * rather than in a hook, so every observer of the key runs the same policy.
+ */
+const FILE_LIST_RETRY = {
+  retry: (_failureCount: number, error: unknown) => !isClientError(error),
+  // TanStack counts failures from 0 when it asks for the delay before the next try.
+  retryDelay: (failureCount: number) =>
+    FILE_LIST_RETRY_DELAYS_MS[Math.min(failureCount, FILE_LIST_RETRY_DELAYS_MS.length - 1)],
+};
+
+/** One entry of `GET /api/files/index`, as the server sends it. */
+export interface FileIndexEntry {
+  relativePath: string;
+  project?: string;
+  modified: number;
+  archived?: boolean;
+}
+
+/** `GET /api/files/read/<path>`, as the server sends it. */
+export interface FileRead {
+  path: string;
+  absolutePath: string;
+  /** Empty for a `meta=1` read, and for a `maxBytes` read of a larger file. */
+  content: string;
+  tooLarge?: true;
+}
+
+export const projectsQueries = {
+  list: () =>
+    queryOptions({
+      queryKey: ["projects", "list"] as const,
+      queryFn: () => projectsApi.list(),
+      ...PUSH_FRESH,
+    }),
+  detail: (p: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "detail"] as const,
+      queryFn: () => projectsApi.detail(p),
+      ...PUSH_FRESH,
+    }),
+  plans: (p: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "plans"] as const,
+      queryFn: () => projectsApi.plansTree(p),
+      ...PUSH_FRESH,
+    }),
+  context: (p: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "context"] as const,
+      queryFn: () => projectsApi.context(p),
+      ...PUSH_FRESH,
+    }),
+  wiki: (p: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "wiki"] as const,
+      queryFn: () => projectsApi.wiki(p),
+      ...PUSH_FRESH,
+    }),
+  /**
+   * One file the Plans tab opens, by the absolute path the plans tree lists (it may lie in a
+   * linked repo outside the projects root). Its own key segment, not one under `plans`, so the
+   * tree and the open file are invalidated apart; the realtime bridge matches a `file-change`
+   * on the whole absolute path.
+   */
+  planFile: (p: string, absolutePath: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "planFile", absolutePath] as const,
+      queryFn: ({ signal }) => projectsApi.planFile(p, absolutePath, { signal }),
+      ...PUSH_FRESH,
+    }),
+  /** One file the Context tab opens, by absolute path; cached and invalidated as `planFile` is. */
+  contextFile: (p: string, absolutePath: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "contextFile", absolutePath] as const,
+      queryFn: ({ signal }) => projectsApi.contextFile(p, absolutePath, { signal }),
+      ...PUSH_FRESH,
+    }),
+  mockupsToday: (p: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "mockupsToday"] as const,
+      queryFn: ({ signal }) => projectsApi.mockupsToday(p, { signal }),
+      ...PUSH_FRESH,
+    }),
+};
+
+export const filesQueries = {
+  /** The projects root's file index. */
+  index: () =>
+    queryOptions({
+      queryKey: ["files", "index"] as const,
+      queryFn: ({ signal }) => apiGet<FileIndexEntry[]>("/api/files/index", { signal }),
+      ...PUSH_FRESH,
+      ...FILE_LIST_RETRY,
+    }),
+  /**
+   * The file listing of a root other than projects (skills, command dirs), same entry shape as
+   * the index. The watcher covers only the projects root, so no push names a listing's files;
+   * the realtime bridge refreshes every listing on any `file-change` instead, and the read also
+   * goes stale after the default 30 s, so a remount refetches an edit no file-change followed.
+   */
+  listing: (root: string) =>
+    queryOptions({
+      queryKey: ["files", "listing", root] as const,
+      queryFn: ({ signal }) => apiGet<FileIndexEntry[]>(`/api/files/listing?root=${root}`, { signal }),
+      ...FILE_LIST_RETRY,
+    }),
+  /**
+   * A file's contents and absolute path; `path` is relative to the projects root and sent
+   * unencoded, as before. `query` is a read variant's query string (`meta=1`, `maxBytes=N`): it
+   * answers differently, so it is cached under its own key, one segment below the plain read's,
+   * where the bridge's file-change match on the path still reaches it.
+   */
+  read: (path: string, query = "") =>
+    queryOptions({
+      queryKey: ["files", "read", path, ...(query ? [query] : [])] as const,
+      queryFn: ({ signal }) =>
+        apiGet<FileRead>(`/api/files/read/${path}${query ? `?${query}` : ""}`, { signal }),
+      ...PUSH_FRESH,
+    }),
+};
+
+export const scriptsQueries = {
+  /**
+   * The workspace scripts; the body is left for the hook to validate, as it did before.
+   * A timed read (the client default 30 s staleTime), not push-fresh: `scripts/scripts.json` lies
+   * at the workspace root, outside the watched projects root, so no frame ever invalidates this
+   * key. The hook re-read it on every ProjectView mount before the cache; going stale after 30 s
+   * lets a remount pick up an edit without refetching on every tab switch.
+   */
+  list: () =>
+    queryOptions({
+      queryKey: ["scripts"] as const,
+      queryFn: ({ signal }) => apiGet<unknown>("/api/scripts", { signal }),
+    }),
+};
+
+/** `GET /api/prs/one`: one PR with its state, as the server sends it. */
+export type OnePr = PullRequest & { state: PrState };
+
+/**
+ * Pull requests, keyed under their project: `["prs", p]` reaches every PR read of a project.
+ * Timed reads (`PR_FRESH_MS`): no push names a PR change.
+ */
+export const prsQueries = {
+  /**
+   * One PR of a linked repo. The repo is in the key (two linked repos can both have a #n).
+   * `takeFresh`, when given, is asked once per fetch whether this one should bypass the server's
+   * PR cache (`fresh=1`): a hook sets its flag and refetches, and the answer lands under the same
+   * key. Not retried: a 502 names a missing or unauthenticated forge CLI, which asking again
+   * does not fix, and a 404 names an unlinked repo or a gone project.
+   */
+  one: (p: string, repo: string, n: number, { takeFresh }: { takeFresh?: () => boolean } = {}) =>
+    queryOptions({
+      queryKey: ["prs", p, "one", repo, n] as const,
+      queryFn: ({ signal }) => {
+        const qs = new URLSearchParams({ project: p, repo, number: String(n) });
+        if (takeFresh?.()) qs.set("fresh", "1");
+        return apiGet<OnePr>(`/api/prs/one?${qs}`, { signal });
+      },
+      staleTime: PR_FRESH_MS,
+      retry: false,
+    }),
+};

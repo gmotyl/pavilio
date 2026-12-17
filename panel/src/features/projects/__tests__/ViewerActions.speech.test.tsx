@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
-import { useContext, type ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useContext, useState, type ReactNode } from "react";
 import { makeSpeech, synthMock } from "../../speech/__tests__/speech.harness";
+import { testQueryClient } from "../../../test-support/queryWrapper";
 import type { AnswerWaitingPort, SpeechHost } from "../../speech/useSpeechHost";
 
 /**
@@ -70,19 +72,23 @@ const answerWaiting: AnswerWaitingPort = {
 };
 
 function Host({ children }: { children: ReactNode }) {
+  // A fresh query cache per rendered host, so no cached file read carries over between renders.
+  const [client] = useState(testQueryClient);
   return (
-    <SpeechHostProvider
-      sessionOf={() => undefined}
-      isSessionOpen={() => false}
-      focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
-      drawerVisible={false}
-      onArrival={() => {}}
-      answerWaiting={answerWaiting}
-      voiceFor={() => "a-voice"}
-      languageFor={() => "en"}
-    >
-      {children}
-    </SpeechHostProvider>
+    <QueryClientProvider client={client}>
+      <SpeechHostProvider
+        sessionOf={() => undefined}
+        isSessionOpen={() => false}
+        focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+        drawerVisible={false}
+        onArrival={() => {}}
+        answerWaiting={answerWaiting}
+        voiceFor={() => "a-voice"}
+        languageFor={() => "en"}
+      >
+        {children}
+      </SpeechHostProvider>
+    </QueryClientProvider>
   );
 }
 

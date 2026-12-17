@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { useWebSocket } from "../realtime/useWebSocket";
-import { projectsApi } from "../../lib/api/projects";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { projectsQueries } from "../../lib/query/keys";
+import { failureMessage } from "./readErrorMessage";
 
 export interface PlanFile {
   source: string;
@@ -90,41 +91,35 @@ export interface PlansTreeResponse {
   sources: PlanSource[];
 }
 
+/**
+ * The project's plans tree, from the query cache: a revisit or a switch back to the project shows
+ * it at once, and the realtime bridge refetches it when a file under the plans root (or
+ * `repos.json`) changes. `refresh` asks again on demand.
+ */
 export function usePlansTree(projectName: string | undefined) {
-  const { lastMessage } = useWebSocket();
-  const [data, setData] = useState<PlansTreeResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!projectName) return;
-    setLoading(true);
-    setError(null);
-    try {
-      // An error status rejects with the body's `error`, else `HTTP <status>`.
-      setData(await projectsApi.plansTree(projectName));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [projectName]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  // A plan an agent writes while this tab is open must appear without a reload.
-  useEffect(() => {
-    if (lastMessage?.type === "file-change") refresh();
-  }, [lastMessage, refresh]);
-
-  return { data, loading, error, refresh };
+  const tree = useQuery({ ...projectsQueries.plans(projectName ?? ""), enabled: !!projectName });
+  const { refetch } = tree;
+  const refresh = useCallback(() => void refetch(), [refetch]);
+  return {
+    data: tree.data ?? null,
+    loading: !!projectName && tree.isPending,
+    error: tree.error ? failureMessage(tree.error) : null,
+    refresh,
+  };
 }
 
-export async function fetchPlanFile(
-  projectName: string,
-  absolutePath: string,
-): Promise<{ content: string }> {
-  return projectsApi.planFile(projectName, absolutePath);
+/**
+ * The content of the plan open in the Plans tab, by the absolute path the tree lists, from the
+ * query cache; the realtime bridge refreshes it when that file changes. A failed read reports its
+ * error only while nothing was read: a failed refresh keeps the page as it is.
+ */
+export function usePlanFile(projectName: string, absolutePath: string | null) {
+  const read = useQuery({
+    ...projectsQueries.planFile(projectName, absolutePath ?? ""),
+    enabled: !!absolutePath,
+  });
+  return {
+    content: read.data?.content ?? null,
+    error: read.data === undefined && read.error ? failureMessage(read.error) : null,
+  };
 }

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 
-import { renderWithRouter } from "../../../test-utils";
+import { renderWithRouter as renderWithRouterOnly } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { preferences, type TerminalLauncher } from "../../../preferences/declarations";
 import { __resetPreferenceStoreForTests, writePreference } from "../../../preferences/store";
 
@@ -31,6 +32,10 @@ import { startTaskRun } from "../startTaskRun";
 import { archiveRunLine } from "../runPrompt";
 import { dispatchTerminalFocus } from "../../terminal/useTerminalSessions";
 import { __resetWorkspaceRootForTests } from "../useWorkspaceRoot";
+
+/** The tab reads through the query cache: each render gets a provider of its own, fresh cache. */
+const renderWithRouter: typeof renderWithRouterOnly = (ui, options = {}) =>
+  renderWithRouterOnly(ui, { wrapper: queryWrapper().wrapper, ...options });
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
 const globals = globalThis as unknown as PrefGlobals;

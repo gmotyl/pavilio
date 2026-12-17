@@ -6,6 +6,7 @@ import ViewerActions from "../ViewerActions";
 import FileViewer from "../FileViewer";
 import MockupFrame from "../MockupFrame";
 import PlansTab from "../PlansTab";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import MarkdownViewer from "../../markdown/MarkdownViewer";
 import {
   BreadcrumbActionsContext,
@@ -185,7 +186,7 @@ describe("every toolbar call site", () => {
     fileViewer.unmount();
 
     // Plans tab.
-    const plans = render(
+    const plans = renderWithQuery(
       <MemoryRouter initialEntries={[`/?file=${encodeURIComponent(LINKED_PLAN)}`]}>
         <PlansTab projectName="contoso" />
       </MemoryRouter>,

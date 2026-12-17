@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { scriptsQueries } from "../../lib/query/keys";
 
 // Keep in sync with panel/server/routes/scripts.ts
 export interface ScriptEntry {
@@ -17,27 +18,17 @@ export interface ScriptEntry {
   args?: string[];
 }
 
+/** The scripts list of an answer; anything else (a body without one) is no scripts. */
+function scriptsOf(data: unknown): ScriptEntry[] {
+  const scripts = data !== null && typeof data === "object" && "scripts" in data ? data.scripts : undefined;
+  return Array.isArray(scripts) ? (scripts as ScriptEntry[]) : [];
+}
+
+/**
+ * The workspace scripts, from the query cache. A failed read (non-2xx included) shows no
+ * scripts, as before the cache.
+ */
 export function useWorkspaceScripts(): { scripts: ScriptEntry[]; loading: boolean } {
-  const [scripts, setScripts] = useState<ScriptEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/scripts")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!cancelled) setScripts(Array.isArray(data?.scripts) ? data.scripts : []);
-      })
-      .catch(() => {
-        if (!cancelled) setScripts([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  return { scripts, loading };
+  const { data, isPending, isError } = useQuery({ ...scriptsQueries.list(), select: scriptsOf });
+  return { scripts: isError ? [] : (data ?? []), loading: isPending };
 }

@@ -1,10 +1,6 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("../../realtime/useWebSocket", () => ({
-  useWebSocket: () => ({ lastMessage: null }),
-}));
-
+import { renderHookWithQuery } from "../../../test-support/queryWrapper";
 import { useProjectWiki } from "../useProjectWiki";
 
 type Pending = { url: string; resolve: (body: unknown) => void };
@@ -26,10 +22,28 @@ afterEach(() => {
 });
 
 describe("useProjectWiki", () => {
+  it("wiki revisit sends no request", async () => {
+    const { fn, pending } = deferredFetch();
+    vi.stubGlobal("fetch", fn);
+    const first = renderHookWithQuery(() => useProjectWiki("alpha"));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    act(() => pending[0].resolve({ project: "alpha" }));
+    await waitFor(() => expect(first.result.current.data).toEqual({ project: "alpha" }));
+    first.unmount();
+
+    const again = renderHookWithQuery(() => useProjectWiki("alpha"), { client: first.client });
+    // Served from the cache in the first render: no loading state, no second request.
+    expect(again.result.current.loading).toBe(false);
+    expect(again.result.current.data).toEqual({ project: "alpha" });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
   it("drops a slower response for the previous project", async () => {
     const { fn, pending } = deferredFetch();
     vi.stubGlobal("fetch", fn);
-    const { result, rerender } = renderHook(({ name }) => useProjectWiki(name), { initialProps: { name: "alpha" } });
+    const { result, rerender, client } = renderHookWithQuery(({ name }) => useProjectWiki(name), {
+      initialProps: { name: "alpha" },
+    });
     await waitFor(() => expect(pending).toHaveLength(1));
 
     rerender({ name: "beta" });
@@ -37,8 +51,11 @@ describe("useProjectWiki", () => {
     expect(result.current.data).toBeNull();
     await waitFor(() => expect(pending).toHaveLength(2));
 
-    await act(async () => pending[1].resolve({ project: "beta" }));
-    await act(async () => pending[0].resolve({ project: "alpha" }));
+    act(() => pending[1].resolve({ project: "beta" }));
+    await waitFor(() => expect(result.current.data).toEqual({ project: "beta" }));
+    act(() => pending[0].resolve({ project: "alpha" }));
+    // The late answer lands in the previous project's cache entry, never under this one.
+    await waitFor(() => expect(client.getQueryData(["projects", "alpha", "wiki"])).toEqual({ project: "alpha" }));
 
     expect(pending[0].url).toBe("/api/projects/alpha/wiki");
     expect(result.current.data).toEqual({ project: "beta" });
@@ -48,10 +65,12 @@ describe("useProjectWiki", () => {
   it("clears the previous project's tree when the project changes", async () => {
     const { fn, pending } = deferredFetch();
     vi.stubGlobal("fetch", fn);
-    const { result, rerender } = renderHook(({ name }) => useProjectWiki(name), { initialProps: { name: "alpha" } });
+    const { result, rerender } = renderHookWithQuery(({ name }) => useProjectWiki(name), {
+      initialProps: { name: "alpha" },
+    });
     await waitFor(() => expect(pending).toHaveLength(1));
-    await act(async () => pending[0].resolve({ project: "alpha" }));
-    expect(result.current.data).toEqual({ project: "alpha" });
+    act(() => pending[0].resolve({ project: "alpha" }));
+    await waitFor(() => expect(result.current.data).toEqual({ project: "alpha" }));
 
     rerender({ name: "beta" });
     expect(result.current.data).toBeNull();

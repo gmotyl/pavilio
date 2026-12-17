@@ -17,6 +17,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Whether `error` is a 4xx answer: a client error does not heal by asking again. */
+export function isClientError(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
 type Method = "POST" | "PUT" | "PATCH" | "DELETE";
 
 /** The `error` field of an error body, when it is a string. */

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import MockupImportDialog from "../MockupImportDialog";
 import { MOCKUP_MAX_FILES, MOCKUP_MAX_TOTAL_BYTES } from "../mockupFiles";
 import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 import { jsonResponse, stubFetch } from "../../../test-utils";
+import { renderWithQuery as render } from "../../../test-support/queryWrapper";
 
 const MB = 1024 * 1024;
 
