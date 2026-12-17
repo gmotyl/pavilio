@@ -38,6 +38,8 @@ export interface ChangeRecord {
   /** active = under changes/; archived = under changes/archive/. Derived from directory. */
   status: "active" | "archived";
   archiveDate: string | null;
+  /** Trimmed `title` of the change's proposal.md frontmatter; null when absent, blank or unreadable. */
+  title: string | null;
   artifacts: PlanArtifact[];
 }
 

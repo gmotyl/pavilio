@@ -228,6 +228,8 @@ export interface ChangeRecord {
   status: "active" | "archived";
   /** YYYY-MM-DD prefix of an archived change dir, when present; null otherwise. */
   archiveDate: string | null;
+  /** Trimmed `title` of the change's proposal.md frontmatter; null when absent, blank or unreadable. */
+  title: string | null;
   artifacts: PlanArtifact[];
 }
 

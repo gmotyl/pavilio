@@ -141,6 +141,7 @@ describe("PlansTab run refusal", () => {
     expect(vi.mocked(startTaskRun)).toHaveBeenCalledWith({
       project: "contoso",
       runLine: "tool '/goal go'",
+      name: "Live change",
     });
   });
 });

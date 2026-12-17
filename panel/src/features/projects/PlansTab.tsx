@@ -32,6 +32,9 @@ import { relativeToWorkspace } from "./relativeToWorkspace";
 import { useDocSpeech, type DocSpeech } from "./docSpeech";
 import { PagePlayFromHere } from "../speech/PagePlayFromHere";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
+import { taskTerminalName } from "./taskTerminalName";
+import { changeRunTitle } from "./changeRunTitle";
+import { getSessions } from "../terminal/sessionStore";
 
 interface Props {
   projectName: string;
@@ -360,9 +363,9 @@ export default function PlansTab({ projectName, archived = false }: Props) {
   // Starts the run via the shared hook; a failure is reported under the
   // tasks.md it was started from, not under whichever is open by then.
   const launch = useCallback(
-    (line: string, verb: "run" | "archive") => {
+    (line: string, verb: "run" | "archive", name: string) => {
       const startedFrom = selectedPathRef.current;
-      return launchRun(line).then(
+      return launchRun(line, { name }).then(
         () => setRunError(null),
         (err: unknown) => {
           if (selectedPathRef.current !== startedFrom) return;
@@ -372,28 +375,54 @@ export default function PlansTab({ projectName, archived = false }: Props) {
     },
     [launchRun],
   );
+  // The banner only exists for an un-archived change's tasks.md (taskListStatus
+  // is null under changes/archive/), so its change id is always archivable.
+  const changeId = runStatus?.changeId ?? null;
+  // The title of the change owning the open tasks.md. A change id may live in
+  // several sources, so the record is the one whose artifacts include this very
+  // file; until the tree has loaded there is none and the slug stands in.
+  const changeTitle = useMemo(() => {
+    if (!selectedPath || !data) return null;
+    for (const source of data.sources) {
+      if (!isOpenSpecSource(source)) continue;
+      for (const change of source.changes) {
+        if (change.artifacts.some((a) => a.absolutePath === selectedPath)) {
+          return change.title ?? null;
+        }
+      }
+    }
+    return null;
+  }, [data, selectedPath]);
+  // The session name for a run of the open change: read at click time, so a
+  // session opened since the last render is already counted as taken.
+  const sessionName = useCallback(
+    (id: string, prefix: string) => {
+      const taken = getSessions()
+        .filter((s) => s.project === projectName)
+        .map((s) => s.name);
+      return taskTerminalName(changeRunTitle(id, changeTitle), taken, prefix);
+    },
+    [projectName, changeTitle],
+  );
   const onRun = useCallback(
     ({ launcher, objective }: { launcher: TerminalLauncher; objective: string }) => {
       // Composed here from the launcher's resolved run loop, and refused when
       // it has none ready: the banner already disables Run for a whole-line
       // launcher, and this keeps one from ever reaching a session regardless.
       const runLine = taskRunLine(launcher, objective);
-      if (runLine === null) return;
-      return launch(runLine, "run");
+      if (runLine === null || changeId === null) return;
+      return launch(runLine, "run", sessionName(changeId, ""));
     },
-    [launch],
+    [launch, changeId, sessionName],
   );
-  // The banner only exists for an un-archived change's tasks.md (taskListStatus
-  // is null under changes/archive/), so its change id is always archivable.
-  const changeId = runStatus?.changeId ?? null;
   const onArchive = useCallback(
     ({ launcher }: { launcher: TerminalLauncher }) => {
       if (changeId === null) return;
       const line = archiveRunLine(launcher, changeId);
       if (line === null) return;
-      return launch(line, "archive");
+      return launch(line, "archive", sessionName(changeId, "📦 "));
     },
-    [launch, changeId],
+    [launch, changeId, sessionName],
   );
 
   // Load plan content when selection changes

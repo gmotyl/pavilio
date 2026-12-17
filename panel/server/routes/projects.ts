@@ -421,6 +421,26 @@ function readChangeArtifacts(changeDir: string, projectsDir: string): PlanArtifa
 const ARCHIVE_DATE_RE = /^(\d{4}-\d{2}-\d{2})-.+$/;
 
 /**
+ * The change's Change summary title: the trimmed `title` of its proposal.md frontmatter.
+ * Null when there is no proposal, no usable title, or the file cannot be read.
+ * A symlinked (or non-regular) proposal.md is never read — same policy as
+ * `/plans/read` — so a link cannot leak frontmatter from outside the root.
+ */
+function readChangeTitle(artifacts: PlanArtifact[]): string | null {
+  const proposal = artifacts.find((a) => a.kind === "proposal");
+  if (!proposal) return null;
+  try {
+    if (!lstatSync(proposal.absolutePath).isFile()) return null;
+    const title = splitFrontmatter(readFileSync(proposal.absolutePath, "utf-8")).data.title;
+    if (typeof title !== "string") return null;
+    const trimmed = title.trim();
+    return trimmed === "" ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Discover active and archived change records under one `openspec/` tree. With
  * `onlyActive` (a worktree source) only those active change ids are listed and
  * the archive is skipped.
@@ -439,7 +459,14 @@ function listOpenSpecChanges(
     if (onlyActive && !onlyActive.has(e.name)) continue;
     const artifacts = readChangeArtifacts(join(changesDir, e.name), projectsDir);
     if (artifacts.length === 0) continue;
-    out.push({ changeId: e.name, source: sourceId, status: "active", archiveDate: null, artifacts });
+    out.push({
+      changeId: e.name,
+      source: sourceId,
+      status: "active",
+      archiveDate: null,
+      title: readChangeTitle(artifacts),
+      artifacts,
+    });
   }
   const archiveDir = join(changesDir, "archive");
   if (!onlyActive && existsSync(archiveDir) && statSync(archiveDir).isDirectory()) {
@@ -453,6 +480,7 @@ function listOpenSpecChanges(
         source: sourceId,
         status: "archived",
         archiveDate: m ? m[1] : null,
+        title: readChangeTitle(artifacts),
         artifacts,
       });
     }
