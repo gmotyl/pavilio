@@ -29,13 +29,6 @@ export const isMockupFile = (path: string) =>
   isHtmlMockup(path) || isMockupImage(path);
 
 /**
- * A `/api/files/read/…` URL that only resolves the file's absolute path: the
- * server skips reading the bytes, so an image is never decoded as utf-8 text.
- */
-export const metaReadUrl = (readUrl: string) =>
-  `${readUrl}${readUrl.includes("?") ? "&" : "?"}meta=1`;
-
-/**
  * Largest HTML/SVG mockup whose source a viewer reads for Copy content. The
  * frame renders from the raw route either way; above this the read returns
  * no content (Copy content is off) instead of loading the whole file.
@@ -43,14 +36,22 @@ export const metaReadUrl = (readUrl: string) =>
 export const MOCKUP_MAX_SOURCE_BYTES = 5 * 1024 * 1024;
 
 /**
- * The read for a file a viewer opens: meta-only for a raster mockup (its
- * bytes are not text), capped at `MOCKUP_MAX_SOURCE_BYTES` for an HTML/SVG
- * one, plain for everything else.
+ * The query string of the read for a file a viewer opens: meta-only for a
+ * raster mockup (the server only resolves its absolute path, so an image's
+ * bytes are never decoded as utf-8 text), capped at `MOCKUP_MAX_SOURCE_BYTES`
+ * for an HTML/SVG one, none for everything else.
  */
+export const viewerReadQuery = (path: string) => {
+  if (isRasterImage(path)) return "meta=1";
+  if (isMockupFile(path)) return `maxBytes=${MOCKUP_MAX_SOURCE_BYTES}`;
+  return "";
+};
+
+/** `readUrl` (a `/api/files/read/…` URL) with the viewer's read query for `path` appended. */
 export const viewerReadUrl = (path: string, readUrl: string) => {
-  if (isRasterImage(path)) return metaReadUrl(readUrl);
-  if (!isMockupFile(path)) return readUrl;
-  return `${readUrl}${readUrl.includes("?") ? "&" : "?"}maxBytes=${MOCKUP_MAX_SOURCE_BYTES}`;
+  const query = viewerReadQuery(path);
+  if (!query) return readUrl;
+  return `${readUrl}${readUrl.includes("?") ? "&" : "?"}${query}`;
 };
 
 /**

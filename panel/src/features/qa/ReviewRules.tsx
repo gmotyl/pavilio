@@ -1,5 +1,8 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Pencil, Plus } from "lucide-react";
+import { ApiError } from "../../lib/api/client";
+import { filesQueries, type FileRead } from "../../lib/query/keys";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
 
 const template = (project: string) =>
@@ -11,46 +14,29 @@ const template = (project: string) =>
 
 export default function ReviewRules({ project }: { project: string }) {
   const path = `${project}/qa/REVIEW_RULES.md`;
-  const [content, setContent] = useState<string | null>(null);
-  const [exists, setExists] = useState(false);
+  const queryClient = useQueryClient();
+  const rules = useQuery(filesQueries.read(path));
+  // The file exists once a read (or a write) has answered with it; any error answer means there
+  // is none yet. Only a request that never got an answer is a load failure.
+  const content = rules.data?.content ?? null;
+  const exists = rules.data !== undefined;
+  const loadFailed = rules.data === undefined && rules.isError && !(rules.error instanceof ApiError);
   const [collapsed, setCollapsed] = useState(true);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const error = saveError ?? (loadFailed ? "Failed to load rules." : null);
 
-  // Inlined load with an `active` flag so a slow earlier fetch can't clobber a
-  // newer one (and we don't set state after unmount) when `project` changes.
+  // Another project's rules: leave the editor.
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/files/read/${path}`);
-        if (!active) return;
-        if (res.ok) {
-          const data = await res.json();
-          setContent(data.content);
-          setExists(true);
-        } else {
-          setContent(null);
-          setExists(false);
-        }
-        setEditing(false);
-        setError(null);
-      } catch {
-        if (!active) return;
-        setContent(null);
-        setExists(false);
-        setError("Failed to load rules.");
-      }
-    };
-    void load();
-    return () => { active = false; };
+    setEditing(false);
+    setSaveError(null);
   }, [path]);
 
   const write = async (text: string) => {
     setBusy(true);
-    setError(null);
+    setSaveError(null);
     try {
       const res = await fetch(`/api/files/write`, {
         method: "POST",
@@ -58,15 +44,20 @@ export default function ReviewRules({ project }: { project: string }) {
         body: JSON.stringify({ path, content: text }),
       });
       if (!res.ok) {
-        setError("Failed to save rules.");
+        setSaveError("Failed to save rules.");
         return;
       }
-      setContent(text);
-      setExists(true);
+      // The cache holds what was written, so nothing reads it back. The realtime bridge still
+      // refreshes it when the watcher reports the write.
+      queryClient.setQueryData(filesQueries.read(path).queryKey, (prev: FileRead | undefined) => ({
+        path,
+        absolutePath: prev?.absolutePath ?? "",
+        content: text,
+      }));
       setEditing(false);
       setCollapsed(false);
     } catch {
-      setError("Failed to save rules.");
+      setSaveError("Failed to save rules.");
     } finally {
       setBusy(false);
     }

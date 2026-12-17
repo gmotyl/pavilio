@@ -168,7 +168,7 @@ describe("realtime bridge", () => {
 
   it("a file read is matched by whole path segments", async () => {
     const client = new QueryClient();
-    client.setQueryData(filesQueries.read("p/x.md").queryKey, "cached");
+    client.setQueryData(filesQueries.read("p/x.md").queryKey, { path: "p/x.md", absolutePath: "/srv/ws/projects/p/x.md", content: "" });
     const channel = fakeChannel();
     stop = startRealtimeBridge(client, channel.subscribe);
     channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/pp/x.md" });

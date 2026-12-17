@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
@@ -39,6 +40,8 @@ import { useScrollContainer } from "../shell/Layout";
 import { useReposTabMemory } from "../shell/useReposTabMemory";
 import { openInVSCode } from "../shell/vscode";
 import { useProjects, type Project } from "./useProjects";
+import { filesQueries } from "../../lib/query/keys";
+import { readErrorMessage } from "./readErrorMessage";
 import ArchivedBanner from "./ArchivedBanner";
 import { useProjectDetail } from "./useProjectDetail";
 import { useTabScrollMemory } from "./useTabScrollMemory";
@@ -58,9 +61,11 @@ export default function ProjectView() {
   const { name, section } = useParams<{ name: string; section?: string }>();
   const { todayMinutes } = useProjectTodayMinutes(name ?? "");
   useLastPath(name);
-  const [content, setContent] = useState<string | null>(null);
-  const [absolutePath, setAbsolutePath] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // The overview's PROJECT.md, from the query cache: read only while the overview shows.
+  const projectMd = useQuery({ ...filesQueries.read(`${name}/PROJECT.md`), enabled: !!name && !section });
+  const content = projectMd.data?.content ?? null;
+  const absolutePath = projectMd.data?.absolutePath ?? "";
+  const error = projectMd.error ? readErrorMessage(projectMd.error) : null;
   const files = useFileIndex();
   const projects = useProjects();
 
@@ -135,20 +140,6 @@ export default function ProjectView() {
     [setSelectedFile],
   );
   const mockupDrop = useMockupDrop(openImport);
-
-  useEffect(() => {
-    if (!name || section) return;
-    setContent(null);
-    setError(null);
-    fetch(`/api/files/read/${name}/PROJECT.md`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Not found (${res.status})`);
-        const data = await res.json();
-        setContent(data.content);
-        setAbsolutePath(data.absolutePath || "");
-      })
-      .catch((err) => setError(err.message));
-  }, [name, section]);
 
   const sectionFiles =
     section && !SPECIAL_SECTIONS.has(section)

@@ -53,15 +53,16 @@ describe("query key factory", () => {
     expect(projectsQueries.list().queryKey).toEqual(["projects", "list"]);
   });
 
-  it("files.read fetches /api/files/read/<path> as text with the query signal", async () => {
-    fetchMock.mockImplementation(async () => new Response("# Title", { status: 200 }));
+  it("files.read fetches /api/files/read/<path> with the query signal", async () => {
+    const body = { path: "p/plans/a.md", absolutePath: "/ws/projects/p/plans/a.md", content: "# Title" };
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(body), { status: 200 }));
     const options = filesQueries.read("p/plans/a.md");
     expect(options.queryKey).toEqual(["files", "read", "p/plans/a.md"]);
 
     const client = new QueryClient();
-    const text = await client.fetchQuery(options);
+    const read = await client.fetchQuery(options);
 
-    expect(text).toBe("# Title");
+    expect(read).toEqual(body);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/files/read/p/plans/a.md");
@@ -75,6 +76,16 @@ describe("query key factory", () => {
     await client.cancelQueries({ queryKey: ["files", "read", "p/b.md"] });
     expect(signal.aborted).toBe(true);
     await pending;
+  });
+
+  it("a files.read variant gets its own key under the plain read's and sends its query", async () => {
+    const plain = filesQueries.read("p/m/x.png").queryKey;
+    const meta = filesQueries.read("p/m/x.png", "meta=1").queryKey;
+    expect(meta).toEqual(["files", "read", "p/m/x.png", "meta=1"]);
+    expect(isPrefix(plain, meta)).toBe(true);
+
+    await new QueryClient().fetchQuery(filesQueries.read("p/m/x.png", "meta=1"));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/files/read/p/m/x.png?meta=1");
   });
 
   it("projects.mockupsToday passes the query signal to projectsApi.mockupsToday", async () => {

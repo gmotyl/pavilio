@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { apiGet, apiGetText } from "../api/client";
+import { apiGet } from "../api/client";
 import { projectsApi } from "../api/projects";
 
 /**
@@ -8,7 +8,7 @@ import { projectsApi } from "../api/projects";
  * and write call sites can invalidate a whole domain, or one project, by prefix.
  *
  * Every `queryFn` sends the request its hook sent before the cache: through the family client
- * where one exists, else `apiGet` / `apiGetText` with the URL built here. The query `signal` is
+ * where one exists, else `apiGet` with the URL built here. The query `signal` is
  * passed through wherever the call accepts one.
  */
 
@@ -27,6 +27,15 @@ export interface FileIndexEntry {
   project?: string;
   modified: number;
   archived?: boolean;
+}
+
+/** `GET /api/files/read/<path>`, as the server sends it. */
+export interface FileRead {
+  path: string;
+  absolutePath: string;
+  /** Empty for a `meta=1` read, and for a `maxBytes` read of a larger file. */
+  content: string;
+  tooLarge?: true;
 }
 
 export const projectsQueries = {
@@ -86,11 +95,17 @@ export const filesQueries = {
       queryKey: ["files", "listing", root] as const,
       queryFn: ({ signal }) => apiGet<FileIndexEntry[]>(`/api/files/listing?root=${root}`, { signal }),
     }),
-  /** A file's contents as text; `path` is relative to the projects root and sent unencoded, as before. */
-  read: (path: string) =>
+  /**
+   * A file's contents and absolute path; `path` is relative to the projects root and sent
+   * unencoded, as before. `query` is a read variant's query string (`meta=1`, `maxBytes=N`): it
+   * answers differently, so it is cached under its own key, one segment below the plain read's,
+   * where the bridge's file-change match on the path still reaches it.
+   */
+  read: (path: string, query = "") =>
     queryOptions({
-      queryKey: ["files", "read", path] as const,
-      queryFn: ({ signal }) => apiGetText(`/api/files/read/${path}`, { signal }),
+      queryKey: ["files", "read", path, ...(query ? [query] : [])] as const,
+      queryFn: ({ signal }) =>
+        apiGet<FileRead>(`/api/files/read/${path}${query ? `?${query}` : ""}`, { signal }),
       ...PUSH_FRESH,
     }),
 };
