@@ -107,7 +107,6 @@ export interface LinkedRepo {
   remote?: string;
 }
 
-/** `<dir>/repos.json` entries; a malformed file or entry is warned about and skipped. */
 /** GitHub login: 1–39 ASCII alphanumerics, single interior hyphens. */
 const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i;
 
@@ -116,6 +115,7 @@ export function parseGithubUser(value: unknown): string | { invalid: true } {
   return typeof value === "string" && GITHUB_LOGIN.test(value) ? value.toLowerCase() : { invalid: true };
 }
 
+/** `<dir>/repos.json` entries; a malformed file or entry is warned about and skipped. */
 export function readLinkedRepos(dir: string, name: string): LinkedRepo[] {
   const reposPath = join(dir, "repos.json");
   if (!existsSync(reposPath)) return [];

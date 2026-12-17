@@ -61,6 +61,16 @@ describe("readRepos githubUser", () => {
     expect(b).not.toHaveProperty("githubUser");
   });
 
+  it("accepts 1- and 39-character logins", () => {
+    write([
+      { name: "a", path: "/nowhere/a", githubUser: "x" },
+      { name: "b", path: "/nowhere/b", githubUser: "a".repeat(39) },
+    ]);
+    const [a, b] = readRepos(dir, "proj");
+    expect(a.githubUser).toBe("x");
+    expect(b.githubUser).toBe("a".repeat(39));
+  });
+
   it("rejects paths, malformed and non-string values", () => {
     const bad = ["../fake", "/home/fake", "fake/user", "-fake", "fake-", "fa--ke", "", "a".repeat(40), "fäke", 7, null, {}];
     write(bad.map((githubUser, i) => ({ name: `r${i}`, path: `/nowhere/r${i}`, githubUser })));
