@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetGhFieldSupportForTests,
   createGitHubGhProvider,
+  defaultRunner,
   rollupChecks,
   type RunResult,
   type Runner,
@@ -628,5 +629,131 @@ describe("GitHubGhProvider", () => {
       expect(deepenFetches(calls).length).toBeGreaterThan(0);
       expect(deepenFetches(calls).length).toBeLessThanOrEqual(5);
     });
+  });
+});
+
+describe("GitHub profiles", () => {
+  beforeEach(() => __resetGhFieldSupportForTests());
+  const HOME_DIR = "/home/fake";
+  const dirOf = (login: string) => `${HOME_DIR}/.config/pavilio/gh/${login}`;
+  const listJson = JSON.stringify([
+    { number: 1, title: "t", author: { login: "a" }, isDraft: false, headRefName: "h", baseRefName: "b", updatedAt: "x", url: "u" },
+  ]);
+
+  it("concurrent profiles isolate viewers and retries", async () => {
+    __resetGhFieldSupportForTests();
+    const profiles: Record<string, string> = { "/work/one": "fake-one", "/work/two": "fake-two" };
+    const { run, calls } = fakeRunner((cmd, args) => {
+      if (cmd === "git") return ok("git@github.com:o/r.git\n");
+      if (args[0] === "api" && args[1] === "user") return ok("FAKE-ONE\n");
+      return ok(listJson);
+    });
+    // Each call sees its own config dir; answer login by profile.
+    const wrapped: Runner = async (cmd, args, opts) => {
+      const r = await run(cmd, args, opts);
+      if (cmd === "gh" && args[1] === "user") {
+        const dir = opts.env?.GH_CONFIG_DIR ?? "";
+        return ok(dir.endsWith("fake-two") ? "fake-two\n" : dir.endsWith("fake-one") ? "Fake-One\n" : "default\n");
+      }
+      if (cmd === "gh" && args[0] === "pr" && args.join(" ").includes("headRefOid")) {
+        return { code: 1, stdout: "", stderr: 'Unknown JSON field: "headRefOid"' };
+      }
+      return r;
+    };
+    const p = createGitHubGhProvider({ run: wrapped, githubUser: (r) => profiles[r], profileDir: dirOf });
+    const [a, b] = await Promise.all([p.listOpen("/work/one"), p.listOpen("/work/two")]);
+    expect(a[0].viewer).toBe("fake-one");
+    expect(b[0].viewer).toBe("fake-two");
+    const gh = calls.filter((c) => c.cmd === "gh");
+    for (const c of gh) expect(c.env?.GH_CONFIG_DIR).toMatch(/fake-(one|two)$/);
+    // Every read and compatibility retry runs under its own repo's profile.
+    const prCalls = gh.filter((c) => c.args[0] === "pr");
+    expect(prCalls.some((c) => !c.args.join(" ").includes("headRefOid"))).toBe(true);
+    for (const c of prCalls) expect(c.env?.GH_CONFIG_DIR).toBe(dirOf(profiles[c.cwd]));
+    for (const c of gh) expect(c.env?.GH_HOST).toBe("github.com");
+  });
+
+  it("final child environment excludes inherited overrides", async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, { GH_TOKEN: "fake-t", GITHUB_TOKEN: "fake-t2", GH_HOST: "evil.example", GH_CONFIG_DIR: "/tmp/fake" });
+    try {
+      const script = "process.stdout.write(JSON.stringify(process.env))";
+      const env = JSON.parse(
+        (
+          await defaultRunner(process.execPath, ["-e", script], {
+            cwd: process.cwd(),
+            env: { GH_CONFIG_DIR: dirOf("fake-one"), GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+            unsetEnv: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"],
+          })
+        ).stdout,
+      ) as Record<string, string>;
+      expect(env.GH_TOKEN).toBeUndefined();
+      expect(env.GITHUB_TOKEN).toBeUndefined();
+      expect(env.GH_HOST).toBe("github.com");
+      expect(env.GH_CONFIG_DIR).toBe(dirOf("fake-one"));
+      // The server's own environment is untouched.
+      expect(process.env.GH_TOKEN).toBe("fake-t");
+    } finally {
+      for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR"]) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
+    // The provider asks for that isolation on every profiled gh call.
+    const { run, calls } = fakeRunner((cmd, args) =>
+      cmd === "git" ? ok("git@github.com:o/r.git\n") : args[1] === "user" ? ok("fake-one\n") : ok("[]"),
+    );
+    const seen: unknown[] = [];
+    const spy: Runner = (cmd, args, opts) => {
+      if (cmd === "gh") seen.push(opts.unsetEnv);
+      return run(cmd, args, opts);
+    };
+    await createGitHubGhProvider({ run: spy, githubUser: () => "fake-one", profileDir: dirOf }).listOpen("/w");
+    expect(calls.some((c) => c.cmd === "gh")).toBe(true);
+    for (const u of seen) expect(u).toEqual(expect.arrayContaining(["GH_TOKEN", "GITHUB_TOKEN"]));
+  });
+
+  it("wrong or absent login blocks reads until corrected", async () => {
+    let answer: RunResult = { code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run: gh auth login" };
+    const { run, calls } = fakeRunner((cmd, args) => {
+      if (cmd === "git") return ok("git@github.com:o/r.git\n");
+      if (args[1] === "user") return answer;
+      return ok(listJson);
+    });
+    const p = createGitHubGhProvider({ run, githubUser: () => "fake-one", profileDir: dirOf });
+    const reads = () => calls.filter((c) => c.cmd === "gh" && c.args[1] !== "user").length;
+    for (const op of [() => p.listOpen(REPO), () => p.getPr(REPO, 1), () => p.openPr(REPO, 1), () => p.reviewComments(REPO, 1)]) {
+      await expect(op()).rejects.toMatchObject({ reason: "gh-unauthenticated" });
+    }
+    answer = ok("fake-other\n");
+    await expect(p.listOpen(REPO)).rejects.toMatchObject({ reason: "gh-unauthenticated" });
+    expect(reads()).toBe(0);
+    // Nothing ran without the profile dir (no default fallback).
+    for (const c of calls.filter((c) => c.cmd === "gh")) expect(c.env?.GH_CONFIG_DIR).toBe(dirOf("fake-one"));
+    answer = ok("fake-one\n");
+    const prs = await p.listOpen(REPO);
+    expect(prs[0].viewer).toBe("fake-one");
+  });
+  it("transient verification failure is not reported as signed out", async () => {
+    let answer: RunResult = { code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway (https://api.github.com/user)" };
+    const { run, calls } = fakeRunner((cmd, args) => {
+      if (cmd === "git") return ok("git@github.com:o/r.git\n");
+      if (args[1] === "user") return answer;
+      return ok(listJson);
+    });
+    const p = createGitHubGhProvider({ run, githubUser: () => "fake-one", profileDir: dirOf });
+    await expect(p.listOpen(REPO)).rejects.toMatchObject({ reason: "failed" });
+    expect(calls.filter((c) => c.cmd === "gh" && c.args[1] !== "user")).toHaveLength(0);
+    // Not cached: the next read verifies again and succeeds.
+    answer = ok("fake-one\n");
+    expect((await p.listOpen(REPO))[0].viewer).toBe("fake-one");
+  });
+  it("a per-call account overrides the githubUser lookup", async () => {
+    const { run, calls } = fakeRunner((cmd, args) =>
+      cmd === "git" ? ok("git@github.com:o/r.git\n") : args[1] === "user" ? ok("fake-two\n") : ok("[]"),
+    );
+    const lookup = vi.fn(() => "fake-one");
+    const p = createGitHubGhProvider({ run, githubUser: lookup, profileDir: dirOf });
+    await p.listOpen(REPO, { account: "fake-two" });
+    expect(lookup).not.toHaveBeenCalled();
+    for (const c of calls.filter((c) => c.cmd === "gh")) expect(c.env?.GH_CONFIG_DIR).toBe(dirOf("fake-two"));
   });
 });

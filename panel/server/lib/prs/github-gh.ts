@@ -1,7 +1,9 @@
-import { basename } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import { GITHUB_REMOTE_HOSTS, remoteHost } from "./forge.js";
 import {
   type ChecksState,
+  type PrCallOptions,
   type PrProvider,
   type PrState,
   PrUnavailableError,
@@ -20,6 +22,7 @@ const PR_FIELDS =
 const PR_FIELDS_NO_HEAD_OID = PR_FIELDS.replace(",headRefOid", "");
 const UNKNOWN_HEAD_OID = /Unknown JSON field: "headRefOid"/;
 // Per process: once gh said it lacks headRefOid, stop asking for it.
+// A gh CLI-version fact, not per-account: shared across every GitHub profile.
 let headRefOidUnsupported = false;
 
 export function __resetGhFieldSupportForTests(): void {
@@ -156,18 +159,44 @@ const GITHUB_HOST = "github.com";
 // Re-read so `gh auth switch` shows up without a restart.
 const LOGIN_TTL_MS = 5 * 60_000;
 
+// Inherited credentials that would override a profile's GH_CONFIG_DIR login.
+const TOKEN_OVERRIDES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+
+/** The service user's dedicated gh config dir for a (validated, lowercase) login. */
+export const defaultProfileDir = (login: string): string => join(homedir(), ".config", "pavilio", "gh", login);
+
+/** A gh call's account context: the default CLI login, or one verified profile. */
+interface GhCtx {
+  env?: Record<string, string>;
+  unsetEnv?: string[];
+}
+const DEFAULT_CTX: GhCtx = {};
+
 export function createGitHubGhProvider(
-  deps: { run?: Runner; now?: () => number; forced?: (repoPath: string) => boolean } = {},
+  deps: {
+    run?: Runner;
+    now?: () => number;
+    forced?: (repoPath: string) => boolean;
+    /**
+     * Fallback lookup of the repo's validated lowercase `githubUser` when a call passes no
+     * `opts`; undefined uses the default gh login. Never derived from request input. The panel
+     * route passes the account per call instead, so its cache key and the read agree.
+     */
+    githubUser?: (repoPath: string) => string | undefined;
+    profileDir?: (login: string) => string;
+  } = {},
 ): PrProvider {
+  const githubUser = deps.githubUser ?? (() => undefined);
+  const profileDir = deps.profileDir ?? defaultProfileDir;
   const run = deps.run ?? defaultRunner;
   // A repos.json `forge: "github"` override: origin may sit on an SSH host alias.
   const forced = deps.forced ?? (() => false);
   const now = deps.now ?? Date.now;
   let login: { at: number; value: Promise<string> } | null = null;
 
-  async function runGh(args: string[], cwd: string): Promise<RunResult> {
+  async function runGh(args: string[], cwd: string, ctx: GhCtx): Promise<RunResult> {
     try {
-      return await run("gh", args, { cwd });
+      return await run("gh", args, { cwd, ...ctx });
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new PrUnavailableError("gh-missing", "gh not found");
       throw new PrUnavailableError("failed", (err as Error).message);
@@ -181,8 +210,8 @@ export function createGitHubGhProvider(
     return new PrUnavailableError("failed", r.stderr.trim() || `gh exited ${r.code}`);
   }
 
-  async function gh(args: string[], cwd: string): Promise<string> {
-    const r = await runGh(args, cwd);
+  async function gh(args: string[], cwd: string, ctx: GhCtx): Promise<string> {
+    const r = await runGh(args, cwd, ctx);
     if (r.code === 0) return r.stdout;
     throw ghFailure(r);
   }
@@ -191,14 +220,15 @@ export function createGitHubGhProvider(
   async function ghPrFields(
     args: (fields: string, hasHeadOid: boolean) => string[],
     cwd: string,
+    ctx: GhCtx,
   ): Promise<{ out: string; hasHeadOid: boolean }> {
     if (!headRefOidUnsupported) {
-      const r = await runGh(args(PR_FIELDS, true), cwd);
+      const r = await runGh(args(PR_FIELDS, true), cwd, ctx);
       if (r.code === 0) return { out: r.stdout, hasHeadOid: true };
       if (!UNKNOWN_HEAD_OID.test(r.stderr)) throw ghFailure(r);
       headRefOidUnsupported = true;
     }
-    return { out: await gh(args(PR_FIELDS_NO_HEAD_OID, false), cwd), hasHeadOid: false };
+    return { out: await gh(args(PR_FIELDS_NO_HEAD_OID, false), cwd, ctx), hasHeadOid: false };
   }
 
   const git = (args: string[], cwd: string) => runGit(run, args, cwd);
@@ -230,8 +260,39 @@ export function createGitHubGhProvider(
     return { repoArg: `${GITHUB_HOST}/${slug}`, slug };
   }
 
-  /** The gh login stamped on each PR; "" when the lookup fails (never fails the list). */
-  async function viewer(): Promise<string> {
+  const LOGIN_ARGS = ["api", "user", "--hostname", GITHUB_HOST, "--jq", ".login"];
+
+  /**
+   * The account context for one operation. With a configured profile, verifies its github.com
+   * login first (uncached: a sign-in fix applies on the next read) and throws
+   * gh-unauthenticated when it is missing or another user — never falls back to the default.
+   */
+  async function account(
+    repoPath: string,
+    opts: PrCallOptions | undefined,
+  ): Promise<{ ctx: GhCtx; viewer: () => Promise<string> }> {
+    const login = opts ? opts.account : githubUser(repoPath);
+    if (login === undefined) return { ctx: DEFAULT_CTX, viewer: defaultViewer };
+    const ctx: GhCtx = {
+      env: { GH_CONFIG_DIR: profileDir(login), GH_HOST: GITHUB_HOST, GH_PROMPT_DISABLED: "1" },
+      unsetEnv: TOKEN_OVERRIDES,
+    };
+    let actual: string;
+    try {
+      actual = (await gh(LOGIN_ARGS, repoPath, ctx)).trim().toLowerCase();
+    } catch (err) {
+      // Only an auth failure means "not signed in"; transient errors (e.g. HTTP 502) keep their reason.
+      if (!(err instanceof PrUnavailableError) || err.reason !== "gh-unauthenticated") throw err;
+      throw new PrUnavailableError("gh-unauthenticated", `GitHub profile for ${login} is not signed in`);
+    }
+    if (actual !== login) {
+      throw new PrUnavailableError("gh-unauthenticated", `GitHub profile for ${login} is signed in as another user`);
+    }
+    return { ctx, viewer: async () => login };
+  }
+
+  /** The default gh login stamped on each PR; "" when the lookup fails (never fails the list). */
+  async function defaultViewer(): Promise<string> {
     try {
       return await provider.whoami();
     } catch {
@@ -244,7 +305,7 @@ export function createGitHubGhProvider(
       if (login && now() - login.at < LOGIN_TTL_MS) return login.value;
       const entry = {
         at: now(),
-        value: gh(["api", "user", "--hostname", GITHUB_HOST, "--jq", ".login"], process.cwd()).then((s) => s.trim()),
+        value: gh(LOGIN_ARGS, process.cwd(), DEFAULT_CTX).then((s) => s.trim()),
       };
       login = entry;
       // A failed lookup must not poison the cache (e.g. user runs `gh auth login` later).
@@ -254,12 +315,14 @@ export function createGitHubGhProvider(
       return entry.value;
     },
 
-    async listOpen(repoPath) {
+    async listOpen(repoPath, opts) {
       const { repoArg } = await assertGitHub(repoPath);
+      const { ctx, viewer } = await account(repoPath, opts);
       // Without headRefOid the rows carry headSha "", which the UI reads as unknown.
       const { out } = await ghPrFields(
         (fields) => ["pr", "list", "--repo", repoArg, "--state", "open", "--limit", "100", "--json", fields],
         repoPath,
+        ctx,
       );
       let raw: RawPr[];
       try {
@@ -272,9 +335,10 @@ export function createGitHubGhProvider(
       return raw.map((p) => mapPr(p, repoPath, who));
     },
 
-    async getPr(repoPath, n) {
+    async getPr(repoPath, n, opts) {
       if (!Number.isSafeInteger(n) || n <= 0) throw new PrUnavailableError("failed", `invalid PR number ${n}`);
       const { repoArg } = await assertGitHub(repoPath);
+      const { ctx, viewer } = await account(repoPath, opts);
       // Without headRefOid, the head is the PR's last commit (`commits` lists all of them).
       const { out, hasHeadOid } = await ghPrFields(
         (fields, hasOid) => [
@@ -287,6 +351,7 @@ export function createGitHubGhProvider(
           hasOid ? `${fields},state` : `${fields},state,commits`,
         ],
         repoPath,
+        ctx,
       );
       let raw: RawPr & { state?: string; commits?: { oid?: string }[] | null };
       try {
@@ -301,10 +366,13 @@ export function createGitHubGhProvider(
       return { ...mapPr(raw, repoPath, await viewer()), state: mapState(raw.state) };
     },
 
-    async openPr(repoPath, n) {
+    async openPr(repoPath, n, opts) {
       if (!Number.isSafeInteger(n) || n <= 0) throw new PrUnavailableError("failed", `invalid PR number ${n}`);
       const { repoArg } = await assertGitHub(repoPath);
-      const view = JSON.parse(await gh(["pr", "view", String(n), "--repo", repoArg, "--json", "baseRefName,body"], repoPath)) as {
+      const { ctx } = await account(repoPath, opts);
+      const view = JSON.parse(
+        await gh(["pr", "view", String(n), "--repo", repoArg, "--json", "baseRefName,body"], repoPath, ctx),
+      ) as {
         baseRefName?: string;
         body?: string;
       };
@@ -314,15 +382,17 @@ export function createGitHubGhProvider(
       return { head, base: baseSha, body: view.body ?? "" };
     },
 
-    async reviewComments(repoPath, n) {
+    async reviewComments(repoPath, n, opts) {
       if (!Number.isSafeInteger(n) || n <= 0) throw new PrUnavailableError("failed", `invalid PR number ${n}`);
       const { slug } = await assertGitHub(repoPath);
+      const { ctx } = await account(repoPath, opts);
       // --jq '.[] | {...}' prints one object per line on every page, so pages concatenate without `][`.
       // Project only the consumed fields: whole objects repeat `diff_hunk` and can overflow the runner's maxBuffer.
       // --hostname: an inherited GH_HOST must not send this to another host once origin proved github.com.
       const out = await gh(
         ["api", "--hostname", GITHUB_HOST, "--paginate", `repos/${slug}/pulls/${n}/comments`, "--jq", COMMENT_FIELDS],
         repoPath,
+        ctx,
       );
       const comments: ReviewComment[] = [];
       for (const text of out.split("\n")) {

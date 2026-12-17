@@ -107,6 +107,14 @@ export interface LinkedRepo {
   remote?: string;
 }
 
+/** GitHub login: 1–39 ASCII alphanumerics, single interior hyphens. */
+const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i;
+
+/** A present `githubUser` value: the lowercase login, or an invalid marker. */
+export function parseGithubUser(value: unknown): string | { invalid: true } {
+  return typeof value === "string" && GITHUB_LOGIN.test(value) ? value.toLowerCase() : { invalid: true };
+}
+
 /** `<dir>/repos.json` entries; a malformed file or entry is warned about and skipped. */
 export function readLinkedRepos(dir: string, name: string): LinkedRepo[] {
   const reposPath = join(dir, "repos.json");
@@ -135,6 +143,7 @@ export function readLinkedRepos(dir: string, name: string): LinkedRepo[] {
         if (openspec) entry.openspec = openspec;
         const forge = parseForge(r);
         if (forge) entry.forge = forge;
+        if (Object.hasOwn(r, "githubUser")) entry.githubUser = parseGithubUser(r.githubUser);
         return [remote ? { entry, remote } : { entry }];
       } catch (err) {
         console.warn(

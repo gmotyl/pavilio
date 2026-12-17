@@ -49,6 +49,35 @@ The reasoning, and what would have to change to lift the rule, is in
 project, linked repository, toolbox — is defined in
 [`CONTEXT.md`](../CONTEXT.md).
 
+## GitHub account per linked repository
+
+A `repos.json` entry may set `githubUser` to read that repository's PRs as a
+specific GitHub login, without switching the global `gh` account:
+
+```json
+[{ "name": "app", "path": "~/code/app", "githubUser": "octocat" }]
+```
+
+- Omitted everywhere → the default `gh` login, as before. GitLab repos ignore it.
+- When several projects link the same path, one explicit `githubUser` applies to
+  all of them; differing or invalid values make every PR route reject that path
+  (other repositories keep working).
+- The panel runs `gh` with `GH_CONFIG_DIR=~/.config/pavilio/gh/<login>` (the
+  service user's home), drops `GH_TOKEN`, `GITHUB_TOKEN` and other token overrides, and checks the signed-in
+  login before every uncached read; a mismatch reports `gh-unauthenticated`.
+
+Sign in once per login as the user the panel runs as (lowercase login):
+
+```sh
+sudo -u <service-user> -H env GH_CONFIG_DIR=/home/<service-user>/.config/pavilio/gh/<login> \
+  gh auth login --hostname github.com
+sudo -u <service-user> -H env GH_CONFIG_DIR=/home/<service-user>/.config/pavilio/gh/<login> \
+  gh api user --jq .login   # must print <login>
+```
+
+Credentials stay in that directory; never put tokens in `repos.json`. Keep
+personal `githubUser` settings in the private workspace.
+
 ## Project Structure
 
 ```
