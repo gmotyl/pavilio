@@ -240,13 +240,20 @@ describe("realtime bridge", () => {
   it("stop cancels a flush already pending", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "git-change" });
+    // Spied after the publish: stop must drop the pending flush itself, not just empty its batch,
+    // so the timer never reaches the client at all.
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     stop?.();
     stop = undefined;
     await settle();
+    expect(invalidate).not.toHaveBeenCalled();
     expect(invalidated(client)).toEqual([]);
   });
 
-  it("a burst of file-change frames in one tick refetches the active index once", async () => {
+  // Covers a burst published within a single task. A real watcher burst spans several tasks (one
+  // websocket message each), so the zero-delay flush coalesces it only partially — about as much
+  // as React's batching did for the hooks' own `file-change` effects before the bridge.
+  it("a burst of file-change frames within one task refetches the active index once", async () => {
     const client = testQueryClient();
     const queryFn = vi.fn(async () => []);
     const observer = new QueryObserver(client, { queryKey: filesQueries.index().queryKey, queryFn });
