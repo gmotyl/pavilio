@@ -82,7 +82,10 @@ const PROJECT_READS = new Set<string>(["detail", "plans", "context", "wiki", "mo
 function staleAfterFileChange(key: QueryKey, path: string): boolean {
   const [domain, a, b] = key;
   if (domain === "files") {
-    if (a === "index") return true;
+    // The index lists the projects root, which the watcher covers. A listing (skills, command
+    // dirs) lies outside it, so no frame ever names its files: any change is taken as the cue
+    // to refresh it, which is what kept the sidebar current before the cache.
+    if (a === "index" || a === "listing") return true;
     // The read path is workspace-relative and the frame path absolute: match on whole trailing
     // segments, so a change to `pp/x.md` does not stale the read of `p/x.md`.
     return a === "read" && typeof b === "string" && b !== "" && (path === b || path.endsWith("/" + b));

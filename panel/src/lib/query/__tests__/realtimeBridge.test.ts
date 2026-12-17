@@ -272,6 +272,25 @@ describe("realtime bridge", () => {
     unsubscribe();
   });
 
+  // The watcher covers only the projects root, so no frame names a skills or command file; any
+  // file change is the cue the sidebar's listings refresh on (RightSidebar stays mounted).
+  it("a file-change refetches the active skills listing", async () => {
+    const client = testQueryClient();
+    const queryFn = vi.fn(async () => []);
+    const observer = new QueryObserver(client, { queryKey: filesQueries.listing("skills").queryKey, queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    queryFn.mockClear();
+
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/notes/a.md" });
+    await settle();
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
   it("a reconnect pair refetches each active query once", async () => {
     const client = testQueryClient();
     const indexFn = vi.fn(async () => []);

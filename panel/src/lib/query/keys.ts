@@ -87,8 +87,9 @@ export const filesQueries = {
     }),
   /**
    * The file listing of a root other than projects (skills, command dirs), same entry shape as
-   * the index. A timed read: the watcher covers only the projects root, so no push ever says a
-   * listing changed.
+   * the index. The watcher covers only the projects root, so no push names a listing's files;
+   * the realtime bridge refreshes every listing on any `file-change` instead, and the read also
+   * goes stale after the default 30 s, so a remount refetches an edit no file-change followed.
    */
   listing: (root: string) =>
     queryOptions({
