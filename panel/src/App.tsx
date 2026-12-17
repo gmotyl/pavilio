@@ -26,6 +26,17 @@ import { TimeTrackingProvider } from "./features/time/TimeTrackingProvider";
 import { TerminalSpeechHost } from "./features/terminal/TerminalSpeechHost";
 import { Notifier } from "./features/notifications/useNotifier";
 import { queryClient } from "./lib/query/queryClient";
+import { useRealtimeBridge } from "./lib/query/realtimeBridge";
+import { subscribeRealtime } from "./features/realtime/channel";
+
+/**
+ * Turns realtime frames into cache invalidations for every tab. Mounted once, behind the auth
+ * gate, so the socket is not opened for a login screen.
+ */
+function RealtimeBridge() {
+  useRealtimeBridge(subscribeRealtime);
+  return null;
+}
 
 function AppShell() {
   const { authRequired, authenticated, loading, recheck } = useAuthStatus();
@@ -38,6 +49,7 @@ function AppShell() {
 
   return (
     <BrowserRouter>
+      <RealtimeBridge />
       <ActiveFileProvider>
         <TimeTrackingProvider>
           <BreadcrumbActionsProvider>
