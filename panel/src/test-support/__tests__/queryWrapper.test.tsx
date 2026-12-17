@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, type ReactNode } from "react";
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderHookWithQuery, renderWithQuery } from "../queryWrapper";
@@ -35,6 +36,33 @@ describe("renderWithQuery", () => {
     renderWithQuery(<Reader fetcher={fetcher} staleTime={Number.POSITIVE_INFINITY} />, { client });
     await screen.findByText("cached");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+const Caller = createContext("unset");
+
+/** A caller-supplied wrapper, as a test passes one in `opts.wrapper`. */
+function CallerWrapper({ children }: { children: ReactNode }) {
+  return <Caller.Provider value="from-caller">{children}</Caller.Provider>;
+}
+
+describe("wrapper nesting", () => {
+  it("a caller's wrapper context and the query client are both reachable", () => {
+    const { client, result } = renderHookWithQuery(
+      () => ({ caller: useContext(Caller), client: useQueryClient() }),
+      { wrapper: CallerWrapper },
+    );
+    expect(result.current.caller).toBe("from-caller");
+    expect(result.current.client).toBe(client);
+  });
+
+  it("renderWithQuery nests the caller's wrapper inside the provider", () => {
+    function Probe() {
+      const client = useQueryClient();
+      return <p>{`${useContext(Caller)}:${client ? "client" : "none"}`}</p>;
+    }
+    renderWithQuery(<Probe />, { wrapper: CallerWrapper });
+    expect(screen.getByText("from-caller:client")).toBeTruthy();
   });
 });
 
