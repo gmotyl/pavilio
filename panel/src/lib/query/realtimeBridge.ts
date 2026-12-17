@@ -9,6 +9,12 @@ import { useEffect } from "react";
  * never imports a feature (see `importDirection.guard.test.ts`); the app root passes
  * `subscribeRealtime`. Subscribing directly, never through `useWebSocket`, is the point: that hook
  * keeps only the newest frame, so of two frames published in one tick it would apply one.
+ *
+ * Frames are buffered and applied together from a zero-delay timer: the watcher broadcasts a
+ * debounced batch as one frame per file (an auto-sync or pull can touch hundreds), and the channel
+ * publishes `realtime-reconnect` and the synthetic `file-change` with `path: ""` back to back on
+ * reopen. One `invalidateQueries` per flush invalidates each key at most once, so a burst refetches
+ * each active read once instead of once per frame.
  */
 
 /** A realtime frame as the channel publishes it. */
@@ -20,7 +26,11 @@ export interface RealtimeFrameLike {
 export type RealtimeListener = (frame: RealtimeFrameLike) => void;
 export type SubscribeRealtime = (listener: RealtimeListener) => () => void;
 
-/** Project reads a file change can affect, by the key's third segment. */
+/**
+ * Project reads a file change can affect, by the key's third segment. The detail (and the list)
+ * is derived from more than PROJECT.md — progress notes, wiki, repos.json, `_index.json`, notes,
+ * plans — so any change inside the project feeds it.
+ */
 type ProjectRead = "detail" | "plans" | "context" | "wiki" | "mockupsToday";
 
 /**
@@ -32,7 +42,7 @@ type ProjectRead = "detail" | "plans" | "context" | "wiki" | "mockupsToday";
 function feeds(read: ProjectRead, rest: string): boolean {
   switch (read) {
     case "detail":
-      return rest === "PROJECT.md";
+      return true;
     case "plans":
       return rest.startsWith("plans/") || rest === "repos.json";
     case "context":
@@ -73,44 +83,88 @@ function staleAfterFileChange(key: QueryKey, path: string): boolean {
   const [domain, a, b] = key;
   if (domain === "files") {
     if (a === "index") return true;
-    // Matched the way the viewers match today: the absolute frame path contains the read path.
-    return a === "read" && typeof b === "string" && b !== "" && path.includes(b);
+    // The read path is workspace-relative and the frame path absolute: match on whole trailing
+    // segments, so a change to `pp/x.md` does not stale the read of `p/x.md`.
+    return a === "read" && typeof b === "string" && b !== "" && (path === b || path.endsWith("/" + b));
   }
   if (domain !== "projects") return false;
-  if (key.length === 2 && a === "list") return path === "PROJECT.md" || path.endsWith("/PROJECT.md");
+  // The list summarises every project from its files, so any change may move it.
+  if (key.length === 2 && a === "list") return true;
   if (key.length !== 3 || typeof a !== "string" || typeof b !== "string" || !PROJECT_READS.has(b)) return false;
   return restsAfter(path, a).some((rest) => feeds(b as ProjectRead, rest));
 }
 
-function applyFrame(client: QueryClient, frame: RealtimeFrameLike): void {
+/** What one tick's frames make stale, accumulated until the flush. */
+interface Pending {
+  /** A reconnect was seen: everything is stale. */
+  all: boolean;
+  /** Key domains stale as a whole (`projects-change`, `git-change`). */
+  domains: Set<string>;
+  /** Normalised paths of the tick's `file-change` frames. */
+  paths: Set<string>;
+}
+
+function emptyPending(): Pending {
+  return { all: false, domains: new Set(), paths: new Set() };
+}
+
+function addFrame(pending: Pending, frame: RealtimeFrameLike): boolean {
   switch (frame.type) {
     case "realtime-reconnect":
       // Anything may have changed while the socket was down.
-      void client.invalidateQueries();
-      return;
+      pending.all = true;
+      return true;
     case "projects-change":
-      void client.invalidateQueries({ queryKey: ["projects"] });
-      return;
+      pending.domains.add("projects");
+      return true;
     case "git-change":
-      void client.invalidateQueries({ queryKey: ["git"] });
-      return;
-    case "file-change": {
-      if (typeof frame.path !== "string") return;
+      pending.domains.add("git");
+      return true;
+    case "file-change":
+      if (typeof frame.path !== "string") return false;
       // The channel's synthetic reconnect frame: `path: ""`.
-      if (frame.path === "") {
-        void client.invalidateQueries();
-        return;
-      }
-      const path = frame.path.replace(/\\/g, "/");
-      void client.invalidateQueries({ predicate: (query) => staleAfterFileChange(query.queryKey, path) });
-      return;
-    }
+      if (frame.path === "") pending.all = true;
+      else pending.paths.add(frame.path.replace(/\\/g, "/"));
+      return true;
+    default:
+      return false;
   }
 }
 
-/** Start applying realtime frames to `client`. Returns the stop function. */
+function flush(client: QueryClient, pending: Pending): void {
+  if (pending.all) {
+    void client.invalidateQueries();
+    return;
+  }
+  const paths = [...pending.paths];
+  void client.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      pending.domains.has(queryKey[0] as string) || paths.some((path) => staleAfterFileChange(queryKey, path)),
+  });
+}
+
+/**
+ * Start applying realtime frames to `client`, batched per tick. Returns the stop function, which
+ * also drops a flush still pending.
+ */
 export function startRealtimeBridge(client: QueryClient, subscribe: SubscribeRealtime): () => void {
-  return subscribe((frame) => applyFrame(client, frame));
+  let pending = emptyPending();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = subscribe((frame) => {
+    if (!addFrame(pending, frame) || timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const batch = pending;
+      pending = emptyPending();
+      flush(client, batch);
+    }, 0);
+  });
+  return () => {
+    unsubscribe();
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    pending = emptyPending();
+  };
 }
 
 /**

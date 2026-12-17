@@ -1,4 +1,4 @@
-import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { queryWrapper, testQueryClient } from "../../../test-support/queryWrapper";
@@ -59,6 +59,14 @@ afterEach(() => {
   stop = undefined;
 });
 
+/**
+ * Let the bridge flush: it buffers the frames of one tick and applies them from a zero-delay
+ * timer, so a timer queued after the publishes runs after that flush.
+ */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 function bridged() {
   const client = seeded();
   const channel = fakeChannel();
@@ -67,12 +75,15 @@ function bridged() {
 }
 
 describe("realtime bridge", () => {
-  it("file-change invalidates the file, the index and its project's plans", () => {
+  it("file-change invalidates the file, the index, the projects list and its project's detail and plans", async () => {
     // The watcher sends chokidar's absolute path; the AC's workspace-relative form must work too.
     for (const path of ["/srv/ws/projects/p/plans/x.md", "projects/p/plans/x.md"]) {
       const { client, channel } = bridged();
       channel.publish({ type: "file-change", event: "change", path });
+      await settle();
       expect(invalidated(client), path).toEqual([
+        ["projects", "list"],
+        ["projects", "p", "detail"],
         ["projects", "p", "plans"],
         ["files", "index"],
         ["files", "read", "p/plans/x.md"],
@@ -81,10 +92,16 @@ describe("realtime bridge", () => {
     }
   });
 
-  it("file-change under wiki invalidates only that project's wiki", () => {
+  it("file-change under wiki invalidates only that project's wiki (plus list and detail)", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "file-change", event: "add", path: "/srv/ws/projects/p/wiki/concepts/a.md" });
-    expect(invalidated(client)).toEqual([["projects", "p", "wiki"], ["files", "index"]]);
+    await settle();
+    expect(invalidated(client)).toEqual([
+      ["projects", "list"],
+      ["projects", "p", "detail"],
+      ["projects", "p", "wiki"],
+      ["files", "index"],
+    ]);
   });
 
   it.each([
@@ -95,62 +112,114 @@ describe("realtime bridge", () => {
     ["/srv/ws/projects/p/specs/s.md", "context"],
     ["/srv/ws/projects/archived/p/CONTEXT.md", "context"],
     ["/srv/ws/projects/p/mockups/2026-12-17/a.html", "mockupsToday"],
-  ])("file-change at %s invalidates only that project's %s", (path, read) => {
+  ])("file-change at %s invalidates only that project's %s (plus list and detail)", async (path, read) => {
     const { client, channel } = bridged();
     channel.publish({ type: "file-change", event: "change", path });
-    expect(invalidated(client)).toEqual([["projects", "p", read], ["files", "index"]]);
+    await settle();
+    expect(invalidated(client)).toEqual([
+      ["projects", "list"],
+      ["projects", "p", "detail"],
+      ["projects", "p", read],
+      ["files", "index"],
+    ]);
   });
 
-  it("a living OpenSpec spec under the plans root invalidates the project's plans and context", () => {
+  it("a living OpenSpec spec under the plans root invalidates the project's plans and context", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/plans/openspec/specs/cap/spec.md" });
+    await settle();
     expect(invalidated(client)).toEqual([
+      ["projects", "list"],
+      ["projects", "p", "detail"],
       ["projects", "p", "plans"],
       ["projects", "p", "context"],
       ["files", "index"],
     ]);
   });
 
-  it("PROJECT.md change invalidates projects list and detail", () => {
+  it("PROJECT.md change invalidates projects list and detail", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/PROJECT.md" });
+    await settle();
     expect(invalidated(client)).toEqual([["projects", "list"], ["projects", "p", "detail"], ["files", "index"]]);
   });
 
-  it("projects-change invalidates projects reads", () => {
+  // The server derives the list and the detail from more than PROJECT.md (progress notes, wiki,
+  // repos.json, _index.json, notes/, plans/), so any change inside a project refreshes both.
+  it("a progress note invalidates the projects list and that project's detail, not another's", async () => {
+    const { client, channel } = bridged();
+    channel.publish({ type: "file-change", event: "add", path: "/srv/ws/projects/p/progress/x.md" });
+    await settle();
+    expect(invalidated(client)).toEqual([["projects", "list"], ["projects", "p", "detail"], ["files", "index"]]);
+  });
+
+  it("repos.json invalidates list, detail, plans and context of its project only", async () => {
+    const { client, channel } = bridged();
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/repos.json" });
+    await settle();
+    expect(invalidated(client)).toEqual([
+      ["projects", "list"],
+      ["projects", "p", "detail"],
+      ["projects", "p", "plans"],
+      ["projects", "p", "context"],
+      ["files", "index"],
+    ]);
+  });
+
+  it("a file read is matched by whole path segments", async () => {
+    const client = new QueryClient();
+    client.setQueryData(filesQueries.read("p/x.md").queryKey, "cached");
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/pp/x.md" });
+    await settle();
+    expect(client.getQueryState(filesQueries.read("p/x.md").queryKey)?.isInvalidated).toBe(false);
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/x.md" });
+    await settle();
+    expect(client.getQueryState(filesQueries.read("p/x.md").queryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("projects-change invalidates projects reads", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "projects-change" });
+    await settle();
     expect(invalidated(client)).toEqual(SEEDED.filter((key) => key[0] === "projects"));
   });
 
-  it("git-change invalidates every git read", () => {
+  it("git-change invalidates every git read", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "git-change" });
+    await settle();
     expect(invalidated(client)).toEqual([["git", "repo-a", "status"], ["git", "repo-b", "log"]]);
   });
 
-  it("reconnect invalidates everything", () => {
+  it("reconnect invalidates everything", async () => {
     for (const frame of [{ type: "file-change", event: "reconnect", path: "" }, { type: "realtime-reconnect" }]) {
       const { client, channel } = bridged();
       channel.publish(frame);
+      await settle();
       expect(invalidated(client), frame.type).toEqual(SEEDED);
       stop?.();
     }
   });
 
-  it("ignores frames it has no reads for", () => {
+  it("ignores frames it has no reads for", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "agent-change" });
     channel.publish({ type: "file-change", event: "change" });
+    await settle();
     expect(invalidated(client)).toEqual([]);
   });
 
-  it("batched frames are all applied", () => {
+  it("batched frames are all applied", async () => {
     const { client, channel } = bridged();
     // Two frames in one tick: a hook reading `useWebSocket` would see only the second.
     channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/wiki/a.md" });
     channel.publish({ type: "git-change" });
+    await settle();
     expect(invalidated(client)).toEqual([
+      ["projects", "list"],
+      ["projects", "p", "detail"],
       ["projects", "p", "wiki"],
       ["files", "index"],
       ["git", "repo-a", "status"],
@@ -158,16 +227,70 @@ describe("realtime bridge", () => {
     ]);
   });
 
-  it("stops applying frames once stopped", () => {
+  it("stops applying frames once stopped", async () => {
     const { client, channel } = bridged();
     stop?.();
     stop = undefined;
     expect(channel.size).toBe(0);
     channel.publish({ type: "git-change" });
+    await settle();
     expect(invalidated(client)).toEqual([]);
   });
 
-  it("a StrictMode double mount applies each frame once", () => {
+  it("stop cancels a flush already pending", async () => {
+    const { client, channel } = bridged();
+    channel.publish({ type: "git-change" });
+    stop?.();
+    stop = undefined;
+    await settle();
+    expect(invalidated(client)).toEqual([]);
+  });
+
+  it("a burst of file-change frames in one tick refetches the active index once", async () => {
+    const client = testQueryClient();
+    const queryFn = vi.fn(async () => []);
+    const observer = new QueryObserver(client, { queryKey: filesQueries.index().queryKey, queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    queryFn.mockClear();
+
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    for (let i = 0; i < 20; i++) {
+      channel.publish({ type: "file-change", event: "change", path: `/srv/ws/projects/p/notes/${i}.md` });
+    }
+    await settle();
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("a reconnect pair refetches each active query once", async () => {
+    const client = testQueryClient();
+    const indexFn = vi.fn(async () => []);
+    const listFn = vi.fn(async () => []);
+    const observers = [
+      new QueryObserver(client, { queryKey: filesQueries.index().queryKey, queryFn: indexFn }),
+      new QueryObserver(client, { queryKey: projectsQueries.list().queryKey, queryFn: listFn }),
+    ];
+    const unsubscribes = observers.map((o) => o.subscribe(() => {}));
+    await vi.waitFor(() => expect(observers.every((o) => o.getCurrentResult().isSuccess)).toBe(true));
+    indexFn.mockClear();
+    listFn.mockClear();
+
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    // What the channel's onopen publishes after a reconnect.
+    channel.publish({ type: "realtime-reconnect" });
+    channel.publish({ type: "file-change", event: "reconnect", path: "" });
+    await settle();
+    await vi.waitFor(() => expect(observers.every((o) => !o.getCurrentResult().isFetching)).toBe(true));
+    expect(indexFn).toHaveBeenCalledTimes(1);
+    expect(listFn).toHaveBeenCalledTimes(1);
+    for (const u of unsubscribes) u();
+  });
+
+  it("a StrictMode double mount applies each frame once", async () => {
     const channel = fakeChannel();
     const { client, wrapper } = queryWrapper(testQueryClient());
     const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -178,6 +301,7 @@ describe("realtime bridge", () => {
     expect(channel.size).toBe(1);
 
     channel.publish({ type: "git-change" });
+    await settle();
     expect(invalidate).toHaveBeenCalledTimes(1);
 
     unmount();
