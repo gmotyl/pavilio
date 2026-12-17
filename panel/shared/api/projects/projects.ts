@@ -98,7 +98,7 @@ export interface RepoEntry {
   forge?: "github" | "gitlab";
   /**
    * repos.json `githubUser`: omitted when absent; a lowercase GitHub login when valid;
-   * `{ invalid: true }` when present but not a valid login (that path's PR routes must reject).
+   * `{ invalid: true }` when present but not a valid login (that path's GitHub PR routes must reject).
    */
   githubUser?: string | { invalid: true };
 }
