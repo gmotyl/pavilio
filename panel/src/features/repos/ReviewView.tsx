@@ -1,7 +1,8 @@
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, apiGet, apiPost, statusMessage } from "../../lib/api/client";
-import { gitApi } from "../../lib/api/git";
+import { ApiError, statusMessage } from "../../lib/api/client";
+import { gitQueries, prsQueries } from "../../lib/query/keys";
 import type { ChecksState, ReviewComment } from "../../../server/lib/prs/provider";
 import FileTree, { type TreeFile } from "./FileTree";
 import PrDescription, { prSpeechKey } from "./PrDescription";
@@ -31,7 +32,7 @@ type Opened =
   | { status: "error"; stage: "open" | "changed" | "history"; error: string }
   | { status: "ready"; head: string; base: string; changed: ChangedFile[] };
 
-/** The PR description: null while `open` is in flight, failed when it errored before answering. */
+/** The PR description: null while `open` is in flight, failed when it errored before ever answering. */
 type Description = string | null | { failed: true };
 
 /** Review comments: null while loading; a failure keeps the review usable without markers. */
@@ -40,20 +41,23 @@ type Comments = ReviewComment[] | { error: string } | null;
 // One empty map: the comment lane stays put while comments load or after they fail.
 const NO_THREADS: Map<string, ReviewThread> = new Map();
 
-type Fetched = { path: string } & (
+/**
+ * The selected file as read at the viewed head and base. Its reads are keyed by both SHAs and keep
+ * no placeholder, so after a re-open to a newer head or a retargeted base it shows "Loading…" until
+ * that revision's reads land: never the old diff with the new markers (a base change moves the old
+ * side's line numbers).
+ */
+type Loaded = { path: string; head: string } & (
   | { diff?: string; content?: string; binary?: false; tooLarge?: false; error?: string; codeNote?: string }
   | { binary: true; tooLarge?: false }
   | { tooLarge: true; size?: number; binary?: false }
 );
-/**
- * A file as loaded at one head and base: after a re-open to a newer head or a retargeted base it is
- * stale, never shown with that revision's markers (a base change moves the old side's line numbers).
- */
-type Loaded = Fetched & { head: string; base: string };
 
 // A failed read shows `HTTP <status>`, not the server's `error`.
 const message = statusMessage;
-const q = encodeURIComponent;
+
+/** The error body's `code`, when the server sent one. */
+const errorCode = (e: unknown) => (e instanceof ApiError ? (e.body as { code?: string } | null)?.code : undefined);
 
 const CHECKS: Partial<Record<ChecksState, [string, string]>> = {
   pass: ["✓", "Checks passed"],
@@ -99,15 +103,14 @@ interface ReviewProps {
 /** One PR's review; keyed by PR so switching starts from a clean slate and drops stale responses. */
 function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   const forge = forgeCopy(pr.forge);
-  const [attempt, setAttempt] = useState(0);
-  const [opened, setOpened] = useState<Opened>({ status: "loading" });
-  const [description, setDescription] = useState<Description>(null);
+  const repo = pr.repoPath;
+  const openQ = useQuery(prsQueries.open(project, repo, pr.number));
+  // Independent of the branch fetch: comments come from the forge, not the clone.
+  const commentsQ = useQuery(prsQueries.comments(project, repo, pr.number));
+  // A Retry or Re-open in flight: the review waits for the new answer rather than showing the
+  // revision it may replace.
+  const [reopening, setReopening] = useState(false);
   const [changedOnly, setChangedOnly] = useState(true);
-  // Listed at one head: a re-open to a newer head lists the repo again.
-  const [listed, setListed] = useState<{ head: string; files: TreeFile[] | { error: string } } | null>(null);
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [comments, setComments] = useState<Comments>(null);
-  const [commentsAttempt, setCommentsAttempt] = useState(0);
   // Bound to its file: a line is meaningless on another one. A link's line
   // without a file (old links opened the first file) is ignored.
   const [scroll, setScroll] = useState<{ line: number; side?: "old" | "new"; key: number; file: string } | null>(() => {
@@ -117,80 +120,62 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   });
   const [bodyRef, width] = useWidth<HTMLDivElement>();
 
-  useEffect(() => {
-    let cancelled = false;
-    let stage: "open" | "changed" = "open";
-    setOpened({ status: "loading" });
-    // A retry asks again for a description that failed; one already shown stays.
-    setDescription((d) => (typeof d === "string" ? d : null));
-    let answered = false;
-    (async () => {
-      const { head, base, body } = await apiPost<{ head: string; base: string; body?: string }>("/api/prs/open", {
-        repo: pr.repoPath,
-        number: pr.number,
-      });
-      // Unmounted for another PR: skip the follow-up request.
-      if (cancelled) return;
-      answered = true;
-      setDescription(body ?? "");
-      stage = "changed";
-      const changed = (await gitApi.changed(pr.repoPath, base, head)) as ChangedFile[];
-      if (!cancelled) setOpened({ status: "ready", head, base, changed });
-    })().catch(async (e: unknown) => {
-      // No merge base: a shallow clone missing history; re-opening deepens it, a plain retry would not.
-      const code = e instanceof ApiError ? (e.body as { code?: string } | null)?.code : undefined;
-      if (cancelled) return;
-      setOpened({ status: "error", stage: code === "no-merge-base" ? "history" : stage, error: message(e) });
-      if (!answered) setDescription((d) => (typeof d === "string" ? d : { failed: true }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pr.repoPath, pr.number, attempt]);
+  // The SHAs `open` resolved, not the PR refs: another tab re-opening the PR moves the refs, and
+  // the review must stay on one revision. Every read below is pinned to them.
+  const at = !reopening && !openQ.isError ? openQ.data : undefined;
+  const changedQ = useQuery({
+    ...gitQueries.changed(repo, at?.base ?? "", at?.head ?? ""),
+    // Nothing to compare until `open` answers. Leaving this key while a re-open runs also
+    // re-reads a failed listing when the same SHAs come back.
+    ...(at ? {} : { queryFn: skipToken }),
+  });
 
-  // Independent of the branch fetch: comments come from the forge, not the clone.
-  useEffect(() => {
-    let cancelled = false;
-    setComments(null);
-    apiGet<ReviewComment[]>(`/api/prs/comments?repo=${q(pr.repoPath)}&number=${pr.number}`)
-      .then((list) => !cancelled && setComments(list))
-      .catch((e: unknown) => !cancelled && setComments({ error: message(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [pr.repoPath, pr.number, commentsAttempt]);
+  let opened: Opened;
+  if (openQ.isError && !reopening)
+    // No merge base: a shallow clone missing history; re-opening deepens it, a plain retry would not.
+    opened = { status: "error", stage: errorCode(openQ.error) === "no-merge-base" ? "history" : "open", error: message(openQ.error) };
+  else if (!at) opened = { status: "loading" };
+  else if (changedQ.isError)
+    opened = { status: "error", stage: errorCode(changedQ.error) === "no-merge-base" ? "history" : "changed", error: message(changedQ.error) };
+  else if (!changedQ.data) opened = { status: "loading" };
+  else opened = { status: "ready", head: at.head, base: at.base, changed: changedQ.data as ChangedFile[] };
+
+  // A description once shown stays through a retry; one that failed is asked for again.
+  const description: Description = openQ.data ? (openQ.data.body ?? "") : openQ.isError && !reopening ? { failed: true } : null;
+  // A failure keeps the comments last loaded out of view only while the retry runs.
+  const comments: Comments =
+    commentsQ.isError && !commentsQ.isFetching ? { error: message(commentsQ.error) } : (commentsQ.data ?? null);
+
+  /** Retry, Re-open: `open` again (new SHAs mean new keys), and the comments too when asked. */
+  const reopen = ({ comments: withComments }: { comments: boolean }) => {
+    setReopening(true);
+    if (withComments) void commentsQ.refetch();
+    void openQ.refetch().finally(() => setReopening(false));
+  };
 
   const ready = opened.status === "ready" ? opened : null;
   const head = ready?.head;
-  const whole = listed && listed.head === head ? listed.files : null;
+
+  // Listed at the viewed head: a re-open to a newer head lists the repo again.
+  const treeQ = useQuery({
+    ...gitQueries.tree(repo, head ?? ""),
+    ...(head && !changedOnly ? {} : { queryFn: skipToken }),
+  });
+  const whole: TreeFile[] | { error: string } | null = treeQ.isError
+    ? { error: message(treeQ.error) }
+    : ((treeQ.data as TreeFile[] | undefined) ?? null);
 
   // Comments load apart from `open`: after a push they can carry line numbers for a newer
   // head than the diff shown. Only those made at the viewed head are overlaid. A retargeted
   // base keeps `commitId` but moves old-side lines, so comments are never fetched without the
-  // branch: every comments request (mount, Retry, Re-open) re-runs `open` with it.
+  // branch: every comments request (Retry, Re-open) re-runs `open` with it.
   const { threads, stale } = useMemo(() => {
     if (!Array.isArray(comments) || !head) return { threads: null, stale: false };
     const atHead = comments.filter((c) => c.commitId === head);
     return { threads: groupThreads(atHead), stale: atHead.length < comments.length };
   }, [comments, head]);
 
-  useEffect(() => {
-    if (changedOnly || !ready || whole) return;
-    let cancelled = false;
-    const at = ready.head;
-    // The SHA `open` resolved, not the PR ref: another tab re-opening the PR
-    // moves the ref, and the review must stay on one revision.
-    gitApi
-      .tree(pr.repoPath, ready.head)
-      .then((tree) => (tree as { files: TreeFile[] }).files)
-      .then((files) => !cancelled && setListed({ head: at, files }))
-      .catch((e: unknown) => !cancelled && setListed({ head: at, files: { error: message(e) } }));
-    return () => {
-      cancelled = true;
-    };
-  }, [changedOnly, ready, whole, pr.repoPath]);
-
-  const changedByPath = useMemo(() => new Map((ready?.changed ?? []).map((f) => [f.path, f])), [ready]);
+  const changedByPath = useMemo(() => new Map((ready?.changed ?? []).map((f) => [f.path, f])), [ready?.changed]);
 
   const files = useMemo<TreeFile[]>(() => {
     const changed = ready?.changed ?? [];
@@ -202,7 +187,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     });
     // Deleted files are absent at head but still part of the review.
     return [...merged, ...changed.filter((f) => !seen.has(f.path))];
-  }, [ready, changedOnly, whole, changedByPath]);
+  }, [ready?.changed, changedOnly, whole, changedByPath]);
 
   const counted = useMemo<TreeFile[]>(() => {
     if (!threads) return files;
@@ -216,37 +201,36 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   const selected = params.get("file") || null;
   const change = selected ? changedByPath.get(selected) : undefined;
 
-  useEffect(() => {
-    if (!ready || !selected) return;
-    let cancelled = false;
-    const path = selected;
-    const at = { head: ready.head, base: ready.base };
-    (async (): Promise<Fetched> => {
-      const diff = change
-        ? await gitApi.diffRef(pr.repoPath, ready.base, ready.head, path)
-        : undefined;
-      if (change?.status === "D") return { path, diff };
-      try {
-        const content = await gitApi.file(path, { repo: pr.repoPath, ref: ready.head });
-        return { path, diff, content };
-      } catch (e) {
-        if (!(e instanceof ApiError)) throw e;
-        if (e.status === 415) return { path, binary: true };
-        // A patch already in hand outranks the whole file (huge file, submodule pointer): only Code mode is lost.
-        if (diff && (e.status === 413 || e.status === 404)) {
-          const why = e.status === 413 ? "too large to load" : "not a readable file at the PR head";
-          return { path, diff, codeNote: `The whole file is ${why}; Diff shows the changes.` };
-        }
-        if (e.status === 413) return { path, tooLarge: true, size: tooLargeSize(e.body) };
-        throw e;
-      }
-    })()
-      .then((l) => !cancelled && setLoaded({ ...l, ...at }))
-      .catch((e: unknown) => !cancelled && setLoaded({ path, ...at, error: message(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [ready, selected, change, pr.repoPath]);
+  // The selected file: its patch when it changed, and its content at head unless it was deleted.
+  const path = selected ?? "";
+  const diffQ = useQuery({
+    ...gitQueries.diffRef(repo, ready?.base ?? "", head ?? "", path),
+    ...(ready && change ? {} : { queryFn: skipToken }),
+  });
+  const fileQ = useQuery({
+    ...gitQueries.file(repo, head ?? "", path),
+    ...(ready && selected && change?.status !== "D" ? {} : { queryFn: skipToken }),
+  });
+  const current = ((): Loaded | null => {
+    if (!ready || !selected) return null;
+    const base = { path: selected, head: ready.head };
+    if (diffQ.isError) return { ...base, error: message(diffQ.error) };
+    if (change && diffQ.data === undefined) return null;
+    const diff = change ? diffQ.data : undefined;
+    if (change?.status === "D") return { ...base, diff };
+    if (fileQ.isError) return { ...base, error: message(fileQ.error) };
+    const read = fileQ.data;
+    if (!read) return null;
+    if ("content" in read) return { ...base, diff, content: read.content };
+    if (read.refused === 415) return { ...base, binary: true };
+    // A patch already in hand outranks the whole file (huge file, submodule pointer): only Code mode is lost.
+    if (diff && (read.refused === 413 || read.refused === 404)) {
+      const why = read.refused === 413 ? "too large to load" : "not a readable file at the PR head";
+      return { ...base, diff, codeNote: `The whole file is ${why}; Diff shows the changes.` };
+    }
+    if (read.refused === 413) return { ...base, tooLarge: true, size: tooLargeSize(read.body) };
+    return { ...base, error: `HTTP ${read.refused}` };
+  })();
 
   // Description opens at the top, not at the scroll offset of the diff left behind.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -260,7 +244,6 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   };
 
   const stack = width !== null && width < STACK_MAX_WIDTH;
-  const current = loaded && loaded.path === selected && loaded.head === head && loaded.base === ready?.base ? loaded : null;
   const scrollHere = scroll && scroll.file === selected ? scroll : null;
 
   let tree: ReactNode;
@@ -268,7 +251,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     tree = (
       <div className="rv-msg" role="alert">
         This clone is missing history needed to compare this PR with its base.{" "}
-        <button type="button" data-testid="review-fetch-history" onClick={() => setAttempt((n) => n + 1)}>
+        <button type="button" data-testid="review-fetch-history" onClick={() => reopen({ comments: false })}>
           Fetch more history
         </button>
       </div>
@@ -277,7 +260,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     tree = (
       <div className="rv-msg" role="alert">
         {opened.stage === "open" ? "Couldn't fetch this PR's branch" : "Couldn't load this PR's changes"} ({opened.error}).{" "}
-        <button type="button" data-testid="review-retry" onClick={() => setAttempt((n) => n + 1)}>
+        <button type="button" data-testid="review-retry" onClick={() => reopen({ comments: false })}>
           Retry
         </button>
       </div>
@@ -289,7 +272,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
         {!changedOnly && whole && !Array.isArray(whole) && (
           <p className="rv-msg" role="status">
             Couldn't list the repo at the PR head ({whole.error}).{" "}
-            <button type="button" data-testid="review-tree-retry" onClick={() => setListed(null)}>
+            <button type="button" data-testid="review-tree-retry" onClick={() => void treeQ.refetch()}>
               Retry
             </button>
           </p>
@@ -365,9 +348,9 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
             </span>
             <label className="rv-toggle">
               <input type="checkbox" checked={changedOnly} onChange={(e) => {
+                  // A failed listing is read again on the next untick: re-enabling a key that holds
+                  // no data fetches it.
                   setChangedOnly(e.target.checked);
-                  // A failed listing is retried on the next untick rather than sticking.
-                  if (whole && !Array.isArray(whole)) setListed(null);
                 }} /> Changed files only
             </label>
           </div>
@@ -397,11 +380,8 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
               <button
                 type="button"
                 data-testid="review-stale-reopen"
-                onClick={() => {
-                  // Both again: the diff moves to the new head, and comments older than it catch up.
-                  setAttempt((n) => n + 1);
-                  setCommentsAttempt((n) => n + 1);
-                }}
+                // Both again: the diff moves to the new head, and comments older than it catch up.
+                onClick={() => reopen({ comments: true })}
               >
                 Re-open
               </button>
@@ -413,11 +393,8 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
               <button
                 type="button"
                 data-testid="review-comments-retry"
-                onClick={() => {
-                  // The branch again too: the PR may have been retargeted since it was opened.
-                  setAttempt((n) => n + 1);
-                  setCommentsAttempt((n) => n + 1);
-                }}
+                // The branch again too: the PR may have been retargeted since it was opened.
+                onClick={() => reopen({ comments: true })}
               >
                 Retry
               </button>

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch, type FetchHandler } from "../../../test-utils";
@@ -9,6 +10,8 @@ import { prSpeechKey } from "../PrDescription";
 import type { PullRequest } from "../usePrs";
 import type { ReviewComment } from "../../../../server/lib/prs/provider";
 import { ME, PRS, pr } from "./prFixtures";
+import { queryDefaults } from "../../../lib/query/queryClient";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 
 // The description's speech needs the panel's speech host; PrDescription.test
 // covers that (Play, play-from-here, the empty body). Here only what the review hands it matters.
@@ -124,11 +127,13 @@ interface Setup {
   list?: FetchHandler;
   comments?: FetchHandler;
   diffRef?: FetchHandler;
+  /** The cache to render against; a fresh test client (nothing retried) by default. */
+  client?: QueryClient;
 }
 
 const GONE_DIFF = ["diff --git a/src/gone.ts b/src/gone.ts", "--- a/src/gone.ts", "+++ /dev/null", "@@ -1,3 +0,0 @@", "-one", "-two", "-three"].join("\n");
 
-function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open, changed, tree, file, list, comments, diffRef }: Setup = {}) {
+function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open, changed, tree, file, list, comments, diffRef, client }: Setup = {}) {
   const fetch = stubFetch({
     // Before "/api/prs": the first matching fragment wins.
     "/api/prs/open": open ?? (() => jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
@@ -144,7 +149,7 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
           ? jsonResponse({ error: "file too large", tooLarge: true, size: 2.5 * 1024 * 1024 }, { status: 413 })
           : text(CONTENT)),
   });
-  render(
+  renderWithQuery(
     <MemoryRouter initialEntries={[`/project/pavilio/repos${search}`]}>
       <Routes>
         <Route
@@ -158,9 +163,14 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
         />
       </Routes>
     </MemoryRouter>,
+    { client },
   );
   return fetch;
 }
+
+/** The app's retry policy, without the backoff wait. */
+const retryingClient = () => new QueryClient({ defaultOptions: { queries: { ...queryDefaults.queries, retryDelay: 0 } } });
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
 
 const calls = (fetch: ReturnType<typeof stubFetch>, fragment: string) =>
   fetch.mock.calls.filter(([u]) => String(u).includes(fragment));
@@ -579,6 +589,70 @@ describe("ReviewView", () => {
 
     await act(async () => release());
     await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "2 comments on line 15" });
+  });
+
+  it("prs/open is not retried", async () => {
+    const fetch = renderReview({ client: retryingClient(), open: () => jsonResponse({ error: "gh: not logged in" }, { status: 502 }) });
+    const alert = await waitFor(() => within(treeArea()).getByRole("alert"));
+    expect(alert).toHaveTextContent("Couldn't fetch this PR's branch (HTTP 502)");
+    await settle();
+    expect(calls(fetch, "/api/prs/open")).toHaveLength(1);
+    expect(within(treeArea()).getByRole("alert")).toHaveTextContent("Couldn't fetch this PR's branch (HTTP 502)");
+  });
+
+  it("comments retry refetches once", async () => {
+    let fail = true;
+    const fetch = renderReview({
+      client: retryingClient(),
+      search: FILE_A,
+      comments: () => (fail ? jsonResponse({ error: "boom" }, { status: 502 }) : jsonResponse(COMMENTS)),
+    });
+    const note = await screen.findByTestId("review-comments-note");
+    await settle();
+    expect(calls(fetch, "/api/prs/comments")).toHaveLength(1);
+
+    fail = false;
+    fireEvent.click(within(note).getByRole("button", { name: "Retry" }));
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "2 comments on line 15" });
+    await settle();
+    expect(calls(fetch, "/api/prs/comments")).toHaveLength(2);
+  });
+
+  it("re-open to a newer head never shows the old diff", async () => {
+    const NEWER = "n".repeat(40);
+    // The old diff's deleted line is unique to it; the new head's diff deletes another one.
+    const OLD_MARK = "w * h";
+    const NEW_DIFF = DIFF.replace("-const area = w * h;", "-const area = x * y;");
+    let head = HEAD;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const fetch = renderReview({
+      search: FILE_A,
+      open: () => jsonResponse({ head, base: "b".repeat(40), body: "PR body text" }),
+      comments: () => jsonResponse(COMMENTS.map((c) => ({ ...c, commitId: NEWER }))),
+      diffRef: async (url: string) => {
+        if (!url.includes(`head=${NEWER}`)) return text(DIFF);
+        await held;
+        return text(NEW_DIFF);
+      },
+    });
+    const note = await screen.findByTestId("review-stale-note");
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent(OLD_MARK));
+
+    const showsOld = () => !!screen.queryByTestId("file-viewer")?.textContent?.includes(OLD_MARK);
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => seen.push(showsOld()));
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    head = NEWER;
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    seen.push(showsOld());
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`head=${NEWER}`))).toBe(true));
+    expect(screen.getByText("Loading src/a.ts…")).toBeInTheDocument();
+
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("x * y"));
+    watch.disconnect();
+    expect(seen).not.toContain(true);
   });
 
   it("comments made at the viewed head get markers and no stale note", async () => {

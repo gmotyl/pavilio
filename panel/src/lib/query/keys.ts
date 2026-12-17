@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { PrState, PullRequest } from "../../../server/lib/prs/provider";
-import { ApiError, ShapeError, apiGet, bodyError, isClientError } from "../api/client";
+import type { PrState, PullRequest, ReviewComment, Unavailable } from "../../../server/lib/prs/provider";
+import { ApiError, ShapeError, apiGet, apiPost, bodyError, isClientError } from "../api/client";
 import { gitApi } from "../api/git";
 import { projectsApi } from "../api/projects";
 import type {
@@ -189,11 +189,60 @@ export const scriptsQueries = {
 /** `GET /api/prs/one`: one PR with its state, as the server sends it. */
 export type OnePr = PullRequest & { state: PrState };
 
+/** A linked repo whose PRs could not be listed, and why. */
+export interface UnavailableRepo {
+  repo: string;
+  reason: Unavailable;
+  /** The origin host, when the server knows it (`unknown-forge`, `glab-*`). */
+  host?: string;
+}
+
+/** `GET /api/prs`: a project's open PRs across its linked repos. */
+export interface PrsResponse {
+  prs: PullRequest[];
+  unavailable: UnavailableRepo[];
+}
+
+/** `POST /api/prs/open`: the SHAs the PR's refs were fetched at, and its description. */
+export interface OpenedPr {
+  head: string;
+  base: string;
+  body?: string;
+}
+
 /**
  * Pull requests, keyed under their project: `["prs", p]` reaches every PR read of a project.
- * Timed reads (`PR_FRESH_MS`): no push names a PR change.
+ * The list is a timed read (`PR_FRESH_MS`): no push names a PR change. A single PR's reads carry
+ * its repo's checkout path as well as its number: two linked repos can both have a #n.
  */
 export const prsQueries = {
+  /** The project's open PRs; the server caches the forge's answer for a minute anyway. */
+  list: (p: string) =>
+    queryOptions({
+      queryKey: ["prs", p] as const,
+      queryFn: ({ signal }) => apiGet<PrsResponse>(`/api/prs?project=${encodeURIComponent(p)}`, { signal }),
+      staleTime: PR_FRESH_MS,
+    }),
+  /**
+   * Review's opening of a PR: the server fetches its refs into the clone and answers the SHAs it
+   * resolved, so every read of the review is pinned to them. A read in practice (D7), held as a
+   * timed query (the client default 30 s); a Re-open refetches it. Not retried: each attempt runs
+   * a `git fetch`, and a 502 (no forge CLI, not logged in) does not heal by asking again.
+   */
+  open: (p: string, repoPath: string, n: number) =>
+    queryOptions({
+      queryKey: ["prs", p, "open", repoPath, n] as const,
+      queryFn: ({ signal }) => apiPost<OpenedPr>("/api/prs/open", { repo: repoPath, number: n }, { signal }),
+      retry: false,
+    }),
+  /** A PR's review comments, from the forge; a timed read, not retried (a forge call). */
+  comments: (p: string, repoPath: string, n: number) =>
+    queryOptions({
+      queryKey: ["prs", p, "comments", repoPath, n] as const,
+      queryFn: ({ signal }) =>
+        apiGet<ReviewComment[]>(`/api/prs/comments?repo=${encodeURIComponent(repoPath)}&number=${n}`, { signal }),
+      retry: false,
+    }),
   /**
    * One PR of a linked repo. The repo is in the key (two linked repos can both have a #n).
    * `takeFresh`, when given, is asked once per fetch whether this one should bypass the server's

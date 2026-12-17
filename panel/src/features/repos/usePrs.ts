@@ -1,20 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { statusMessage } from "../../lib/api/client";
+import { prsQueries, type UnavailableRepo } from "../../lib/query/keys";
 import type { PrFilter, PrFilterPreset } from "../../preferences/declarations";
-import type { Forge, PullRequest, Unavailable } from "../../../server/lib/prs/provider";
+import type { Forge, PullRequest } from "../../../server/lib/prs/provider";
 
 export type { PullRequest };
-
-export interface UnavailableRepo {
-  repo: string;
-  reason: Unavailable;
-  /** The origin host, when the server knows it (`unknown-forge`, `glab-*`). */
-  host?: string;
-}
-
-export interface PrsResponse {
-  prs: PullRequest[];
-  unavailable: UnavailableRepo[];
-}
+export type { PrsResponse, UnavailableRepo } from "../../lib/query/keys";
 
 export type PresetCounts = Record<PrFilterPreset, number>;
 
@@ -39,9 +31,6 @@ export function filterPrs(prs: PullRequest[], filter: PrFilter): { prs: PullRequ
   };
 }
 
-/** A view entry refetches only past this age; the server caches lists for a minute anyway. */
-const FRESH_MS = 15_000;
-
 export interface PrsState {
   /** Forges with at least one PR whose viewer is unknown: Mine / Review requested can't see those PRs. */
   identityUnknown: Forge[];
@@ -64,50 +53,21 @@ export interface PrsState {
   loaded: boolean;
   error: string | null;
   reload: () => void;
-  /** Refetch unless the last request is younger than FRESH_MS; for view entry and opening a picker. */
+  /** Refetch unless the cached list is still fresh (15 s); for view entry and opening a picker. */
   revalidate: () => void;
 }
 
 export function usePrs(project: string, filter: PrFilter): PrsState {
-  // Tagged with its project: the tab stays mounted across project switches, so an
-  // untagged body would show the previous project's PRs until (or unless) the next arrives.
-  const [loaded, setLoaded] = useState<{ project: string; body: PrsResponse } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const startedAt = useRef(0);
+  // Keyed by project: the tab stays mounted across project switches, and another project's list
+  // never stands in for this one's while it loads.
+  const client = useQueryClient();
+  const query = useQuery(prsQueries.list(project));
+  const { refetch } = query;
+  const data = query.data ?? null;
 
-  useEffect(() => {
-    let cancelled = false;
-    startedAt.current = Date.now();
-    setLoading(true);
-    setError(null);
-    fetch(`/api/prs?project=${encodeURIComponent(project)}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as PrsResponse;
-      })
-      .then((body) => {
-        if (cancelled) return;
-        setLoaded({ project, body });
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project, attempt]);
-
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
-  const revalidate = useCallback(() => {
-    if (Date.now() - startedAt.current >= FRESH_MS) reload();
-  }, [reload]);
-
-  const data = loaded?.project === project ? loaded.body : null;
+  const reload = useCallback(() => void refetch(), [refetch]);
+  // Fetches only once the cached list is stale; a list younger than 15 s answers from the cache.
+  const revalidate = useCallback(() => void client.prefetchQuery(prsQueries.list(project)), [client, project]);
 
   const all = useMemo(() => data?.prs ?? [], [data]);
   const identityUnknown = useMemo<Forge[]>(() => [...new Set(all.filter((p) => p.viewer === "").map((p) => p.forge))], [all]);
@@ -129,9 +89,10 @@ export function usePrs(project: string, filter: PrFilter): PrsState {
     reviewRequested,
     authors,
     unavailable: data?.unavailable ?? [],
-    loading,
+    loading: query.isFetching,
     loaded: data !== null,
-    error,
+    // An error clears while a retry runs, as it did before the cache.
+    error: query.error && !query.isFetching ? statusMessage(query.error) : null,
     reload,
     revalidate,
   };

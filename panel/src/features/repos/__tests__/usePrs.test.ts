@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
+import { renderHookWithQuery as renderHook, testQueryClient } from "../../../test-support/queryWrapper";
 import type { PrFilter } from "../../../preferences/declarations";
 import { usePrs } from "../usePrs";
 import { ME, PRS, pr } from "./prFixtures";
@@ -94,6 +95,40 @@ describe("usePrs", () => {
       await waitFor(() => expect(result.current.all).toHaveLength(1));
       act(() => result.current.reload());
       await waitFor(() => expect(result.current.all).toHaveLength(2));
+    });
+  });
+
+  describe("cache", () => {
+    const ALL: PrFilter = { preset: "all", author: null };
+
+    it("PR list reused within 15 s", async () => {
+      let now = 1_000_000;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const fetch = stubFetch({ "/api/prs": { prs: PRS, unavailable: [] } });
+        const client = testQueryClient();
+        const first = renderHook(() => usePrs("a", ALL), { client });
+        await waitFor(() => expect(first.result.current.all).toHaveLength(6));
+        first.unmount();
+
+        // Revisited 10 s later: the cached list at once, and no request, not even on revalidate.
+        now += 10_000;
+        const again = renderHook(() => usePrs("a", ALL), { client });
+        expect(again.result.current.all).toHaveLength(6);
+        act(() => again.result.current.revalidate());
+        await act(async () => new Promise((r) => setTimeout(r, 20)));
+        expect(fetch).toHaveBeenCalledTimes(1);
+        again.unmount();
+
+        // Past 15 s: the cached list still shows at once while it refreshes in the background.
+        now += 10_000;
+        const later = renderHook(() => usePrs("a", ALL), { client });
+        expect(later.result.current.all).toHaveLength(6);
+        expect(later.result.current.loaded).toBe(true);
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      } finally {
+        clock.mockRestore();
+      }
     });
   });
 
