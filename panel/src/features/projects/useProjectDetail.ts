@@ -10,9 +10,11 @@ export type ProjectDetail = Project & { archived: boolean; archivedAt?: string }
 const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 /**
- * How often a lookup that failed (not a 404) is asked again once the client's retries gave up.
- * A project with no directory gets no realtime invalidation, so without it the view would wait
- * for a reload.
+ * The pause after a failed lookup (not a 404) gives up before it is tried again. Each re-check
+ * runs the client's whole retry chain (three requests with the default policy, about 3 s of
+ * backoff), so a lookup that keeps failing is asked about three times per ~6 s cycle, not once
+ * every 3 s. A project with no directory gets no realtime invalidation, so without it the view
+ * would wait for a reload.
  */
 export const DETAIL_RECHECK_MS = 3_000;
 
@@ -27,7 +29,8 @@ export const DETAIL_RECHECK_MS = 3_000;
  *   flight, being retried (the query client's policy), or failed.
  * - `failed` — a lookup failed with a network error or a non-404 status, which
  *   says nothing about the project; nothing is known until a lookup answers,
- *   so it is asked again every `DETAIL_RECHECK_MS` until one does. A 404 is
+ *   so it is re-checked `DETAIL_RECHECK_MS` after each failed retry chain
+ *   until one does. A 404 is
  *   not retried and settles as "not found".
  * - `refetch` — ask again (after Restore); the last answer stays until then,
  *   or until the project shows up in the live list, which drops it. After a

@@ -72,7 +72,7 @@ describe("useProjectDetail re-check while erroring", () => {
   /** Let the client's (zero-delay) retries and the resulting renders run. */
   const flush = () => vi.advanceTimersByTimeAsync(50);
 
-  it("keeps re-checking every 3 s after the client's retries give up on a 5xx", async () => {
+  it("re-checks 3 s after the client's retries give up on a 5xx", async () => {
     vi.useFakeTimers();
     const fetch = stubFetch({ "/api/projects/old": () => new Response("{}", { status: 503 }) }, []);
     const { result } = renderHookWithQuery(() => useProjectDetail("old", false), {
@@ -82,7 +82,8 @@ describe("useProjectDetail re-check while erroring", () => {
     expect(detailCalls(fetch, "old")).toBe(3);
     expect(result.current.failed).toBe(true);
     await vi.advanceTimersByTimeAsync(DETAIL_RECHECK_MS);
-    expect(detailCalls(fetch, "old")).toBeGreaterThanOrEqual(4);
+    // One re-check runs the client's whole (zero-delay) retry chain again: three more requests.
+    expect(detailCalls(fetch, "old")).toBe(6);
   });
 
   it("does not re-check a 404", async () => {
