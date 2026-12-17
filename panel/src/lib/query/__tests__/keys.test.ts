@@ -77,6 +77,32 @@ describe("query key factory", () => {
     await pending;
   });
 
+  it("projects.mockupsToday passes the query signal to projectsApi.mockupsToday", async () => {
+    const today = vi.spyOn(projectsApi, "mockupsToday").mockResolvedValue({ date: "2026-12-17" });
+    const client = new QueryClient();
+
+    await expect(client.fetchQuery(projectsQueries.mockupsToday("p"))).resolves.toEqual({ date: "2026-12-17" });
+
+    expect(today).toHaveBeenCalledTimes(1);
+    const [name, init] = today.mock.calls[0];
+    expect(name).toBe("p");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each<[string, (client: QueryClient) => Promise<unknown>, string]>([
+    ["files.index", (client) => client.fetchQuery(filesQueries.index()), "/api/files/index"],
+    ["scripts.list", (client) => client.fetchQuery(scriptsQueries.list()), "/api/scripts"],
+  ])("%s fetches its URL with the query signal", async (_name, fetchRead, url) => {
+    fetchMock.mockImplementation(async () => new Response("[]", { status: 200 }));
+
+    await fetchRead(new QueryClient());
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl, init] = fetchMock.mock.calls[0];
+    expect(calledUrl).toBe(url);
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("projects.list calls projectsApi.list", async () => {
     const list = vi.spyOn(projectsApi, "list").mockResolvedValue([]);
     const client = new QueryClient();
