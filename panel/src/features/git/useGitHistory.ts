@@ -38,7 +38,8 @@ const NONE: CommitFile[] = [];
 
 /**
  * Files one commit touched; empty (and loading) until the answer for this sha arrives. Cached
- * per sha for good (a commit never changes); `reload()` re-asks after a failure.
+ * per sha and never re-read, not even on `git-change` (a commit never changes; see
+ * `gitQueries.commitFiles`); `reload()` re-asks after a failure.
  */
 export function useCommitFiles(repo: string | undefined, sha: string | null) {
   const { data, error, refetch } = useQuery({ ...gitQueries.commitFiles(repo, sha ?? ""), enabled: !!sha });

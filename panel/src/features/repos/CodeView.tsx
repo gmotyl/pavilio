@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, statusMessage } from "../../lib/api/client";
-import { gitApi } from "../../lib/api/git";
-import type { ChangedResponse, DiffResponse } from "../../../shared/api/git";
+import { useQuery } from "@tanstack/react-query";
+import { statusMessage } from "../../lib/api/client";
+import { gitQueries } from "../../lib/query/keys";
 import FileSearch, { type OpenRequest } from "./FileSearch";
 import FileTree, { type TreeFile } from "./FileTree";
 import { useBranches } from "../git/useBranches";
 import { useGitChanges } from "../git/useGitChanges";
 import { useCommitFiles, type Commit } from "../git/useGitHistory";
-import { useWebSocket } from "../realtime/useWebSocket";
 import ChangesPanel from "./ChangesPanel";
 import { CodeBranchPicker } from "./CodeBranchPicker";
 import { CodeTerminalButton } from "./CodeTerminalButton";
@@ -97,13 +96,96 @@ type Listing = TreeFile[] | { error: string } | null;
 // Commit-file and compare statuses onto the tree's letters; copies and type changes read as modified.
 const treeStatus = (s: string): TreeFile["status"] => (s === "A" || s === "D" || s === "R" ? s : "M");
 
+/** Base and HEAD resolved once per comparison; every compare read uses these SHAs. */
+type Pin = { base: string; head: string };
+type Compared = { base: string; files: Listing; pin?: Pin; reload?: () => void };
+
+/**
+ * Compare mode's listing: HEAD's files with `base...HEAD` statuses. Both refs are resolved first
+ * (timed reads, re-asked on `git-change`); the tree and changed-files reads wait for both SHAs and
+ * are keyed by them, so a re-resolve to the same SHAs reuses them and a moved HEAD reads anew.
+ * Until a new pin's answers land, the previous comparison of the same base stays shown.
+ */
+function useCompare(root: string, base: string | null): Compared | null {
+  const on = !!base;
+  const baseRef = useQuery({ ...gitQueries.resolve(root, base ?? ""), enabled: on });
+  const headRef = useQuery({ ...gitQueries.resolve(root, "HEAD"), enabled: on });
+  const [baseSha, headSha] = [baseRef.data, headRef.data];
+  const pin = useMemo<Pin | null>(() => (on && baseSha && headSha ? { base: baseSha, head: headSha } : null), [on, baseSha, headSha]);
+  const atHead = useQuery({ ...gitQueries.tree(root, pin?.head ?? ""), enabled: !!pin });
+  const changed = useQuery({ ...gitQueries.changed(root, pin?.base ?? "", pin?.head ?? ""), enabled: !!pin });
+  const merged = useMemo<Compared | null>(() => {
+    if (!base || !pin || !atHead.data || !changed.data) return null;
+    const byPath = new Map(changed.data.map((c) => [c.path, { ...c, status: treeStatus(c.status) }]));
+    const files: TreeFile[] = atHead.data.map((f) => byPath.get(f.path) ?? { path: f.path, status: null });
+    // Deletions are absent at HEAD, so they are appended.
+    const seen = new Set(atHead.data.map((f) => f.path));
+    return { base, files: [...files, ...[...byPath.values()].filter((c) => !seen.has(c.path))], pin };
+  }, [base, pin, atHead.data, changed.data]);
+  // The last full comparison, kept through a re-pin (adjusting state during render, not in an effect).
+  const [last, setLast] = useState<Compared | null>(null);
+  if (merged && merged !== last) setLast(merged);
+  if (!base) return null;
+  const shown = merged ?? (last?.base === base ? last : null);
+  if (shown) return shown;
+  const failed = [baseRef, headRef, atHead, changed].filter((q) => q.error && !q.isFetching);
+  if (!failed.length) return null;
+  return { base, files: { error: message(failed[0].error) }, reload: () => failed.forEach((q) => void q.refetch()) };
+}
+
+/** Where a file is read from: the working tree, a commit, or a comparison's pinned SHAs. */
+type Source = { kind: "work" } | { kind: "commit"; sha: string } | ({ kind: "cmp" } & Pin);
+
+/** A patch read, normalised: commit and working-tree diffs answer JSON, a compare diff text. */
+type Patch = { diff?: string; tooLarge?: true; size?: number; binary?: true };
+
+/**
+ * What the viewer shows for `path` read from `source` (null while it loads). A read at a SHA is
+ * cached for good; a working-tree read is re-asked on `git-change`. The file read's refusals
+ * (413 / 415 / 404) are answers, shown as before: a patch in hand outranks them.
+ */
+function useFileRead(root: string, path: string | null, source: Source | null, status: TreeFile["status"]): Loaded | null {
+  const p = path ?? "";
+  const kind = path && source ? source.kind : null;
+  const sha = source?.kind === "commit" ? source.sha : source?.kind === "cmp" ? source.head : "";
+  const base = source?.kind === "cmp" ? source.base : "";
+  const commitDiff = useQuery({ ...gitQueries.diff(root, sha, p), enabled: kind === "commit" });
+  const refDiff = useQuery({ ...gitQueries.diffRef(root, base, sha, p), enabled: kind === "cmp" && !!status });
+  // Against HEAD so staged edits count as uncommitted too.
+  const workDiff = useQuery({ ...gitQueries.workDiff(root, p), enabled: kind === "work" && !!status });
+
+  let patch: { data: Patch | undefined; error: unknown } | null = null;
+  if (kind === "commit") patch = { data: commitDiff.data === undefined ? undefined : { diff: commitDiff.data?.diff }, error: commitDiff.error };
+  else if (kind === "cmp" && status) patch = { data: refDiff.data === undefined ? undefined : { diff: refDiff.data }, error: refDiff.error };
+  else if (kind === "work" && status) patch = { data: workDiff.data === undefined ? undefined : (workDiff.data ?? {}), error: workDiff.error };
+
+  // Untracked past the diff cap or binary: reading it whole would stall or fail anyway.
+  const skip = kind === "work" && !!(patch?.data?.tooLarge || patch?.data?.binary);
+  // A working-tree file waits for its patch, which may rule the read out; a SHA's is read alongside.
+  const needFile = !!kind && status !== "D" && !skip && (kind !== "work" || !patch || patch.data !== undefined);
+  const workFile = useQuery({ ...gitQueries.workFile(root, p), enabled: needFile && kind === "work" });
+  const shaFile = useQuery({ ...gitQueries.file(root, sha, p), enabled: needFile && kind !== "work" });
+  const file = kind === "work" ? workFile : shaFile;
+
+  if (!path || !kind) return null;
+  if (patch && patch.data === undefined) return patch.error ? { path, error: message(patch.error) } : null;
+  if (skip && patch?.data?.tooLarge) return { path, tooLarge: true, size: patch.data.size };
+  if (skip) return { path, binary: true };
+  const diff = patch?.data?.diff;
+  if (status === "D") return { path, diff };
+  if (file.data === undefined) return file.error ? { path, error: message(file.error) } : null;
+  const read = file.data;
+  if ("content" in read) return { path, diff, content: read.content };
+  if (read.refused === 415) return { path, binary: true };
+  // A patch in hand outranks the whole file (huge file, submodule pointer): Diff still shows it.
+  if (diff && (read.refused === 413 || read.refused === 404)) return { path, diff };
+  if (read.refused === 413) return { path, tooLarge: true, size: tooLargeSize(read.body) };
+  // What a failed read shows (`statusMessage` of the refusal).
+  return { path, error: `HTTP ${read.refused}` };
+}
+
 /** One checkout's code; keyed by root so a switch drops stale state and responses. */
 function RootCode({ project, repoName, root, tools, params, setParams, searchRequest, onSearchHandled }: RootProps) {
-  const [attempt, setAttempt] = useState(0);
-  const [files, setFiles] = useState<Listing>(null);
-  // `pin`: base and HEAD resolved once per comparison; every compare read uses these shas.
-  const [compared, setCompared] = useState<{ base: string; files: Listing; pin?: { base: string; head: string } } | null>(null);
-  const [loaded, setLoaded] = useState<(Loaded & { src: string }) | null>(null);
   const [panel, setPanel] = useState<Panel>("outline");
   const [commit, setCommit] = useState<Commit | null>(null);
   const [highlight, setHighlight] = useState<string | undefined>(undefined);
@@ -115,66 +197,28 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
   const askedCmp = params.get("cmp");
   const cmp = commit ? null : askedCmp;
   const { files: commitFiles, error: commitError, loading: commitLoading, reload: reloadCommitFiles } = useCommitFiles(root, commit?.sha ?? null);
-  const { lastMessage } = useWebSocket();
   // One instance for the toolbar picker and the Changes panel, so a switch from either shows in both.
   // The picker lists branches through useBranches, so the flat list is not read here.
   const changes = useGitChanges(root, { branches: false });
   const branches = useBranches(root);
-  const head = useDetachedHead(root, changes.branch === "HEAD", changes.files);
+  const head = useDetachedHead(root, changes.branch === "HEAD");
   // The branch the last switch asked for, named in the toolbar's error.
   const [target, setTarget] = useState("");
   const switchTo = (to: string, { track }: { track: boolean }) => {
     setTarget(track ? (branches.remote.find((r) => r.ref === to)?.name ?? to.slice(to.indexOf("/") + 1)) : to);
-    void changes.checkout(to, track ? { track } : undefined).then(() => setAttempt((n) => n + 1));
+    // The checkout refreshes this repo's git reads, the tree and the open file included.
+    void changes.checkout(to, track ? { track } : undefined);
   };
-
-  // Commits and auto-sync elsewhere change the tree; sync-status ticks don't.
-  useEffect(() => {
-    if (lastMessage?.type === "git-change") setAttempt((n) => n + 1);
-  }, [lastMessage]);
 
   // Asking to compare wins over a picked commit, so the compare shows.
   useEffect(() => {
     if (askedCmp) setCommit(null);
   }, [askedCmp]);
 
-  useEffect(() => {
-    let cancelled = false;
-    // No reset to null here: a refresh after a commit keeps the tree in place.
-    gitApi
-      .tree(root)
-      .then((tree): TreeFile[] => (tree as { files?: TreeFile[] } | null)?.files ?? [])
-      .then((list) => !cancelled && setFiles(list))
-      .catch((e: unknown) => !cancelled && setFiles({ error: message(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [root, attempt]);
-
-  useEffect(() => {
-    if (!cmp) return;
-    let cancelled = false;
-    const base = cmp;
-    const resolve = async (ref: string) => (await gitApi.resolve(root, ref)).sha;
-    // Pinned first: a checkout or commit mid-compare must not mix two versions of a file.
-    (async () => {
-      const [baseSha, headSha] = await Promise.all([resolve(base), resolve("HEAD")]);
-      // HEAD's files with base...HEAD statuses; deletions are absent at HEAD so they are appended.
-      const [atHead, changed] = await Promise.all([
-        gitApi.tree(root, headSha).then((tree): TreeFile[] => (tree as { files?: TreeFile[] } | null)?.files ?? []),
-        gitApi.changed(root, baseSha, headSha).then((changed) => (changed as ChangedResponse | null) ?? []),
-      ]);
-      const byPath = new Map(changed.map((c) => [c.path, { ...c, status: treeStatus(c.status) }]));
-      const merged: TreeFile[] = atHead.map((f) => byPath.get(f.path) ?? { path: f.path, status: null });
-      const seen = new Set(atHead.map((f) => f.path));
-      return { files: [...merged, ...[...byPath.values()].filter((c) => !seen.has(c.path))], pin: { base: baseSha, head: headSha } };
-    })()
-      .then(({ files: list, pin }) => !cancelled && setCompared({ base, files: list, pin }))
-      .catch((e: unknown) => !cancelled && setCompared({ base, files: { error: message(e) } }));
-    return () => {
-      cancelled = true;
-    };
-  }, [root, cmp, attempt]);
+  // A refresh (a commit, a git-change) keeps the tree shown until the new listing lands.
+  const work = useQuery(gitQueries.workTree(root));
+  const files: Listing = work.data ?? (work.error && !work.isFetching ? { error: message(work.error) } : null);
+  const compared = useCompare(root, cmp);
 
   const commitList = useMemo<TreeFile[] | null>(
     () => (commit && !commitLoading && !commitError ? commitFiles.map((f) => ({ path: f.path, status: treeStatus(f.status) })) : null),
@@ -182,9 +226,9 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
   );
   const working = Array.isArray(files) ? files : null;
   const changedCount = working ? working.filter((f) => f.status).length : 0;
-  const shown: Listing = commit ? (commitError ? { error: commitError } : commitList) : cmp ? (compared?.base === cmp ? compared.files : null) : files;
+  const shown: Listing = commit ? (commitError ? { error: commitError } : commitList) : cmp ? (compared?.files ?? null) : files;
   const list = Array.isArray(shown) ? shown : null;
-  const pin = cmp && compared?.base === cmp ? compared.pin : undefined;
+  const pin = cmp ? compared?.pin : undefined;
   // Identifies where reads come from, so a mode switch never shows the previous mode's answer.
   const src = commit ? `commit:${commit.sha}` : cmp ? `cmp:${cmp}` : "work";
 
@@ -194,46 +238,10 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
   const entry = selected ? byPath.get(selected) : undefined;
   const status = entry?.status ?? null;
 
-  useEffect(() => {
-    // Status comes from the tree, so wait for it before choosing what to read.
-    if (!list || !selected) return;
-    let cancelled = false;
-    const path = selected;
-    const ref = commit ? commit.sha : cmp ? (pin?.head ?? null) : null;
-    // A listed compare always carries its pin; without one there is nothing consistent to read.
-    if (cmp && !commit && !pin) return;
-    (async (): Promise<Loaded> => {
-      let diff: string | undefined;
-      if (commit) diff = ((await gitApi.diff({ sha: commit.sha, file: path, repo: root })) as DiffResponse | null)?.diff;
-      else if (pin && status) diff = await gitApi.diffRef(root, pin.base, pin.head, path);
-      // Against HEAD so staged edits count as uncommitted too.
-      else if (status) {
-        const head = (await gitApi.diff({ file: path, repo: root, against: "HEAD" })) as DiffResponse | null;
-        // Untracked past the diff cap or binary: reading it whole would stall or fail anyway.
-        if (head?.tooLarge) return { path, tooLarge: true, size: head.size };
-        if (head?.binary) return { path, binary: true };
-        diff = head?.diff;
-      }
-      if (status === "D") return { path, diff };
-      try {
-        const content = await gitApi.file(path, { repo: root, ref: ref || undefined });
-        return { path, diff, content };
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 415) return { path, binary: true };
-        // A patch in hand outranks the whole file (huge file, submodule pointer): Diff still shows it.
-        if (diff && e instanceof ApiError && (e.status === 413 || e.status === 404)) return { path, diff };
-        if (e instanceof ApiError && e.status === 413) return { path, tooLarge: true, size: tooLargeSize(e.body) };
-        throw e;
-      }
-    })()
-      .then((l) => !cancelled && setLoaded({ ...l, src }))
-      .catch((e: unknown) => !cancelled && setLoaded({ path, error: message(e), src }));
-    return () => {
-      cancelled = true;
-    };
-    // `src` names commit/cmp; listing them too would refetch on identity alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, selected, status, root, src]);
+  // Status comes from the tree, so wait for it before choosing what to read; a listed compare
+  // always carries its pin, and without one there is nothing consistent to read.
+  const source: Source | null = !list ? null : commit ? { kind: "commit", sha: commit.sha } : cmp ? (pin ? { kind: "cmp", ...pin } : null) : { kind: "work" };
+  const current = useFileRead(root, selected, source, status);
 
   const open = useCallback(
     (path: string, at: OpenRequest = {}, patch: ParamsPatch = {}) => {
@@ -280,7 +288,6 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
 
   const showRail = panel !== "outline" || width === null || width >= RAIL_MIN_WIDTH;
   const stack = width !== null && width < STACK_MAX_WIDTH;
-  const current = loaded && loaded.path === selected && loaded.src === src ? loaded : null;
   const content = current && !current.binary && !current.tooLarge && !current.error ? current.content : undefined;
   const outline = useMemo(
     () => (selected && content != null && OUTLINE_FILE.test(selected) ? outlineOf(content) : null),
@@ -296,9 +303,9 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
           type="button"
           data-testid="code-tree-retry"
           onClick={() => {
-            if (!cmp && !commit) setFiles(null);
             if (commit) reloadCommitFiles();
-            setAttempt((n) => n + 1);
+            else if (cmp) compared?.reload?.();
+            else void work.refetch();
           }}
         >
           Retry
@@ -344,7 +351,6 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
         onSwitch={switchTo}
         selected={selected}
         onOpen={(p) => open(p, {}, { cmp: null })}
-        onChanged={() => setAttempt((n) => n + 1)}
       />
     );
   else if (panel === "history") rail = <HistoryPanel root={root} sha={commit?.sha ?? null} onPick={pickCommit} />;
@@ -422,23 +428,10 @@ function RootCode({ project, repoName, root, tools, params, setParams, searchReq
   );
 }
 
-/** HEAD's sha while it is detached, re-read whenever the working tree is re-listed. */
-function useDetachedHead(root: string, detached: boolean, files: unknown): string | null {
-  const [head, setHead] = useState<string | null>(null);
-  useEffect(() => {
-    if (!detached) return;
-    let cancelled = false;
-    gitApi
-      .resolve(root, "HEAD")
-      .then((data: { sha?: unknown } | null) => {
-        if (!cancelled && typeof data?.sha === "string") setHead(data.sha);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [root, detached, files]);
-  return detached ? head : null;
+/** HEAD's sha while it is detached; re-asked with every git read of the repo (`git-change`, a write). */
+function useDetachedHead(root: string, detached: boolean): string | null {
+  const { data } = useQuery({ ...gitQueries.resolve(root, "HEAD"), enabled: detached });
+  return detached ? (data ?? null) : null;
 }
 
 /** Browse a linked repo or one of its worktrees: switcher in the context slot, search + tree, viewer, outline. */

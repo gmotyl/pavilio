@@ -2,6 +2,7 @@ import { act, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
 import { renderHookWithQuery } from "../../../test-support/queryWrapper";
+import { startRealtimeBridge, type RealtimeListener } from "../../../lib/query/realtimeBridge";
 import { useCommitFiles, useGitLog } from "../useGitHistory";
 
 const COMMIT = { sha: "a".repeat(40), shortSha: "aaaaaaa", message: "feat: x", author: "me", date: "2026-12-17T08:00:00Z" };
@@ -36,6 +37,21 @@ describe("useGitLog", () => {
 });
 
 describe("useCommitFiles", () => {
+  it("git-change does not re-read commit-files", async () => {
+    const fetch = stubFetch({ "/api/git/commit-files": [{ status: "M", path: "x.ts" }], "/api/git/log": [COMMIT] });
+    const { result, client } = renderHookWithQuery(() => ({ files: useCommitFiles("/r", COMMIT.sha), log: useGitLog("/r") }));
+    let push: RealtimeListener = () => {};
+    const stop = startRealtimeBridge(client, (l) => ((push = l), () => {}));
+    await waitFor(() => expect(result.current.files.files).toEqual([{ status: "M", path: "x.ts" }]));
+    await waitFor(() => expect(result.current.log.status).toBe("ready"));
+
+    act(() => push({ type: "git-change" }));
+    // The log is a timed read: its refetch shows the frame was applied.
+    await waitFor(() => expect(calls(fetch, "/api/git/log")).toHaveLength(2));
+    expect(calls(fetch, "/api/git/commit-files")).toHaveLength(1);
+    stop();
+  });
+
   it("a commit's files are read once per sha", async () => {
     const fetch = stubFetch({ "/api/git/commit-files": [{ status: "M", path: "x.ts" }] });
     const { result, rerender } = renderHookWithQuery(({ sha }) => useCommitFiles("/r", sha), {

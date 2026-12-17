@@ -3,7 +3,16 @@ import type { PrState, PullRequest } from "../../../server/lib/prs/provider";
 import { ApiError, apiGet, bodyError, isClientError } from "../api/client";
 import { gitApi } from "../api/git";
 import { projectsApi } from "../api/projects";
-import type { BranchesResponse, CommitFile, LogCommit, StatusEntry, Worktree } from "../../../shared/api/git";
+import type {
+  BranchesResponse,
+  ChangedResponse,
+  CommitFile,
+  DiffResponse,
+  LogCommit,
+  StatusEntry,
+  TreeEntry,
+  Worktree,
+} from "../../../shared/api/git";
 
 /**
  * The query key factory: the one module that names every cached read's key and fetch function.
@@ -20,6 +29,14 @@ import type { BranchesResponse, CommitFile, LogCommit, StatusEntry, Worktree } f
  * reports a change to its data (or a write invalidates it).
  */
 export const PUSH_FRESH = { staleTime: Infinity } as const;
+
+/**
+ * Pinned to commit SHAs: the answer can never change, so the read is never stale. `"static"`, not
+ * `Infinity`, so an invalidation (a `git-change`, a reconnect, a git write's repo prefix) never
+ * refetches it either. A read at a ref (a branch, `HEAD`) or of the working tree must never carry
+ * this.
+ */
+const SHA_PINNED = { staleTime: "static" } as const;
 
 /** Timed read for pull requests: stale after 15 s (the window `usePrs` kept fresh before the cache). */
 const PR_FRESH_MS = 15_000;
@@ -205,6 +222,24 @@ const repoSegment = (repo: string | undefined) => repo || "";
 /** Every git read of one checkout, the prefix a git write invalidates. */
 export const gitRepoKey = (repo: string | undefined) => ["git", repoSegment(repo)] as const;
 
+/**
+ * `GET /api/git/file`: the text, or the status the server refused it with. A refusal is an answer
+ * (413 too large, 415 binary, 404 not at that ref), not a failure, so it is cached and never
+ * retried; the viewer decides what to show for it.
+ */
+export type GitFileRead = { content: string } | { refused: 404 | 413 | 415; body: unknown };
+
+const REFUSALS = new Set([404, 413, 415]);
+
+async function readGitFile(path: string, repo: string, ref?: string): Promise<GitFileRead> {
+  try {
+    return { content: await gitApi.file(path, { repo, ref }) };
+  } catch (e) {
+    if (e instanceof ApiError && REFUSALS.has(e.status)) return { refused: e.status as 404 | 413 | 415, body: e.body };
+    throw e;
+  }
+}
+
 /** An answer of an unexpected shape fails the read, so the cache keeps the last good one. */
 function shaped<T>(ok: boolean, value: T, what: string): T {
   if (!ok) throw new Error(`Unexpected ${what} answer`);
@@ -215,8 +250,9 @@ function shaped<T>(ok: boolean, value: T, what: string): T {
  * Git reads of one checkout, keyed `["git", repo, …]` (see `gitRepoKey`). Timed reads (the client
  * default 30 s): `git-change` is broadcast only by the panel's own git routes, so a commit made in
  * a terminal reaches the cache only when a read goes stale. A read pinned to a commit SHA never
- * changes, so it is fresh forever. The status, branch and suggestion reads are shape-checked: the
- * Code view mounts them with every checkout, so an odd answer must fail the read, not the view.
+ * changes, so it is never stale and no invalidation refetches it (`SHA_PINNED`); the `resolve`
+ * that turns a ref into a SHA is timed. The status, branch and suggestion reads are shape-checked:
+ * the Code view mounts them with every checkout, so an odd answer must fail the read, not the view.
  */
 export const gitQueries = {
   status: (repo?: string) =>
@@ -256,12 +292,74 @@ export const gitQueries = {
       queryKey: [...gitRepoKey(repo), "log", limit] as const,
       queryFn: (): Promise<LogCommit[]> => gitApi.log(limit, repo),
     }),
-  /** Files one commit touched: pinned to its SHA, so never stale. */
+  /** Files one commit touched: pinned to its SHA, so never re-read. */
   commitFiles: (repo: string | undefined, sha: string) =>
     queryOptions({
       queryKey: [...gitRepoKey(repo), "commitFiles", sha] as const,
       queryFn: (): Promise<CommitFile[]> => gitApi.commitFiles(sha, repo),
-      ...PUSH_FRESH,
+      ...SHA_PINNED,
+    }),
+  /** The SHA a ref points at now: a timed read, the step every read at a SHA waits for. */
+  resolve: (repo: string, ref: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "resolve", ref] as const,
+      queryFn: async (): Promise<string> => {
+        const data: { sha?: unknown } | null = await gitApi.resolve(repo, ref);
+        return shaped(typeof data?.sha === "string", data?.sha as string, "git resolve");
+      },
+    }),
+  /** The working tree's files with their uncommitted status. */
+  workTree: (repo: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "workTree"] as const,
+      queryFn: async (): Promise<TreeEntry[]> => (await gitApi.tree(repo))?.files ?? [],
+    }),
+  /** The files at a commit SHA. */
+  tree: (repo: string, sha: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "tree", sha] as const,
+      queryFn: async (): Promise<TreeEntry[]> => (await gitApi.tree(repo, sha))?.files ?? [],
+      ...SHA_PINNED,
+    }),
+  /** Files changed between two commit SHAs (`base...head`). */
+  changed: (repo: string, base: string, head: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "changed", base, head] as const,
+      queryFn: async (): Promise<ChangedResponse> => (await gitApi.changed(repo, base, head)) ?? [],
+      ...SHA_PINNED,
+    }),
+  /** One file's uncommitted diff, against HEAD so staged edits count too. */
+  workDiff: (repo: string, path: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "workDiff", path] as const,
+      queryFn: (): Promise<DiffResponse | null> => gitApi.diff({ file: path, repo, against: "HEAD" }),
+    }),
+  /** One file's diff in commit `sha`. */
+  diff: (repo: string, sha: string, path: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "diff", sha, path] as const,
+      queryFn: (): Promise<DiffResponse | null> => gitApi.diff({ sha, file: path, repo }),
+      ...SHA_PINNED,
+    }),
+  /** One file's diff between two commit SHAs, as text. */
+  diffRef: (repo: string, base: string, head: string, path: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "diffRef", base, head, path] as const,
+      queryFn: (): Promise<string> => gitApi.diffRef(repo, base, head, path),
+      ...SHA_PINNED,
+    }),
+  /** One file of the working tree. */
+  workFile: (repo: string, path: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "workFile", path] as const,
+      queryFn: () => readGitFile(path, repo),
+    }),
+  /** One file at a commit SHA. */
+  file: (repo: string, sha: string, path: string) =>
+    queryOptions({
+      queryKey: [...gitRepoKey(repo), "file", sha, path] as const,
+      queryFn: () => readGitFile(path, repo, sha),
+      ...SHA_PINNED,
     }),
   /**
    * A repo's checkouts, main first. Never fails: a failed or empty listing reads as the main
