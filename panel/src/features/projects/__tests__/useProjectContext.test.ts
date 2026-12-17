@@ -71,6 +71,23 @@ describe("useProjectContext", () => {
       stop();
     }
   });
+
+  it("a change outside the context sources or in another project does not refetch", async () => {
+    const { result, client } = renderHookWithQuery(() => useProjectContext("p"));
+    const channel = fakeChannel();
+    const stop = startRealtimeBridge(client, channel.subscribe);
+    try {
+      await waitFor(() => expect(result.current.data).not.toBeNull());
+      channel.publish({ type: "file-change", event: "change", path: "/ws/projects/p/notes/2026-12-17-a.md" });
+      channel.publish({ type: "file-change", event: "change", path: "/ws/projects/q/CONTEXT.md" });
+      // Let the bridge flush and any refetch it started land before counting.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(client.getQueryState(["projects", "p", "context"])?.isInvalidated).toBe(false);
+      expect(callsTo("/api/projects/p/context")).toBe(1);
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe("useContextFile", () => {

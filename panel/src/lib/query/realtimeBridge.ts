@@ -94,11 +94,18 @@ function staleAfterFileChange(key: QueryKey, path: string): boolean {
   // The list summarises every project from its files, so any change may move it.
   if (key.length === 2 && a === "list") return true;
   // A file the Plans or Context tab opened is keyed by the absolute path the server listed, the
-  // same form the watcher sends. A file in a linked repo outside the projects root is not
-  // watched, so no frame ever matches it.
-  if (key.length === 4 && (b === "planFile" || b === "contextFile")) return key[3] === path;
+  // same form the watcher sends; normalised to `/` as the frame path is, so a Windows path
+  // matches. A file in a linked repo outside the projects root is not watched, so no frame ever
+  // matches it.
+  if (key.length === 4 && (b === "planFile" || b === "contextFile"))
+    return typeof key[3] === "string" && normalisePath(key[3]) === path;
   if (key.length !== 3 || typeof a !== "string" || typeof b !== "string" || !PROJECT_READS.has(b)) return false;
   return restsAfter(path, a).some((rest) => feeds(b as ProjectRead, rest));
+}
+
+/** A path with Windows separators turned into `/`, the form every match here compares. */
+function normalisePath(path: string): string {
+  return path.replace(/\\/g, "/");
 }
 
 /** What one tick's frames make stale, accumulated until the flush. */
@@ -131,7 +138,7 @@ function addFrame(pending: Pending, frame: RealtimeFrameLike): boolean {
       if (typeof frame.path !== "string") return false;
       // The channel's synthetic reconnect frame: `path: ""`.
       if (frame.path === "") pending.all = true;
-      else pending.paths.add(frame.path.replace(/\\/g, "/"));
+      else pending.paths.add(normalisePath(frame.path));
       return true;
     default:
       return false;

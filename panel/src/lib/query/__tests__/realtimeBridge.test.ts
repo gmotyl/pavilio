@@ -196,6 +196,22 @@ describe("realtime bridge", () => {
     for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
+  it("a plan or context file keyed with backslashes matches the normalised frame path", async () => {
+    // A Windows server lists `C:\…` paths; the frame path is normalised to `/`, so the key must be too.
+    const abs = "C:\\ws\\projects\\p\\plans\\x\\design.md";
+    const keys = [projectsQueries.planFile("p", abs).queryKey, projectsQueries.contextFile("p", abs).queryKey];
+    const client = new QueryClient();
+    for (const key of keys) client.setQueryData(key, { absolutePath: abs, content: "" });
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    channel.publish({ type: "file-change", event: "change", path: "C:\\ws\\projects\\p\\plans\\x\\tasks.md" });
+    await settle();
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    channel.publish({ type: "file-change", event: "change", path: abs });
+    await settle();
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it("projects-change invalidates projects reads", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "projects-change" });
