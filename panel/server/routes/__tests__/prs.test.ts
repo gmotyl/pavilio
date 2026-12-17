@@ -698,6 +698,30 @@ describe("GitHub profiles", () => {
     expect(github.getPr).toHaveBeenCalledTimes(2);
   });
 
+  it("pins the provider to the account the cache key was computed for", async () => {
+    const repo = join(projects.root(), "pin-repo");
+    mkdirSync(repo);
+    link("pin", { name: "r", path: repo, githubUser: "alice" });
+    // repos.json changes after the key is computed but before the provider runs.
+    const resolveForge = async (): Promise<ResolvedForge> => {
+      link("pin", { name: "r", path: repo, githubUser: "bob" });
+      return githubAt();
+    };
+    const github = fakeProvider("github", (p) => [pr(p, 1, "2026-11-20T00:00:00Z")]);
+    const app = makeApp(createPrsRouter({ github, gitlab: github }, { resolveForge }), "/api/prs");
+    await request(app).get("/api/prs?project=pin");
+    expect(github.listOpen).toHaveBeenCalledWith(repo, { account: "alice" });
+    link("pin", { name: "r", path: repo, githubUser: "alice" });
+    await request(app).get("/api/prs/one").query({ project: "pin", repo: "r", number: "1" });
+    expect(github.getPr).toHaveBeenCalledWith(repo, 1, { account: "alice" });
+    link("pin", { name: "r", path: repo, githubUser: "alice" });
+    await request(app).post("/api/prs/open").send({ repo, number: 1 });
+    expect(github.openPr).toHaveBeenCalledWith(repo, 1, { account: "alice" });
+    link("pin", { name: "r", path: repo, githubUser: "alice" });
+    await request(app).get("/api/prs/comments").query({ repo, number: "1" });
+    expect(github.reviewComments).toHaveBeenCalledWith(repo, 1, { account: "alice" });
+  });
+
   it("default GitHub and GitLab retain behavior", async () => {
     const hub = join(projects.root(), "def-hub");
     const lab = join(projects.root(), "def-lab");

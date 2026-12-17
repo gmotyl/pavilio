@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { GITHUB_REMOTE_HOSTS, remoteHost } from "./forge.js";
 import {
   type ChecksState,
+  type PrCallOptions,
   type PrProvider,
   type PrState,
   PrUnavailableError,
@@ -177,8 +178,9 @@ export function createGitHubGhProvider(
     now?: () => number;
     forced?: (repoPath: string) => boolean;
     /**
-     * The repo's validated lowercase `githubUser`, resolved once per operation; undefined uses
-     * the default gh login. Never derived from request input.
+     * Fallback lookup of the repo's validated lowercase `githubUser` when a call passes no
+     * `opts`; undefined uses the default gh login. Never derived from request input. The panel
+     * route passes the account per call instead, so its cache key and the read agree.
      */
     githubUser?: (repoPath: string) => string | undefined;
     profileDir?: (login: string) => string;
@@ -265,8 +267,11 @@ export function createGitHubGhProvider(
    * login first (uncached: a sign-in fix applies on the next read) and throws
    * gh-unauthenticated when it is missing or another user — never falls back to the default.
    */
-  async function account(repoPath: string): Promise<{ ctx: GhCtx; viewer: () => Promise<string> }> {
-    const login = githubUser(repoPath);
+  async function account(
+    repoPath: string,
+    opts: PrCallOptions | undefined,
+  ): Promise<{ ctx: GhCtx; viewer: () => Promise<string> }> {
+    const login = opts ? opts.account : githubUser(repoPath);
     if (login === undefined) return { ctx: DEFAULT_CTX, viewer: defaultViewer };
     const ctx: GhCtx = {
       env: { GH_CONFIG_DIR: profileDir(login), GH_HOST: GITHUB_HOST, GH_PROMPT_DISABLED: "1" },
@@ -309,9 +314,9 @@ export function createGitHubGhProvider(
       return entry.value;
     },
 
-    async listOpen(repoPath) {
+    async listOpen(repoPath, opts) {
       const { repoArg } = await assertGitHub(repoPath);
-      const { ctx, viewer } = await account(repoPath);
+      const { ctx, viewer } = await account(repoPath, opts);
       // Without headRefOid the rows carry headSha "", which the UI reads as unknown.
       const { out } = await ghPrFields(
         (fields) => ["pr", "list", "--repo", repoArg, "--state", "open", "--limit", "100", "--json", fields],
@@ -329,10 +334,10 @@ export function createGitHubGhProvider(
       return raw.map((p) => mapPr(p, repoPath, who));
     },
 
-    async getPr(repoPath, n) {
+    async getPr(repoPath, n, opts) {
       if (!Number.isSafeInteger(n) || n <= 0) throw new PrUnavailableError("failed", `invalid PR number ${n}`);
       const { repoArg } = await assertGitHub(repoPath);
-      const { ctx, viewer } = await account(repoPath);
+      const { ctx, viewer } = await account(repoPath, opts);
       // Without headRefOid, the head is the PR's last commit (`commits` lists all of them).
       const { out, hasHeadOid } = await ghPrFields(
         (fields, hasOid) => [
@@ -360,10 +365,10 @@ export function createGitHubGhProvider(
       return { ...mapPr(raw, repoPath, await viewer()), state: mapState(raw.state) };
     },
 
-    async openPr(repoPath, n) {
+    async openPr(repoPath, n, opts) {
       if (!Number.isSafeInteger(n) || n <= 0) throw new PrUnavailableError("failed", `invalid PR number ${n}`);
       const { repoArg } = await assertGitHub(repoPath);
-      const { ctx } = await account(repoPath);
+      const { ctx } = await account(repoPath, opts);
       const view = JSON.parse(
         await gh(["pr", "view", String(n), "--repo", repoArg, "--json", "baseRefName,body"], repoPath, ctx),
       ) as {
@@ -376,10 +381,10 @@ export function createGitHubGhProvider(
       return { head, base: baseSha, body: view.body ?? "" };
     },
 
-    async reviewComments(repoPath, n) {
+    async reviewComments(repoPath, n, opts) {
       if (!Number.isSafeInteger(n) || n <= 0) throw new PrUnavailableError("failed", `invalid PR number ${n}`);
       const { slug } = await assertGitHub(repoPath);
-      const { ctx } = await account(repoPath);
+      const { ctx } = await account(repoPath, opts);
       // --jq '.[] | {...}' prints one object per line on every page, so pages concatenate without `][`.
       // Project only the consumed fields: whole objects repeat `diff_hunk` and can overflow the runner's maxBuffer.
       // --hostname: an inherited GH_HOST must not send this to another host once origin proved github.com.

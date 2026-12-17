@@ -49,15 +49,23 @@ export type Unavailable =
   | "unknown-forge"
   | "failed";
 
+/**
+ * Per-call context chosen by the route. `account` pins a GitHub read to the validated login the
+ * route keyed its caches on; GitLab ignores it.
+ */
+export interface PrCallOptions {
+  account?: string;
+}
+
 export interface PrProvider {
   whoami(): Promise<string>;
-  listOpen(repoPath: string): Promise<PullRequest[]>;
+  listOpen(repoPath: string, opts?: PrCallOptions): Promise<PullRequest[]>;
   /** One PR in any state (open, merged or closed). */
-  getPr(repoPath: string, n: number): Promise<PullRequest & { state: PrState }>;
+  getPr(repoPath: string, n: number, opts?: PrCallOptions): Promise<PullRequest & { state: PrState }>;
   /** Fetches the PR's head and base into private refs; `body` is the PR description (markdown, "" when none). */
-  openPr(repoPath: string, n: number): Promise<{ head: string; base: string; body: string }>;
+  openPr(repoPath: string, n: number, opts?: PrCallOptions): Promise<{ head: string; base: string; body: string }>;
   /** Inline review comments still anchored to a diff line; outdated ones are dropped. */
-  reviewComments(repoPath: string, n: number): Promise<ReviewComment[]>;
+  reviewComments(repoPath: string, n: number, opts?: PrCallOptions): Promise<ReviewComment[]>;
 }
 
 /** Strip `user:secret@` from any URL in `text`: git and gh echo the origin URL in errors. */

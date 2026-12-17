@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetGhFieldSupportForTests,
   createGitHubGhProvider,
@@ -731,5 +731,15 @@ describe("GitHub profiles", () => {
     answer = ok("fake-one\n");
     const prs = await p.listOpen(REPO);
     expect(prs[0].viewer).toBe("fake-one");
+  });
+  it("a per-call account overrides the githubUser lookup", async () => {
+    const { run, calls } = fakeRunner((cmd, args) =>
+      cmd === "git" ? ok("git@github.com:o/r.git\n") : args[1] === "user" ? ok("fake-two\n") : ok("[]"),
+    );
+    const lookup = vi.fn(() => "fake-one");
+    const p = createGitHubGhProvider({ run, githubUser: lookup, profileDir: dirOf });
+    await p.listOpen(REPO, { account: "fake-two" });
+    expect(lookup).not.toHaveBeenCalled();
+    for (const c of calls.filter((c) => c.cmd === "gh")) expect(c.env?.GH_CONFIG_DIR).toBe(dirOf("fake-two"));
   });
 });

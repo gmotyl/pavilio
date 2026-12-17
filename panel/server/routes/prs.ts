@@ -9,6 +9,7 @@ import { createGitHubGhProvider } from "../lib/prs/github-gh.js";
 import { createGitLabGlabProvider } from "../lib/prs/gitlab-glab.js";
 import {
   type Forge,
+  type PrCallOptions,
   type PrProvider,
   type PrState,
   PrUnavailableError,
@@ -58,6 +59,7 @@ export function accountFor(repoPath: string, listRepos: () => RepoEntry[] = link
   const logins = new Set<string>();
   for (const r of listRepos()) {
     if (!r.present || repoRoot(r) !== repoPath || r.githubUser === undefined) continue;
+    // Discovery normalizes an invalid login to a non-string marker.
     if (typeof r.githubUser !== "string") return { error: "invalid" };
     logins.add(r.githubUser);
   }
@@ -68,6 +70,10 @@ export function accountFor(repoPath: string, listRepos: () => RepoEntry[] = link
 
 /** Cache-key suffix: distinct per selected account (or error), so reads never cross accounts. */
 const accountKey = (a: AccountSelection): string => ("error" in a ? `!${a.error}` : (a.login ?? ""));
+
+/** Per-call options pinning the provider to the keyed account; none for the default login. */
+const callOpts = (a: AccountSelection): [PrCallOptions] | [] =>
+  "login" in a && a.login !== undefined ? [{ account: a.login }] : [];
 
 type ResolveForge = (e: { repoPath: string; forge?: Forge }) => Promise<ResolvedForge>;
 
@@ -128,7 +134,7 @@ export function createPrsRouter(
     if (!fresh && hit && now() - hit.at < CACHE_TTL_MS) return hit.pr;
     const generation = (oneGeneration.get(key) ?? 0) + 1;
     oneGeneration.set(key, generation);
-    const pr = await (await providerFor(target, account)).getPr(target.repoPath, n);
+    const pr = await (await providerFor(target, account)).getPr(target.repoPath, n, ...callOpts(account));
     if (oneGeneration.get(key) === generation) oneCache.set(key, { at: now(), pr });
     return pr;
   }
@@ -143,7 +149,7 @@ export function createPrsRouter(
     if (pending) return pending;
     // Resolution happens on a miss only: a cache hit runs nothing.
     const p = providerFor(target, account)
-      .then((provider) => provider.listOpen(repoPath))
+      .then((provider) => provider.listOpen(repoPath, ...callOpts(account)))
       .then((prs) => {
         cache.set(key, { at: now(), prs });
         return prs;
@@ -209,7 +215,8 @@ export function createPrsRouter(
     if (!target) return res.status(400).json(NOT_LINKED);
 
     try {
-      res.json(await (await providerFor(target)).openPr(target.repoPath, number));
+      const account = accountFor(target.repoPath);
+      res.json(await (await providerFor(target, account)).openPr(target.repoPath, number, ...callOpts(account)));
     } catch (e) {
       sendProviderFailure(res, e);
     }
@@ -226,7 +233,10 @@ export function createPrsRouter(
     if (!target) return res.status(400).json(NOT_LINKED);
 
     try {
-      res.json(await (await providerFor(target)).reviewComments(target.repoPath, Number(raw)));
+      const account = accountFor(target.repoPath);
+      res.json(
+        await (await providerFor(target, account)).reviewComments(target.repoPath, Number(raw), ...callOpts(account)),
+      );
     } catch (e) {
       sendProviderFailure(res, e);
     }
@@ -254,11 +264,7 @@ export default createPrsRouter(
     // Same entry rule as every route: a forced github repo may sit on an SSH host alias.
     github: createGitHubGhProvider({
       forced: (repoPath) => linkedEntry(repoPath)?.forge === "github",
-      // Routes reject invalid/conflicting selections before the provider runs.
-      githubUser: (repoPath) => {
-        const a = accountFor(repoPath);
-        return "login" in a ? a.login : undefined;
-      },
+      // No githubUser lookup: each route call passes the account its cache key used.
     }),
     gitlab: createGitLabGlabProvider({ resolve: gitlabResolveFor(defaultResolveForge) }),
   },

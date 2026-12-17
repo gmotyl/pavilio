@@ -63,7 +63,7 @@ specific GitHub login, without switching the global `gh` account:
   all of them; differing or invalid values make every PR route reject that path
   (other repositories keep working).
 - The panel runs `gh` with `GH_CONFIG_DIR=~/.config/pavilio/gh/<login>` (the
-  service user's home), drops `GH_TOKEN`/`GITHUB_TOKEN`, and checks the signed-in
+  service user's home), drops `GH_TOKEN`, `GITHUB_TOKEN` and other token overrides, and checks the signed-in
   login before every uncached read; a mismatch reports `gh-unauthenticated`.
 
 Sign in once per login as the user the panel runs as (lowercase login):
