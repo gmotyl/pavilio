@@ -451,6 +451,23 @@ describe("GET /api/projects/:name/plans-tree — OpenSpec sources", () => {
     }
   });
 
+  it("a symlinked proposal.md yields a null title", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    // A file outside the OpenSpec root whose frontmatter must never leak.
+    const secret = join(tmpRoot, "outside", "secret.md");
+    seedFile(secret, "---\ntitle: Secret outside\n---\n# secret");
+    const changeDir = join(projectsDir, "contoso", "plans", "openspec", "changes", "linked-proposal");
+    mkdirSync(changeDir, { recursive: true });
+    symlinkSync(secret, join(changeDir, "proposal.md"));
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    expect(res.status).toBe(200);
+    const src = res.body.sources.find((s: { id: string }) => s.id === "openspec:project");
+    const change = src.changes.find((c: { changeId: string }) => c.changeId === "linked-proposal");
+    expect(change).toBeTruthy();
+    expect(change.title).toBeNull();
+  });
+
   it("archived change carries its title", async () => {
     seedFile(join(projectsDir, "contoso", "PROJECT.md"));
     const openspecDir = join(projectsDir, "contoso", "plans", "openspec");

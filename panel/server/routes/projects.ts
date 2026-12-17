@@ -423,11 +423,14 @@ const ARCHIVE_DATE_RE = /^(\d{4}-\d{2}-\d{2})-.+$/;
 /**
  * The change's Change summary title: the trimmed `title` of its proposal.md frontmatter.
  * Null when there is no proposal, no usable title, or the file cannot be read.
+ * A symlinked (or non-regular) proposal.md is never read — same policy as
+ * `/plans/read` — so a link cannot leak frontmatter from outside the root.
  */
 function readChangeTitle(artifacts: PlanArtifact[]): string | null {
   const proposal = artifacts.find((a) => a.kind === "proposal");
   if (!proposal) return null;
   try {
+    if (!lstatSync(proposal.absolutePath).isFile()) return null;
     const title = splitFrontmatter(readFileSync(proposal.absolutePath, "utf-8")).data.title;
     if (typeof title !== "string") return null;
     const trimmed = title.trim();
