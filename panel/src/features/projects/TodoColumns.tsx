@@ -2,7 +2,7 @@ import { useState, type DragEvent } from "react";
 import { localISODate } from "../time/dateLocal";
 import { RecurrenceDialog } from "./RecurrenceDialog";
 import { TodoCard, type TodoCardProps } from "./TodoCard";
-import { bucketOf, dropAction, type DueColumn } from "./todoColumns";
+import { bucketOf, dropAction, type DueColumn } from "./dueColumns";
 import { useMoveTodo, type MoveTodo, type TodoTask } from "./useTodoList";
 
 /** The columns, left to right, with the hint an accepting column shows while a card is dragged. */
