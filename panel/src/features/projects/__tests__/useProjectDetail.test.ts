@@ -1,10 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { waitFor } from "@testing-library/react";
 import { stubFetch } from "../../../test-utils";
 import { renderHookWithQuery } from "../../../test-support/queryWrapper";
 import { queryDefaults } from "../../../lib/query/queryClient";
-import { useProjectDetail } from "../useProjectDetail";
+import { DETAIL_RECHECK_MS, useProjectDetail } from "../useProjectDetail";
 
 /** The production retry policy, without the backoff wait. */
 const retryingClient = () =>
@@ -63,5 +63,58 @@ describe("useProjectDetail", () => {
     expect(result.current).toMatchObject({ detail: null, loading: false, failed: false });
     await new Promise((r) => setTimeout(r, 20));
     expect(detailCalls(fetch, "live")).toBe(0);
+  });
+});
+
+describe("useProjectDetail re-check while erroring", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** Let the client's (zero-delay) retries and the resulting renders run. */
+  const flush = () => vi.advanceTimersByTimeAsync(50);
+
+  it("keeps re-checking every 3 s after the client's retries give up on a 5xx", async () => {
+    vi.useFakeTimers();
+    const fetch = stubFetch({ "/api/projects/old": () => new Response("{}", { status: 503 }) }, []);
+    const { result } = renderHookWithQuery(() => useProjectDetail("old", false), {
+      client: retryingClient(),
+    });
+    await flush();
+    expect(detailCalls(fetch, "old")).toBe(3);
+    expect(result.current.failed).toBe(true);
+    await vi.advanceTimersByTimeAsync(DETAIL_RECHECK_MS);
+    expect(detailCalls(fetch, "old")).toBeGreaterThanOrEqual(4);
+  });
+
+  it("does not re-check a 404", async () => {
+    vi.useFakeTimers();
+    const fetch = stubFetch({ "/api/projects/gone": () => new Response("{}", { status: 404 }) }, []);
+    renderHookWithQuery(() => useProjectDetail("gone", false), { client: retryingClient() });
+    await flush();
+    expect(detailCalls(fetch, "gone")).toBe(1);
+    await vi.advanceTimersByTimeAsync(DETAIL_RECHECK_MS * 3);
+    expect(detailCalls(fetch, "gone")).toBe(1);
+  });
+
+  it("stops re-checking once a lookup answers", async () => {
+    vi.useFakeTimers();
+    let up = false;
+    const fetch = stubFetch(
+      {
+        "/api/projects/old": () =>
+          up ? Response.json(detailOf("old")) : new Response("{}", { status: 503 }),
+      },
+      [],
+    );
+    const { result } = renderHookWithQuery(() => useProjectDetail("old", false), {
+      client: retryingClient(),
+    });
+    await flush();
+    expect(result.current.failed).toBe(true);
+    up = true;
+    await vi.advanceTimersByTimeAsync(DETAIL_RECHECK_MS);
+    expect(result.current.detail?.archived).toBe(true);
+    const calls = detailCalls(fetch, "old");
+    await vi.advanceTimersByTimeAsync(DETAIL_RECHECK_MS * 3);
+    expect(detailCalls(fetch, "old")).toBe(calls);
   });
 });

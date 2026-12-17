@@ -10,6 +10,13 @@ export type ProjectDetail = Project & { archived: boolean; archivedAt?: string }
 const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 /**
+ * How often a lookup that failed (not a 404) is asked again once the client's retries gave up.
+ * A project with no directory gets no realtime invalidation, so without it the view would wait
+ * for a reload.
+ */
+export const DETAIL_RECHECK_MS = 3_000;
+
+/**
  * The detail of a project the live list does not carry. The live list never
  * carries an archived project, so a project missing from it is looked up on its
  * own; a listed project needs no lookup.
@@ -19,15 +26,23 @@ const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404;
  * - `loading` — an unlisted project with no settled answer yet: still in
  *   flight, being retried (the query client's policy), or failed.
  * - `failed` — a lookup failed with a network error or a non-404 status, which
- *   says nothing about the project; nothing is known until a lookup answers.
- *   A 404 is not retried and settles as "not found".
+ *   says nothing about the project; nothing is known until a lookup answers,
+ *   so it is asked again every `DETAIL_RECHECK_MS` until one does. A 404 is
+ *   not retried and settles as "not found".
  * - `refetch` — ask again (after Restore); the last answer stays until then,
- *   or until the project shows up in the live list, which drops it.
+ *   or until the project shows up in the live list, which drops it. After a
+ *   404 the not-found state holds during the refetch (the ArchivedBanner
+ *   Restore path), so the view does not flash back to "checking".
  */
 export function useProjectDetail(name: string | undefined, isListed: boolean) {
   const client = useQueryClient();
   const enabled = Boolean(name) && !isListed;
-  const query = useQuery({ ...projectsQueries.detail(name ?? ""), enabled });
+  const query = useQuery({
+    ...projectsQueries.detail(name ?? ""),
+    enabled,
+    refetchInterval: (q) =>
+      q.state.status === "error" && !isNotFound(q.state.error) ? DETAIL_RECHECK_MS : false,
+  });
 
   // A listed project's last answer is stale: forget it, so a later unlisted
   // episode (a transient drop after a restore) starts unsettled instead of

@@ -32,7 +32,8 @@ export interface Project {
  * Refetch the project list in every mounted `useProjects` now, instead of waiting for the
  * realtime bridge — e.g. right after the panel created or restored a project and is about to
  * navigate to it. Invalidates the whole `projects` domain (list and per-project reads); the
- * promise settles once the mounted ones have refetched. `client` defaults to the app's cache, so
+ * promise settles once every active read in that domain has refetched — the per-project ones
+ * (e.g. an open project's detail) too, not just the list. `client` defaults to the app's cache, so
  * a plain function or a module can call it too; a test passes the client it renders against.
  */
 export function refreshProjects(client: QueryClient = queryClient): Promise<void> {
