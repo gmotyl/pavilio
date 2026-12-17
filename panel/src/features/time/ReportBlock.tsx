@@ -64,7 +64,7 @@ const dateInputStyle = { ...underlineSelectStyle, colorScheme: "dark" } as const
 const NO_ENTRIES: TimeRangeEntry[] = [];
 
 const textLinkClass =
-  "text-sm hover:underline bg-transparent border-0 cursor-pointer p-0";
+  "text-sm hover:underline bg-transparent border-0 cursor-pointer p-0 disabled:opacity-40 disabled:cursor-default disabled:no-underline";
 
 export function ReportBlock({
   project,
@@ -82,8 +82,10 @@ export function ReportBlock({
   // The range's manual entries, cached per range; a time write invalidates every range of the
   // project. Empty until the first answer, and after a first load that failed. While a new range
   // of the same project loads, the previous range's entries stay (no "No entries" flash); another
-  // project's entries never stand in (`previousQuery` is the key the placeholder came from).
-  const { data } = useQuery({
+  // project's entries never stand in (`previousQuery` is the key the placeholder came from). Those
+  // stand-in rows belong to the old range but would be labelled with the new one, so Copy and
+  // Download stay disabled while they show (`isPlaceholderData`).
+  const { data, isPlaceholderData } = useQuery({
     ...timeQueries.range(project, range.from, range.to),
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === project ? keepPreviousData(previous) : undefined,
@@ -124,10 +126,12 @@ export function ReportBlock({
   const totalMinutes = entries.reduce((s, e) => s + e.minutes, 0);
 
   const onCopy = async () => {
+    if (isPlaceholderData) return;
     await copyToClipboard(formatted);
   };
 
   const onDownloadCSV = () => {
+    if (isPlaceholderData) return;
     const csv = formatReport({
       entries,
       format: "csv",
@@ -263,6 +267,7 @@ export function ReportBlock({
             type="button"
             data-testid="time-report-copy"
             onClick={onCopy}
+            disabled={isPlaceholderData}
             className={textLinkClass}
             style={{ color: "var(--accent)" }}
           >
@@ -272,6 +277,7 @@ export function ReportBlock({
             type="button"
             data-testid="time-report-csv"
             onClick={onDownloadCSV}
+            disabled={isPlaceholderData}
             className={textLinkClass}
             style={{ color: "var(--accent)" }}
           >

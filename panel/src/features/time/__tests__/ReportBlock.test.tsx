@@ -263,6 +263,28 @@ describe("ReportBlock", () => {
     expect(screen.queryByText(/alpha/)).not.toBeInTheDocument();
   });
 
+  it("Copy and Download are disabled while the previous range stands in, enabled once the new range lands", async () => {
+    const release = holdLaterReads();
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    await waitFor(() => expect(screen.getByText(/alpha/)).toBeInTheDocument());
+    expect(screen.getByTestId("time-report-copy")).toBeEnabled();
+    expect(screen.getByTestId("time-report-csv")).toBeEnabled();
+
+    fireEvent.change(screen.getByTestId("time-report-period"), { target: { value: "last-week" } });
+    await waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2));
+
+    // The old range's rows are on screen under the new range's label: exporting them would
+    // mislabel them, so neither export is offered until the new range answers.
+    expect(screen.getByText(/alpha/)).toBeInTheDocument();
+    expect(screen.getByTestId("time-report-copy")).toBeDisabled();
+    expect(screen.getByTestId("time-report-csv")).toBeDisabled();
+
+    await release([{ date: "2026-05-12", minutes: 15, note: "delta" }]);
+    await waitFor(() => expect(screen.getByText(/delta/)).toBeInTheDocument());
+    expect(screen.getByTestId("time-report-copy")).toBeEnabled();
+    expect(screen.getByTestId("time-report-csv")).toBeEnabled();
+  });
+
   it("switching project never shows the previous project's entries", async () => {
     holdLaterReads();
     const { rerender } = renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
