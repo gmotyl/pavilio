@@ -1,55 +1,36 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import type { Worktree } from "../../../shared/api/git";
 import { ApiError, bodyError } from "../../lib/api/client";
 import { gitApi } from "../../lib/api/git";
+import { gitQueries } from "../../lib/query/keys";
 import { refreshProjects, type RepoEntry } from "../projects/useProjects";
 import "./Code.css";
 
-export interface Worktree {
-  path: string;
-  head: string;
-  branch: string | null;
-}
+/** The repo segment a null root observes: no checkout path nor the workspace repo (`""`) equals it. */
+const NO_ROOT = "(no root)";
 
 /** Each present repo's checkouts, main first; a failed listing falls back to the main checkout alone. */
 export type WorktreeMap = Record<string, Worktree[]>;
 
-async function listWorktrees(repo: RepoEntry): Promise<Worktree[]> {
-  const fallback = [{ path: repo.path, head: "", branch: null }];
-  try {
-    const list: Worktree[] | null = await gitApi.worktrees(repo.path);
-    return Array.isArray(list) && list.length ? list : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-/** Worktrees of every present repo; a missing repo is never queried. */
+/**
+ * Worktrees of every present repo, from the cached `gitQueries.worktrees` read; a missing repo is
+ * never queried. A repo shows once its listing is in, and a listing still valid for a repo stays
+ * while the repo list changes, so the open checkout is not unmounted.
+ */
 export function useWorktrees(repos: RepoEntry[]): WorktreeMap {
-  // Each listing remembers the repo identity it was made for.
-  const [lists, setLists] = useState<Record<string, { id: string; list: Worktree[] }>>({});
-  const id = (r: RepoEntry) => `${r.path}\0${r.present ? 1 : 0}`;
-  const key = repos.map((r) => `${r.name}\0${id(r)}`).join("\n");
-  useEffect(() => {
-    let cancelled = false;
-    for (const repo of repos.filter((r) => r.present)) {
-      listWorktrees(repo).then((list) => !cancelled && setLists((m) => ({ ...m, [repo.name]: { id: id(repo), list } })));
-    }
-    return () => {
-      cancelled = true;
-    };
-    // Keyed on the repo identities, not the array instance.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  // Not reset on a key change: a still-valid listing stays, so the open checkout is not unmounted.
-  return useMemo(() => {
-    const map: WorktreeMap = {};
-    for (const r of repos) {
-      const entry = lists[r.name];
-      if (r.present && entry?.id === id(r)) map[r.name] = entry.list;
-    }
-    return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, lists]);
+  const present = repos.filter((r) => r.present);
+  return useQueries({
+    queries: present.map((r) => gitQueries.worktrees(r.path)),
+    // The cache keeps the combined map referentially stable while its contents are unchanged.
+    combine: (results) => {
+      const map: WorktreeMap = {};
+      results.forEach(({ data }, i) => {
+        if (data) map[present[i].name] = data;
+      });
+      return map;
+    },
+  });
 }
 
 interface Props {
@@ -117,9 +98,7 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
   // Picking a ref to compare with: the branch list takes over the popover body.
   const [picking, setPicking] = useState(false);
   const [filter, setFilter] = useState("");
-  // Keyed by the checkout they were listed for, so another checkout never shows (or picks) them.
-  const [listed, setListed] = useState<{ root: string; branches: string[] } | null>(null);
-  const [dirty, setDirty] = useState<Record<string, number>>({});
+  const client = useQueryClient();
   const [cloning, setCloning] = useState<Record<string, Exclude<CloneState, undefined>>>({});
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -139,42 +118,23 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
     };
   }, [open]);
 
-  // Uncommitted counts are fetched per open: they go stale quickly and cost a git status each.
+  // Uncommitted counts are read while the popover is open: the cached status of each checkout,
+  // shared with its Changes panel, refetched once 30 s old.
   const paths = open ? Object.values(worktrees).flatMap((list) => list.map((w) => w.path)) : [];
-  const pathsKey = paths.join("\0");
-  useEffect(() => {
-    if (!pathsKey) return;
-    let cancelled = false;
-    for (const path of pathsKey.split("\0")) {
-      gitApi
-        .status(path)
-        .then((list: unknown) => {
-          if (!cancelled && Array.isArray(list)) setDirty((d) => ({ ...d, [path]: list.length }));
-        })
-        .catch(() => {});
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [pathsKey]);
+  const dirty = useQueries({
+    queries: paths.map((path) => gitQueries.status(path)),
+    combine: (results) => Object.fromEntries(results.flatMap(({ data }, i) => (data ? [[paths[i], data.length]] : []))) as Record<string, number>,
+  });
 
-  // Refs to compare against, listed per open like the counts above. Keyed on
-  // whether compare is offered, not the callback, which is new every render.
+  // Refs to compare against, read while picking is possible. Keyed on whether compare is
+  // offered, not the callback, which is new every render.
   const canCompare = !!onCompare;
-  useEffect(() => {
-    if (!open || !root || !canCompare) return;
-    let cancelled = false;
-    gitApi
-      .branches(root)
-      .then((data: { branches?: unknown } | null) => {
-        if (!cancelled && Array.isArray(data?.branches))
-          setListed({ root, branches: data.branches.filter((b): b is string => typeof b === "string") });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [open, root, canCompare]);
+  // No root reads nothing: a null root must not observe the workspace repo's `""` key.
+  const listed = useQuery({
+    ...gitQueries.branches(root ?? NO_ROOT),
+    ...(root ? {} : { queryFn: skipToken }),
+    enabled: open && canCompare,
+  }).data?.branches;
 
   const close = () => {
     setOpen(false);
@@ -194,11 +154,12 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
       if (e instanceof ApiError) error = bodyError(e.body) ?? `HTTP ${e.status}`;
       else error = e instanceof Error ? e.message : String(e);
     }
-    if (!error) await refreshProjects();
+    if (!error) await refreshProjects(client);
     setCloning(({ [key]: _, ...rest }) => (error ? { ...rest, [key]: { error } } : rest));
   };
 
-  const branches = listed && listed.root === root ? listed.branches : [];
+  // The cache key is the checkout's, so another checkout's branches never show (or are picked) here.
+  const branches = root && Array.isArray(listed) ? listed.filter((b): b is string => typeof b === "string") : [];
   const shown = filter ? branches.filter((b) => b.toLowerCase().includes(filter.toLowerCase())) : branches;
 
   const list = repo ? worktrees[repo] : undefined;

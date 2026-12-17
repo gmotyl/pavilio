@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import userEvent from "@testing-library/user-event";
 import GitChanges from "../GitChanges";
 
@@ -28,7 +29,7 @@ describe("GitChanges advancedCommit", () => {
   });
 
   it("shows the commit form inline when advancedCommit is unset", async () => {
-    render(<GitChanges showCommit />);
+    renderWithQuery(<GitChanges showCommit />);
     await waitFor(() =>
       expect(screen.getByPlaceholderText("Commit message...")).toBeInTheDocument(),
     );
@@ -38,7 +39,7 @@ describe("GitChanges advancedCommit", () => {
   });
 
   it("hides the commit form behind a closed disclosure when advancedCommit is set", async () => {
-    render(<GitChanges showCommit advancedCommit />);
+    renderWithQuery(<GitChanges showCommit advancedCommit />);
     await waitFor(() =>
       expect(screen.getByTestId("git-changes-advanced-toggle-workspace")).toBeInTheDocument(),
     );
@@ -47,7 +48,7 @@ describe("GitChanges advancedCommit", () => {
 
   it("reveals the commit form when the disclosure is opened", async () => {
     const user = userEvent.setup();
-    render(<GitChanges showCommit advancedCommit />);
+    renderWithQuery(<GitChanges showCommit advancedCommit />);
     await waitFor(() =>
       expect(screen.getByTestId("git-changes-advanced-toggle-workspace")).toBeInTheDocument(),
     );

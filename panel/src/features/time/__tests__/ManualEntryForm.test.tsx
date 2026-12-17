@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { ManualEntryForm } from "../ManualEntryForm";
 import { localISODate } from "../dateLocal";
 import { preferences } from "../../../preferences/declarations";
@@ -19,8 +20,9 @@ describe("ManualEntryForm", () => {
   });
 
   const setup = () => {
-    const onSaved = vi.fn();
-    const utils = render(<ManualEntryForm project="northwind" onSaved={onSaved} />);
+    const utils = renderWithQuery(<ManualEntryForm project="northwind" />);
+    // A save invalidates the project's time reads; that call is the "saved" signal.
+    const invalidate = vi.spyOn(utils.client, "invalidateQueries");
     const hhmmInput = screen.getByPlaceholderText(
       /e\.g\. 1:30/i,
     ) as HTMLInputElement;
@@ -29,16 +31,16 @@ describe("ManualEntryForm", () => {
       'input[type="date"]',
     ) as HTMLInputElement;
     const submit = screen.getByRole("button", { name: /save/i });
-    return { ...utils, onSaved, hhmmInput, noteInput, dateInput, submit };
+    return { ...utils, invalidate, hhmmInput, noteInput, dateInput, submit };
   };
 
   it("rejects invalid HH:MM and does NOT POST", async () => {
-    const { hhmmInput, submit, onSaved } = setup();
+    const { hhmmInput, submit, invalidate } = setup();
     fireEvent.change(hhmmInput, { target: { value: "abc" } });
     fireEvent.click(submit);
 
     expect(global.fetch).not.toHaveBeenCalled();
-    expect(onSaved).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
     expect(
       await screen.findByText(/use HH:MM or minutes/i),
     ).toBeInTheDocument();
@@ -49,13 +51,13 @@ describe("ManualEntryForm", () => {
       ok: true,
     } as Response);
 
-    const { hhmmInput, noteInput, dateInput, submit, onSaved } = setup();
+    const { hhmmInput, noteInput, dateInput, submit, invalidate } = setup();
     fireEvent.change(hhmmInput, { target: { value: "1:30" } });
     fireEvent.change(noteInput, { target: { value: "design review" } });
     fireEvent.change(dateInput, { target: { value: "2026-05-25" } });
     fireEvent.click(submit);
 
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["time", "northwind"] }));
 
     expect(global.fetch).toHaveBeenCalledTimes(1);
     const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock
@@ -82,13 +84,13 @@ describe("ManualEntryForm", () => {
       ok: true,
     } as Response);
 
-    const { hhmmInput, noteInput, dateInput, submit, onSaved } = setup();
+    const { hhmmInput, noteInput, dateInput, submit, invalidate } = setup();
     fireEvent.change(dateInput, { target: { value: "2026-05-20" } });
     fireEvent.change(hhmmInput, { target: { value: "45" } });
     fireEvent.change(noteInput, { target: { value: "standup" } });
     fireEvent.click(submit);
 
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["time", "northwind"] }));
 
     expect(hhmmInput.value).toBe("");
     expect(noteInput.value).toBe("");
@@ -102,12 +104,12 @@ describe("ManualEntryForm", () => {
       status: 500,
     } as Response);
 
-    const { hhmmInput, submit, onSaved } = setup();
+    const { hhmmInput, submit, invalidate } = setup();
     fireEvent.change(hhmmInput, { target: { value: "30" } });
     fireEvent.click(submit);
 
     expect(await screen.findByText(/could not save/i)).toBeInTheDocument();
-    expect(onSaved).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("defaults date input to today (local YYYY-MM-DD)", () => {
@@ -122,35 +124,35 @@ describe("ManualEntryForm", () => {
     });
 
     it("prefills HH:MM from prefillMinutes on mount", () => {
-      render(<ManualEntryForm project="northwind" onSaved={vi.fn()} prefillMinutes={90} />);
+      renderWithQuery(<ManualEntryForm project="northwind" prefillMinutes={90} />);
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i) as HTMLInputElement;
       expect(hhmm.value).toBe("1:30");
     });
 
     it("renders empty when prefillMinutes is 0 (placeholder visible)", () => {
-      render(<ManualEntryForm project="northwind" onSaved={vi.fn()} prefillMinutes={0} />);
+      renderWithQuery(<ManualEntryForm project="northwind" prefillMinutes={0} />);
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i) as HTMLInputElement;
       expect(hhmm.value).toBe("");
     });
 
     it("syncs to new prefillMinutes when the user hasn't edited", () => {
-      const { rerender } = render(
-        <ManualEntryForm project="northwind" onSaved={vi.fn()} prefillMinutes={15} />,
+      const { rerender } = renderWithQuery(
+        <ManualEntryForm project="northwind" prefillMinutes={15} />,
       );
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i) as HTMLInputElement;
       expect(hhmm.value).toBe("0:15");
-      rerender(<ManualEntryForm project="northwind" onSaved={vi.fn()} prefillMinutes={30} />);
+      rerender(<ManualEntryForm project="northwind" prefillMinutes={30} />);
       expect(hhmm.value).toBe("0:30");
     });
 
     it("stops overriding once the user types (even to empty)", () => {
-      const { rerender } = render(
-        <ManualEntryForm project="northwind" onSaved={vi.fn()} prefillMinutes={15} />,
+      const { rerender } = renderWithQuery(
+        <ManualEntryForm project="northwind" prefillMinutes={15} />,
       );
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i) as HTMLInputElement;
       fireEvent.change(hhmm, { target: { value: "" } });
       expect(hhmm.value).toBe("");
-      rerender(<ManualEntryForm project="northwind" onSaved={vi.fn()} prefillMinutes={30} />);
+      rerender(<ManualEntryForm project="northwind" prefillMinutes={30} />);
       // User cleared the field — don't stuff a new value in. Placeholder is visible.
       expect(hhmm.value).toBe("");
     });
@@ -162,13 +164,13 @@ describe("ManualEntryForm", () => {
     });
 
     it("renders the checkbox, defaults to unchecked", () => {
-      render(<ManualEntryForm project="northwind" onSaved={vi.fn()} />);
+      renderWithQuery(<ManualEntryForm project="northwind" />);
       const cb = screen.getByTestId("time-reset-auto-on-save") as HTMLInputElement;
       expect(cb.checked).toBe(false);
     });
 
     it("persists checkbox state per project in the preferences", () => {
-      render(<ManualEntryForm project="northwind" onSaved={vi.fn()} />);
+      renderWithQuery(<ManualEntryForm project="northwind" />);
       const cb = screen.getByTestId("time-reset-auto-on-save") as HTMLInputElement;
       fireEvent.click(cb);
       expect(readPreference(preferences.timeFormResetAutoOnSave, "northwind")).toBe(true);
@@ -178,7 +180,7 @@ describe("ManualEntryForm", () => {
       (globalThis as { __PAVILIO_PREFS__?: Record<string, unknown> }).__PAVILIO_PREFS__![
         storageKey(preferences.timeFormResetAutoOnSave, "northwind")
       ] = true;
-      render(<ManualEntryForm project="northwind" onSaved={vi.fn()} />);
+      renderWithQuery(<ManualEntryForm project="northwind" />);
       const cb = screen.getByTestId("time-reset-auto-on-save") as HTMLInputElement;
       expect(cb.checked).toBe(true);
     });
@@ -186,37 +188,29 @@ describe("ManualEntryForm", () => {
     it("does NOT call onResetAutoRequested when unchecked", async () => {
       (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true } as Response);
       const onResetAutoRequested = vi.fn();
-      const onSaved = vi.fn();
-      render(
-        <ManualEntryForm
-          project="northwind"
-          onSaved={onSaved}
-          onResetAutoRequested={onResetAutoRequested}
-        />,
+      const { client } = renderWithQuery(
+        <ManualEntryForm project="northwind" onResetAutoRequested={onResetAutoRequested} />,
       );
+      const invalidate = vi.spyOn(client, "invalidateQueries");
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i);
       fireEvent.change(hhmm, { target: { value: "30" } });
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
-      await waitFor(() => expect(onSaved).toHaveBeenCalled());
+      await waitFor(() => expect(invalidate).toHaveBeenCalled());
       expect(onResetAutoRequested).not.toHaveBeenCalled();
     });
 
     it("calls onResetAutoRequested when checked, after successful save", async () => {
       (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true } as Response);
       const onResetAutoRequested = vi.fn();
-      const onSaved = vi.fn();
-      render(
-        <ManualEntryForm
-          project="northwind"
-          onSaved={onSaved}
-          onResetAutoRequested={onResetAutoRequested}
-        />,
+      const { client } = renderWithQuery(
+        <ManualEntryForm project="northwind" onResetAutoRequested={onResetAutoRequested} />,
       );
+      const invalidate = vi.spyOn(client, "invalidateQueries");
       fireEvent.click(screen.getByTestId("time-reset-auto-on-save"));
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i);
       fireEvent.change(hhmm, { target: { value: "30" } });
       fireEvent.click(screen.getByRole("button", { name: /save/i }));
-      await waitFor(() => expect(onSaved).toHaveBeenCalled());
+      await waitFor(() => expect(invalidate).toHaveBeenCalled());
       expect(onResetAutoRequested).toHaveBeenCalledTimes(1);
     });
 
@@ -226,12 +220,8 @@ describe("ManualEntryForm", () => {
         status: 500,
       } as Response);
       const onResetAutoRequested = vi.fn();
-      render(
-        <ManualEntryForm
-          project="northwind"
-          onSaved={vi.fn()}
-          onResetAutoRequested={onResetAutoRequested}
-        />,
+      renderWithQuery(
+        <ManualEntryForm project="northwind" onResetAutoRequested={onResetAutoRequested} />,
       );
       fireEvent.click(screen.getByTestId("time-reset-auto-on-save"));
       const hhmm = screen.getByPlaceholderText(/e\.g\. 1:30/i);

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
 import RefSwitcher from "../RefSwitcher";
@@ -16,7 +17,7 @@ describe("RefSwitcher", () => {
   it("a linked path that is itself a worktree is the null row; the real main checkout picks by path", () => {
     stubFetch({}, []);
     const onPick = vi.fn();
-    render(
+    renderWithQuery(
       <RefSwitcher
         repos={[{ name: "pavilio", path: FEAT, present: true }]}
         worktrees={{
@@ -56,7 +57,7 @@ describe("RefSwitcher", () => {
       onPick: vi.fn(),
       onCompare: vi.fn(),
     };
-    const { rerender } = render(<RefSwitcher {...props} repo="pavilio" root={MAIN} />);
+    const { rerender } = renderWithQuery(<RefSwitcher {...props} repo="pavilio" root={MAIN} />);
     fireEvent.click(screen.getByTestId("repo-switcher"));
     fireEvent.click(within(pop()).getByTestId("compare-with-toggle"));
     await within(pop()).findByTestId("compare-with-option-only-in-main");
@@ -77,7 +78,7 @@ describe("RefSwitcher", () => {
 
     it("offers Clone next to Not on this machine when repos.json names a remote", () => {
       stubFetch({}, []);
-      render(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
+      renderWithQuery(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
       fireEvent.click(screen.getByTestId("repo-switcher"));
       const group = within(pop()).getByRole("group", { name: "fabrikam-skills" });
       expect(group).toHaveTextContent("Not on this machine");
@@ -88,7 +89,7 @@ describe("RefSwitcher", () => {
 
     it("shows no Clone button without a remote (no URL is guessed)", () => {
       stubFetch({}, []);
-      render(<RefSwitcher {...base} project="fabrikam" repos={missing()} />);
+      renderWithQuery(<RefSwitcher {...base} project="fabrikam" repos={missing()} />);
       fireEvent.click(screen.getByTestId("repo-switcher"));
       expect(within(pop()).queryByTestId("repo-switcher-clone-fabrikam-skills")).toBeNull();
     });
@@ -96,7 +97,7 @@ describe("RefSwitcher", () => {
     it("posts the project, repo name and path, then refreshes the project list", async () => {
       const fetch = stubFetch({ "/api/git/clone": { ok: true, path: GONE }, "/api/projects": [] }, []);
       refreshProjects.mockClear();
-      render(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
+      renderWithQuery(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
       fireEvent.click(screen.getByTestId("repo-switcher"));
       fireEvent.click(within(pop()).getByTestId("repo-switcher-clone-fabrikam-skills"));
       await waitFor(() => expect(refreshProjects).toHaveBeenCalledTimes(1));
@@ -110,7 +111,7 @@ describe("RefSwitcher", () => {
         { "/api/git/clone": () => jsonResponse({ error: "git clone failed: Permission denied (publickey)" }, { status: 502 }) },
         [],
       );
-      render(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
+      renderWithQuery(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
       fireEvent.click(screen.getByTestId("repo-switcher"));
       fireEvent.click(within(pop()).getByTestId("repo-switcher-clone-fabrikam-skills"));
       expect(await within(pop()).findByRole("alert")).toHaveTextContent("Permission denied (publickey)");
@@ -123,7 +124,7 @@ describe("RefSwitcher", () => {
         { name: "fabrikam-skills", path: GONE, present: false, cloneable: true },
         { name: "fabrikam-skills", path: "/elsewhere/fabrikam-skills", present: false, cloneable: true },
       ];
-      render(<RefSwitcher {...base} project="fabrikam" repos={repos} />);
+      renderWithQuery(<RefSwitcher {...base} project="fabrikam" repos={repos} />);
       fireEvent.click(screen.getByTestId("repo-switcher"));
       fireEvent.click(within(pop()).getAllByTestId("repo-switcher-clone-fabrikam-skills")[0]);
       expect(await within(pop()).findByRole("alert")).toHaveTextContent("boom");
@@ -133,7 +134,7 @@ describe("RefSwitcher", () => {
     it("a clone error belongs to its project, not a same-named repo of the next one", async () => {
       stubFetch({ "/api/git/clone": () => jsonResponse({ error: "boom" }, { status: 502 }) }, []);
       const repos = missing(true);
-      const { rerender } = render(<RefSwitcher {...base} project="fabrikam" repos={repos} />);
+      const { rerender } = renderWithQuery(<RefSwitcher {...base} project="fabrikam" repos={repos} />);
       fireEvent.click(screen.getByTestId("repo-switcher"));
       fireEvent.click(within(pop()).getByTestId("repo-switcher-clone-fabrikam-skills"));
       expect(await within(pop()).findByRole("alert")).toHaveTextContent("boom");

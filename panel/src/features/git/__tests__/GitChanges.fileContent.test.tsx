@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import GitChanges from "../GitChanges";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import { renderWithRouter, stubFetch, jsonResponse } from "../../../test-utils";
 
 const files = [
@@ -57,7 +58,7 @@ beforeEach(() => {
 describe("GitChanges file content", () => {
   it("Code shows the whole working-tree file, not just the hunk", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<GitChanges repo="/r" />);
+    renderWithRouter(<GitChanges repo="/r" />, { wrapper: queryWrapper().wrapper });
     await user.click(await screen.findByText("src/app.ts"));
     await user.click(await screen.findByTestId("file-viewer-mode-code"));
     const body = screen.getByTestId("file-viewer-body");
@@ -69,14 +70,14 @@ describe("GitChanges file content", () => {
 
   it("a binary file shows the binary notice", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<GitChanges repo="/r" />);
+    renderWithRouter(<GitChanges repo="/r" />, { wrapper: queryWrapper().wrapper });
     await user.click(await screen.findByText("logo.png"));
     expect(await screen.findByText("Binary file — no text diff")).toBeInTheDocument();
   });
 
   it("an untracked binary file shows a notice, not its bytes as text", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<GitChanges repo="/r" />);
+    renderWithRouter(<GitChanges repo="/r" />, { wrapper: queryWrapper().wrapper });
     await user.click(await screen.findByText("new.png"));
     expect(await screen.findByTestId("git-changes-notice")).toHaveTextContent("new.png is a binary file and can't be shown.");
     expect(screen.queryByText(/JUNK/)).toBeNull();
@@ -84,7 +85,7 @@ describe("GitChanges file content", () => {
 
   it("an untracked file over the read cap shows its size, not a synthesized diff", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<GitChanges repo="/r" />);
+    renderWithRouter(<GitChanges repo="/r" />, { wrapper: queryWrapper().wrapper });
     await user.click(await screen.findByText("dump.sql"));
     expect(await screen.findByTestId("git-changes-notice")).toHaveTextContent("This file is too large to display (9.0 MB).");
     expect(screen.queryByText(/INSERT HUGE/)).toBeNull();
@@ -92,7 +93,7 @@ describe("GitChanges file content", () => {
 
   it("a file too large to read still shows its diff", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<GitChanges repo="/r" />);
+    renderWithRouter(<GitChanges repo="/r" />, { wrapper: queryWrapper().wrapper });
     await user.click(await screen.findByText("huge.log"));
     const body = await screen.findByTestId("file-viewer-body");
     expect(body).toHaveTextContent("b");
@@ -101,7 +102,7 @@ describe("GitChanges file content", () => {
 
   it("a deleted file is not read from disk", async () => {
     const user = userEvent.setup();
-    renderWithRouter(<GitChanges repo="/r" />);
+    renderWithRouter(<GitChanges repo="/r" />, { wrapper: queryWrapper().wrapper });
     await user.click(await screen.findByText("gone.ts"));
     await screen.findByTestId("file-viewer");
     expect(fileCalls).toEqual([]);

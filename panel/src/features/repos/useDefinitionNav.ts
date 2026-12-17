@@ -1,10 +1,8 @@
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { codeQueries, type DefinitionLocation } from "../../lib/query/keys";
 
-export interface DefinitionLocation {
-  path: string;
-  line: number;
-  col: number;
-}
+export type { DefinitionLocation };
 
 interface Entry {
   file: string;
@@ -23,7 +21,6 @@ const NOTICE_MS = 2000;
 const STACK_MAX = 50;
 
 const same = (a: Entry | undefined, b: Entry) => !!a && a.file === b.file && a.line === b.line;
-const q = encodeURIComponent;
 
 /**
  * Go-to-definition with an in-memory Back stack. Mount per root: a new repo or
@@ -36,12 +33,14 @@ export function useDefinitionNav({ root, file, open }: Options) {
   const [notice, setNotice] = useState(0);
   // Bumped on every lookup, file change, Back and unmount, so a late answer is dropped.
   const token = useRef(0);
-  const inflight = useRef<AbortController | null>(null);
+  const client = useQueryClient();
+  // The lookup in flight: a lookup has no observer, so retiring it aborts its request by hand.
+  const inflight = useRef<QueryKey | null>(null);
   const cancel = useCallback(() => {
     token.current++;
-    inflight.current?.abort();
+    if (inflight.current) void client.cancelQueries({ queryKey: inflight.current, exact: true });
     inflight.current = null;
-  }, []);
+  }, [client]);
 
   useEffect(() => {
     cancel();
@@ -72,24 +71,23 @@ export function useDefinitionNav({ root, file, open }: Options) {
       if (!file) return;
       cancel();
       const mine = token.current;
-      const abort = new AbortController();
-      inflight.current = abort;
+      const lookup = codeQueries.definition(root, file, pos.line, pos.col);
+      inflight.current = lookup.queryKey;
       const from = { file, line: pos.line };
       setChoices(null);
-      fetch(`/api/code/definition?repo=${q(root)}&path=${q(file)}&line=${pos.line}&col=${pos.col}`, { signal: abort.signal })
-        .then(async (res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return ((await res.json()) as { locations?: DefinitionLocation[] }).locations ?? [];
-        })
+      // A lookup answered within the last 30 s is reused; a failed one is asked again.
+      client
+        .fetchQuery(lookup)
         .catch(() => [] as DefinitionLocation[])
         .then((locations) => {
           if (token.current !== mine) return;
+          inflight.current = null;
           if (locations.length === 0) setNotice((n) => n + 1);
           else if (locations.length === 1) jump(from, locations[0]);
           else setChoices({ from, locations });
         });
     },
-    [root, file, jump, cancel],
+    [root, file, jump, cancel, client],
   );
 
   const back = useCallback(() => {

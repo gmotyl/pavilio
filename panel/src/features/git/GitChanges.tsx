@@ -107,7 +107,8 @@ export default function GitChanges({
     stageFiles,
     commit: runCommit,
     checkout: handleCheckout,
-  } = useGitChanges(repo);
+    // The /git page re-reads on every visit, as it did before the cache; the Code tab reuses.
+  } = useGitChanges(repo, { refetchOnMount: "always" });
   const [activeDiff, setActiveDiff] = useState<string | null>(null);
   const [diffContent, setDiffContent] = useState("");
   const [fileContent, setFileContent] = useState<string | undefined>(undefined);

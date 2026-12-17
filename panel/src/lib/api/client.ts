@@ -17,6 +17,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A 2xx answer of an unexpected shape, raised by a reader that checks it. Asking again gets the
+ * same answer, so the query client never retries it.
+ */
+export class ShapeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ShapeError";
+  }
+}
+
 /** Whether `error` is a 4xx answer: a client error does not heal by asking again. */
 export function isClientError(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;

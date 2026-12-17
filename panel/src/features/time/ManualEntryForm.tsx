@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
+import { timeProjectKey } from "../../lib/query/keys";
 import { parseHHMM } from "./parseHHMM";
 import { localISODate } from "./dateLocal";
 import { useProjectScopePreference } from "./useProjectScopePreference";
@@ -6,7 +8,6 @@ import { preferences } from "../../preferences/declarations";
 
 type ManualEntryFormProps = {
   project: string;
-  onSaved: () => void;
   /** Auto-tracked minutes for today, used to prefill the duration input. */
   prefillMinutes?: number;
   /** Called after a successful save iff the "reset Auto-tracked" toggle is on. */
@@ -36,10 +37,10 @@ const underlineInputStyle = {
 
 export const ManualEntryForm = ({
   project,
-  onSaved,
   prefillMinutes,
   onResetAutoRequested,
 }: ManualEntryFormProps) => {
+  const queryClient = useQueryClient();
   const [hhmm, setHhmm] = useState<string>(() => toHHMM(prefillMinutes ?? 0));
   // Once the user types in the duration field, stop overriding it from
   // prefillMinutes — except after a successful save, which resets this flag.
@@ -95,7 +96,8 @@ export const ManualEntryForm = ({
       setNote("");
       setUserEdited(false);
       if (resetAutoOnSave && onResetAutoRequested) onResetAutoRequested();
-      onSaved();
+      // The new entry belongs in the project's today list, its totals and any report range.
+      void queryClient.invalidateQueries({ queryKey: timeProjectKey(project) });
     } catch {
       setError("Could not save");
     } finally {

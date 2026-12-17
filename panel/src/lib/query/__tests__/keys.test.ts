@@ -1,7 +1,7 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectsApi } from "../../api/projects";
-import { filesQueries, projectsQueries, PUSH_FRESH, scriptsQueries } from "../keys";
+import { filesQueries, LINKED_REPO_FRESH_MS, projectsQueries, PUSH_FRESH, scriptsQueries } from "../keys";
 import { queryDefaults } from "../queryClient";
 
 const fetchMock = vi.fn();
@@ -28,8 +28,6 @@ describe("query key factory", () => {
     const builders = [
       projectsQueries.list(),
       projectsQueries.detail("p"),
-      projectsQueries.plans("p"),
-      projectsQueries.context("p"),
       projectsQueries.wiki("p"),
       projectsQueries.mockupsToday("p"),
       projectsQueries.planFile("p", "/ws/projects/p/plans/a.md"),
@@ -39,6 +37,36 @@ describe("query key factory", () => {
     ];
     for (const options of builders) expect(options.staleTime, String(options.queryKey)).toBe(PUSH_FRESH.staleTime);
     expect(PUSH_FRESH.staleTime).toBe(Infinity);
+  });
+
+  it("plans and context listings are push-fresh for the project's own sources, timed once a linked repo is listed", () => {
+    const own = { sources: [{ id: "project" }, { id: "project:archived" }, { id: "openspec:project" }] };
+    const linked = [{ id: "repo:storefront" }, { id: "openspec:repo:storefront" }, { id: "openspec:repo:storefront@/wt" }];
+    for (const options of [projectsQueries.plans("p"), projectsQueries.context("p")]) {
+      const staleTime = options.staleTime as (query: { state: { data: unknown } }) => number;
+      expect(staleTime({ state: { data: undefined } })).toBe(Infinity);
+      expect(staleTime({ state: { data: own } })).toBe(Infinity);
+      for (const source of linked) {
+        expect(staleTime({ state: { data: { sources: [...own.sources, source] } } })).toBe(LINKED_REPO_FRESH_MS);
+      }
+    }
+    expect(LINKED_REPO_FRESH_MS).toBe(30_000);
+  });
+
+  it("a plans tree reading a linked repo it lists nothing from yet is timed", () => {
+    const staleTime = projectsQueries.plans("p").staleTime as (query: { state: { data: unknown } }) => number;
+    const own = [{ id: "project" }, { id: "openspec:project" }];
+    expect(staleTime({ state: { data: { sources: own, readsLinkedRepos: true } } })).toBe(LINKED_REPO_FRESH_MS);
+    expect(staleTime({ state: { data: { sources: own, readsLinkedRepos: false } } })).toBe(Infinity);
+  });
+
+  it("a plan or context file read is timed only when it lies in a linked repo", () => {
+    expect(projectsQueries.planFile("p", "/r/x/tasks.md", true).staleTime).toBe(LINKED_REPO_FRESH_MS);
+    expect(projectsQueries.contextFile("p", "/r/x/CONTEXT.md", true).staleTime).toBe(LINKED_REPO_FRESH_MS);
+    // Same key either way: the flag changes freshness, not the cache entry.
+    expect(projectsQueries.planFile("p", "/r/x/tasks.md", true).queryKey).toEqual(
+      projectsQueries.planFile("p", "/r/x/tasks.md").queryKey,
+    );
   });
 
   it("scripts is a timed read: no frame names scripts.json, so it takes the client default staleTime", () => {

@@ -66,14 +66,34 @@ export function useProjectContext(projectName: string | undefined) {
   };
 }
 
+/** Whether the cached listing lists `absolutePath` as a file outside the projects root (a linked repo's). */
+function listsAsLinked(listing: ContextResponse, absolutePath: string | null): boolean {
+  const files = [
+    ...listing.contexts,
+    ...listing.adrs,
+    ...(listing.specs ?? []),
+    ...(listing.openspecSpecs ?? []),
+  ];
+  const file = files.find((f) => f.absolutePath === absolutePath);
+  return file ? file.relativeToProjectsDir === null : false;
+}
+
 /**
  * The content of the file open in the Context tab, by absolute path, from the query cache; the
- * realtime bridge refreshes it when that file changes. A failed read reports its error only while
- * nothing was read: a failed refresh keeps the page as it is.
+ * realtime bridge refreshes it when that file changes. A file the cached listing places in a
+ * linked repo gets no such push, so its read is timed instead (re-read on a revisit after 30 s).
+ * A failed read reports its error only while nothing was read: a failed refresh keeps the page as
+ * it is.
  */
 export function useContextFile(projectName: string, absolutePath: string | null) {
+  // Reads the listing the tab already holds; never fetches it.
+  const { data: linked = false } = useQuery({
+    ...projectsQueries.context(projectName),
+    enabled: false,
+    select: (listing) => listsAsLinked(listing, absolutePath),
+  });
   const read = useQuery({
-    ...projectsQueries.contextFile(projectName, absolutePath ?? ""),
+    ...projectsQueries.contextFile(projectName, absolutePath ?? "", linked),
     enabled: !!absolutePath,
   });
   return {

@@ -8,14 +8,17 @@ import { useContextFile, useProjectContext } from "../useProjectContext";
 let fetchMock: ReturnType<typeof vi.fn>;
 /** The text each absolute context path's next read answers with. */
 let files: Record<string, string>;
+/** What every listing read answers with, besides `project`. */
+let listingBody: Record<string, unknown>;
 
 const EMPTY = { sources: [], contexts: [], adrs: [] };
 
 beforeEach(() => {
   files = {};
+  listingBody = EMPTY;
   fetchMock = vi.fn(async (url: string) => {
     const listing = /^\/api\/projects\/([^/]+)\/context$/.exec(url);
-    if (listing) return new Response(JSON.stringify({ project: listing[1], ...EMPTY }));
+    if (listing) return new Response(JSON.stringify({ project: listing[1], ...listingBody }));
     const read = /\/context\/read\?path=(.+)$/.exec(url);
     if (read) {
       const path = decodeURIComponent(read[1]);
@@ -29,7 +32,40 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
+
+const PROJECT_CONTEXT = "/ws/projects/p/CONTEXT.md";
+const LINKED_CONTEXT = "/r/storefront/CONTEXT.md";
+
+const contextFile = (source: string, absolutePath: string, relativeToProjectsDir: string | null) => ({
+  source,
+  filename: "CONTEXT.md",
+  absolutePath,
+  modified: 1,
+  relativeToProjectsDir,
+});
+
+const PROJECT_ONLY = {
+  sources: [{ id: "project", label: "p", absoluteRoot: "/ws/projects/p" }],
+  contexts: [contextFile("project", PROJECT_CONTEXT, "p/CONTEXT.md")],
+  adrs: [],
+};
+
+const WITH_LINKED_REPO = {
+  sources: [
+    ...PROJECT_ONLY.sources,
+    { id: "repo:storefront", label: "storefront", absoluteRoot: "/r/storefront" },
+  ],
+  contexts: [...PROJECT_ONLY.contexts, contextFile("repo:storefront", LINKED_CONTEXT, null)],
+  adrs: [],
+};
+
+/** Moves the clock past the 30 s a linked-repo read stays fresh. */
+function after31s() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 31_000);
+}
 
 const callsTo = (url: string) => fetchMock.mock.calls.filter(([u]) => u === url).length;
 
@@ -97,6 +133,61 @@ describe("useProjectContext", () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe("linked-repo context is re-read on a timer", () => {
+  it("a workspace-only listing is not re-read on a revisit, even after 30 s", async () => {
+    listingBody = PROJECT_ONLY;
+    const first = renderHookWithQuery(() => useProjectContext("p"));
+    await waitFor(() => expect(first.result.current.data).not.toBeNull());
+    first.unmount();
+
+    after31s();
+    const again = renderHookWithQuery(() => useProjectContext("p"), { client: first.client });
+    expect(again.result.current.loading).toBe(false);
+    await settle(first.client);
+    expect(callsTo("/api/projects/p/context")).toBe(1);
+  });
+
+  it("a listing with a linked repo is re-read on a revisit after 30 s", async () => {
+    listingBody = WITH_LINKED_REPO;
+    const first = renderHookWithQuery(() => useProjectContext("p"));
+    await waitFor(() => expect(first.result.current.data).not.toBeNull());
+    first.unmount();
+
+    after31s();
+    const again = renderHookWithQuery(() => useProjectContext("p"), { client: first.client });
+    expect(again.result.current.loading).toBe(false);
+    await waitFor(() => expect(callsTo("/api/projects/p/context")).toBe(2));
+  });
+
+  it("an open linked-repo file is re-read on a revisit after 30 s; a workspace file is not", async () => {
+    listingBody = WITH_LINKED_REPO;
+    files[LINKED_CONTEXT] = "# Repo";
+    files[PROJECT_CONTEXT] = "# Project";
+    const readCalls = (abs: string) => callsTo(`/api/projects/p/context/read?path=${encodeURIComponent(abs)}`);
+    const open = (client?: QueryClient) =>
+      renderHookWithQuery(
+        () => ({
+          listing: useProjectContext("p"),
+          linked: useContextFile("p", LINKED_CONTEXT),
+          own: useContextFile("p", PROJECT_CONTEXT),
+        }),
+        client ? { client } : {},
+      );
+    const first = open();
+    await waitFor(() => expect(first.result.current.listing.data).not.toBeNull());
+    await waitFor(() => expect(first.result.current.linked.content).toBe("# Repo"));
+    await waitFor(() => expect(first.result.current.own.content).toBe("# Project"));
+    first.unmount();
+
+    files[LINKED_CONTEXT] = "# Repo, edited";
+    after31s();
+    const again = open(first.client);
+    await waitFor(() => expect(again.result.current.linked.content).toBe("# Repo, edited"));
+    expect(readCalls(LINKED_CONTEXT)).toBe(2);
+    expect(readCalls(PROJECT_CONTEXT)).toBe(1);
   });
 });
 

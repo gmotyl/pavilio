@@ -1,4 +1,6 @@
 import { act, render } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { useRealtimeBridge, type RealtimeFrameLike, type RealtimeListener } from "../../../lib/query/realtimeBridge";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { jsonResponse, stubFetch, type FetchHandler } from "../../../test-utils";
@@ -131,10 +133,34 @@ function Search() {
   return <output data-testid="search">{useLocation().search}</output>;
 }
 
-export function renderCode(search = "?view=code", routes: Record<string, FetchHandler> = {}, initial: RepoEntry[] = REPOS) {
+/** A stand-in for the realtime channel, feeding the app's bridge in every rendered tree. */
+const frameListeners = new Set<RealtimeListener>();
+const subscribe = (listener: RealtimeListener) => {
+  frameListeners.add(listener);
+  return () => {
+    frameListeners.delete(listener);
+  };
+};
+
+/** Deliver a realtime frame to the bridge, as the server's broadcast would. */
+export const pushFrame = (frame: RealtimeFrameLike) => act(() => frameListeners.forEach((l) => l(frame)));
+
+/** The app root's realtime bridge: `git-change` and the rest reach the cache through it. */
+function Bridge() {
+  useRealtimeBridge(subscribe);
+  return null;
+}
+
+export function renderCode(
+  search = "?view=code",
+  routes: Record<string, FetchHandler> = {},
+  initial: RepoEntry[] = REPOS,
+  client?: QueryClient,
+) {
   const fetch = codeFetch(routes);
   const tree = (repos: RepoEntry[]) => (
     <MemoryRouter initialEntries={[`/project/pavilio/repos${search}`]}>
+      <Bridge />
       <Routes>
         <Route
           path="/project/:name/:section"
@@ -148,11 +174,12 @@ export function renderCode(search = "?view=code", routes: Record<string, FetchHa
       </Routes>
     </MemoryRouter>
   );
-  // ReposTab reads the file index from the query cache: each render gets a fresh one.
-  const utils = render(tree(initial), { wrapper: queryWrapper().wrapper });
+  // ReposTab reads the file index from the query cache: each render gets a fresh one unless given.
+  const query = queryWrapper(client);
+  const utils = render(tree(initial), { wrapper: query.wrapper });
   /** Same mounted tree, new linked repos (as when the project's repo list refreshes). */
   const setRepos = (repos: RepoEntry[]) => utils.rerender(tree(repos));
-  return { fetch, setRepos, ...utils };
+  return { fetch, setRepos, client: query.client, ...utils };
 }
 
 export const urlParams = (el: HTMLElement) => new URLSearchParams(el.textContent ?? "");

@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { queryWrapper, testQueryClient } from "../../../test-support/queryWrapper";
-import { filesQueries, projectsQueries, scriptsQueries } from "../keys";
+import { filesQueries, gitQueries, projectsQueries, scriptsQueries } from "../keys";
 import { startRealtimeBridge, useRealtimeBridge, type RealtimeListener } from "../realtimeBridge";
 
 /** A stand-in for the realtime channel: frames are published synchronously, as the channel does. */
@@ -224,6 +224,43 @@ describe("realtime bridge", () => {
     channel.publish({ type: "git-change" });
     await settle();
     expect(invalidated(client)).toEqual([["git", "repo-a", "status"], ["git", "repo-b", "log"]]);
+  });
+
+  it("git-change and a reconnect never refetch an observed read pinned to a SHA", async () => {
+    const sha = "a".repeat(40);
+    const pinned = [
+      gitQueries.tree("repo-a", sha),
+      gitQueries.changed("repo-a", sha, sha),
+      gitQueries.diff("repo-a", sha, "x.ts"),
+      gitQueries.diffRef("repo-a", sha, sha, "x.ts"),
+      gitQueries.file("repo-a", sha, "x.ts"),
+      gitQueries.commitFiles("repo-a", sha),
+    ];
+    for (const frame of [{ type: "git-change" }, { type: "realtime-reconnect" }]) {
+      const client = testQueryClient();
+      const channel = fakeChannel();
+      stop = startRealtimeBridge(client, channel.subscribe);
+      const fetched: string[] = [];
+      const observe = (options: { queryKey: QueryKey; staleTime?: unknown }) => {
+        const name = String(options.queryKey[2]);
+        const observer = new QueryObserver(client, {
+          ...(options as object),
+          queryKey: options.queryKey,
+          queryFn: async () => (fetched.push(name), name),
+        });
+        return observer.subscribe(() => {});
+      };
+      // A ref is not a SHA: what it points at moves, so it is a timed read the frame refetches.
+      const unsubscribe = [...pinned, gitQueries.resolve("repo-a", "HEAD")].map(observe);
+      await vi.waitFor(() => expect(fetched).toHaveLength(pinned.length + 1));
+      fetched.length = 0;
+
+      channel.publish(frame);
+      await settle();
+      await vi.waitFor(() => expect(fetched, frame.type).toEqual(["resolve"]));
+      unsubscribe.forEach((u) => u());
+      stop?.();
+    }
   });
 
   it("reconnect invalidates everything", async () => {

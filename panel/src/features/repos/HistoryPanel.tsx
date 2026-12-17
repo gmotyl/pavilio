@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useGitLog, type Commit } from "../git/useGitHistory";
 
 interface Props {
@@ -21,8 +20,7 @@ function ago(iso: string): string {
 
 /** Recent commits; picking one shows its files in the tree. */
 export default function HistoryPanel({ root, sha, onPick }: Props) {
-  const [attempt, setAttempt] = useState(0);
-  const log = useGitLog(root, undefined, attempt);
+  const log = useGitLog(root);
   return (
     <aside className="cv-rail cv-panel" aria-label="History" data-testid="code-history-panel">
       <h4>History</h4>
@@ -31,7 +29,7 @@ export default function HistoryPanel({ root, sha, onPick }: Props) {
       ) : log.status === "error" ? (
         <p className="cv-rail-empty" role="alert">
           Couldn't load history ({log.error}).{" "}
-          <button type="button" data-testid="history-retry" onClick={() => setAttempt((n) => n + 1)}>
+          <button type="button" data-testid="history-retry" onClick={log.reload}>
             Retry
           </button>
         </p>

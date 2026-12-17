@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch, type FetchHandler } from "../../../test-utils";
@@ -9,6 +10,8 @@ import { prSpeechKey } from "../PrDescription";
 import type { PullRequest } from "../usePrs";
 import type { ReviewComment } from "../../../../server/lib/prs/provider";
 import { ME, PRS, pr } from "./prFixtures";
+import { queryDefaults } from "../../../lib/query/queryClient";
+import { renderWithQuery, testQueryClient } from "../../../test-support/queryWrapper";
 
 // The description's speech needs the panel's speech host; PrDescription.test
 // covers that (Play, play-from-here, the empty body). Here only what the review hands it matters.
@@ -124,11 +127,13 @@ interface Setup {
   list?: FetchHandler;
   comments?: FetchHandler;
   diffRef?: FetchHandler;
+  /** The cache to render against; a fresh test client (nothing retried) by default. */
+  client?: QueryClient;
 }
 
 const GONE_DIFF = ["diff --git a/src/gone.ts b/src/gone.ts", "--- a/src/gone.ts", "+++ /dev/null", "@@ -1,3 +0,0 @@", "-one", "-two", "-three"].join("\n");
 
-function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open, changed, tree, file, list, comments, diffRef }: Setup = {}) {
+function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open, changed, tree, file, list, comments, diffRef, client }: Setup = {}) {
   const fetch = stubFetch({
     // Before "/api/prs": the first matching fragment wins.
     "/api/prs/open": open ?? (() => jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
@@ -144,7 +149,7 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
           ? jsonResponse({ error: "file too large", tooLarge: true, size: 2.5 * 1024 * 1024 }, { status: 413 })
           : text(CONTENT)),
   });
-  render(
+  renderWithQuery(
     <MemoryRouter initialEntries={[`/project/pavilio/repos${search}`]}>
       <Routes>
         <Route
@@ -158,9 +163,14 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
         />
       </Routes>
     </MemoryRouter>,
+    { client },
   );
   return fetch;
 }
+
+/** The app's retry policy, without the backoff wait. */
+const retryingClient = () => new QueryClient({ defaultOptions: { queries: { ...queryDefaults.queries, retryDelay: 0 } } });
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)));
 
 const calls = (fetch: ReturnType<typeof stubFetch>, fragment: string) =>
   fetch.mock.calls.filter(([u]) => String(u).includes(fragment));
@@ -581,6 +591,257 @@ describe("ReviewView", () => {
     await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "2 comments on line 15" });
   });
 
+  it("prs/open is not retried", async () => {
+    const fetch = renderReview({ client: retryingClient(), open: () => jsonResponse({ error: "gh: not logged in" }, { status: 502 }) });
+    const alert = await waitFor(() => within(treeArea()).getByRole("alert"));
+    expect(alert).toHaveTextContent("Couldn't fetch this PR's branch (HTTP 502)");
+    await settle();
+    expect(calls(fetch, "/api/prs/open")).toHaveLength(1);
+    expect(within(treeArea()).getByRole("alert")).toHaveTextContent("Couldn't fetch this PR's branch (HTTP 502)");
+  });
+
+  it("comments retry refetches once", async () => {
+    let fail = true;
+    const fetch = renderReview({
+      client: retryingClient(),
+      search: FILE_A,
+      comments: () => (fail ? jsonResponse({ error: "boom" }, { status: 502 }) : jsonResponse(COMMENTS)),
+    });
+    const note = await screen.findByTestId("review-comments-note");
+    await settle();
+    expect(calls(fetch, "/api/prs/comments")).toHaveLength(1);
+
+    fail = false;
+    fireEvent.click(within(note).getByRole("button", { name: "Retry" }));
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "2 comments on line 15" });
+    await settle();
+    expect(calls(fetch, "/api/prs/comments")).toHaveLength(2);
+  });
+
+  it("re-open to a newer head never shows the old diff", async () => {
+    const NEWER = "n".repeat(40);
+    // The old diff's deleted line is unique to it; the new head's diff deletes another one.
+    const OLD_MARK = "w * h";
+    const NEW_DIFF = DIFF.replace("-const area = w * h;", "-const area = x * y;");
+    let head = HEAD;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const fetch = renderReview({
+      search: FILE_A,
+      open: () => jsonResponse({ head, base: "b".repeat(40), body: "PR body text" }),
+      comments: () => jsonResponse(COMMENTS.map((c) => ({ ...c, commitId: NEWER }))),
+      diffRef: async (url: string) => {
+        if (!url.includes(`head=${NEWER}`)) return text(DIFF);
+        await held;
+        return text(NEW_DIFF);
+      },
+    });
+    const note = await screen.findByTestId("review-stale-note");
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent(OLD_MARK));
+
+    const showsOld = () => !!screen.queryByTestId("file-viewer")?.textContent?.includes(OLD_MARK);
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => seen.push(showsOld()));
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    head = NEWER;
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    seen.push(showsOld());
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`head=${NEWER}`))).toBe(true));
+    expect(screen.getByText("Loading src/a.ts…")).toBeInTheDocument();
+
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("x * y"));
+    watch.disconnect();
+    expect(seen).not.toContain(true);
+  });
+
+  it("a failed background re-open keeps the review", async () => {
+    const client = testQueryClient();
+    let fail = false;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => (fail ? jsonResponse({ error: "gh: not logged in" }, { status: 502 }) : jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
+    });
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;"));
+
+    // A websocket reconnect invalidates every query; this time the branch fetch fails.
+    fail = true;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/open")).toHaveLength(2));
+    await settle();
+    expect(within(treeArea()).queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("ft-file-src/a.ts")).toBeInTheDocument();
+    expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;");
+  });
+
+  it("a background answer with a newer head does not switch the review", async () => {
+    const client = testQueryClient();
+    const NEWER = "n".repeat(40);
+    const OLD_MARK = "w * h";
+    const NEW_DIFF = DIFF.replace("-const area = w * h;", "-const area = x * y;");
+    let head = HEAD;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => jsonResponse({ head, base: "b".repeat(40), body: "PR body text" }),
+      diffRef: (url: string) => text(url.includes(`head=${NEWER}`) ? NEW_DIFF : DIFF),
+    });
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent(OLD_MARK));
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+
+    // Pushed meanwhile: a reconnect's refetch of `open` answers the newer head.
+    head = NEWER;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/open")).toHaveLength(2));
+    const note = await screen.findByTestId("review-stale-note");
+    await settle();
+    expect(screen.getByTestId("file-viewer")).toHaveTextContent(OLD_MARK);
+    expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`head=${NEWER}`))).toBe(false);
+
+    // The user's Re-open moves the review.
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("x * y"));
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+  });
+
+  it("a background retarget never moves comments onto the viewed diff", async () => {
+    const client = testQueryClient();
+    const B1 = "b".repeat(40);
+    const B2 = "c".repeat(40);
+    let base = B1;
+    // Same head both times: only the base moves, and with it the old side's line numbers.
+    const oldComments = [comment({ id: 7, line: 29, side: "old" })];
+    const newComments = [comment({ id: 9, line: 28, side: "old" })];
+    let comments = oldComments;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => jsonResponse({ head: HEAD, base, body: "PR body text" }),
+      comments: () => jsonResponse(comments),
+    });
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 29" });
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+
+    // Retargeted meanwhile: a reconnect refetches both in the background.
+    base = B2;
+    comments = newComments;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/comments")).toHaveLength(2));
+    const note = await screen.findByTestId("review-stale-note");
+    await settle();
+    const viewer = screen.getByTestId("file-viewer");
+    expect(within(viewer).getByRole("button", { name: "1 comment on line 29" })).toBeInTheDocument();
+    expect(within(viewer).queryByRole("button", { name: "1 comment on line 28" })).toBeNull();
+    expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(false);
+
+    // The user's Re-open moves both.
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(true));
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 28" });
+    expect(within(screen.getByTestId("file-viewer")).queryByRole("button", { name: "1 comment on line 29" })).toBeNull();
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+  });
+
+  it("a failed background comments refetch keeps the markers", async () => {
+    const client = testQueryClient();
+    let fail = false;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      comments: () => (fail ? jsonResponse({ error: "boom" }, { status: 502 }) : jsonResponse(COMMENTS)),
+    });
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "2 comments on line 15" });
+
+    fail = true;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/comments")).toHaveLength(2));
+    await settle();
+    expect(screen.queryByTestId("review-comments-note")).toBeNull();
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+    expect(within(screen.getByTestId("file-viewer")).getByRole("button", { name: "2 comments on line 15" })).toBeInTheDocument();
+  });
+
+  it("re-open to a new base never shows the old comments on the new diff", async () => {
+    const B1 = "b".repeat(40);
+    const B2 = "c".repeat(40);
+    const OLDER = "o".repeat(40);
+    let base = B1;
+    // Against B1: a deleted-side thread on old line 29, and one lagging comment that offers Re-open.
+    const oldComments = [comment({ id: 7, line: 29, side: "old" }), comment({ id: 8, commitId: OLDER })];
+    const newComments = [comment({ id: 9 })];
+    let hold = false;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const fetch = renderReview({
+      search: FILE_A,
+      open: () => jsonResponse({ head: HEAD, base, body: "PR body text" }),
+      comments: async () => {
+        if (!hold) return jsonResponse(oldComments);
+        await held;
+        return jsonResponse(newComments);
+      },
+    });
+    const note = await screen.findByTestId("review-stale-note");
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 29" });
+
+    // Retargeted: the new base's diff lands before its comments.
+    base = B2;
+    hold = true;
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;"));
+    await settle();
+    expect(within(screen.getByTestId("file-viewer")).queryByRole("button", { name: /comments? on line/ })).toBeNull();
+
+    await act(async () => release());
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 15" });
+  });
+
+  it("Re-open never takes a comments answer requested before the retarget", async () => {
+    const client = testQueryClient();
+    const B1 = "b".repeat(40);
+    const B2 = "c".repeat(40);
+    let base = B1;
+    const oldComments = [comment({ id: 7, line: 29, side: "old" })];
+    const newComments = [comment({ id: 9, line: 28, side: "old" })];
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let commentReads = 0;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => jsonResponse({ head: HEAD, base, body: "PR body text" }),
+      comments: async () => {
+        commentReads += 1;
+        // The first load fails, so the comments query holds no data.
+        if (commentReads === 1) return jsonResponse({ error: "boom" }, { status: 502 });
+        // A background read asked before the retarget, answering late with the old base's comments.
+        if (commentReads === 2) {
+          await held;
+          return jsonResponse(oldComments);
+        }
+        return jsonResponse(newComments);
+      },
+    });
+    await screen.findByTestId("review-comments-note");
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;"));
+
+    await act(async () => void client.invalidateQueries({ queryKey: ["prs", "pavilio", "comments"] }));
+    await waitFor(() => expect(calls(fetch, "/api/prs/comments")).toHaveLength(2));
+    // Retargeted after that read went out: the background open sees the new base.
+    base = B2;
+    await act(async () => void client.invalidateQueries({ queryKey: ["prs", "pavilio", "open"] }));
+    const note = await screen.findByTestId("review-stale-note");
+
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(true));
+    await act(async () => release());
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 28" });
+    expect(within(screen.getByTestId("file-viewer")).queryByRole("button", { name: "1 comment on line 29" })).toBeNull();
+    expect(calls(fetch, "/api/prs/comments")).toHaveLength(3);
+  });
+
   it("comments made at the viewed head get markers and no stale note", async () => {
     renderReview({ search: FILE_A, comments: () => jsonResponse(COMMENTS) });
     const viewer = await waitFor(() => screen.getByTestId("file-viewer"));
@@ -599,7 +860,7 @@ describe("ReviewView", () => {
       comments: () => jsonResponse(fresh),
     });
     const note = await screen.findByTestId("review-stale-note");
-    expect(note).toHaveTextContent("This PR changed since it was opened — markers may be missing.");
+    expect(note).toHaveTextContent("This PR changed since it was opened — markers may be out of date.");
     expect(document.querySelector(".rv-main")!.contains(note)).toBe(true);
     const viewer = await waitFor(() => screen.getByTestId("file-viewer"));
     expect(before(note, viewer)).toBe(true);

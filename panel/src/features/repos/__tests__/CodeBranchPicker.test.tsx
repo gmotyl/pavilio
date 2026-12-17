@@ -168,13 +168,15 @@ describe("CodeBranchPicker", () => {
         return jsonResponse({ ok: true, branch: on });
       },
     });
-    const trees = () => fetch.mock.calls.filter(([u]) => String(u) === `/api/git/tree?repo=${encodeURIComponent(MAIN)}`).length;
+    const urls = () => fetch.mock.calls.map(([u]) => String(u));
+    const tree = `/api/git/tree?repo=${encodeURIComponent(MAIN)}`;
     const pop = await openPicker();
-    await waitFor(() => expect(trees()).toBe(1));
+    await waitFor(() => expect(urls()).toContain(tree));
     fireEvent.click(await within(pop).findByTestId("code-branch-remote-option-origin/feat/story-pr-header"));
     await waitFor(() => expect(posts(fetch, "/api/git/checkout")).toEqual([{ branch: "origin/feat/story-pr-header", repo: MAIN, track: true }]));
-    // The tree reloads for the branch just checked out.
-    await waitFor(() => expect(trees()).toBe(2));
+    // The tree reloads for the branch just checked out (opening the picker's remote fetch may
+    // have re-listed it already, so only a listing after the checkout counts).
+    await waitFor(() => expect(urls().slice(urls().indexOf("/api/git/checkout"))).toContain(tree));
     // The trigger reads the local tracking branch, never the remote ref.
     await waitFor(() => expect(toggle()).toHaveTextContent("⎇ feat/story-pr-header ▾"));
     expect(toggle()).not.toHaveTextContent("origin/");

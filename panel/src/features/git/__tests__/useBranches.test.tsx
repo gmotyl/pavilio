@@ -1,21 +1,18 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { renderHook, waitFor, act } from "@testing-library/react";
+import { waitFor, act } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { renderHookWithQuery, testQueryClient } from "../../../test-support/queryWrapper";
+import { gitQueries } from "../../../lib/query/keys";
 import { useBranches } from "../useBranches";
 
-// Stateful stub of the realtime channel so tests can push messages.
-const ws = vi.hoisted(() => ({ setLast: (_m: unknown) => {} }));
-vi.mock("../../realtime/useWebSocket", () => {
-  const React = require("react");
-  return {
-    useWebSocket: () => {
-      const [lastMessage, setLastMessage] = React.useState(null);
-      React.useEffect(() => {
-        ws.setLast = setLastMessage;
-      }, []);
-      return { lastMessage };
-    },
-  };
-});
+/** The cache every hook of a test renders against, fresh per test. */
+let client: QueryClient;
+
+/** `renderHook` against the test's cache, so a remount shares it. */
+const renderHook: typeof renderHookWithQuery = (hook, opts = {} as never) => renderHookWithQuery(hook, { client, ...opts });
+
+/** What the realtime bridge does on a `git-change` frame: every git read goes stale and refetches. */
+const gitChange = () => act(() => void client.invalidateQueries({ queryKey: ["git"] }));
 
 interface Listing {
   current: string | null;
@@ -71,6 +68,7 @@ const fetchCalls = (calls: Call[]) => calls.filter((c) => c.url === "/api/git/fe
 describe("useBranches", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
+    client = testQueryClient();
   });
 
   it("useBranches lists local and remote for the root", async () => {
@@ -92,7 +90,7 @@ describe("useBranches", () => {
     await waitFor(() => expect(result.current.local).toEqual(["main"]));
 
     state.lists["/r/ws"] = listing("feat", ["main", "feat"]);
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
     await waitFor(() => expect(result.current.local).toEqual(["main", "feat"]));
     expect(result.current.current).toBe("feat");
@@ -104,14 +102,19 @@ describe("useBranches", () => {
     await waitFor(() => expect(result.current.local).toEqual(["main"]));
 
     state.lists["/r/fetch"] = listing("main", ["main"], ["origin/new"]);
+    let release!: () => void;
+    state.fetchGates["/r/fetch"] = new Promise<void>((r) => (release = r));
     let done!: Promise<void>;
     act(() => {
       done = result.current.fetch();
     });
-    expect(result.current.fetching).toBe(true);
-    await act(() => done);
+    await waitFor(() => expect(result.current.fetching).toBe(true));
+    await act(async () => {
+      release();
+      await done;
+    });
 
-    expect(result.current.fetching).toBe(false);
+    await waitFor(() => expect(result.current.fetching).toBe(false));
     expect(result.current.fetchedAt).toEqual(expect.any(Number));
     expect(result.current.fetchError).toBe("");
     expect(result.current.remote.map((r) => r.ref)).toEqual(["origin/new"]);
@@ -126,7 +129,7 @@ describe("useBranches", () => {
     state.fetchAnswer = { status: 502, body: { error: "Could not resolve host" } };
     await act(() => result.current.fetch());
 
-    expect(result.current.fetchError).toBe("Could not resolve host");
+    await waitFor(() => expect(result.current.fetchError).toBe("Could not resolve host"));
     expect(result.current.fetching).toBe(false);
     expect(result.current.fetchedAt).toBeNull();
     expect(result.current.local).toEqual(["main"]);
@@ -166,7 +169,7 @@ describe("useBranches", () => {
     });
     await waitFor(() => expect(result.current.local).toEqual(["a-main"]));
     await act(() => result.current.fetch());
-    expect(result.current.fetchedAt).toEqual(expect.any(Number));
+    await waitFor(() => expect(result.current.fetchedAt).toEqual(expect.any(Number)));
 
     // Hold b's listing so the in-between render is observable.
     let release!: () => void;
@@ -244,7 +247,7 @@ describe("useBranches", () => {
     act(() => {
       doneB = result.current.fetch();
     });
-    expect(result.current.fetching).toBe(true);
+    await waitFor(() => expect(result.current.fetching).toBe(true));
 
     await act(async () => {
       releaseA();
@@ -256,7 +259,7 @@ describe("useBranches", () => {
       releaseB();
       await doneB;
     });
-    expect(result.current.fetching).toBe(false);
+    await waitFor(() => expect(result.current.fetching).toBe(false));
   });
 
   it("a failed fetch for a left root neither ends nor errors the new root's fetch", async () => {
@@ -287,7 +290,7 @@ describe("useBranches", () => {
     act(() => {
       doneB = result.current.fetch();
     });
-    expect(result.current.fetching).toBe(true);
+    await waitFor(() => expect(result.current.fetching).toBe(true));
 
     await act(async () => {
       releaseA();
@@ -300,7 +303,7 @@ describe("useBranches", () => {
       releaseB();
       await doneB;
     });
-    expect(result.current.fetching).toBe(false);
+    await waitFor(() => expect(result.current.fetching).toBe(false));
     expect(result.current.fetchError).toBe("");
   });
 
@@ -312,12 +315,12 @@ describe("useBranches", () => {
     let releaseOld!: () => void;
     state.lists["/r/seq"] = listing("old", ["old"]);
     state.gates["/r/seq"] = new Promise<void>((r) => (releaseOld = r));
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
     let releaseNew!: () => void;
     state.lists["/r/seq"] = listing("new", ["new"]);
     state.gates["/r/seq"] = new Promise<void>((r) => (releaseNew = r));
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
     await act(async () => releaseNew());
     await waitFor(() => expect(result.current.local).toEqual(["new"]));
@@ -325,7 +328,7 @@ describe("useBranches", () => {
     expect(result.current.local).toEqual(["new"]);
     expect(result.current.current).toBe("new");
   });
-  it("an older listing answer still lands when the newer request fails", async () => {
+  it("a failed newer listing keeps the last good one, never the older answer", async () => {
     const { state } = stubServer({ "/r/fail": listing("main", ["main"]) });
     const { result } = renderHook(() => useBranches("/r/fail"));
     await waitFor(() => expect(result.current.local).toEqual(["main"]));
@@ -333,17 +336,18 @@ describe("useBranches", () => {
     let releaseOld!: () => void;
     state.lists["/r/fail"] = listing("old", ["old"]);
     state.gates["/r/fail"] = new Promise<void>((r) => (releaseOld = r));
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
     let releaseNew!: () => void;
     delete state.lists["/r/fail"];
     state.gates["/r/fail"] = new Promise<void>((r) => (releaseNew = r));
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
     await act(async () => releaseNew());
+    await waitFor(() => expect(client.getQueryState(["git", "/r/fail", "branches"])?.status).toBe("error"));
     await act(async () => releaseOld());
-    await waitFor(() => expect(result.current.local).toEqual(["old"]));
-    expect(result.current.current).toBe("old");
+    expect(result.current.local).toEqual(["main"]);
+    expect(result.current.current).toBe("main");
   });
   it("a listing issued before a successful fetch can't land after it", async () => {
     const { state } = stubServer({ "/r/pre": listing("main", ["main"]) });
@@ -354,7 +358,7 @@ describe("useBranches", () => {
     let releaseOld!: () => void;
     state.lists["/r/pre"] = listing("stale", ["stale"]);
     state.gates["/r/pre"] = new Promise<void>((r) => (releaseOld = r));
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
     // The fetch succeeds, but its own re-list fails.
     delete state.lists["/r/pre"];
@@ -367,7 +371,7 @@ describe("useBranches", () => {
     expect(result.current.local).toEqual(["main"]);
     expect(result.current.current).toBe("main");
   });
-  it("a listing started during the fetch still lands when the post-fetch re-list fails", async () => {
+  it("a listing started during the fetch never overwrites the post-fetch re-list", async () => {
     const { state } = stubServer({ "/r/mid": listing("main", ["main"]) });
     const { result } = renderHook(() => useBranches("/r/mid"));
     await waitFor(() => expect(result.current.local).toEqual(["main"]));
@@ -380,22 +384,42 @@ describe("useBranches", () => {
       fetching = result.current.fetch();
     });
 
-    // The server's post-fetch git-change starts a listing of fresh refs.
+    // A git-change mid-fetch starts a listing that stalls.
     let releaseMid!: () => void;
-    state.lists["/r/mid"] = listing("fresh", ["fresh"]);
+    state.lists["/r/mid"] = listing("mid", ["mid"]);
     state.gates["/r/mid"] = new Promise<void>((r) => (releaseMid = r));
-    act(() => ws.setLast({ type: "git-change" }));
+    gitChange();
 
-    // The fetch answers, but its own re-list fails.
-    delete state.lists["/r/mid"];
+    // The fetch answers and its own re-list reads the fetched refs.
+    state.lists["/r/mid"] = listing("fresh", ["fresh"]);
     state.gates["/r/mid"] = undefined;
     await act(async () => {
       releaseFetch();
       await fetching;
     });
+    await waitFor(() => expect(result.current.local).toEqual(["fresh"]));
 
     await act(async () => releaseMid());
-    await waitFor(() => expect(result.current.local).toEqual(["fresh"]));
+    expect(result.current.local).toEqual(["fresh"]);
     expect(result.current.current).toBe("fresh");
+  });
+
+  it("a null root registers nothing on the workspace key", () => {
+    stubServer({});
+    renderHook(() => useBranches(null));
+    expect(client.getQueryCache().findAll({ queryKey: ["git", ""] })).toEqual([]);
+  });
+
+  it("a fetch re-lists only the branches of its root", async () => {
+    stubServer({ "/r/narrow": listing("main", ["main"]) });
+    const { result } = renderHook(() => useBranches("/r/narrow"));
+    await waitFor(() => expect(result.current.local).toEqual(["main"]));
+    // Another read of the same checkout, already in the cache (the Code tab's file tree).
+    client.setQueryData(gitQueries.workTree("/r/narrow").queryKey, []);
+
+    await act(() => result.current.fetch());
+
+    expect(client.getQueryState(gitQueries.workTree("/r/narrow").queryKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(gitQueries.branches("/r/narrow").queryKey)?.isInvalidated).toBe(false);
   });
 });

@@ -1,12 +1,13 @@
 import { QueryClient, type DefaultOptions } from "@tanstack/react-query";
-import { isClientError } from "../api/client";
+import { ShapeError, isClientError } from "../api/client";
 
 /**
- * Retry a failed read at most twice, and never on a 4xx: every retry of a Todoist-backed read
- * spends the sync rate limit (100 full syncs per 15 minutes).
+ * Retry a failed read at most twice, and never on a 4xx (every retry of a Todoist-backed read
+ * spends the sync rate limit, 100 full syncs per 15 minutes) or on a malformed answer, which
+ * asking again does not fix.
  */
 function retry(failureCount: number, error: unknown): boolean {
-  if (isClientError(error)) return false;
+  if (isClientError(error) || error instanceof ShapeError) return false;
   return failureCount < 2;
 }
 

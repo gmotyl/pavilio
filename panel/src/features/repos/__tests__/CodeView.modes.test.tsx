@@ -1,7 +1,7 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, type FetchHandler } from "../../../test-utils";
-import { calls, DrivenResizeObserver, MAIN, renderCode, urlParams } from "./codeHarness";
+import { calls, DrivenResizeObserver, MAIN, pushFrame, renderCode, urlParams } from "./codeHarness";
 
 const { frameListeners } = vi.hoisted(() => ({
   frameListeners: new Set<(frame: { type: string; [key: string]: unknown }) => void>(),
@@ -61,7 +61,7 @@ describe("CodeView modes", () => {
     await screen.findByTestId("ft-file-README.md");
 
     files = [...files, { path: "NEW.md", status: null }];
-    act(() => frameListeners.forEach((l) => l({ type: "git-change" })));
+    pushFrame({ type: "git-change" });
     await screen.findByTestId("ft-file-NEW.md");
   });
 
@@ -77,7 +77,7 @@ describe("CodeView modes", () => {
     await waitFor(() => expect(within(viewer).getByTestId("file-viewer-mode-code")).toHaveAttribute("aria-pressed", "true"));
 
     tooLarge = true;
-    act(() => frameListeners.forEach((l) => l({ type: "git-change" })));
+    pushFrame({ type: "git-change" });
     await waitFor(() =>
       expect(within(screen.getByTestId("file-viewer")).getByTestId("file-viewer-mode-diff")).toHaveAttribute("aria-pressed", "true"),
     );

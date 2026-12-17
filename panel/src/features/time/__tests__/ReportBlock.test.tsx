@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { ReportBlock } from "../ReportBlock";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference } from "../../../preferences/store";
@@ -46,7 +47,7 @@ describe("ReportBlock", () => {
   });
 
   it("renders three controls + Copy + Download buttons", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     expect(screen.getByTestId("time-report-period")).toBeInTheDocument();
@@ -57,11 +58,11 @@ describe("ReportBlock", () => {
   });
 
   it("format toggle updates preview from text to markdown", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
-    // Default format=text shows the note inline
-    expect(screen.getByText(/alpha/)).toBeInTheDocument();
+    // Default format=text shows the note inline (awaited: under load the answer lands later)
+    expect(await screen.findByText(/alpha/)).toBeInTheDocument();
 
     const formatSelect = screen.getByTestId("time-report-format") as HTMLSelectElement;
     fireEvent.change(formatSelect, { target: { value: "markdown" } });
@@ -71,7 +72,7 @@ describe("ReportBlock", () => {
   });
 
   it("detail toggle updates preview to daily rollup", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const detailSelect = screen.getByTestId("time-report-detail") as HTMLSelectElement;
@@ -82,7 +83,7 @@ describe("ReportBlock", () => {
   });
 
   it("persists prefs to the project's preferences", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const periodSelect = screen.getByTestId("time-report-period") as HTMLSelectElement;
@@ -104,7 +105,7 @@ describe("ReportBlock", () => {
       configurable: true,
     });
 
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     fireEvent.click(screen.getByTestId("time-report-copy"));
@@ -116,7 +117,7 @@ describe("ReportBlock", () => {
   });
 
   it("defaults to this-week when no prefs are stored", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const periodSelect = screen.getByTestId("time-report-period") as HTMLSelectElement;
@@ -125,7 +126,7 @@ describe("ReportBlock", () => {
 
   it("shows empty-state hint when range returns no entries", async () => {
     mockFetchEntries([]);
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     expect(screen.getByText(/No entries in/)).toBeInTheDocument();
@@ -137,7 +138,7 @@ describe("ReportBlock", () => {
     const revokeObjectURL = vi.fn();
     Object.assign(URL, { createObjectURL, revokeObjectURL });
 
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     // Track anchor creation
@@ -166,7 +167,7 @@ describe("ReportBlock", () => {
   });
 
   it("renders From/To date inputs and new presets", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
     expect(screen.getByTestId("time-report-from")).toBeInTheDocument();
     expect(screen.getByTestId("time-report-to")).toBeInTheDocument();
@@ -178,7 +179,7 @@ describe("ReportBlock", () => {
   });
 
   it("editing From flips period to custom and refetches with the new from date", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const fromInput = screen.getByTestId("time-report-from") as HTMLInputElement;
@@ -199,7 +200,7 @@ describe("ReportBlock", () => {
   });
 
   it("editing From past To pulls To up to keep from <= to", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const toInput = screen.getByTestId("time-report-to") as HTMLInputElement;
@@ -216,7 +217,7 @@ describe("ReportBlock", () => {
   });
 
   it("editing To before From pulls From down to keep from <= to", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const fromInput = screen.getByTestId("time-report-from") as HTMLInputElement;
@@ -232,8 +233,72 @@ describe("ReportBlock", () => {
     });
   });
 
+  /** Answer the first range read with the fixture and hold every later one until released. */
+  const holdLaterReads = () => {
+    let release: (entries: typeof FIXTURE_ENTRIES) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      release = (entries) => resolve({ ok: true, json: async () => ({ entries }) } as Response);
+    });
+    (global.fetch as ReturnType<typeof vi.fn>)
+      .mockReset()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ entries: FIXTURE_ENTRIES }) } as Response)
+      .mockReturnValue(pending);
+    return (entries: typeof FIXTURE_ENTRIES) => act(async () => release(entries));
+  };
+
+  it("changing the period keeps the previous entries visible until the new range arrives", async () => {
+    const release = holdLaterReads();
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    await waitFor(() => expect(screen.getByText(/alpha/)).toBeInTheDocument());
+
+    fireEvent.change(screen.getByTestId("time-report-period"), { target: { value: "last-week" } });
+    await waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2));
+
+    // The new range is still loading: the old entries stay, no empty-state flash.
+    expect(screen.getByText(/alpha/)).toBeInTheDocument();
+    expect(screen.queryByText(/No entries in/)).not.toBeInTheDocument();
+
+    await release([]);
+    await waitFor(() => expect(screen.getByText(/No entries in/)).toBeInTheDocument());
+    expect(screen.queryByText(/alpha/)).not.toBeInTheDocument();
+  });
+
+  it("Copy and Download are disabled while the previous range stands in, enabled once the new range lands", async () => {
+    const release = holdLaterReads();
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    await waitFor(() => expect(screen.getByText(/alpha/)).toBeInTheDocument());
+    expect(screen.getByTestId("time-report-copy")).toBeEnabled();
+    expect(screen.getByTestId("time-report-csv")).toBeEnabled();
+
+    fireEvent.change(screen.getByTestId("time-report-period"), { target: { value: "last-week" } });
+    await waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2));
+
+    // The old range's rows are on screen under the new range's label: exporting them would
+    // mislabel them, so neither export is offered until the new range answers.
+    expect(screen.getByText(/alpha/)).toBeInTheDocument();
+    expect(screen.getByTestId("time-report-copy")).toBeDisabled();
+    expect(screen.getByTestId("time-report-csv")).toBeDisabled();
+
+    await release([{ date: "2026-05-12", minutes: 15, note: "delta" }]);
+    await waitFor(() => expect(screen.getByText(/delta/)).toBeInTheDocument());
+    expect(screen.getByTestId("time-report-copy")).toBeEnabled();
+    expect(screen.getByTestId("time-report-csv")).toBeEnabled();
+  });
+
+  it("switching project never shows the previous project's entries", async () => {
+    holdLaterReads();
+    const { rerender } = renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    await waitFor(() => expect(screen.getByText(/alpha/)).toBeInTheDocument());
+
+    rerender(<ReportBlock project="contoso" projectLabel="Contoso" />);
+    await waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2));
+
+    expect(screen.queryByText(/alpha/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No entries in/)).toBeInTheDocument();
+  });
+
   it("labels year presets by the year, not as a month", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const periodSelect = screen.getByTestId("time-report-period") as HTMLSelectElement;

@@ -364,6 +364,33 @@ describe("GET /api/projects/:name/plans-tree — OpenSpec sources", () => {
     expect(res.body.sources.find((s: { id: string }) => s.id === "openspec:repo:pavilio")).toBeUndefined();
   });
 
+  it("flags a native linked repo the tree reads even while it lists no change", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    const repoPath = join(tmpRoot, "repos", "pavilio");
+    mkdirSync(join(repoPath, "openspec"), { recursive: true });
+    writeFileSync(
+      join(projectsDir, "contoso", "repos.json"),
+      JSON.stringify([{ name: "pavilio", path: repoPath, openspec: { mode: "native" } }]),
+    );
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    expect(res.body.sources.find((s: { id: string }) => s.id === "openspec:repo:pavilio")).toBeUndefined();
+    expect(res.body.readsLinkedRepos).toBe(true);
+  });
+
+  it("does not flag a project whose OpenSpec trees all lie under the project", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    const repoPath = join(tmpRoot, "repos", "pavilio");
+    seedChange(join(projectsDir, "contoso", "plans", "pavilio", "openspec"), "add-checkout");
+    writeFileSync(
+      join(projectsDir, "contoso", "repos.json"),
+      JSON.stringify([{ name: "pavilio", path: repoPath, openspec: { mode: "store" } }]),
+    );
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    expect(res.body.readsLinkedRepos).toBe(false);
+  });
+
   it("never reports the implicit project store as missing", async () => {
     seedFile(join(projectsDir, "contoso", "PROJECT.md"));
     const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");

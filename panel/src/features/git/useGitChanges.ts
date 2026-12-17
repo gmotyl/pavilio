@@ -1,12 +1,16 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, bodyError } from "../../lib/api/client";
 import { gitApi } from "../../lib/api/git";
-import { useWebSocket } from "../realtime/useWebSocket";
+import { gitQueries, gitRepoKey } from "../../lib/query/keys";
 
 export interface GitFile {
   status: string;
   path: string;
 }
+
+const NO_FILES: GitFile[] = [];
+const NO_BRANCHES: string[] = [];
 
 /** A git mutation that throws the server's `error` (or `fallback`) on a non-2xx answer. */
 async function mutate(send: () => Promise<unknown>, fallback: string): Promise<void> {
@@ -21,12 +25,24 @@ async function mutate(send: () => Promise<unknown>, fallback: string): Promise<v
  * Working-tree changes of one repo plus the stage / commit / push / checkout
  * actions on it. `repo` undefined targets the workspace repo. `branches: false`
  * skips the flat `gitApi.branches` list, for callers listing branches elsewhere.
+ *
+ * The reads live in the query cache (`gitQueries`), shared with every other view of the same
+ * checkout; the realtime bridge refreshes them on `git-change`, and a write here invalidates this
+ * repo's git reads (`gitRepoKey`) and no other's. A failed read keeps the last good answer.
+ * `refetchOnMount: "always"` re-reads them on every mount even within the 30 s freshness, for
+ * the /git page: an agent's edit emits only `file-change`, so a cached status could be stale.
  */
-export function useGitChanges(repo?: string, { branches: listBranches = true }: { branches?: boolean } = {}) {
-  const [files, setFiles] = useState<GitFile[]>([]);
-  const [branch, setBranch] = useState("");
-  const [branches, setBranches] = useState<string[]>([]);
-  const [suggestion, setSuggestion] = useState("");
+export function useGitChanges(
+  repo?: string,
+  { branches: listBranches = true, refetchOnMount }: { branches?: boolean; refetchOnMount?: "always" } = {},
+) {
+  const client = useQueryClient();
+  const onMount = refetchOnMount ? { refetchOnMount } : {};
+  const files = useQuery({ ...gitQueries.status(repo), ...onMount }).data ?? NO_FILES;
+  const branch = useQuery({ ...gitQueries.branch(repo), ...onMount }).data ?? "";
+  const suggestion = useQuery({ ...gitQueries.suggestMessage(repo), ...onMount }).data ?? "";
+  const listed = useQuery({ ...gitQueries.branches(repo), ...onMount, enabled: listBranches }).data?.branches;
+  const branches = listBranches && Array.isArray(listed) ? listed : NO_BRANCHES;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [commitMsg, setCommitMsg] = useState("");
   const [loading, setLoading] = useState("");
@@ -47,30 +63,8 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
     }
   };
 
-  const refresh = async () => {
-    // Shape-checked: the Code view mounts this with every checkout, so an odd answer must not throw.
-    // A non-2xx or unparsable answer reads as `null`; a network failure still rejects the refresh.
-    const orNull = (p: Promise<unknown>) =>
-      p.catch((e: unknown) => {
-        if (e instanceof ApiError || e instanceof SyntaxError) return null;
-        throw e;
-      });
-    const [status, head, suggest] = (await Promise.all([gitApi.status(repo), gitApi.branch(repo), gitApi.suggestMessage(repo)].map(orNull))) as [
-      unknown,
-      { branch?: unknown } | null,
-      { suggestion?: unknown } | null,
-    ];
-    if (Array.isArray(status)) setFiles(status);
-    if (typeof head?.branch === "string") setBranch(head.branch);
-    if (typeof suggest?.suggestion === "string") setSuggestion(suggest.suggestion);
-  };
-
-  const fetchBranches = async () => {
-    if (!listBranches) return;
-    try {
-      setBranches((await gitApi.branches(repo)).branches);
-    } catch {}
-  };
+  /** Refetch this repo's git reads (status, branch, suggestion, branches, log, …); never rejects. */
+  const refresh = () => client.invalidateQueries({ queryKey: gitRepoKey(repo) });
 
   /** `track` checks a remote branch out as a local tracking branch. */
   const checkout = (target: string, opts?: { track?: boolean }) =>
@@ -94,11 +88,11 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
                 setCheckoutError(bodyError(e.body) ?? "");
                 return;
               }
-              setBranch(data.branch);
+              // The switch shows at once; the refresh below confirms it.
+              client.setQueryData(gitQueries.branch(repo).queryKey, data.branch);
               // A stage/commit/push error belongs to the branch just left.
               setActionError("");
               await refresh();
-              await fetchBranches();
             } catch (e: any) {
               setCheckoutError(e.message || "Checkout failed");
             }
@@ -106,20 +100,6 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
           undefined,
         );
 
-  const { lastMessage } = useWebSocket();
-
-  useEffect(() => {
-    refresh().catch(() => {});
-    fetchBranches();
-  }, [repo]);
-
-  // A commit/push from anywhere leaves the list stale. Only git-change is
-  // honoured: sync-status fires on every tick and would refetch for nothing.
-  useEffect(() => {
-    if (lastMessage?.type !== "git-change") return;
-    refresh().catch(() => {});
-    fetchBranches();
-  }, [lastMessage]);
   useEffect(() => {
     setCommitMsg(suggestion);
   }, [suggestion]);
@@ -141,7 +121,7 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
         } catch (e: any) {
           setActionError(e.message || "Stage failed");
         }
-        await refresh().catch(() => {});
+        await refresh();
       },
       undefined,
     );
@@ -171,7 +151,7 @@ export function useGitChanges(repo?: string, { branches: listBranches = true }: 
             setActionError(e.message || "Push failed");
           }
         }
-        await refresh().catch(() => {});
+        await refresh();
         return true;
       },
       false,

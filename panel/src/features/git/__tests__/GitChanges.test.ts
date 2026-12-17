@@ -1,10 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
-import { renderHook, waitFor, act } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
+import { waitFor, act } from "@testing-library/react";
+import { renderHookWithQuery } from "../../../test-support/queryWrapper";
 import { statusLabel, statusColor } from "../GitChanges";
 import { useGitChanges } from "../useGitChanges";
 import { mockFetchResponses } from "../../../test-utils";
-
-vi.mock("../../realtime/useWebSocket", () => ({ useWebSocket: () => ({ lastMessage: null }) }));
 
 describe("statusLabel", () => {
   it.each([
@@ -38,7 +37,7 @@ describe("useGitChanges checkout", () => {
       "/api/git/branches": { current: "main", branches: ["main"] },
       "/api/git/checkout": { branch: "x" },
     });
-    const { result } = renderHook(() => useGitChanges("/r/repo"));
+    const { result } = renderHookWithQuery(() => useGitChanges("/r/repo"));
     await waitFor(() => expect(result.current.branch).toBe("main"));
     const checkoutBodies = () =>
       (mock.mock.calls as unknown as [string, RequestInit][])

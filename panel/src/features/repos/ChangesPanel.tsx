@@ -12,16 +12,16 @@ interface Props {
   onSwitch: (target: string, opts: { track: boolean }) => void;
   selected?: string | null;
   onOpen: (path: string) => void;
-  /** After a stage or commit: the tree's badges are stale. */
-  onChanged: () => void;
 }
 
 // Porcelain XY → one letter; untracked reads as U like the tree.
 const letter = (s: string) => (s === "??" ? "U" : s.charAt(0));
 
-/** Working-tree changes with stage, commit, push and branch checkout. */
-export default function ChangesPanel({ changes: g, branches, head, onSwitch, selected, onOpen, onChanged }: Props) {
-  const after = (p: Promise<unknown>) => p.then(onChanged);
+/**
+ * Working-tree changes with stage, commit, push and branch checkout. Each write refreshes the
+ * repo's git reads itself, the Code view's tree badges included.
+ */
+export default function ChangesPanel({ changes: g, branches, head, onSwitch, selected, onOpen }: Props) {
   const busy = !!g.loading;
 
   return (
@@ -66,7 +66,7 @@ export default function ChangesPanel({ changes: g, branches, head, onSwitch, sel
           type="button"
           data-testid="changes-stage-selected"
           disabled={g.selected.size === 0 || busy}
-          onClick={() => after(g.stageFiles([...g.selected]))}
+          onClick={() => void g.stageFiles([...g.selected])}
         >
           Stage selected ({g.selected.size})
         </button>
@@ -74,7 +74,7 @@ export default function ChangesPanel({ changes: g, branches, head, onSwitch, sel
           type="button"
           data-testid="changes-stage-all"
           disabled={g.files.length === 0 || busy}
-          onClick={() => after(g.stageFiles(g.files.map((f) => f.path)))}
+          onClick={() => void g.stageFiles(g.files.map((f) => f.path))}
         >
           Stage all
         </button>
@@ -87,10 +87,10 @@ export default function ChangesPanel({ changes: g, branches, head, onSwitch, sel
         onChange={(e) => g.setCommitMsg(e.target.value)}
       />
       <div className="cv-panel-actions">
-        <button type="button" data-testid="changes-commit" disabled={!g.commitMsg.trim() || busy} onClick={() => after(g.commit(false))}>
+        <button type="button" data-testid="changes-commit" disabled={!g.commitMsg.trim() || busy} onClick={() => void g.commit(false)}>
           Commit
         </button>
-        <button type="button" data-testid="changes-commit-push" disabled={!g.commitMsg.trim() || busy} onClick={() => after(g.commit(true))}>
+        <button type="button" data-testid="changes-commit-push" disabled={!g.commitMsg.trim() || busy} onClick={() => void g.commit(true)}>
           Commit &amp; Push
         </button>
       </div>

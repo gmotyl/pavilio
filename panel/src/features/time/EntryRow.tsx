@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { timeProjectKey } from "../../lib/query/keys";
 import { parseHHMM } from "./parseHHMM";
 
 export type ManualEntry = {
@@ -39,10 +41,12 @@ const textLinkClass = "text-sm hover:underline bg-transparent border-0 cursor-po
 type EntryRowProps = {
   project: string;
   entry: ManualEntry;
-  onChange: () => void;
 };
 
-export const EntryRow = ({ project, entry, onChange }: EntryRowProps) => {
+export const EntryRow = ({ project, entry }: EntryRowProps) => {
+  const queryClient = useQueryClient();
+  // A saved edit or delete changes the project's today list, its totals and any report range.
+  const refreshTimeReads = () => void queryClient.invalidateQueries({ queryKey: timeProjectKey(project) });
   const [mode, setMode] = useState<Mode>("idle");
   const [hhmm, setHhmm] = useState(toHHMM(entry.minutes));
   const [date, setDate] = useState(entry.date);
@@ -80,7 +84,7 @@ export const EntryRow = ({ project, entry, onChange }: EntryRowProps) => {
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       setMode("idle");
-      onChange();
+      refreshTimeReads();
     } catch {
       setError("Could not save");
     } finally {
@@ -98,7 +102,7 @@ export const EntryRow = ({ project, entry, onChange }: EntryRowProps) => {
       );
       if (!res.ok) throw new Error("HTTP " + res.status);
       setMode("idle");
-      onChange();
+      refreshTimeReads();
     } catch {
       setError("Could not delete");
     } finally {

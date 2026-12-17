@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { screen, fireEvent, act, waitFor, within } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 vi.mock("../../terminal/useAllTerminalSessions", () => ({
@@ -33,7 +34,7 @@ import { TimeTrackingProvider } from "../TimeTrackingProvider";
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function renderPage() {
-  return render(
+  return renderWithQuery(
     <TimeTrackingProvider>
       <MemoryRouter initialEntries={["/project/northwind/time"]}>
         <Routes>
@@ -112,6 +113,46 @@ describe("ProjectTimePage", () => {
     expect(screen.getByTestId("time-manual-entry-save")).toBeInTheDocument();
     expect(screen.getByTestId("time-reset-today")).toBeInTheDocument();
     expect(screen.getByTestId("time-report-period")).toBeInTheDocument();
+  });
+
+  it("time page requests today once", async () => {
+    vi.useRealTimers();
+    renderPage();
+    await waitFor(() => expect(screen.getByText("No entries yet.")).toBeInTheDocument());
+    const todayCalls = fetchMock.mock.calls.filter(
+      ([url]) => typeof url === "string" && url.startsWith("/api/time/today"),
+    );
+    expect(todayCalls).toHaveLength(1);
+  });
+
+  it("editing an entry refreshes today and the report", async () => {
+    vi.useRealTimers();
+    // The server's answers follow the stored entry: 90 minutes until the PATCH lands, then 45.
+    let minutes = 90;
+    const entry = () => ({ id: "a1", type: "manual", date: "2026-05-25", minutes, note: "PR review" });
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/time/entry/") && init?.method === "PATCH") {
+        minutes = JSON.parse(init.body as string).patch.minutes;
+        return { ok: true, json: async () => ({ entry: entry() }) };
+      }
+      if (url.startsWith("/api/time/today"))
+        return { ok: true, json: async () => ({ entries: [entry()], totals: { busyMinutes: 0, manualMinutes: minutes } }) };
+      if (url.startsWith("/api/time/range"))
+        return { ok: true, json: async () => ({ entries: [{ date: "2026-05-25", minutes, note: "PR review" }] }) };
+      return { ok: true, json: async () => ({}) };
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("1h 30m")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1 entry · 1:30/)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("time-entry-edit"));
+    // The manual entry form has a duration field of the same name: take the row's.
+    const row = within(screen.getByTestId("time-entry-edit-save").closest("form")!);
+    fireEvent.change(row.getByLabelText("Duration (HH:MM or minutes)"), { target: { value: "0:45" } });
+    fireEvent.click(screen.getByTestId("time-entry-edit-save"));
+
+    await waitFor(() => expect(screen.getByText("45m")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1 entry · 0:45/)).toBeInTheDocument());
   });
 
   it("refreshes EntriesList after the manual entry form saves", async () => {

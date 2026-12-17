@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import {
   formatReport,
   formatHHMM,
-  ReportEntry,
   ReportFormat,
   ReportDetail,
 } from "./reportFormatters";
@@ -10,6 +10,7 @@ import { rangeForPeriod, Period, DateRange } from "./periodRange";
 import { useProjectScopePreference } from "./useProjectScopePreference";
 import { copyToClipboard } from "../../lib/clipboard";
 import { preferences } from "../../preferences/declarations";
+import { timeQueries, type TimeRangeEntry } from "../../lib/query/keys";
 
 import type { TimeReportPrefs } from "../../preferences/declarations";
 
@@ -60,25 +61,36 @@ const underlineSelectStyle = {
 // on the warm-dark surface (otherwise a dark glyph on a dark background).
 const dateInputStyle = { ...underlineSelectStyle, colorScheme: "dark" } as const;
 
+const NO_ENTRIES: TimeRangeEntry[] = [];
+
 const textLinkClass =
-  "text-sm hover:underline bg-transparent border-0 cursor-pointer p-0";
+  "text-sm hover:underline bg-transparent border-0 cursor-pointer p-0 disabled:opacity-40 disabled:cursor-default disabled:no-underline";
 
 export function ReportBlock({
   project,
   projectLabel,
-  refreshKey,
 }: {
   project: string;
   projectLabel: string;
-  refreshKey?: number;
 }) {
   const [storedPrefs, setPrefs] = useProjectScopePreference(
     preferences.timeReport,
     project,
   );
   const prefs = useMemo(() => withDefaults(storedPrefs), [storedPrefs]);
-  const [entries, setEntries] = useState<ReportEntry[]>([]);
   const range = useMemo(() => rangeForPeriod(prefs.period, new Date()), [prefs.period]);
+  // The range's manual entries, cached per range; a time write invalidates every range of the
+  // project. Empty until the first answer, and after a first load that failed. While a new range
+  // of the same project loads, the previous range's entries stay (no "No entries" flash); another
+  // project's entries never stand in (`previousQuery` is the key the placeholder came from). Those
+  // stand-in rows belong to the old range but would be labelled with the new one, so Copy and
+  // Download stay disabled while they show (`isPlaceholderData`).
+  const { data, isPlaceholderData } = useQuery({
+    ...timeQueries.range(project, range.from, range.to),
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === project ? keepPreviousData(previous) : undefined,
+  });
+  const entries: TimeRangeEntry[] = data?.entries ?? NO_ENTRIES;
 
   /**
    * Change one field. The updater form, not the value form: two changes in one
@@ -97,22 +109,6 @@ export function ReportBlock({
     [setPrefs],
   );
 
-  useEffect(() => {
-    const url = `/api/time/range?project=${encodeURIComponent(project)}&from=${range.from}&to=${range.to}`;
-    let cancelled = false;
-    fetch(url)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((data: { entries?: ReportEntry[] }) => {
-        if (!cancelled) setEntries(data.entries ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project, range.from, range.to, refreshKey]);
-
   const label = periodLabel(prefs.period, range);
 
   const formatted = useMemo(
@@ -130,10 +126,12 @@ export function ReportBlock({
   const totalMinutes = entries.reduce((s, e) => s + e.minutes, 0);
 
   const onCopy = async () => {
+    if (isPlaceholderData) return;
     await copyToClipboard(formatted);
   };
 
   const onDownloadCSV = () => {
+    if (isPlaceholderData) return;
     const csv = formatReport({
       entries,
       format: "csv",
@@ -269,6 +267,7 @@ export function ReportBlock({
             type="button"
             data-testid="time-report-copy"
             onClick={onCopy}
+            disabled={isPlaceholderData}
             className={textLinkClass}
             style={{ color: "var(--accent)" }}
           >
@@ -278,6 +277,7 @@ export function ReportBlock({
             type="button"
             data-testid="time-report-csv"
             onClick={onDownloadCSV}
+            disabled={isPlaceholderData}
             className={textLinkClass}
             style={{ color: "var(--accent)" }}
           >
