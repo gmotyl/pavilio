@@ -24,7 +24,7 @@ export interface RealtimeFrameLike {
 }
 
 export type RealtimeListener = (frame: RealtimeFrameLike) => void;
-export type SubscribeRealtime = (listener: RealtimeListener) => () => void;
+type SubscribeRealtime = (listener: RealtimeListener) => () => void;
 
 /**
  * Project reads a file change can affect, by the key's third segment. The detail (and the list)

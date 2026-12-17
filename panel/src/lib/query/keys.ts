@@ -20,7 +20,7 @@ import { projectsApi } from "../api/projects";
 export const PUSH_FRESH = { staleTime: Infinity } as const;
 
 /** Timed read for pull requests: stale after 15 s (the window `usePrs` kept fresh before the cache). */
-export const PR_FRESH_MS = 15_000;
+const PR_FRESH_MS = 15_000;
 
 /**
  * How long a failed file-list load waits before the next try, by failure count: 2 s, 5 s, 10 s,
@@ -152,12 +152,17 @@ export const filesQueries = {
 };
 
 export const scriptsQueries = {
-  /** The workspace scripts; the body is left for the hook to validate, as it did before. */
+  /**
+   * The workspace scripts; the body is left for the hook to validate, as it did before.
+   * A timed read (the client default 30 s staleTime), not push-fresh: `scripts/scripts.json` lies
+   * at the workspace root, outside the watched projects root, so no frame ever invalidates this
+   * key. The hook re-read it on every ProjectView mount before the cache; going stale after 30 s
+   * lets a remount pick up an edit without refetching on every tab switch.
+   */
   list: () =>
     queryOptions({
       queryKey: ["scripts"] as const,
       queryFn: ({ signal }) => apiGet<unknown>("/api/scripts", { signal }),
-      ...PUSH_FRESH,
     }),
 };
 

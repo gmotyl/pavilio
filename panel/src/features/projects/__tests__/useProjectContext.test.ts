@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startRealtimeBridge, type RealtimeListener } from "../../../lib/query/realtimeBridge";
@@ -46,6 +47,16 @@ function fakeChannel() {
   };
 }
 
+/**
+ * Let the bridge flush, then let any refetch it started land: the bridge applies one tick's
+ * frames from a zero-delay timer, so a timer queued after the publishes runs after that flush,
+ * and an invalidation it made has already started its refetch by then.
+ */
+async function settle(client: QueryClient): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+}
+
 describe("useProjectContext", () => {
   it("context revisit sends no request", async () => {
     const first = renderHookWithQuery(() => useProjectContext("p"));
@@ -80,8 +91,7 @@ describe("useProjectContext", () => {
       await waitFor(() => expect(result.current.data).not.toBeNull());
       channel.publish({ type: "file-change", event: "change", path: "/ws/projects/p/notes/2026-12-17-a.md" });
       channel.publish({ type: "file-change", event: "change", path: "/ws/projects/q/CONTEXT.md" });
-      // Let the bridge flush and any refetch it started land before counting.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settle(client);
       expect(client.getQueryState(["projects", "p", "context"])?.isInvalidated).toBe(false);
       expect(callsTo("/api/projects/p/context")).toBe(1);
     } finally {

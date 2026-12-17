@@ -36,10 +36,16 @@ describe("query key factory", () => {
       projectsQueries.contextFile("p", "/ws/projects/p/CONTEXT.md"),
       filesQueries.index(),
       filesQueries.read("p/a.md"),
-      scriptsQueries.list(),
     ];
     for (const options of builders) expect(options.staleTime, String(options.queryKey)).toBe(PUSH_FRESH.staleTime);
     expect(PUSH_FRESH.staleTime).toBe(Infinity);
+  });
+
+  it("scripts is a timed read: no frame names scripts.json, so it takes the client default staleTime", () => {
+    const client = new QueryClient({ defaultOptions: queryDefaults });
+    const resolved = client.defaultQueryOptions(scriptsQueries.list());
+    expect(resolved.staleTime).not.toBe(Infinity);
+    expect(resolved.staleTime).toBe(30_000);
   });
 
   it("project keys keep projects apart", () => {
