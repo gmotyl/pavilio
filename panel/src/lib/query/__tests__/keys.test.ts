@@ -1,0 +1,89 @@
+import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { projectsApi } from "../../api/projects";
+import { filesQueries, projectsQueries, PUSH_FRESH, scriptsQueries } from "../keys";
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  // A fresh Response per call: a body can be read only once.
+  fetchMock.mockImplementation(async () => new Response("null", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Whether `prefix` is a prefix of `key`, the way `invalidateQueries({ queryKey })` matches. */
+function isPrefix(prefix: QueryKey, key: QueryKey): boolean {
+  return prefix.length <= key.length && prefix.every((part, i) => Object.is(part, key[i]));
+}
+
+describe("query key factory", () => {
+  it("push-fresh queries never go stale on their own", () => {
+    const builders = [
+      projectsQueries.list(),
+      projectsQueries.detail("p"),
+      projectsQueries.plans("p"),
+      projectsQueries.context("p"),
+      projectsQueries.wiki("p"),
+      projectsQueries.mockupsToday("p"),
+      filesQueries.index(),
+      filesQueries.read("p/a.md"),
+      scriptsQueries.list(),
+    ];
+    for (const options of builders) expect(options.staleTime, String(options.queryKey)).toBe(PUSH_FRESH.staleTime);
+    expect(PUSH_FRESH.staleTime).toBe(Infinity);
+  });
+
+  it("project keys keep projects apart", () => {
+    for (const read of ["detail", "plans", "context", "wiki", "mockupsToday"] as const) {
+      const a = projectsQueries[read]("a").queryKey;
+      const b = projectsQueries[read]("b").queryKey;
+      expect(a).not.toEqual(b);
+      expect(isPrefix(a, b)).toBe(false);
+      expect(isPrefix(b, a)).toBe(false);
+      // Every project read sits under its domain, so the bridge can invalidate by prefix.
+      expect(isPrefix(["projects", "a"], a)).toBe(true);
+    }
+    expect(projectsQueries.plans("a").queryKey).toEqual(["projects", "a", "plans"]);
+    expect(projectsQueries.list().queryKey).toEqual(["projects", "list"]);
+  });
+
+  it("files.read fetches /api/files/read/<path> as text with the query signal", async () => {
+    fetchMock.mockImplementation(async () => new Response("# Title", { status: 200 }));
+    const options = filesQueries.read("p/plans/a.md");
+    expect(options.queryKey).toEqual(["files", "read", "p/plans/a.md"]);
+
+    const client = new QueryClient();
+    const text = await client.fetchQuery(options);
+
+    expect(text).toBe("# Title");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/files/read/p/plans/a.md");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+
+    // The signal handed to `fetch` is the query's own: cancelling the query aborts the request.
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    const pending = client.fetchQuery({ ...filesQueries.read("p/b.md") }).catch(() => undefined);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const signal: AbortSignal = fetchMock.mock.calls[1][1].signal;
+    await client.cancelQueries({ queryKey: ["files", "read", "p/b.md"] });
+    expect(signal.aborted).toBe(true);
+    await pending;
+  });
+
+  it("projects.list calls projectsApi.list", async () => {
+    const list = vi.spyOn(projectsApi, "list").mockResolvedValue([]);
+    const client = new QueryClient();
+
+    await expect(client.fetchQuery(projectsQueries.list())).resolves.toEqual([]);
+
+    // Asserted so a spy that was never reached cannot pass silently.
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+});
