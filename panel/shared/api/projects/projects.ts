@@ -96,6 +96,11 @@ export interface RepoEntry {
   cloneable?: boolean;
   openspec?: { mode: "native" | "store"; root?: string };
   forge?: "github" | "gitlab";
+  /**
+   * repos.json `githubUser`: omitted when absent; a lowercase GitHub login when valid;
+   * `{ invalid: true }` when present but not a valid login (that path's PR routes must reject).
+   */
+  githubUser?: string | { invalid: true };
 }
 
 export interface Project {
