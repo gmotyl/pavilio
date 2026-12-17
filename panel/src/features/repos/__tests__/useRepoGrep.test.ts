@@ -75,9 +75,15 @@ describe("useRepoGrep", () => {
   });
 
   it("a failed search finds nothing", async () => {
-    stubFetch({ "/api/git/grep": () => jsonResponse({ error: "bad pattern" }, { status: 400 }) });
-    const { result } = renderHookWithQuery(() => useRepoGrep(REPO, "((", true));
+    // A pattern git refuses (exit 128) comes back as a 500; asking again would refuse it again.
+    const fetch = stubFetch({ "/api/git/grep": () => jsonResponse({ error: "bad pattern" }, { status: 500 }) });
+    // The production defaults, which retry a 5xx, without the backoff wait.
+    const client = new QueryClient({ defaultOptions: { queries: { ...queryDefaults.queries, retryDelay: 0 } } });
+    const { result } = renderHookWithQuery(() => useRepoGrep(REPO, "[foo", true), { client });
+    await waitFor(() => expect(grepCalls(fetch)).toHaveLength(1));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.results).toEqual([]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(grepCalls(fetch)).toHaveLength(1);
   });
 });

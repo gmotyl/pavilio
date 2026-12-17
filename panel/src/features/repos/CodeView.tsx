@@ -143,7 +143,8 @@ type Patch = { diff?: string; tooLarge?: true; size?: number; binary?: true };
  * A compare read's placeholder across a re-pin: while the read at a moved HEAD loads, the answer
  * of the same read at the previous HEAD stays shown, so the open file does not flash to its
  * loading line. Only when every other key segment (repo, base, path) is unchanged: another file
- * or another base never shows the previous one's answer.
+ * or another base never shows the previous one's answer. The diff and the file each keep their
+ * own placeholder, so for a moment the two shown may come from different HEADs.
  */
 function keepAcrossRePin(key: readonly unknown[], headAt: number) {
   return <T,>(prev: T | undefined, prevQuery?: { queryKey: readonly unknown[] }): T | undefined => {

@@ -416,8 +416,9 @@ export const gitQueries = {
     }),
   /**
    * `git grep` of the working tree for `q`, each result tagged with the repo it came from. A timed
-   * read: repeating a search within 30 s asks nothing. A failure (e.g. a pattern git refuses)
-   * fails the read; the caller decides what to show for it.
+   * read: repeating a search within 30 s asks nothing. A failure (e.g. a pattern git refuses,
+   * answered as a 500) fails the read at once, never retried: asking again gets the same refusal.
+   * The caller decides what to show for it.
    */
   grep: (repo: string, q: string) =>
     queryOptions({
@@ -426,6 +427,7 @@ export const gitQueries = {
         const results: unknown = await gitApi.grep(repo, q, { signal });
         return Array.isArray(results) ? (results as GrepResult[]).map((r) => ({ ...r, project: repo })) : [];
       },
+      retry: false,
     }),
   /**
    * A repo's checkouts, main first. Never fails: a failed or empty listing reads as the main
