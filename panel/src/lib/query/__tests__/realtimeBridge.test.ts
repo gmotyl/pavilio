@@ -349,6 +349,68 @@ describe("realtime bridge", () => {
     for (const u of unsubscribes) u();
   });
 
+  /**
+   * An active push-fresh read of `p/wiki/a.md` whose first fetch is held open: the first call
+   * resolves only when the test says so, with the content as it was before the change.
+   */
+  function firstLoadInFlight() {
+    const client = testQueryClient();
+    let releaseFirst!: (content: string) => void;
+    const queryFn = vi
+      .fn<() => Promise<string>>()
+      .mockImplementationOnce(() => new Promise<string>((resolve) => (releaseFirst = resolve)))
+      .mockImplementation(async () => "new");
+    const observer = new QueryObserver(client, {
+      queryKey: filesQueries.read("p/wiki/a.md").queryKey,
+      queryFn,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    return { client, queryFn, observer, unsubscribe, channel, release: (content: string) => releaseFirst(content) };
+  }
+
+  // TanStack does not restart a first fetch on invalidation (there is no data to keep), so its
+  // pre-change response would otherwise settle as fresh and stay until another frame.
+  it("a frame during a first load refetches after it settles", async () => {
+    const { queryFn, observer, unsubscribe, channel, release } = firstLoadInFlight();
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/wiki/a.md" });
+    await settle();
+    release("old");
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("new"));
+    expect(observer.getCurrentResult().isFetching).toBe(false);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
+  it("a reconnect during a first load refetches after it settles", async () => {
+    const { queryFn, observer, unsubscribe, channel, release } = firstLoadInFlight();
+    channel.publish({ type: "realtime-reconnect" });
+    await settle();
+    release("old");
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("new"));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
+  it("stop before a first load settles queues no follow-up", async () => {
+    const { client, queryFn, observer, unsubscribe, channel, release } = firstLoadInFlight();
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/wiki/a.md" });
+    await settle();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    stop?.();
+    stop = undefined;
+    release("old");
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("old"));
+    await settle();
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
   it("a StrictMode double mount applies each frame once", async () => {
     const channel = fakeChannel();
     const { client, wrapper } = queryWrapper(testQueryClient());

@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useQueryClient, type InvalidateQueryFilters, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 /**
@@ -145,35 +145,58 @@ function addFrame(pending: Pending, frame: RealtimeFrameLike): boolean {
   }
 }
 
-function flush(client: QueryClient, pending: Pending): void {
-  if (pending.all) {
-    void client.invalidateQueries();
-    return;
-  }
+function flush(client: QueryClient, pending: Pending, live: () => boolean): void {
   const paths = [...pending.paths];
-  void client.invalidateQueries({
-    predicate: ({ queryKey }) =>
-      pending.domains.has(queryKey[0] as string) || paths.some((path) => staleAfterFileChange(queryKey, path)),
-  });
+  const filters: InvalidateQueryFilters = pending.all
+    ? {}
+    : {
+        predicate: ({ queryKey }) =>
+          pending.domains.has(queryKey[0] as string) || paths.some((path) => staleAfterFileChange(queryKey, path)),
+      };
+  // TanStack does not restart a first fetch on invalidation: with no data yet, `Query.fetch`
+  // reuses the in-flight request instead of cancelling it, and that request's success clears
+  // `isInvalidated`. If it read the file before this change, a push-fresh read would keep the old
+  // content until another frame. So each such first load gets one follow-up invalidation once it
+  // settles; it is not a flush, so it queues none of its own.
+  const firstLoads = client
+    .getQueryCache()
+    .findAll(filters)
+    .filter((query) => query.state.fetchStatus === "fetching" && query.state.data === undefined)
+    .map((query) => ({ query, inFlight: query.promise }));
+  void client.invalidateQueries(filters);
+  for (const { query, inFlight } of firstLoads) {
+    if (!inFlight) continue;
+    void inFlight
+      .catch(() => undefined)
+      .then(() => {
+        // Not after `stop()`, nor once the query has left the cache. The default refetchType
+        // ('active') leaves a query nobody observes any more just marked stale.
+        if (!live() || client.getQueryCache().get(query.queryHash) !== query) return;
+        void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      });
+  }
 }
 
 /**
  * Start applying realtime frames to `client`, batched per tick. Returns the stop function, which
- * also drops a flush still pending.
+ * also drops a flush still pending and any follow-up still waiting on a first load.
  */
 export function startRealtimeBridge(client: QueryClient, subscribe: SubscribeRealtime): () => void {
   let pending = emptyPending();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const live = () => !stopped;
   const unsubscribe = subscribe((frame) => {
     if (!addFrame(pending, frame) || timer !== undefined) return;
     timer = setTimeout(() => {
       timer = undefined;
       const batch = pending;
       pending = emptyPending();
-      flush(client, batch);
+      flush(client, batch, live);
     }, 0);
   });
   return () => {
+    stopped = true;
     unsubscribe();
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
