@@ -77,7 +77,11 @@ export function useProjectBusyTracker(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ project: projectName, entry }),
       })
-        .then(() => queryClient.invalidateQueries({ queryKey: timeProjectKey(projectName) }))
+        .then((r) => {
+          // A refused append wrote nothing: there is nothing new to read.
+          if (r.ok) return queryClient.invalidateQueries({ queryKey: timeProjectKey(projectName) });
+          console.warn("[time] busy_block POST failed", r.status);
+        })
         .catch((err) => {
           console.warn("[time] busy_block POST failed", err);
         });
@@ -95,11 +99,15 @@ export function useProjectBusyTracker(
       ts: now.toISOString(),
     };
     try {
-      await fetch("/api/time/append", {
+      const r = await fetch("/api/time/append", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ project: projectName, entry }),
       });
+      if (!r.ok) {
+        console.warn("[time] reset POST failed", r.status);
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: timeProjectKey(projectName) });
     } catch (err) {
       console.warn("[time] reset POST failed", err);

@@ -1,9 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import {
   formatReport,
   formatHHMM,
-  ReportEntry,
   ReportFormat,
   ReportDetail,
 } from "./reportFormatters";
@@ -11,7 +10,7 @@ import { rangeForPeriod, Period, DateRange } from "./periodRange";
 import { useProjectScopePreference } from "./useProjectScopePreference";
 import { copyToClipboard } from "../../lib/clipboard";
 import { preferences } from "../../preferences/declarations";
-import { timeQueries } from "../../lib/query/keys";
+import { timeQueries, type TimeRangeEntry } from "../../lib/query/keys";
 
 import type { TimeReportPrefs } from "../../preferences/declarations";
 
@@ -62,7 +61,7 @@ const underlineSelectStyle = {
 // on the warm-dark surface (otherwise a dark glyph on a dark background).
 const dateInputStyle = { ...underlineSelectStyle, colorScheme: "dark" } as const;
 
-const NO_ENTRIES: ReportEntry[] = [];
+const NO_ENTRIES: TimeRangeEntry[] = [];
 
 const textLinkClass =
   "text-sm hover:underline bg-transparent border-0 cursor-pointer p-0";
@@ -81,9 +80,15 @@ export function ReportBlock({
   const prefs = useMemo(() => withDefaults(storedPrefs), [storedPrefs]);
   const range = useMemo(() => rangeForPeriod(prefs.period, new Date()), [prefs.period]);
   // The range's manual entries, cached per range; a time write invalidates every range of the
-  // project. Empty until the first answer, and after a first load that failed.
-  const { data } = useQuery(timeQueries.range(project, range.from, range.to));
-  const entries: ReportEntry[] = data?.entries ?? NO_ENTRIES;
+  // project. Empty until the first answer, and after a first load that failed. While a new range
+  // of the same project loads, the previous range's entries stay (no "No entries" flash); another
+  // project's entries never stand in (`previousQuery` is the key the placeholder came from).
+  const { data } = useQuery({
+    ...timeQueries.range(project, range.from, range.to),
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === project ? keepPreviousData(previous) : undefined,
+  });
+  const entries: TimeRangeEntry[] = data?.entries ?? NO_ENTRIES;
 
   /**
    * Change one field. The updater form, not the value form: two changes in one

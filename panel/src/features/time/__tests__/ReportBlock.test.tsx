@@ -61,8 +61,8 @@ describe("ReportBlock", () => {
     renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
-    // Default format=text shows the note inline
-    expect(screen.getByText(/alpha/)).toBeInTheDocument();
+    // Default format=text shows the note inline (awaited: under load the answer lands later)
+    expect(await screen.findByText(/alpha/)).toBeInTheDocument();
 
     const formatSelect = screen.getByTestId("time-report-format") as HTMLSelectElement;
     fireEvent.change(formatSelect, { target: { value: "markdown" } });
@@ -231,6 +231,48 @@ describe("ReportBlock", () => {
         to: "2026-02-01",
       });
     });
+  });
+
+  /** Answer the first range read with the fixture and hold every later one until released. */
+  const holdLaterReads = () => {
+    let release: (entries: typeof FIXTURE_ENTRIES) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      release = (entries) => resolve({ ok: true, json: async () => ({ entries }) } as Response);
+    });
+    (global.fetch as ReturnType<typeof vi.fn>)
+      .mockReset()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ entries: FIXTURE_ENTRIES }) } as Response)
+      .mockReturnValue(pending);
+    return (entries: typeof FIXTURE_ENTRIES) => act(async () => release(entries));
+  };
+
+  it("changing the period keeps the previous entries visible until the new range arrives", async () => {
+    const release = holdLaterReads();
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    await waitFor(() => expect(screen.getByText(/alpha/)).toBeInTheDocument());
+
+    fireEvent.change(screen.getByTestId("time-report-period"), { target: { value: "last-week" } });
+    await waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2));
+
+    // The new range is still loading: the old entries stay, no empty-state flash.
+    expect(screen.getByText(/alpha/)).toBeInTheDocument();
+    expect(screen.queryByText(/No entries in/)).not.toBeInTheDocument();
+
+    await release([]);
+    await waitFor(() => expect(screen.getByText(/No entries in/)).toBeInTheDocument());
+    expect(screen.queryByText(/alpha/)).not.toBeInTheDocument();
+  });
+
+  it("switching project never shows the previous project's entries", async () => {
+    holdLaterReads();
+    const { rerender } = renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    await waitFor(() => expect(screen.getByText(/alpha/)).toBeInTheDocument());
+
+    rerender(<ReportBlock project="contoso" projectLabel="Contoso" />);
+    await waitFor(() => expect((global.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2));
+
+    expect(screen.queryByText(/alpha/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No entries in/)).toBeInTheDocument();
   });
 
   it("labels year presets by the year, not as a month", async () => {

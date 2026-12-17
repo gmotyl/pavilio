@@ -9,11 +9,10 @@
  * No DOM, no React, no IO. Pure functions only.
  */
 
-export type ReportEntry = {
-  date: string;
-  minutes: number;
-  note?: string;
-};
+import type { TimeRangeEntry } from "../../lib/query/keys";
+
+/** One manual entry as the report lists it: the range read's entry, so there is one definition. */
+export type ReportEntry = TimeRangeEntry;
 
 export type ReportFormat = "text" | "markdown" | "csv";
 export type ReportDetail = "detailed" | "daily";

@@ -159,6 +159,41 @@ describe("useProjectBusyTracker", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["time", "northwind"] });
   });
 
+  it("a failed busy_block append does not invalidate time reads", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    setSessions([{ id: "s1", project: "northwind" }]);
+    setAggregateState("idle");
+    const { client, rerender } = renderHookWithQuery(() => useProjectBusyTracker("northwind"));
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    setAggregateState("busy");
+    act(() => {
+      rerender();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    setAggregateState("idle");
+    act(() => {
+      rerender();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/time/append")).toBe(true);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("a failed reset append does not invalidate time reads", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    const { client, result } = renderHookWithQuery(() => useProjectBusyTracker("northwind"));
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await act(async () => {
+      await result.current.resetToday();
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/time/append")).toBe(true);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it("resetToday clears local minutes and POSTs an audit row", async () => {
     setSessions([{ id: "s1", project: "northwind" }]);
     setAggregateState("idle");
