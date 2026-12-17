@@ -403,9 +403,12 @@ describe("importing mockups", () => {
       target: { files: [new File(["x"], "Frame 12.png"), new File(["y"], "Frame 13.png")] },
     });
     expect(await screen.findByTestId("mockup-import-dialog")).toBeTruthy();
+    // Import is held until the server's date is known (here: a non-date answer, so the placeholder).
+    const confirm = screen.getByTestId("mockup-import-confirm") as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId("mockup-import-confirm"));
+      fireEvent.click(confirm);
     });
 
     await waitFor(() =>

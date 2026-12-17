@@ -1,7 +1,10 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ApiError, bodyError } from "../../lib/api/client";
 import { projectsApi } from "../../lib/api/projects";
+import { projectsQueries } from "../../lib/query/keys";
 import { alerts } from "../alerts/store";
+import { refreshFileIndex } from "../explorer/useFileIndex";
 import {
   MOCKUP_MAX_BYTES,
   MOCKUP_MAX_FILES,
@@ -54,18 +57,21 @@ function basename(name: string) {
 }
 
 /**
- * The server's local date (`YYYY-MM-DD`), which it prefixes every import
- * with; null when it cannot be had. The browser's own date is never a stand-in:
- * from another time zone it names a file that will not be saved.
+ * The server's local date (`YYYY-MM-DD`) a `/mockups/today` answer names, which the server
+ * prefixes every import with; null when it names none. The browser's own date is never a
+ * stand-in: from another time zone it names a file that will not be saved.
  */
-async function fetchServerDate(project: string, signal?: AbortSignal): Promise<string | null> {
-  try {
-    const date: unknown = (await projectsApi.mockupsToday(project, { signal })).date;
-    return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
-  } catch {
-    return null;
-  }
+function serverDateOf(answer: { date?: unknown } | undefined): string | null {
+  const date = answer?.date;
+  return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
 }
+
+/**
+ * The dialog's read of the server's date: never retried (a failure shows the placeholder at once
+ * and the import goes ahead), and re-read on every dialog open, since a date cached before the
+ * server's midnight would name every import wrongly until the confirm-time re-check caught it.
+ */
+const DATE_READ = { retry: false, refetchOnMount: "always" } as const;
 
 const canPreview = () => typeof URL.createObjectURL === "function";
 
@@ -116,19 +122,17 @@ export function useMockupImport({
   // Synchronous twin of `submitting`: two clicks in one frame send one import.
   const submittingRef = useRef(false);
   const inspectAbort = useRef<AbortController | null>(null);
-  // undefined while the first answer is pending, null if it never came.
-  const [serverDate, setServerDate] = useState<string | null | undefined>(undefined);
+  const queryClient = useQueryClient();
 
   // The server prefixes imports with ITS local date. Import waits for it
   // (briefly); without it the dialog shows no date rather than a guessed one,
-  // and the saved names still come back from the import itself.
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetchServerDate(project, controller.signal).then((date) => {
-      if (!controller.signal.aborted) setServerDate(date);
-    });
-    return () => controller.abort();
-  }, [project]);
+  // and the saved names still come back from the import itself. Read through
+  // the cache with its signal, so a closed dialog aborts the read.
+  const today = useQuery({ ...projectsQueries.mockupsToday(project), ...DATE_READ });
+  // undefined while the first answer is pending, null if it never came (or the
+  // latest read of it failed).
+  const serverDate: string | null | undefined =
+    today.status === "pending" ? undefined : today.status === "error" ? null : serverDateOf(today.data);
   const datePending = serverDate === undefined;
   /** `YYYY-MM-DD-`, or null when the server's date is not known. */
   const prefix = serverDate ? `${serverDate}-` : null;
@@ -201,8 +205,10 @@ export function useMockupImport({
       // failed re-check drops the shown date to the placeholder — it can no
       // longer be vouched for — and the import goes ahead, its saved names
       // coming back in the answer, as when the date never arrived at all.
-      const latest = await fetchServerDate(project);
-      setServerDate(latest);
+      // The re-check lands in the cache, so a failed one drops the shown date too.
+      const latest = await queryClient
+        .fetchQuery({ ...projectsQueries.mockupsToday(project), ...DATE_READ, staleTime: 0 })
+        .then(serverDateOf, () => null);
       if (latest && serverDate && latest !== serverDate) {
         alerts.warning("The date changed", {
           detail: `Imports are now named ${latest}-… — check the names and import again.`,
@@ -236,6 +242,9 @@ export function useMockupImport({
           { detail: failed.map((f) => `${f.name}: ${f.error ?? "failed"}`).join("; ") },
         );
       }
+      // The Mockups list is drawn from the file index: refresh it now rather than
+      // wait for the watcher's file-change.
+      void refreshFileIndex(queryClient);
       onImported(data.files.filter((f) => f.ok).map((f) => f.relativePath));
     } catch (err) {
       alerts.error("Mockup import failed", { detail: (err as Error).message });
@@ -243,7 +252,7 @@ export function useMockupImport({
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [base, slugs, project, onImported, serverDate]);
+  }, [base, slugs, project, onImported, serverDate, queryClient]);
 
   return { rows, acceptedCount, setSlug, submit, submitting, prefix, datePending };
 }

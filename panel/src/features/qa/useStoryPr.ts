@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import type { PrState, PullRequest, Unavailable } from "../../../server/lib/prs/provider";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef } from "react";
+import type { Unavailable } from "../../../server/lib/prs/provider";
+import { ApiError } from "../../lib/api/client";
+import { prsQueries, type OnePr } from "../../lib/query/keys";
 import { explainable } from "../projects/runPrompt";
 
 /** What a story's frontmatter says about its PR; the QA tab's story PR header is drawn from it. */
@@ -54,7 +57,7 @@ export function storyPrOf(filePath: string, content: string): StoryPr | null {
   };
 }
 
-export type StoryPrData = PullRequest & { state: PrState };
+export type StoryPrData = OnePr;
 
 /**
  * Why the header has no live PR: the provider's reasons, the repo is not linked
@@ -88,61 +91,61 @@ function isUnavailable(reason: unknown): reason is Unavailable {
 }
 
 type Failure = { problem: StoryPrProblem; host: string | null };
-/** A finished `/api/prs/one` fetch, tagged with the story key it answers. */
-type Result = { key: string; pr: StoryPrData | null; problem: StoryPrProblem | null; host: string | null };
 
-async function failureOf(res: Response): Promise<Failure> {
-  const body = (await res.json().catch(() => null)) as { unavailable?: unknown; error?: unknown; host?: unknown } | null;
-  if (res.status === 404) {
+/** What a failed `/api/prs/one` read says: its 404 reason, or the forge reason a 502 names. */
+function failureOf(error: unknown): Failure {
+  if (!(error instanceof ApiError)) return { problem: "failed", host: null };
+  const body = (error.body !== null && typeof error.body === "object" ? error.body : {}) as {
+    unavailable?: unknown;
+    error?: unknown;
+    host?: unknown;
+  };
+  if (error.status === 404) {
     // `/api/prs/one` 404s for two reasons; its `error` tells them apart.
-    if (body?.error === "Repo not found") return { problem: "unlinked", host: null };
-    if (body?.error === "Project not found") return { problem: "project-missing", host: null };
+    if (body.error === "Repo not found") return { problem: "unlinked", host: null };
+    if (body.error === "Project not found") return { problem: "project-missing", host: null };
     return { problem: "failed", host: null };
   }
-  const reason = body?.unavailable;
-  const host = typeof body?.host === "string" && body.host ? body.host : null;
-  return isUnavailable(reason) ? { problem: reason, host } : { problem: "failed", host: null };
+  const host = typeof body.host === "string" && body.host ? body.host : null;
+  return isUnavailable(body.unavailable) ? { problem: body.unavailable, host } : { problem: "failed", host: null };
 }
 
-/** The PR a story names, live from `/api/prs/one`; fetched on open and on `refresh`. */
+/**
+ * The PR a story names, live from `/api/prs/one` through the query cache (fresh for 15 s, so a
+ * remounted header asks nothing); `refresh` refetches past the server's cache. A switch to
+ * another story, or an unmount, aborts the read it leaves behind through the query signal.
+ */
 export function useStoryPr(project: string, repo: string, number: number): StoryPrStatus {
-  const key = `${project}/${repo}#${number}`;
-  // Tagged with its key: a switch to another story must not show the previous PR.
-  const [result, setResult] = useState<Result | null>(null);
-  const [loading, setLoading] = useState(true);
-  // ↻ presses, tagged like the result: a refresh of one story must not make the next one's first load fresh.
-  const [refreshes, setRefreshes] = useState<{ key: string; n: number }>({ key, n: 0 });
-  const fresh = refreshes.key === key ? refreshes.n : 0;
-
-  useEffect(() => {
-    let cancelled = false;
-    // A switch, a ↻ or an unmount leaves this request behind: stop it rather than let it run on.
-    const ctrl = new AbortController();
-    setLoading(true);
-    const qs = new URLSearchParams({ project, repo, number: String(number) });
-    if (fresh > 0) qs.set("fresh", "1");
-    fetch(`/api/prs/one?${qs}`, { signal: ctrl.signal })
-      .then(async (res) =>
-        res.ok
-          ? { pr: (await res.json()) as StoryPrData, problem: null, host: null }
-          : { pr: null, ...(await failureOf(res)) },
-      )
-      .catch(() => ({ pr: null, problem: "failed" as const, host: null }))
-      .then((r) => {
-        if (cancelled) return;
-        setResult({ key, ...r });
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      ctrl.abort();
-    };
-  }, [key, project, repo, number, fresh]);
-
-  const refresh = useCallback(
-    () => setRefreshes((r) => ({ key, n: (r.key === key ? r.n : 0) + 1 })),
-    [key],
+  const client = useQueryClient();
+  // Set by ↻ and taken by the next fetch of this hook's query: that one read sends `fresh=1`,
+  // and its answer lands under the same key. A later refetch (a revisit, a push) is plain again.
+  const freshNext = useRef(false);
+  const takeFresh = useCallback(() => {
+    const fresh = freshNext.current;
+    freshNext.current = false;
+    return fresh;
+  }, []);
+  const { data, error, status, isFetching, refetch } = useQuery(
+    prsQueries.one(project, repo, number, { takeFresh }),
   );
-  const current = result?.key === key ? result : null;
-  return { pr: current?.pr ?? null, problem: current?.problem ?? null, host: current?.host ?? null, loading, refresh };
+
+  const refresh = useCallback(() => {
+    void (async () => {
+      // A read already in flight would absorb the refetch and leave the flag for a later one:
+      // stop it first, so ↻ always starts the fresh read.
+      await client.cancelQueries({ queryKey: prsQueries.one(project, repo, number).queryKey, exact: true });
+      freshNext.current = true;
+      await refetch();
+    })();
+  }, [client, project, repo, number, refetch]);
+
+  // A failed refetch keeps the last PR as `data`; the header shows the failure, as it did before.
+  const failure = status === "error" ? failureOf(error) : null;
+  return {
+    pr: status === "success" ? data : null,
+    problem: failure?.problem ?? null,
+    host: failure?.host ?? null,
+    loading: isFetching,
+    refresh,
+  };
 }

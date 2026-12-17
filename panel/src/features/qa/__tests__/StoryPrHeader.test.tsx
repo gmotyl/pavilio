@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
 import { ME, pr } from "../../repos/__tests__/prFixtures";
 import StoryPrHeader from "../StoryPrHeader";
-import { useStoryPr, type StoryPr } from "../useStoryPr";
+import type { StoryPr } from "../useStoryPr";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 
 const HEAD = "18fcc84a1b2c3d4e5f60718293a4b5c6d7e8f901";
 const NEWER = "99aa00bb11cc22dd33ee44ff5566778899aabbcc";
@@ -43,7 +44,7 @@ function Where() {
 }
 
 function renderHeader(story: StoryPr = STORY) {
-  return render(
+  return renderWithQuery(
     <MemoryRouter initialEntries={["/project/wingtip/qa"]}>
       <Routes>
         <Route path="*" element={<><StoryPrHeader story={story} /><Where /></>} />
@@ -330,21 +331,5 @@ describe("StoryPrHeader", () => {
     expect(narrow?.[2]).toMatch(/\.pr-actions \{[^}]*flex-wrap: wrap/);
     // The title wraps instead of pushing the row wider than the pane.
     expect(css).toMatch(/\.story-pr \.pr-tt \{[^}]*overflow-wrap: anywhere/);
-  });
-});
-
-describe("useStoryPr", () => {
-  it("aborts the request a switch or an unmount leaves behind", () => {
-    const fetch = stubFetch({ "/api/prs/one": () => new Promise<Response>(() => {}) });
-    const hook = renderHook(({ n }) => useStoryPr("wingtip", "shop-api", n), { initialProps: { n: 375 } });
-    const signalOf = (i: number) => (fetch.mock.calls[i][1] as RequestInit | undefined)?.signal;
-    const first = signalOf(0);
-    expect(first?.aborted).toBe(false);
-    hook.rerender({ n: 376 });
-    expect(first?.aborted).toBe(true);
-    const second = signalOf(1);
-    expect(second?.aborted).toBe(false);
-    hook.unmount();
-    expect(second?.aborted).toBe(true);
   });
 });

@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import type { PrState, PullRequest } from "../../../server/lib/prs/provider";
 import { apiGet, isClientError } from "../api/client";
 import { projectsApi } from "../api/projects";
 
@@ -157,5 +158,33 @@ export const scriptsQueries = {
       queryKey: ["scripts"] as const,
       queryFn: ({ signal }) => apiGet<unknown>("/api/scripts", { signal }),
       ...PUSH_FRESH,
+    }),
+};
+
+/** `GET /api/prs/one`: one PR with its state, as the server sends it. */
+export type OnePr = PullRequest & { state: PrState };
+
+/**
+ * Pull requests, keyed under their project: `["prs", p]` reaches every PR read of a project.
+ * Timed reads (`PR_FRESH_MS`): no push names a PR change.
+ */
+export const prsQueries = {
+  /**
+   * One PR of a linked repo. The repo is in the key (two linked repos can both have a #n).
+   * `takeFresh`, when given, is asked once per fetch whether this one should bypass the server's
+   * PR cache (`fresh=1`): a hook sets its flag and refetches, and the answer lands under the same
+   * key. Not retried: a 502 names a missing or unauthenticated forge CLI, which asking again
+   * does not fix, and a 404 names an unlinked repo or a gone project.
+   */
+  one: (p: string, repo: string, n: number, { takeFresh }: { takeFresh?: () => boolean } = {}) =>
+    queryOptions({
+      queryKey: ["prs", p, "one", repo, n] as const,
+      queryFn: ({ signal }) => {
+        const qs = new URLSearchParams({ project: p, repo, number: String(n) });
+        if (takeFresh?.()) qs.set("fresh", "1");
+        return apiGet<OnePr>(`/api/prs/one?${qs}`, { signal });
+      },
+      staleTime: PR_FRESH_MS,
+      retry: false,
     }),
 };

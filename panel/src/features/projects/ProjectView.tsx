@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
-import { refreshFileIndex, useFileIndex } from "../explorer/useFileIndex";
+import { useFileIndex } from "../explorer/useFileIndex";
 import ReposTab from "../repos/ReposTab";
 import FileViewer from "./FileViewer";
 import SectionFilesList, { visibleSectionRows } from "./SectionFilesList";
@@ -133,8 +133,8 @@ export default function ProjectView() {
   const closeImport = useCallback(() => setImportBatch(null), []);
   const onImported = useCallback(
     (relativePaths: string[]) => {
+      // The import refreshed the file index itself (useMockupImport).
       setImportBatch(null);
-      refreshFileIndex();
       if (relativePaths[0]) setSelectedFile(relativePaths[0]);
     },
     [setSelectedFile],

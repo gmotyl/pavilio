@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { jsonResponse, stubFetch } from "../../../test-utils";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 
 vi.mock("../../markdown/MarkdownRenderer", () => ({
   default: ({ content }: { content: string }) => (
@@ -148,8 +149,9 @@ describe("FileViewer story PR header", () => {
     "",
   ].join("\n");
 
+  // The header reads its PR through the query cache.
   const view = (filePath: string, content: string) =>
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <FileViewer filePath={filePath} content={content} absolutePath="" loading={false} />
       </MemoryRouter>,

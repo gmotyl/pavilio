@@ -213,7 +213,8 @@ describe("ProjectView — archived project", () => {
     listed = true;
     renderAt(`/project/${NAME}`);
     await waitFor(() => expect(tabLink(`/project/${NAME}/iterm`)).not.toBeNull());
-    expect(tabLink(`/project/${NAME}/todo`)).not.toBeNull();
+    // The Todo tab waits for the live list, which may answer after the detail.
+    await waitFor(() => expect(tabLink(`/project/${NAME}/todo`)).not.toBeNull());
   });
 
   it("an unlisted, unarchived name offers no Todo tab (the page would stay empty)", async () => {
