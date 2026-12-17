@@ -705,6 +705,63 @@ describe("ReviewView", () => {
     expect(screen.queryByTestId("review-stale-note")).toBeNull();
   });
 
+  it("a background retarget never moves comments onto the viewed diff", async () => {
+    const client = testQueryClient();
+    const B1 = "b".repeat(40);
+    const B2 = "c".repeat(40);
+    let base = B1;
+    // Same head both times: only the base moves, and with it the old side's line numbers.
+    const oldComments = [comment({ id: 7, line: 29, side: "old" })];
+    const newComments = [comment({ id: 9, line: 28, side: "old" })];
+    let comments = oldComments;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => jsonResponse({ head: HEAD, base, body: "PR body text" }),
+      comments: () => jsonResponse(comments),
+    });
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 29" });
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+
+    // Retargeted meanwhile: a reconnect refetches both in the background.
+    base = B2;
+    comments = newComments;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/comments")).toHaveLength(2));
+    const note = await screen.findByTestId("review-stale-note");
+    await settle();
+    const viewer = screen.getByTestId("file-viewer");
+    expect(within(viewer).getByRole("button", { name: "1 comment on line 29" })).toBeInTheDocument();
+    expect(within(viewer).queryByRole("button", { name: "1 comment on line 28" })).toBeNull();
+    expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(false);
+
+    // The user's Re-open moves both.
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(true));
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 28" });
+    expect(within(screen.getByTestId("file-viewer")).queryByRole("button", { name: "1 comment on line 29" })).toBeNull();
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+  });
+
+  it("a failed background comments refetch keeps the markers", async () => {
+    const client = testQueryClient();
+    let fail = false;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      comments: () => (fail ? jsonResponse({ error: "boom" }, { status: 502 }) : jsonResponse(COMMENTS)),
+    });
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "2 comments on line 15" });
+
+    fail = true;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/comments")).toHaveLength(2));
+    await settle();
+    expect(screen.queryByTestId("review-comments-note")).toBeNull();
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+    expect(within(screen.getByTestId("file-viewer")).getByRole("button", { name: "2 comments on line 15" })).toBeInTheDocument();
+  });
+
   it("re-open to a new base never shows the old comments on the new diff", async () => {
     const B1 = "b".repeat(40);
     const B2 = "c".repeat(40);
@@ -759,7 +816,7 @@ describe("ReviewView", () => {
       comments: () => jsonResponse(fresh),
     });
     const note = await screen.findByTestId("review-stale-note");
-    expect(note).toHaveTextContent("This PR changed since it was opened — markers may be missing.");
+    expect(note).toHaveTextContent("This PR changed since it was opened — markers may be out of date.");
     expect(document.querySelector(".rv-main")!.contains(note)).toBe(true);
     const viewer = await waitFor(() => screen.getByTestId("file-viewer"));
     expect(before(note, viewer)).toBe(true);

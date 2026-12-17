@@ -119,7 +119,13 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   // Comments asked for again by the user: none shown until that answer lands, so a retargeted
   // base never carries the old list onto its diff.
   const [commentsReloading, setCommentsReloading] = useState(false);
+  // The comments on screen, held like `viewed`: the first answer, then only the user's own
+  // refetch. A background answer (same head, retargeted base) would otherwise land on the old diff.
+  const [shownComments, setShownComments] = useState<ReviewComment[] | null>(null);
+  // The user's own comments refetch failed: its error replaces the markers, a background one never does.
+  const [commentsError, setCommentsError] = useState<unknown>(null);
   if (!viewed && !reopening && openQ.data) setViewed(openQ.data);
+  if (!shownComments && !commentsReloading && commentsQ.data) setShownComments(commentsQ.data);
   const [changedOnly, setChangedOnly] = useState(true);
   // Bound to its file: a line is meaningless on another one. A link's line
   // without a file (old links opened the first file) is ignored.
@@ -154,12 +160,15 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
 
   // A description once shown stays through a retry; one that failed is asked for again.
   const description: Description = viewed ? (viewed.body ?? "") : openError ? { failed: true } : null;
-  // A failure keeps the comments last loaded out of view only while the retry runs.
+  // A failure shows only before any comments were shown, or for the user's own refetch.
   const comments: Comments = commentsReloading
     ? null
-    : commentsQ.isError && !commentsQ.isFetching
-      ? { error: message(commentsQ.error) }
-      : (commentsQ.data ?? null);
+    : commentsError
+      ? { error: message(commentsError) }
+      : (shownComments ?? (commentsQ.isError && !commentsQ.isFetching ? { error: message(commentsQ.error) } : null));
+  // A background answer that differs from the comments on screen (structural sharing keeps an
+  // equal answer the same reference): offer Re-open, don't overlay it.
+  const commentsMoved = !commentsReloading && !!shownComments && !!commentsQ.data && commentsQ.data !== shownComments;
 
   /** Retry, Re-open: `open` again (new SHAs mean new keys), and the comments too when asked. */
   const reopen = ({ comments: withComments }: { comments: boolean }) => {
@@ -167,7 +176,12 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     setReopenError(null);
     if (withComments) {
       setCommentsReloading(true);
-      void commentsQ.refetch().finally(() => setCommentsReloading(false));
+      setCommentsError(null);
+      void commentsQ.refetch().then((r) => {
+        if (r.isSuccess) setShownComments(r.data);
+        else setCommentsError(r.error);
+        setCommentsReloading(false);
+      });
     }
     void openQ.refetch().then((r) => {
       if (r.isSuccess) setViewed(r.data);
@@ -193,15 +207,16 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
 
   // Comments load apart from `open`: after a push they can carry line numbers for a newer
   // head than the diff shown. Only those made at the viewed head are overlaid. A retargeted
-  // base keeps `commitId` but moves old-side lines, so a user's comments request (Retry,
-  // Re-open) re-runs `open` with it, and shows no comments until its own answer lands.
+  // base keeps `commitId` but moves old-side lines, so only the user's comments request (Retry,
+  // Re-open) replaces the list shown; it re-runs `open` with it, and shows no comments until
+  // its own answer lands.
   const { threads, stale: commentsStale } = useMemo(() => {
     if (!Array.isArray(comments) || !head) return { threads: null, stale: false };
     const atHead = comments.filter((c) => c.commitId === head);
     return { threads: groupThreads(atHead), stale: atHead.length < comments.length };
   }, [comments, head]);
 
-  const stale = commentsStale || moved;
+  const stale = commentsStale || moved || commentsMoved;
 
   const changedByPath = useMemo(() => new Map((ready?.changed ?? []).map((f) => [f.path, f])), [ready?.changed]);
 
@@ -404,7 +419,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
         <div className="rv-main" ref={mainRef}>
           {stale && (
             <p className="rv-msg" role="status" data-testid="review-stale-note">
-              This PR changed since it was opened — markers may be missing.{" "}
+              This PR changed since it was opened — markers may be out of date.{" "}
               <button
                 type="button"
                 data-testid="review-stale-reopen"
