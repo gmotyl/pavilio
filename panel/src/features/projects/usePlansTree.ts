@@ -89,6 +89,8 @@ export function isInvalidOpenSpecSource(s: PlanSource): s is InvalidOpenSpecPlan
 export interface PlansTreeResponse {
   project: string;
   sources: PlanSource[];
+  /** The tree reads a linked repo's OpenSpec root, even one listing no change yet. */
+  readsLinkedRepos: boolean;
 }
 
 /**

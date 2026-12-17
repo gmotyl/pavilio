@@ -266,4 +266,10 @@ export interface InvalidOpenSpecSource {
 export interface PlansTreeResponse {
   project: string;
   sources: (PlanSource | OpenSpecSource | InvalidOpenSpecSource)[];
+  /**
+   * Whether the tree reads a linked repository's OpenSpec root (a native-mode repo), listed or
+   * not: the source is omitted while it holds no change, and the watcher never sees the repo, so
+   * the panel re-reads the tree on a timer rather than wait for a change it cannot hear of.
+   */
+  readsLinkedRepos: boolean;
 }

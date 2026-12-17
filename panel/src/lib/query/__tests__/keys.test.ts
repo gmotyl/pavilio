@@ -53,6 +53,13 @@ describe("query key factory", () => {
     expect(LINKED_REPO_FRESH_MS).toBe(30_000);
   });
 
+  it("a plans tree reading a linked repo it lists nothing from yet is timed", () => {
+    const staleTime = projectsQueries.plans("p").staleTime as (query: { state: { data: unknown } }) => number;
+    const own = [{ id: "project" }, { id: "openspec:project" }];
+    expect(staleTime({ state: { data: { sources: own, readsLinkedRepos: true } } })).toBe(LINKED_REPO_FRESH_MS);
+    expect(staleTime({ state: { data: { sources: own, readsLinkedRepos: false } } })).toBe(Infinity);
+  });
+
   it("a plan or context file read is timed only when it lies in a linked repo", () => {
     expect(projectsQueries.planFile("p", "/r/x/tasks.md", true).staleTime).toBe(LINKED_REPO_FRESH_MS);
     expect(projectsQueries.contextFile("p", "/r/x/CONTEXT.md", true).staleTime).toBe(LINKED_REPO_FRESH_MS);

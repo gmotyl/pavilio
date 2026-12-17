@@ -750,7 +750,10 @@ router.get("/:name/plans-tree", (req, res: Res<PlansTreeResponse>) => {
     ...openspecSources,
   ];
 
-  res.json({ project: req.params.name, sources });
+  // A native repo lies outside the watched projects root, and its source is omitted while it
+  // holds no change: tell the client the tree reads one, so it re-reads on a timer.
+  const readsLinkedRepos = openspec.sources.some((s) => s.configured && s.mode === "native");
+  res.json({ project: req.params.name, sources, readsLinkedRepos });
 });
 
 router.get("/:name/plans/read", (req, res: Res<FileReadResponse>) => {

@@ -10,13 +10,16 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let plans: Record<string, string>;
 /** The sources every plans-tree read answers with. */
 let treeSources: unknown[];
+/** Whether every plans-tree read says the tree reads a linked repo. */
+let readsLinkedRepos: boolean;
 
 beforeEach(() => {
   plans = {};
   treeSources = [];
+  readsLinkedRepos = false;
   fetchMock = vi.fn(async (url: string) => {
     const tree = /^\/api\/projects\/([^/]+)\/plans-tree$/.exec(url);
-    if (tree) return new Response(JSON.stringify({ project: tree[1], sources: treeSources }));
+    if (tree) return new Response(JSON.stringify({ project: tree[1], sources: treeSources, readsLinkedRepos }));
     const read = /\/plans\/read\?path=(.+)$/.exec(url);
     if (read) {
       const path = decodeURIComponent(read[1]);
@@ -97,13 +100,13 @@ function fakeChannel() {
 describe("usePlansTree", () => {
   it("plans tree revisit sends no request", async () => {
     const first = renderHookWithQuery(() => usePlansTree("p"));
-    await waitFor(() => expect(first.result.current.data).toEqual({ project: "p", sources: [] }));
+    await waitFor(() => expect(first.result.current.data).toEqual({ project: "p", sources: [], readsLinkedRepos: false }));
     first.unmount();
 
     const again = renderHookWithQuery(() => usePlansTree("p"), { client: first.client });
     // Served from the cache in the first render: no loading state, no second request.
     expect(again.result.current.loading).toBe(false);
-    expect(again.result.current.data).toEqual({ project: "p", sources: [] });
+    expect(again.result.current.data).toEqual({ project: "p", sources: [], readsLinkedRepos: false });
     expect(treeCalls("p")).toBe(1);
   });
 
@@ -173,6 +176,19 @@ describe("linked-repo plans are re-read on a timer", () => {
     const again = renderHookWithQuery(() => usePlansTree("p"), { client: first.client });
     // The cached tree shows at once while the re-read runs.
     expect(again.result.current.loading).toBe(false);
+    await waitFor(() => expect(treeCalls("p")).toBe(2));
+  });
+
+  it("a tree reading an empty linked repo is re-read on a revisit after 30 s", async () => {
+    // The server omits a linked repo's source while it holds no change, so only the flag tells.
+    treeSources = [PROJECT_SOURCE];
+    readsLinkedRepos = true;
+    const first = renderHookWithQuery(() => usePlansTree("p"));
+    await waitFor(() => expect(first.result.current.data).not.toBeNull());
+    first.unmount();
+
+    after31s();
+    renderHookWithQuery(() => usePlansTree("p"), { client: first.client });
     await waitFor(() => expect(treeCalls("p")).toBe(2));
   });
 

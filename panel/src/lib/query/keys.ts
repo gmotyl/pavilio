@@ -57,11 +57,16 @@ export function isLinkedRepoSource(id: string): boolean {
 }
 
 /**
- * A listing's staleTime: push-fresh while every source it lists is the project's own, timed once
- * one is a linked repo (judged on the last answer; none yet means push-fresh).
+ * A listing's staleTime: push-fresh while every source it reads is the project's own, timed once
+ * one is a linked repo (judged on the last answer; none yet means push-fresh). The plans tree
+ * omits a linked repo's OpenSpec source while it holds no change, so its `readsLinkedRepos` flag
+ * counts too: else the repo's first change would never be read.
  */
-function freshUnlessLinked(listing: { sources: { id: string }[] } | undefined): number {
-  return listing?.sources.some((s) => isLinkedRepoSource(s.id)) ? LINKED_REPO_FRESH_MS : Infinity;
+function freshUnlessLinked(
+  listing: { sources: { id: string }[]; readsLinkedRepos?: boolean } | undefined,
+): number {
+  const linked = listing?.readsLinkedRepos || listing?.sources.some((s) => isLinkedRepoSource(s.id));
+  return linked ? LINKED_REPO_FRESH_MS : Infinity;
 }
 
 /** A file read's staleTime: push-fresh under the watched projects root, timed in a linked repo. */
