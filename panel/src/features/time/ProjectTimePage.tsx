@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useParams, Link } from "react-router-dom";
+import { timeQueries } from "../../lib/query/keys";
 import { useProjectTodayMinutes } from "./TimeTrackingProvider";
 import { formatHHMM } from "./reportFormatters";
 import { EntriesList } from "./EntriesList";
@@ -25,35 +26,16 @@ export function ProjectTimePage() {
   const { name } = useParams<{ name: string }>();
   const project = name ?? "";
   const { todayMinutes, resetToday } = useProjectTodayMinutes(project);
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [manualToday, setManualToday] = useState(0);
-
-  const bumpRefresh = (): void => setRefreshKey((k) => k + 1);
-
-  // Pull today's manual total from the same endpoint EntriesList uses.
-  // Kept here (not lifted out of EntriesList) because EntriesList already
-  // owns the entry rows; we just need the totals for the hero.
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/time/today?project=${encodeURIComponent(project)}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
-      .then((data) => {
-        if (cancelled) return;
-        const m = data?.totals?.manualMinutes;
-        setManualToday(typeof m === "number" ? m : 0);
-      })
-      .catch(() => {
-        if (!cancelled) setManualToday(0);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project, refreshKey]);
+  // Today's manual total, from the today read EntriesList shares: one request for both. Zero
+  // until the first answer, and after a first load that failed.
+  const { data: today } = useQuery(timeQueries.today(project));
+  const m = today?.totals?.manualMinutes;
+  const manualToday = typeof m === "number" ? m : 0;
 
   async function handleReset(): Promise<void> {
     if (!window.confirm(`Reset today's time for ${project}?`)) return;
+    // The tracker invalidates the project's time reads once its reset row is appended.
     await resetToday();
-    bumpRefresh();
   }
 
   return (
@@ -149,7 +131,6 @@ export function ProjectTimePage() {
           <div className="pt-2">
             <ManualEntryForm
               project={project}
-              onSaved={bumpRefresh}
               prefillMinutes={todayMinutes}
               onResetAutoRequested={resetToday}
             />
@@ -164,10 +145,7 @@ export function ProjectTimePage() {
             </div>
           </div>
           <div className="pt-2">
-            <EntriesList
-              project={project}
-              refreshKey={refreshKey}
-            />
+            <EntriesList project={project} />
           </div>
         </section>
 
@@ -179,11 +157,7 @@ export function ProjectTimePage() {
             </div>
           </div>
           <div className="pt-2">
-            <ReportBlock
-              project={project}
-              projectLabel={project}
-              refreshKey={refreshKey}
-            />
+            <ReportBlock project={project} projectLabel={project} />
           </div>
         </section>
       </div>

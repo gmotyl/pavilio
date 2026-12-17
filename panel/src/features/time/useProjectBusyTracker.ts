@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { timeProjectKey } from "../../lib/query/keys";
 import { useAllTerminalSessions } from "../terminal/useAllTerminalSessions";
 import { useAggregateActivityState } from "../terminal/useTerminalActivityChannel";
 import { useBusyAccumulator } from "./useBusyAccumulator";
@@ -25,6 +27,9 @@ export function useProjectBusyTracker(
   projectName: string,
 ): UseProjectBusyTrackerResult {
   const { sessions } = useAllTerminalSessions();
+  // The tracker runs app-wide (one slot per tracked project, whatever route is open); the app's
+  // provider sits above it, so this is the panel's one cache.
+  const queryClient = useQueryClient();
 
   const sessionIds = useMemo(
     () =>
@@ -71,13 +76,15 @@ export function useProjectBusyTracker(
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ project: projectName, entry }),
-      }).catch((err) => {
-        console.warn("[time] busy_block POST failed", err);
-      });
+      })
+        .then(() => queryClient.invalidateQueries({ queryKey: timeProjectKey(projectName) }))
+        .catch((err) => {
+          console.warn("[time] busy_block POST failed", err);
+        });
       lastOpenRef.current = null;
     }
     prevOpenRef.current = curr;
-  }, [accState.open, projectName]);
+  }, [accState.open, projectName, queryClient]);
 
   const resetToday = useCallback(async (): Promise<void> => {
     reset();
@@ -93,10 +100,11 @@ export function useProjectBusyTracker(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ project: projectName, entry }),
       });
+      await queryClient.invalidateQueries({ queryKey: timeProjectKey(projectName) });
     } catch (err) {
       console.warn("[time] reset POST failed", err);
     }
-  }, [reset, projectName]);
+  }, [reset, projectName, queryClient]);
 
   return { todayMinutes, resetToday };
 }

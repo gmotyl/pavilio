@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { act } from "@testing-library/react";
+import { renderHookWithQuery } from "../../../test-support/queryWrapper";
 
 vi.mock("../../terminal/useAllTerminalSessions", () => ({
   useAllTerminalSessions: vi.fn(),
@@ -70,7 +71,7 @@ describe("useProjectBusyTracker", () => {
   it("idle baseline — no sessions busy → 0 minutes, no POST", () => {
     setSessions([{ id: "s1", project: "northwind" }]);
     setAggregateState("idle");
-    const { result } = renderHook(() => useProjectBusyTracker("northwind"));
+    const { result } = renderHookWithQuery(() => useProjectBusyTracker("northwind"));
     expect(result.current.todayMinutes).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -78,7 +79,7 @@ describe("useProjectBusyTracker", () => {
   it("busy starts accumulation → todayMinutes = 15 after debounce", () => {
     setSessions([{ id: "s1", project: "northwind" }]);
     setAggregateState("idle");
-    const { result, rerender } = renderHook(() =>
+    const { result, rerender } = renderHookWithQuery(() =>
       useProjectBusyTracker("northwind"),
     );
     expect(result.current.todayMinutes).toBe(0);
@@ -97,7 +98,7 @@ describe("useProjectBusyTracker", () => {
   it("block close fires POST /api/time/append with busy_block payload", async () => {
     setSessions([{ id: "s1", project: "northwind" }]);
     setAggregateState("idle");
-    const { rerender } = renderHook(() => useProjectBusyTracker("northwind"));
+    const { rerender } = renderHookWithQuery(() => useProjectBusyTracker("northwind"));
     // flip to busy → debounce arms; advance 10s so the block actually opens
     setAggregateState("busy");
     act(() => {
@@ -133,10 +134,35 @@ describe("useProjectBusyTracker", () => {
     expect(() => new Date(body.entry.end).toISOString()).not.toThrow();
   });
 
+  it("busy tracker append invalidates time reads", async () => {
+    setSessions([{ id: "s1", project: "northwind" }]);
+    setAggregateState("idle");
+    const { client, rerender } = renderHookWithQuery(() => useProjectBusyTracker("northwind"));
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    setAggregateState("busy");
+    act(() => {
+      rerender();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    setAggregateState("idle");
+    act(() => {
+      rerender();
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+    // Past the 15-minute lock the block closes and its busy_block is appended.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/time/append")).toBe(true);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["time", "northwind"] });
+  });
+
   it("resetToday clears local minutes and POSTs an audit row", async () => {
     setSessions([{ id: "s1", project: "northwind" }]);
     setAggregateState("idle");
-    const { result, rerender } = renderHook(() =>
+    const { result, rerender } = renderHookWithQuery(() =>
       useProjectBusyTracker("northwind"),
     );
     // accumulate some minutes — flip busy then wait out the 10s debounce
@@ -191,7 +217,7 @@ describe("useProjectBusyTracker", () => {
         attentionSinceAt: null,
       };
     });
-    const { result } = renderHook(() => useProjectBusyTracker("northwind"));
+    const { result } = renderHookWithQuery(() => useProjectBusyTracker("northwind"));
     expect(result.current.todayMinutes).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
   });

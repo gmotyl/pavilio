@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { PrState, PullRequest, ReviewComment, Unavailable } from "../../../server/lib/prs/provider";
+import type { TimeEntry } from "../../../server/lib/time-store";
 import { ApiError, ShapeError, apiGet, apiPost, bodyError, isClientError } from "../api/client";
 import { gitApi } from "../api/git";
 import { projectsApi } from "../api/projects";
@@ -494,3 +495,44 @@ export const codeQueries = {
       retry: false,
     }),
 };
+
+/** `GET /api/time/today`: one project's entries dated today (local time) and their totals. */
+export interface TimeToday {
+  entries?: TimeEntry[];
+  totals?: { busyMinutes: number; manualMinutes: number };
+}
+
+/** One manual entry of `GET /api/time/range`, as the report lists it. */
+export interface TimeRangeEntry {
+  date: string;
+  minutes: number;
+  note?: string;
+}
+
+/**
+ * Time-tracking reads, keyed under their project: `["time", p]` reaches every time read of a
+ * project, the prefix a time write (append, patch, delete) invalidates. Both endpoints answer for
+ * one project only. Timed reads (the client default 30 s), not push-fresh: the realtime bridge
+ * maps no `time/` file change to them, so an entry another machine synced in shows once the read
+ * goes stale; this panel's own writes invalidate at once.
+ */
+export const timeQueries = {
+  today: (p: string) =>
+    queryOptions({
+      queryKey: ["time", p, "today"] as const,
+      queryFn: ({ signal }) => apiGet<TimeToday>(`/api/time/today?project=${encodeURIComponent(p)}`, { signal }),
+    }),
+  /** Manual entries dated `from`..`to` inclusive (`YYYY-MM-DD`). */
+  range: (p: string, from: string, to: string) =>
+    queryOptions({
+      queryKey: ["time", p, "range", from, to] as const,
+      queryFn: ({ signal }) =>
+        apiGet<{ entries?: TimeRangeEntry[] }>(
+          `/api/time/range?project=${encodeURIComponent(p)}&from=${from}&to=${to}`,
+          { signal },
+        ),
+    }),
+};
+
+/** Every time read of one project, the prefix a time write invalidates. */
+export const timeProjectKey = (p: string) => ["time", p] as const;

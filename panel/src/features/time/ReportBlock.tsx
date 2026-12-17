@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import {
   formatReport,
   formatHHMM,
@@ -10,6 +11,7 @@ import { rangeForPeriod, Period, DateRange } from "./periodRange";
 import { useProjectScopePreference } from "./useProjectScopePreference";
 import { copyToClipboard } from "../../lib/clipboard";
 import { preferences } from "../../preferences/declarations";
+import { timeQueries } from "../../lib/query/keys";
 
 import type { TimeReportPrefs } from "../../preferences/declarations";
 
@@ -60,25 +62,28 @@ const underlineSelectStyle = {
 // on the warm-dark surface (otherwise a dark glyph on a dark background).
 const dateInputStyle = { ...underlineSelectStyle, colorScheme: "dark" } as const;
 
+const NO_ENTRIES: ReportEntry[] = [];
+
 const textLinkClass =
   "text-sm hover:underline bg-transparent border-0 cursor-pointer p-0";
 
 export function ReportBlock({
   project,
   projectLabel,
-  refreshKey,
 }: {
   project: string;
   projectLabel: string;
-  refreshKey?: number;
 }) {
   const [storedPrefs, setPrefs] = useProjectScopePreference(
     preferences.timeReport,
     project,
   );
   const prefs = useMemo(() => withDefaults(storedPrefs), [storedPrefs]);
-  const [entries, setEntries] = useState<ReportEntry[]>([]);
   const range = useMemo(() => rangeForPeriod(prefs.period, new Date()), [prefs.period]);
+  // The range's manual entries, cached per range; a time write invalidates every range of the
+  // project. Empty until the first answer, and after a first load that failed.
+  const { data } = useQuery(timeQueries.range(project, range.from, range.to));
+  const entries: ReportEntry[] = data?.entries ?? NO_ENTRIES;
 
   /**
    * Change one field. The updater form, not the value form: two changes in one
@@ -96,22 +101,6 @@ export function ReportBlock({
       setPrefs((previous) => ({ ...withDefaults(previous), ...patch })),
     [setPrefs],
   );
-
-  useEffect(() => {
-    const url = `/api/time/range?project=${encodeURIComponent(project)}&from=${range.from}&to=${range.to}`;
-    let cancelled = false;
-    fetch(url)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((data: { entries?: ReportEntry[] }) => {
-        if (!cancelled) setEntries(data.entries ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project, range.from, range.to, refreshKey]);
 
   const label = periodLabel(prefs.period, range);
 

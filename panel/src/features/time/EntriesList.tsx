@@ -1,59 +1,27 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { TimeEntry } from "../../../server/lib/time-store";
+import { type TimeToday, timeQueries } from "../../lib/query/keys";
 import { EntryRow, type ManualEntry } from "./EntryRow";
 
-type TimeEntry =
-  | { id: string; type: "manual"; date: string; minutes: number; note?: string; createdAt?: string }
-  | { id: string; type: "busy_block"; date: string; start: string; end: string; minutes: number }
-  | { id: string; type: "reset"; date: string; ts: string };
+const NO_ENTRIES: ManualEntry[] = [];
 
-type VisibleEntry = ManualEntry;
+const manualEntries = (today: TimeToday): ManualEntry[] =>
+  today.entries?.filter((e: TimeEntry): e is ManualEntry => e.type === "manual") ?? NO_ENTRIES;
 
 /**
  * EntriesList renders only the manual entries (busy_blocks contribute to the
  * page-level hero totals, not this list). The hero in ProjectTimePage owns
  * the "Today" totals display now, so this component intentionally renders no
- * totals header.
+ * totals header. It reads the same cached today read as the hero, so the page
+ * asks the server once; a time write invalidates it.
  */
-export function EntriesList({
-  project,
-  refreshKey,
-}: {
-  project: string;
-  refreshKey?: number;
-}) {
-  const [entries, setEntries] = useState<VisibleEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [localRefresh, setLocalRefresh] = useState(0);
+export function EntriesList({ project }: { project: string }) {
+  const { data, isPending, isError } = useQuery({ ...timeQueries.today(project), select: manualEntries });
+  const entries = data ?? NO_ENTRIES;
+  // A failed refetch keeps the last list; only a first load that failed shows the notice.
+  const error = isError && !data ? "Could not load" : null;
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fetch(`/api/time/today?project=${encodeURIComponent(project)}`)
-      .then((r) => {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then((data) => {
-        if (cancelled) return;
-        const visible = (data.entries ?? []).filter(
-          (e: TimeEntry): e is VisibleEntry => e.type === "manual"
-        );
-        setEntries(visible);
-        setError(null);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setError("Could not load");
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project, refreshKey, localRefresh]);
-
-  if (loading)
+  if (isPending)
     return (
       <p className="text-sm" style={{ color: "var(--text-muted)" }}>
         Loading…
@@ -84,12 +52,7 @@ export function EntriesList({
   return (
     <ul className="space-y-0">
       {entries.map((e) => (
-        <EntryRow
-          key={e.id}
-          project={project}
-          entry={e}
-          onChange={() => setLocalRefresh((n) => n + 1)}
-        />
+        <EntryRow key={e.id} project={project} entry={e} />
       ))}
     </ul>
   );

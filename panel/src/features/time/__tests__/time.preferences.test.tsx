@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { ManualEntryForm } from "../ManualEntryForm";
 import { ReportBlock } from "../ReportBlock";
 import { preferences } from "../../../preferences/declarations";
@@ -89,7 +90,7 @@ const preferencePatches = (): string[] =>
 
 describe("time report preferences", () => {
   it("report options do not bleed between projects", async () => {
-    const alpha = render(<ReportBlock project="alpha" projectLabel="Alpha" />);
+    const alpha = renderWithQuery(<ReportBlock project="alpha" projectLabel="Alpha" />);
     await screen.findByTestId("time-report-format");
 
     fireEvent.change(select("time-report-format"), {
@@ -109,14 +110,14 @@ describe("time report preferences", () => {
     );
 
     alpha.unmount();
-    render(<ReportBlock project="beta" projectLabel="Beta" />);
+    renderWithQuery(<ReportBlock project="beta" projectLabel="Beta" />);
     await screen.findByTestId("time-report-format");
     expect(select("time-report-period").value).toBe("this-week");
     expect(select("time-report-format").value).toBe("text");
   });
 
   it("report options are written to the workspace document, not localStorage", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await screen.findByTestId("time-report-detail");
 
     fireEvent.change(select("time-report-detail"), {
@@ -141,7 +142,7 @@ describe("time report preferences", () => {
     // hand-seeded, so that tolerance has to survive the migration.
     doc()[storageKey(preferences.timeReport, "northwind")] = { format: "markdown" };
 
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await screen.findByTestId("time-report-format");
 
     expect(select("time-report-format").value).toBe("markdown");
@@ -152,7 +153,7 @@ describe("time report preferences", () => {
   it("a report blob that is not an object at all falls back to the default", async () => {
     doc()[storageKey(preferences.timeReport, "northwind")] = "nonsense";
 
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await screen.findByTestId("time-report-format");
 
     expect(select("time-report-period").value).toBe("this-week");
@@ -163,7 +164,7 @@ describe("time report preferences", () => {
 
 describe("the manual entry form's reset-on-save flag", () => {
   it("reads as false when nothing is stored", () => {
-    render(<ManualEntryForm project="northwind" onSaved={vi.fn()} />);
+    renderWithQuery(<ManualEntryForm project="northwind" />);
 
     expect(checkbox().checked).toBe(false);
   });
@@ -178,7 +179,7 @@ describe("the manual entry form's reset-on-save flag", () => {
       open: null,
     };
 
-    render(<ManualEntryForm project="northwind" onSaved={vi.fn()} />);
+    renderWithQuery(<ManualEntryForm project="northwind" />);
 
     expect(checkbox().checked).toBe(false);
     expect(readPreference(preferences.timeFormResetAutoOnSave, "northwind")).toBe(
@@ -187,7 +188,7 @@ describe("the manual entry form's reset-on-save flag", () => {
   });
 
   it("does not bleed between projects", () => {
-    const northwind = render(<ManualEntryForm project="northwind" onSaved={vi.fn()} />);
+    const northwind = renderWithQuery(<ManualEntryForm project="northwind" />);
     fireEvent.click(checkbox());
 
     expect(readPreference(preferences.timeFormResetAutoOnSave, "northwind")).toBe(
@@ -198,16 +199,16 @@ describe("the manual entry form's reset-on-save flag", () => {
     );
 
     northwind.unmount();
-    render(<ManualEntryForm project="ch" onSaved={vi.fn()} />);
+    renderWithQuery(<ManualEntryForm project="ch" />);
     expect(checkbox().checked).toBe(false);
   });
 });
 
 describe("the time surface on a cold render", () => {
   it("writes nothing on a cold render", async () => {
-    render(
+    renderWithQuery(
       <>
-        <ManualEntryForm project="northwind" onSaved={vi.fn()} />
+        <ManualEntryForm project="northwind" />
         <ReportBlock project="northwind" projectLabel="Northwind" />
       </>,
     );
@@ -233,9 +234,9 @@ describe("the time surface on a cold render", () => {
     doc()[storageKey(preferences.timeFormResetAutoOnSave, "northwind")] = true;
     const before = { ...doc() };
 
-    render(
+    renderWithQuery(
       <>
-        <ManualEntryForm project="northwind" onSaved={vi.fn()} />
+        <ManualEntryForm project="northwind" />
         <ReportBlock project="northwind" projectLabel="Northwind" />
       </>,
     );
@@ -255,9 +256,9 @@ describe("the time surface on a cold render", () => {
   it("renders and toggles with no project resolved, and stores nothing", async () => {
     // `ProjectTimePage` passes `name ?? ""`, and a blank scope argument makes
     // `storageKey` throw by design. The unresolved case must render, not crash.
-    render(
+    renderWithQuery(
       <>
-        <ManualEntryForm project="" onSaved={vi.fn()} />
+        <ManualEntryForm project="" />
         <ReportBlock project="" projectLabel="" />
       </>,
     );

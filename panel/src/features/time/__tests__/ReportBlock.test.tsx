@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { ReportBlock } from "../ReportBlock";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference } from "../../../preferences/store";
@@ -46,7 +47,7 @@ describe("ReportBlock", () => {
   });
 
   it("renders three controls + Copy + Download buttons", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     expect(screen.getByTestId("time-report-period")).toBeInTheDocument();
@@ -57,7 +58,7 @@ describe("ReportBlock", () => {
   });
 
   it("format toggle updates preview from text to markdown", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     // Default format=text shows the note inline
@@ -71,7 +72,7 @@ describe("ReportBlock", () => {
   });
 
   it("detail toggle updates preview to daily rollup", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const detailSelect = screen.getByTestId("time-report-detail") as HTMLSelectElement;
@@ -82,7 +83,7 @@ describe("ReportBlock", () => {
   });
 
   it("persists prefs to the project's preferences", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const periodSelect = screen.getByTestId("time-report-period") as HTMLSelectElement;
@@ -104,7 +105,7 @@ describe("ReportBlock", () => {
       configurable: true,
     });
 
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     fireEvent.click(screen.getByTestId("time-report-copy"));
@@ -116,7 +117,7 @@ describe("ReportBlock", () => {
   });
 
   it("defaults to this-week when no prefs are stored", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const periodSelect = screen.getByTestId("time-report-period") as HTMLSelectElement;
@@ -125,7 +126,7 @@ describe("ReportBlock", () => {
 
   it("shows empty-state hint when range returns no entries", async () => {
     mockFetchEntries([]);
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     expect(screen.getByText(/No entries in/)).toBeInTheDocument();
@@ -137,7 +138,7 @@ describe("ReportBlock", () => {
     const revokeObjectURL = vi.fn();
     Object.assign(URL, { createObjectURL, revokeObjectURL });
 
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     // Track anchor creation
@@ -166,7 +167,7 @@ describe("ReportBlock", () => {
   });
 
   it("renders From/To date inputs and new presets", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
     expect(screen.getByTestId("time-report-from")).toBeInTheDocument();
     expect(screen.getByTestId("time-report-to")).toBeInTheDocument();
@@ -178,7 +179,7 @@ describe("ReportBlock", () => {
   });
 
   it("editing From flips period to custom and refetches with the new from date", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const fromInput = screen.getByTestId("time-report-from") as HTMLInputElement;
@@ -199,7 +200,7 @@ describe("ReportBlock", () => {
   });
 
   it("editing From past To pulls To up to keep from <= to", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const toInput = screen.getByTestId("time-report-to") as HTMLInputElement;
@@ -216,7 +217,7 @@ describe("ReportBlock", () => {
   });
 
   it("editing To before From pulls From down to keep from <= to", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const fromInput = screen.getByTestId("time-report-from") as HTMLInputElement;
@@ -233,7 +234,7 @@ describe("ReportBlock", () => {
   });
 
   it("labels year presets by the year, not as a month", async () => {
-    render(<ReportBlock project="northwind" projectLabel="Northwind" />);
+    renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
 
     const periodSelect = screen.getByTestId("time-report-period") as HTMLSelectElement;

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, act } from "@testing-library/react";
+import { act } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 
 vi.mock("../../terminal/useAllTerminalSessions", () => ({
   useAllTerminalSessions: vi.fn(),
@@ -77,7 +78,7 @@ describe("TimeTrackingProvider", () => {
     const northwindSeen: number[] = [];
     const chSeen: number[] = [];
 
-    render(
+    renderWithQuery(
       <TimeTrackingProvider>
         <Probe project="northwind" onValue={(m) => northwindSeen.push(m)} />
         <Probe project="ch" onValue={(m) => chSeen.push(m)} />
@@ -102,7 +103,7 @@ describe("TimeTrackingProvider", () => {
 
     const seen: number[] = [];
 
-    render(
+    renderWithQuery(
       <TimeTrackingProvider>
         <Probe project="ch" onValue={(m) => seen.push(m)} />
       </TimeTrackingProvider>,
@@ -135,7 +136,7 @@ describe("TimeTrackingProvider", () => {
 
     const seen: number[] = [];
 
-    render(
+    renderWithQuery(
       <TimeTrackingProvider>
         <Probe project="ch" onValue={(m) => seen.push(m)} />
       </TimeTrackingProvider>,
@@ -161,7 +162,7 @@ describe("TimeTrackingProvider", () => {
 
     const seen: number[] = [];
 
-    render(
+    renderWithQuery(
       <TimeTrackingProvider>
         <Probe project="ch" onValue={(m) => seen.push(m)} />
       </TimeTrackingProvider>,
@@ -181,7 +182,7 @@ describe("TimeTrackingProvider", () => {
 
     const seen: number[] = [];
 
-    const { rerender } = render(
+    const { rerender } = renderWithQuery(
       <TimeTrackingProvider>
         <Probe project="ch" onValue={(m) => seen.push(m)} />
       </TimeTrackingProvider>,
@@ -213,7 +214,7 @@ describe("TimeTrackingProvider", () => {
       return null;
     }
 
-    render(<ResetProbe />);
+    renderWithQuery(<ResetProbe />);
     await act(async () => {
       await Promise.resolve();
     });

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
+import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { EntriesList } from "../EntriesList";
 
 beforeEach(() => {
@@ -12,7 +13,7 @@ describe("EntriesList", () => {
       ok: true,
       json: async () => ({ entries: [], totals: { busyMinutes: 0, manualMinutes: 0 } }),
     }) as unknown as typeof fetch;
-    render(<EntriesList project="northwind" />);
+    renderWithQuery(<EntriesList project="northwind" />);
     await waitFor(() => expect(screen.getByText("No entries yet.")).toBeInTheDocument());
   });
 
@@ -28,7 +29,7 @@ describe("EntriesList", () => {
         totals: { busyMinutes: 30, manualMinutes: 90 },
       }),
     }) as unknown as typeof fetch;
-    render(<EntriesList project="northwind" />);
+    renderWithQuery(<EntriesList project="northwind" />);
     await waitFor(() => expect(screen.getByText("PR review")).toBeInTheDocument());
     // No more inline totals header — that lives in the page hero now
     expect(screen.queryByText(/Manual:/)).toBeNull();
@@ -42,15 +43,15 @@ describe("EntriesList", () => {
     expect(screen.queryByText(/reset/i)).toBeNull();
   });
 
-  it("re-fetches when refreshKey changes", async () => {
+  it("re-fetches when the project's time reads are invalidated", async () => {
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ entries: [], totals: { busyMinutes: 0, manualMinutes: 0 } }),
     }) as unknown as typeof fetch;
     globalThis.fetch = fetchSpy;
-    const { rerender } = render(<EntriesList project="northwind" refreshKey={1} />);
+    const { client } = renderWithQuery(<EntriesList project="northwind" />);
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    rerender(<EntriesList project="northwind" refreshKey={2} />);
+    await act(() => client.invalidateQueries({ queryKey: ["time", "northwind"] }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
   });
 });
