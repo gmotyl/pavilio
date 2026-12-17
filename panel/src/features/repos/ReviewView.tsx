@@ -2,7 +2,7 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, statusMessage } from "../../lib/api/client";
-import { gitQueries, prsQueries } from "../../lib/query/keys";
+import { gitQueries, prsQueries, type OpenedPr } from "../../lib/query/keys";
 import type { ChecksState, ReviewComment } from "../../../server/lib/prs/provider";
 import FileTree, { type TreeFile } from "./FileTree";
 import PrDescription, { prSpeechKey } from "./PrDescription";
@@ -110,6 +110,16 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   // A Retry or Re-open in flight: the review waits for the new answer rather than showing the
   // revision it may replace.
   const [reopening, setReopening] = useState(false);
+  // The revision on screen: the first answer of `open`, then only a completed Retry or Re-open.
+  // A background answer (reconnect, stale remount) only updates the cache: the review never moves
+  // or breaks without the user asking.
+  const [viewed, setViewed] = useState<OpenedPr | null>(null);
+  // The user's own Retry or Re-open failed: its error replaces the review, a background one never does.
+  const [reopenError, setReopenError] = useState<unknown>(null);
+  // Comments asked for again by the user: none shown until that answer lands, so a retargeted
+  // base never carries the old list onto its diff.
+  const [commentsReloading, setCommentsReloading] = useState(false);
+  if (!viewed && !reopening && openQ.data) setViewed(openQ.data);
   const [changedOnly, setChangedOnly] = useState(true);
   // Bound to its file: a line is meaningless on another one. A link's line
   // without a file (old links opened the first file) is ignored.
@@ -120,9 +130,11 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   });
   const [bodyRef, width] = useWidth<HTMLDivElement>();
 
+  // Shown only with no revision on screen yet, or for the user's own Retry / Re-open.
+  const openError = reopening ? null : (reopenError ?? (!viewed && openQ.isError ? openQ.error : null));
   // The SHAs `open` resolved, not the PR refs: another tab re-opening the PR moves the refs, and
   // the review must stay on one revision. Every read below is pinned to them.
-  const at = !reopening && !openQ.isError ? openQ.data : undefined;
+  const at = !reopening && !openError ? (viewed ?? undefined) : undefined;
   const changedQ = useQuery({
     ...gitQueries.changed(repo, at?.base ?? "", at?.head ?? ""),
     // Nothing to compare until `open` answers. Leaving this key while a re-open runs also
@@ -131,9 +143,9 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   });
 
   let opened: Opened;
-  if (openQ.isError && !reopening)
+  if (openError)
     // No merge base: a shallow clone missing history; re-opening deepens it, a plain retry would not.
-    opened = { status: "error", stage: errorCode(openQ.error) === "no-merge-base" ? "history" : "open", error: message(openQ.error) };
+    opened = { status: "error", stage: errorCode(openError) === "no-merge-base" ? "history" : "open", error: message(openError) };
   else if (!at) opened = { status: "loading" };
   else if (changedQ.isError)
     opened = { status: "error", stage: errorCode(changedQ.error) === "no-merge-base" ? "history" : "changed", error: message(changedQ.error) };
@@ -141,17 +153,31 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   else opened = { status: "ready", head: at.head, base: at.base, changed: changedQ.data as ChangedFile[] };
 
   // A description once shown stays through a retry; one that failed is asked for again.
-  const description: Description = openQ.data ? (openQ.data.body ?? "") : openQ.isError && !reopening ? { failed: true } : null;
+  const description: Description = viewed ? (viewed.body ?? "") : openError ? { failed: true } : null;
   // A failure keeps the comments last loaded out of view only while the retry runs.
-  const comments: Comments =
-    commentsQ.isError && !commentsQ.isFetching ? { error: message(commentsQ.error) } : (commentsQ.data ?? null);
+  const comments: Comments = commentsReloading
+    ? null
+    : commentsQ.isError && !commentsQ.isFetching
+      ? { error: message(commentsQ.error) }
+      : (commentsQ.data ?? null);
 
   /** Retry, Re-open: `open` again (new SHAs mean new keys), and the comments too when asked. */
   const reopen = ({ comments: withComments }: { comments: boolean }) => {
     setReopening(true);
-    if (withComments) void commentsQ.refetch();
-    void openQ.refetch().finally(() => setReopening(false));
+    setReopenError(null);
+    if (withComments) {
+      setCommentsReloading(true);
+      void commentsQ.refetch().finally(() => setCommentsReloading(false));
+    }
+    void openQ.refetch().then((r) => {
+      if (r.isSuccess) setViewed(r.data);
+      else setReopenError(r.error);
+      setReopening(false);
+    });
   };
+
+  // A background answer for another revision than the one on screen: offer Re-open, don't switch.
+  const moved = !!viewed && !reopening && !!openQ.data && (openQ.data.head !== viewed.head || openQ.data.base !== viewed.base);
 
   const ready = opened.status === "ready" ? opened : null;
   const head = ready?.head;
@@ -167,13 +193,15 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
 
   // Comments load apart from `open`: after a push they can carry line numbers for a newer
   // head than the diff shown. Only those made at the viewed head are overlaid. A retargeted
-  // base keeps `commitId` but moves old-side lines, so comments are never fetched without the
-  // branch: every comments request (Retry, Re-open) re-runs `open` with it.
-  const { threads, stale } = useMemo(() => {
+  // base keeps `commitId` but moves old-side lines, so a user's comments request (Retry,
+  // Re-open) re-runs `open` with it, and shows no comments until its own answer lands.
+  const { threads, stale: commentsStale } = useMemo(() => {
     if (!Array.isArray(comments) || !head) return { threads: null, stale: false };
     const atHead = comments.filter((c) => c.commitId === head);
     return { threads: groupThreads(atHead), stale: atHead.length < comments.length };
   }, [comments, head]);
+
+  const stale = commentsStale || moved;
 
   const changedByPath = useMemo(() => new Map((ready?.changed ?? []).map((f) => [f.path, f])), [ready?.changed]);
 

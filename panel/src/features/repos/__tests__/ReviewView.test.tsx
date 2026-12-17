@@ -11,7 +11,7 @@ import type { PullRequest } from "../usePrs";
 import type { ReviewComment } from "../../../../server/lib/prs/provider";
 import { ME, PRS, pr } from "./prFixtures";
 import { queryDefaults } from "../../../lib/query/queryClient";
-import { renderWithQuery } from "../../../test-support/queryWrapper";
+import { renderWithQuery, testQueryClient } from "../../../test-support/queryWrapper";
 
 // The description's speech needs the panel's speech host; PrDescription.test
 // covers that (Play, play-from-here, the empty body). Here only what the review hands it matters.
@@ -653,6 +653,92 @@ describe("ReviewView", () => {
     await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("x * y"));
     watch.disconnect();
     expect(seen).not.toContain(true);
+  });
+
+  it("a failed background re-open keeps the review", async () => {
+    const client = testQueryClient();
+    let fail = false;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => (fail ? jsonResponse({ error: "gh: not logged in" }, { status: 502 }) : jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
+    });
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;"));
+
+    // A websocket reconnect invalidates every query; this time the branch fetch fails.
+    fail = true;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/open")).toHaveLength(2));
+    await settle();
+    expect(within(treeArea()).queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("ft-file-src/a.ts")).toBeInTheDocument();
+    expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;");
+  });
+
+  it("a background answer with a newer head does not switch the review", async () => {
+    const client = testQueryClient();
+    const NEWER = "n".repeat(40);
+    const OLD_MARK = "w * h";
+    const NEW_DIFF = DIFF.replace("-const area = w * h;", "-const area = x * y;");
+    let head = HEAD;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => jsonResponse({ head, base: "b".repeat(40), body: "PR body text" }),
+      diffRef: (url: string) => text(url.includes(`head=${NEWER}`) ? NEW_DIFF : DIFF),
+    });
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent(OLD_MARK));
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+
+    // Pushed meanwhile: a reconnect's refetch of `open` answers the newer head.
+    head = NEWER;
+    await act(async () => void client.invalidateQueries());
+    await waitFor(() => expect(calls(fetch, "/api/prs/open")).toHaveLength(2));
+    const note = await screen.findByTestId("review-stale-note");
+    await settle();
+    expect(screen.getByTestId("file-viewer")).toHaveTextContent(OLD_MARK);
+    expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`head=${NEWER}`))).toBe(false);
+
+    // The user's Re-open moves the review.
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("x * y"));
+    expect(screen.queryByTestId("review-stale-note")).toBeNull();
+  });
+
+  it("re-open to a new base never shows the old comments on the new diff", async () => {
+    const B1 = "b".repeat(40);
+    const B2 = "c".repeat(40);
+    const OLDER = "o".repeat(40);
+    let base = B1;
+    // Against B1: a deleted-side thread on old line 29, and one lagging comment that offers Re-open.
+    const oldComments = [comment({ id: 7, line: 29, side: "old" }), comment({ id: 8, commitId: OLDER })];
+    const newComments = [comment({ id: 9 })];
+    let hold = false;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const fetch = renderReview({
+      search: FILE_A,
+      open: () => jsonResponse({ head: HEAD, base, body: "PR body text" }),
+      comments: async () => {
+        if (!hold) return jsonResponse(oldComments);
+        await held;
+        return jsonResponse(newComments);
+      },
+    });
+    const note = await screen.findByTestId("review-stale-note");
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 29" });
+
+    // Retargeted: the new base's diff lands before its comments.
+    base = B2;
+    hold = true;
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;"));
+    await settle();
+    expect(within(screen.getByTestId("file-viewer")).queryByRole("button", { name: /comments? on line/ })).toBeNull();
+
+    await act(async () => release());
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 15" });
   });
 
   it("comments made at the viewed head get markers and no stale note", async () => {
