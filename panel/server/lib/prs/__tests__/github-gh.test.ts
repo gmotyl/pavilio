@@ -732,6 +732,20 @@ describe("GitHub profiles", () => {
     const prs = await p.listOpen(REPO);
     expect(prs[0].viewer).toBe("fake-one");
   });
+  it("transient verification failure is not reported as signed out", async () => {
+    let answer: RunResult = { code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway (https://api.github.com/user)" };
+    const { run, calls } = fakeRunner((cmd, args) => {
+      if (cmd === "git") return ok("git@github.com:o/r.git\n");
+      if (args[1] === "user") return answer;
+      return ok(listJson);
+    });
+    const p = createGitHubGhProvider({ run, githubUser: () => "fake-one", profileDir: dirOf });
+    await expect(p.listOpen(REPO)).rejects.toMatchObject({ reason: "failed" });
+    expect(calls.filter((c) => c.cmd === "gh" && c.args[1] !== "user")).toHaveLength(0);
+    // Not cached: the next read verifies again and succeeds.
+    answer = ok("fake-one\n");
+    expect((await p.listOpen(REPO))[0].viewer).toBe("fake-one");
+  });
   it("a per-call account overrides the githubUser lookup", async () => {
     const { run, calls } = fakeRunner((cmd, args) =>
       cmd === "git" ? ok("git@github.com:o/r.git\n") : args[1] === "user" ? ok("fake-two\n") : ok("[]"),

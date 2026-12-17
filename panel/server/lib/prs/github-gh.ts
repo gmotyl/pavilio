@@ -281,7 +281,8 @@ export function createGitHubGhProvider(
     try {
       actual = (await gh(LOGIN_ARGS, repoPath, ctx)).trim().toLowerCase();
     } catch (err) {
-      if (err instanceof PrUnavailableError && err.reason === "gh-missing") throw err;
+      // Only an auth failure means "not signed in"; transient errors (e.g. HTTP 502) keep their reason.
+      if (!(err instanceof PrUnavailableError) || err.reason !== "gh-unauthenticated") throw err;
       throw new PrUnavailableError("gh-unauthenticated", `GitHub profile for ${login} is not signed in`);
     }
     if (actual !== login) {
