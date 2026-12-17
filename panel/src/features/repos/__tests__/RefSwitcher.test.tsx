@@ -2,6 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
 import RefSwitcher from "../RefSwitcher";
+
+const refreshProjects = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../../projects/useProjects", async (orig) => ({
+  ...(await orig<typeof import("../../projects/useProjects")>()),
+  refreshProjects,
+}));
 import { FEAT, MAIN, SITE } from "./codeHarness";
 
 const pop = () => screen.getByRole("dialog", { name: "Pick a repository or worktree" });
@@ -89,19 +95,14 @@ describe("RefSwitcher", () => {
 
     it("posts the project, repo name and path, then refreshes the project list", async () => {
       const fetch = stubFetch({ "/api/git/clone": { ok: true, path: GONE }, "/api/projects": [] }, []);
-      const refreshed = vi.fn();
-      window.addEventListener("pavilio:projects-refresh", refreshed);
-      try {
-        render(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
-        fireEvent.click(screen.getByTestId("repo-switcher"));
-        fireEvent.click(within(pop()).getByTestId("repo-switcher-clone-fabrikam-skills"));
-        await waitFor(() => expect(refreshed).toHaveBeenCalled());
-        const call = fetch.mock.calls.find(([u]) => String(u) === "/api/git/clone");
-        expect(call?.[1]?.method).toBe("POST");
-        expect(JSON.parse(String(call?.[1]?.body))).toEqual({ project: "fabrikam", repo: "fabrikam-skills", path: GONE });
-      } finally {
-        window.removeEventListener("pavilio:projects-refresh", refreshed);
-      }
+      refreshProjects.mockClear();
+      render(<RefSwitcher {...base} project="fabrikam" repos={missing(true)} />);
+      fireEvent.click(screen.getByTestId("repo-switcher"));
+      fireEvent.click(within(pop()).getByTestId("repo-switcher-clone-fabrikam-skills"));
+      await waitFor(() => expect(refreshProjects).toHaveBeenCalledTimes(1));
+      const call = fetch.mock.calls.find(([u]) => String(u) === "/api/git/clone");
+      expect(call?.[1]?.method).toBe("POST");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ project: "fabrikam", repo: "fabrikam-skills", path: GONE });
     });
 
     it("shows the server's error inline when the clone fails", async () => {

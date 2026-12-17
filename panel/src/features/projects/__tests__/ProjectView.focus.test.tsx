@@ -34,7 +34,6 @@ vi.mock("../../terminal/ProjectTerminalsSurface", () => ({
 }));
 
 import ProjectView from "../ProjectView";
-import { refreshProjects } from "../useProjects";
 import { Layout, FloatingActionProvider } from "../../shell/Layout";
 import { BreadcrumbActionsProvider } from "../../shell/Breadcrumbs";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
@@ -100,7 +99,6 @@ function renderShell(entry = "/project/pavilio/iterm") {
 
 const flush = () =>
   act(async () => {
-    refreshProjects();
     await new Promise((r) => setTimeout(r, 20));
   });
 

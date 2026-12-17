@@ -1,8 +1,7 @@
-import { useState, useEffect, useRef } from "react";
-import { useWebSocket } from "../realtime/useWebSocket";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { ProjectKind } from "../../../shared/projects/kind";
-import { ApiError } from "../../lib/api/client";
-import { projectsApi } from "../../lib/api/projects";
+import { projectsQueries } from "../../lib/query/keys";
+import { queryClient } from "../../lib/query/queryClient";
 
 export interface RepoEntry {
   name: string;
@@ -29,59 +28,24 @@ export interface Project {
   group?: string | null;
 }
 
-/** Window event every mounted `useProjects` refetches on. */
-const PROJECTS_REFRESH_EVENT = "pavilio:projects-refresh";
-
 /**
- * Refetch the project list in every mounted `useProjects` now, instead of
- * waiting for the file watcher — e.g. right after the panel created or
- * restored a project and is about to navigate to it.
+ * Refetch the project list in every mounted `useProjects` now, instead of waiting for the
+ * realtime bridge — e.g. right after the panel created or restored a project and is about to
+ * navigate to it. Invalidates the whole `projects` domain (list and per-project reads); the
+ * promise settles once the mounted ones have refetched. `client` defaults to the app's cache, so
+ * a plain function or a module can call it too; a test passes the client it renders against.
  */
-export function refreshProjects(): Promise<void> {
-  const waits: Promise<unknown>[] = [];
-  window.dispatchEvent(
-    new CustomEvent(PROJECTS_REFRESH_EVENT, {
-      detail: { waitUntil: (p: Promise<unknown>) => waits.push(p) },
-    }),
-  );
-  return Promise.allSettled(waits).then(() => undefined);
+export function refreshProjects(client: QueryClient = queryClient): Promise<void> {
+  return client.invalidateQueries({ queryKey: ["projects"] });
 }
 
-export function useProjects() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const { lastMessage } = useWebSocket();
+const NO_PROJECTS: Project[] = [];
 
-  // A success applies only over older ones; a failure keeps whatever was last applied.
-  const issued = useRef(0);
-  const applied = useRef(0);
-  const fetchProjects = async () => {
-    const id = ++issued.current;
-    let body: Project[];
-    try {
-      body = await projectsApi.list();
-    } catch (e) {
-      // An error status keeps the last list; anything else still rejects.
-      if (e instanceof ApiError) return;
-      throw e;
-    }
-    if (id < applied.current) return;
-    applied.current = id;
-    setProjects(body);
-  };
-
-  useEffect(() => {
-    fetchProjects();
-    const onRefresh = (e: Event) => {
-      const p = fetchProjects();
-      (e as CustomEvent<{ waitUntil?: (p: Promise<unknown>) => void }>).detail?.waitUntil?.(p);
-    };
-    window.addEventListener(PROJECTS_REFRESH_EVENT, onRefresh);
-    return () => window.removeEventListener(PROJECTS_REFRESH_EVENT, onRefresh);
-  }, []);
-
-  useEffect(() => {
-    if (lastMessage?.type === "file-change" || lastMessage?.type === "projects-change") fetchProjects();
-  }, [lastMessage]);
-
-  return projects;
+/**
+ * The live project list, shared by every consumer through the query cache: one request however
+ * many mount together, kept fresh by the realtime bridge. Empty until the first answer; a failed
+ * refetch keeps the last list.
+ */
+export function useProjects(): Project[] {
+  return useQuery(projectsQueries.list()).data ?? NO_PROJECTS;
 }

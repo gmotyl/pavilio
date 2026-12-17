@@ -3,10 +3,18 @@ import { act, cleanup, render as renderUi, screen, waitFor } from "@testing-libr
 import { useEffect } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { ReactElement } from "react";
-import { queryWrapper } from "../../../test-support/queryWrapper";
+import { QueryClient } from "@tanstack/react-query";
+import { queryWrapper, testQueryClient } from "../../../test-support/queryWrapper";
+import { queryDefaults } from "../../../lib/query/queryClient";
 
-/** ProjectView reads the todo count from the query cache: each render gets a fresh one. */
-const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
+/** The cache the current test renders against: each render gets a fresh one. */
+let client: QueryClient;
+const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper(client).wrapper });
+
+/** The production retry policy (first retry after 1 s), for the failed-lookup tests. */
+const retryingClient = () => new QueryClient({ defaultOptions: queryDefaults });
+/** The query client's first retry delay (its default backoff). */
+const FIRST_RETRY_MS = 1000;
 
 vi.mock("../../realtime/useWebSocket", () => ({
   useWebSocket: () => ({ lastMessage: null }),
@@ -35,8 +43,10 @@ vi.mock("../../terminal/ProjectTerminalsSurface", () => ({
 }));
 
 import ProjectView from "../ProjectView";
-import { refreshProjects } from "../useProjects";
-import { DETAIL_RETRY_MS } from "../useProjectDetail";
+import { refreshProjects as refreshAll } from "../useProjects";
+
+/** Refetch the projects in the cache this test renders against. */
+const refreshProjects = () => refreshAll(client);
 
 interface Deferred {
   resolve: (r: Response) => void;
@@ -71,6 +81,7 @@ function project(name: string, archived: boolean) {
 }
 
 beforeEach(() => {
+  client = testQueryClient();
   surface.mounts.length = 0;
   surface.unmounts.length = 0;
   details = {};
@@ -190,6 +201,7 @@ describe("ProjectView — iterm surface gate", () => {
   for (const failure of ["500", "network"] as const) {
     it(`a failed detail lookup (${failure}) holds the surface and retries instead of reading "not archived"`, async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
+      client = retryingClient();
       try {
         details.old = failure;
         renderAt("/project/old/iterm");
@@ -200,7 +212,7 @@ describe("ProjectView — iterm surface gate", () => {
         // The retry finds it archived: still never mounted.
         details.old = { archived: true };
         await act(async () => {
-          vi.advanceTimersByTime(DETAIL_RETRY_MS);
+          vi.advanceTimersByTime(FIRST_RETRY_MS);
         });
         await screen.findByTestId("archived-banner");
         await flush();
@@ -214,6 +226,7 @@ describe("ProjectView — iterm surface gate", () => {
 
   it("a failed detail lookup followed by a 404 mounts the surface", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    client = retryingClient();
     try {
       details["session-label"] = "500";
       renderAt("/project/session-label/iterm");
@@ -222,7 +235,7 @@ describe("ProjectView — iterm surface gate", () => {
 
       details["session-label"] = "404";
       await act(async () => {
-        vi.advanceTimersByTime(DETAIL_RETRY_MS);
+        vi.advanceTimersByTime(FIRST_RETRY_MS);
       });
       await screen.findByTestId("terminals-surface");
       expect(surface.mounts).toEqual(["session-label"]);

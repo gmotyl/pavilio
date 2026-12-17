@@ -4,6 +4,13 @@ import { useState } from "react";
 // The activity LED needs the speech host; the drag behaviour does not.
 vi.mock("../../terminal/ProjectActivityLed", () => ({ ProjectActivityLed: () => null }));
 
+/** `refreshProjects` as the drop awaits it: resolved at once unless a test holds it open. */
+const refresh = vi.hoisted(() => ({ fn: vi.fn(() => Promise.resolve()) }));
+vi.mock("../../projects/useProjects", async (orig) => ({
+  ...(await orig<typeof import("../../projects/useProjects")>()),
+  refreshProjects: () => refresh.fn(),
+}));
+
 import { SidebarGroupRow } from "../SidebarGroupRow";
 import { applyDrop, dropStyle, useSidebarDrag } from "../useSidebarDrag";
 import type { SidebarOrder } from "../sidebarOrder";
@@ -281,12 +288,7 @@ describe("useSidebarDrag", () => {
       return new Response(JSON.stringify({ group: "Fabrikam" }));
     });
     vi.stubGlobal("fetch", fetchMock);
-    const listener = (e: Event) => {
-      (e as CustomEvent<{ waitUntil: (p: Promise<unknown>) => void }>).detail.waitUntil(
-        fetch("/api/projects"),
-      );
-    };
-    window.addEventListener("pavilio:projects-refresh", listener);
+    refresh.fn.mockImplementationOnce(() => fetch("/api/projects").then(() => undefined));
     const onOrder = vi.fn();
     try {
       render(<Harness onOrder={onOrder} />);
@@ -301,7 +303,7 @@ describe("useSidebarDrag", () => {
       // discovery never reported the group (projects prop unchanged) → pending cleared, not stuck
       expect(screen.getByTestId("members-Fabrikam").contains(screen.getByTestId("row-anytts"))).toBe(false);
     } finally {
-      window.removeEventListener("pavilio:projects-refresh", listener);
+      refresh.fn.mockReset().mockImplementation(() => Promise.resolve());
     }
   });
 
@@ -380,12 +382,7 @@ describe("useSidebarDrag", () => {
       return new Response(JSON.stringify({ group: "Fabrikam" }));
     });
     vi.stubGlobal("fetch", fetchMock);
-    const listener = (e: Event) => {
-      (e as CustomEvent<{ waitUntil: (p: Promise<unknown>) => void }>).detail.waitUntil(
-        fetch("/api/projects"),
-      );
-    };
-    window.addEventListener("pavilio:projects-refresh", listener);
+    refresh.fn.mockImplementationOnce(() => fetch("/api/projects").then(() => undefined));
     const onOrder = vi.fn();
     try {
       render(<Harness onOrder={onOrder} />);
@@ -404,7 +401,7 @@ describe("useSidebarDrag", () => {
       await act(async () => resolveList(new Response("[]")));
       expect(onOrder).toHaveBeenCalledTimes(1);
     } finally {
-      window.removeEventListener("pavilio:projects-refresh", listener);
+      refresh.fn.mockReset().mockImplementation(() => Promise.resolve());
     }
   });
 
