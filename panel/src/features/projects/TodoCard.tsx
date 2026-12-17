@@ -4,7 +4,7 @@ import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
 import type { StoryLanguage } from "../../preferences/declarations";
 import { SplitButton } from "./SplitButton";
-import { dueDay } from "./todoColumns";
+import { dueDay } from "./dueColumns";
 import { fetchTodoComments, type TodoComment, type TodoTask } from "./useTodoList";
 
 /** How a Run sends the objective: a plain prompt, or inside the launcher's run loop. */

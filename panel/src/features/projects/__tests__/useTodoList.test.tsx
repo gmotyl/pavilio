@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TodoListResponse, TodoTask } from "../../../../shared/api/todo";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { localISODate } from "../../time/dateLocal";
-import { bucketOf } from "../todoColumns";
+import { bucketOf } from "../dueColumns";
 import { useCloseTodo, useMoveTodo, useTodoList, useTodoProgress } from "../useTodoList";
 
 const PROJECT = "pavilio";

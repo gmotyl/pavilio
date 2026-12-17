@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TodoTask } from "../../../../shared/api/todo";
-import { bucketOf, dropAction } from "../todoColumns";
+import { bucketOf, dropAction } from "../dueColumns";
 
 const TODAY = "2026-12-16";
 
