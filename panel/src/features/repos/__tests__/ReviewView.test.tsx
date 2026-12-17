@@ -798,6 +798,50 @@ describe("ReviewView", () => {
     await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 15" });
   });
 
+  it("Re-open never takes a comments answer requested before the retarget", async () => {
+    const client = testQueryClient();
+    const B1 = "b".repeat(40);
+    const B2 = "c".repeat(40);
+    let base = B1;
+    const oldComments = [comment({ id: 7, line: 29, side: "old" })];
+    const newComments = [comment({ id: 9, line: 28, side: "old" })];
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let commentReads = 0;
+    const fetch = renderReview({
+      client,
+      search: FILE_A,
+      open: () => jsonResponse({ head: HEAD, base, body: "PR body text" }),
+      comments: async () => {
+        commentReads += 1;
+        // The first load fails, so the comments query holds no data.
+        if (commentReads === 1) return jsonResponse({ error: "boom" }, { status: 502 });
+        // A background read asked before the retarget, answering late with the old base's comments.
+        if (commentReads === 2) {
+          await held;
+          return jsonResponse(oldComments);
+        }
+        return jsonResponse(newComments);
+      },
+    });
+    await screen.findByTestId("review-comments-note");
+    await waitFor(() => expect(screen.getByTestId("file-viewer")).toHaveTextContent("const area = width * height;"));
+
+    await act(async () => void client.invalidateQueries({ queryKey: ["prs", "pavilio", "comments"] }));
+    await waitFor(() => expect(calls(fetch, "/api/prs/comments")).toHaveLength(2));
+    // Retargeted after that read went out: the background open sees the new base.
+    base = B2;
+    await act(async () => void client.invalidateQueries({ queryKey: ["prs", "pavilio", "open"] }));
+    const note = await screen.findByTestId("review-stale-note");
+
+    fireEvent.click(within(note).getByRole("button", { name: "Re-open" }));
+    await waitFor(() => expect(calls(fetch, "/api/git/diff-ref").some(([u]) => String(u).includes(`base=${B2}`))).toBe(true));
+    await act(async () => release());
+    await within(await waitFor(() => screen.getByTestId("file-viewer"))).findByRole("button", { name: "1 comment on line 28" });
+    expect(within(screen.getByTestId("file-viewer")).queryByRole("button", { name: "1 comment on line 29" })).toBeNull();
+    expect(calls(fetch, "/api/prs/comments")).toHaveLength(3);
+  });
+
   it("comments made at the viewed head get markers and no stale note", async () => {
     renderReview({ search: FILE_A, comments: () => jsonResponse(COMMENTS) });
     const viewer = await waitFor(() => screen.getByTestId("file-viewer"));

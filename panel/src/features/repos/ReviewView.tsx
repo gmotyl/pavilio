@@ -1,4 +1,4 @@
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, statusMessage } from "../../lib/api/client";
@@ -106,7 +106,9 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
   const repo = pr.repoPath;
   const openQ = useQuery(prsQueries.open(project, repo, pr.number));
   // Independent of the branch fetch: comments come from the forge, not the clone.
-  const commentsQ = useQuery(prsQueries.comments(project, repo, pr.number));
+  const commentsOptions = prsQueries.comments(project, repo, pr.number);
+  const commentsQ = useQuery(commentsOptions);
+  const client = useQueryClient();
   // A Retry or Re-open in flight: the review waits for the new answer rather than showing the
   // revision it may replace.
   const [reopening, setReopening] = useState(false);
@@ -177,11 +179,17 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
     if (withComments) {
       setCommentsReloading(true);
       setCommentsError(null);
-      void commentsQ.refetch().then((r) => {
-        if (r.isSuccess) setShownComments(r.data);
-        else setCommentsError(r.error);
-        setCommentsReloading(false);
-      });
+      // A background read in flight was asked before the click, maybe before a retarget, and a
+      // refetch joins it when the query holds no data yet: cancel it, so the list shown is one
+      // asked for now.
+      void client
+        .cancelQueries({ queryKey: commentsOptions.queryKey, exact: true })
+        .then(() => commentsQ.refetch())
+        .then((r) => {
+          if (r.isSuccess) setShownComments(r.data);
+          else setCommentsError(r.error);
+          setCommentsReloading(false);
+        });
     }
     void openQ.refetch().then((r) => {
       if (r.isSuccess) setViewed(r.data);
