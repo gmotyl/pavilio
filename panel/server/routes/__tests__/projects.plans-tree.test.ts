@@ -407,6 +407,65 @@ describe("GET /api/projects/:name/plans-tree — OpenSpec sources", () => {
     expect(done.status).toBe("archived");
   });
 
+  it("change record carries the proposal frontmatter title, trimmed", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    const openspecDir = join(projectsDir, "contoso", "plans", "openspec");
+    seedFile(
+      join(openspecDir, "changes", "plan-run-name", "proposal.md"),
+      '---\ntitle: "  Plan Run names its terminal "\n---\n# body',
+    );
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    const src = res.body.sources.find((s: { id: string }) => s.id === "openspec:project");
+    const change = src.changes.find((c: { changeId: string }) => c.changeId === "plan-run-name");
+    expect(change.title).toBe("Plan Run names its terminal");
+  });
+
+  it("change without proposal.md has a null title", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    const openspecDir = join(projectsDir, "contoso", "plans", "openspec");
+    seedFile(join(openspecDir, "changes", "no-proposal", "tasks.md"), "---\ntitle: Not this\n---\n# tasks");
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    const src = res.body.sources.find((s: { id: string }) => s.id === "openspec:project");
+    const change = src.changes.find((c: { changeId: string }) => c.changeId === "no-proposal");
+    expect(change).toBeTruthy();
+    expect(change.title).toBeNull();
+  });
+
+  it("unusable proposal frontmatter yields a null title, tree still loads", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    const changes = join(projectsDir, "contoso", "plans", "openspec", "changes");
+    seedFile(join(changes, "no-frontmatter", "proposal.md"), "# just a body");
+    seedFile(join(changes, "broken-yaml", "proposal.md"), "---\ntitle: [unclosed\n---\n# body");
+    seedFile(join(changes, "blank-title", "proposal.md"), '---\ntitle: "   "\n---\n# body');
+    seedFile(join(changes, "number-title", "proposal.md"), "---\ntitle: 42\n---\n# body");
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    expect(res.status).toBe(200);
+    const src = res.body.sources.find((s: { id: string }) => s.id === "openspec:project");
+    for (const id of ["no-frontmatter", "broken-yaml", "blank-title", "number-title"]) {
+      const change = src.changes.find((c: { changeId: string }) => c.changeId === id);
+      expect(change, id).toBeTruthy();
+      expect(change.title, id).toBeNull();
+    }
+  });
+
+  it("archived change carries its title", async () => {
+    seedFile(join(projectsDir, "contoso", "PROJECT.md"));
+    const openspecDir = join(projectsDir, "contoso", "plans", "openspec");
+    seedFile(
+      join(openspecDir, "changes", "archive", "2026-08-01-done-change", "proposal.md"),
+      "---\ntitle: Done change summary\n---\n# done",
+    );
+
+    const res = await request(makeApp(projectsRouter, "/api/projects")).get("/api/projects/contoso/plans-tree");
+    const src = res.body.sources.find((s: { id: string }) => s.id === "openspec:project");
+    const done = src.changes.find((c: { changeId: string }) => c.changeId === "2026-08-01-done-change");
+    expect(done.status).toBe("archived");
+    expect(done.title).toBe("Done change summary");
+  });
+
   it("keeps legacy flat project plans readable", async () => {
     seedFile(join(projectsDir, "contoso", "PROJECT.md"));
     const target = join(projectsDir, "contoso", "plans", "2026-01-01-foo.md");
