@@ -43,11 +43,11 @@ export const projectsApi = {
 
   wiki: (name: string) => apiGet<WikiResponse>(`${project(name)}/wiki`),
   context: (name: string) => apiGet<ContextResponse>(`${project(name)}/context`),
-  contextFile: (name: string, absolutePath: string) =>
-    apiGet<FileReadResponse>(`${project(name)}/context/read?path=${encodeURIComponent(absolutePath)}`),
+  contextFile: (name: string, absolutePath: string, init?: { signal?: AbortSignal }) =>
+    apiGet<FileReadResponse>(`${project(name)}/context/read?path=${encodeURIComponent(absolutePath)}`, init),
   plansTree: (name: string) => apiGet<PlansTreeResponse>(`${project(name)}/plans-tree`),
-  planFile: (name: string, absolutePath: string) =>
-    apiGet<FileReadResponse>(`${project(name)}/plans/read?path=${encodeURIComponent(absolutePath)}`),
+  planFile: (name: string, absolutePath: string, init?: { signal?: AbortSignal }) =>
+    apiGet<FileReadResponse>(`${project(name)}/plans/read?path=${encodeURIComponent(absolutePath)}`, init),
 
   runScript: (name: string, scriptId: string) =>
     apiPost<RunScriptResponse>(`${project(name)}/scripts/${encodeURIComponent(scriptId)}/run`),

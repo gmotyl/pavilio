@@ -1,15 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { screen, waitFor, fireEvent, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { renderWithRouter, mockFetchResponses } from "../../../test-utils";
-import { ActiveFileProvider } from "../../explorer/useActiveFile";
+import { renderWithRouter as renderWithRouterOnly, mockFetchResponses } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+import { startRealtimeBridge, type RealtimeListener } from "../../../lib/query/realtimeBridge";
 
-// Mock the socket so a `file-change` frame can be injected on demand (the plans
-// tree refreshes on that frame). `lastMessage` is a module-scope let the tests
-// flip, then rerender to let the hook's effect re-run.
-let lastMessage: { type: string } | null = null;
 vi.mock("../../realtime/useWebSocket", () => ({
-  useWebSocket: () => ({ lastMessage }),
+  useWebSocket: () => ({ lastMessage: null }),
 }));
 
 // The page's ▶ layer as a probe: which speech key the rendered markdown sits
@@ -50,6 +46,10 @@ vi.mock("../../speech/PagePlayFromHere", async (importOriginal) => {
 
 import PlansTab from "../PlansTab";
 import { readLastSectionFile } from "../../shell/lastPath";
+
+/** The tab reads through the query cache: each render gets a provider of its own, fresh cache. */
+const renderWithRouter: typeof renderWithRouterOnly = (ui, options = {}) =>
+  renderWithRouterOnly(ui, { wrapper: queryWrapper().wrapper, ...options });
 
 // Legacy (flat) plan sources — files, not OpenSpec changes.
 const TREE = {
@@ -296,7 +296,6 @@ const sourceTestIds = () =>
     .map((el) => el.getAttribute("data-testid"));
 
 beforeEach(() => {
-  lastMessage = null;
   mockFetchResponses({
     "plans-tree": TREE,
     "plans/read": { absolutePath: "/p/.kilo/plans/woo.md", content: "# Hello plan body" },
@@ -646,7 +645,15 @@ describe("PlansTab", () => {
       "plans-tree": OPENSPEC_TREE,
       "plans/read": { content: "# body" },
     });
-    const { rerender } = renderWithRouter(<PlansTab projectName="contoso" />);
+    // The tree refreshes when the realtime bridge reports a file under the plans root.
+    const { client, wrapper } = queryWrapper();
+    const listeners = new Set<RealtimeListener>();
+    const stop = startRealtimeBridge(client, (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    });
+    onTestFinished(stop);
+    renderWithRouter(<PlansTab projectName="contoso" />, { wrapper });
     await screen.findByTestId(
       "plans-tab-artifact-openspec:project-add-fulfillment-api-proposal",
     );
@@ -695,16 +702,12 @@ describe("PlansTab", () => {
       "plans-tree": withNewChange,
       "plans/read": { content: "# body" },
     });
-    lastMessage = { type: "file-change" };
-    // rerender with the full wrapper so the Router context is preserved and the
-    // hook's file-change effect re-runs against the new server response.
-    rerender(
-      <MemoryRouter>
-        <ActiveFileProvider>
-          <PlansTab projectName="contoso" />
-        </ActiveFileProvider>
-      </MemoryRouter>,
-    );
+    for (const listener of listeners)
+      listener({
+        type: "file-change",
+        event: "add",
+        path: "/p/projects/contoso/plans/openspec/changes/add-tax-engine/proposal.md",
+      });
     expect(
       await screen.findByTestId("plans-tab-source-change:add-tax-engine"),
     ).toBeTruthy();

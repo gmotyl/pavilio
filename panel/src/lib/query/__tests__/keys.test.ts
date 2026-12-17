@@ -31,6 +31,8 @@ describe("query key factory", () => {
       projectsQueries.context("p"),
       projectsQueries.wiki("p"),
       projectsQueries.mockupsToday("p"),
+      projectsQueries.planFile("p", "/ws/projects/p/plans/a.md"),
+      projectsQueries.contextFile("p", "/ws/projects/p/CONTEXT.md"),
       filesQueries.index(),
       filesQueries.read("p/a.md"),
       scriptsQueries.list(),
@@ -98,6 +100,35 @@ describe("query key factory", () => {
     const [name, init] = today.mock.calls[0];
     expect(name).toBe("p");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  /** A one-file read's key, and a fetch of it through `client`, for `abs` in project `p`. */
+  type OneFile = (abs: string) => { key: QueryKey; fetch: (client: QueryClient) => Promise<unknown> };
+  it.each<[string, string, OneFile]>([
+    [
+      "planFile",
+      "plans/read",
+      (abs) => ({ key: projectsQueries.planFile("p", abs).queryKey, fetch: (c) => c.fetchQuery(projectsQueries.planFile("p", abs)) }),
+    ],
+    [
+      "contextFile",
+      "context/read",
+      (abs) => ({ key: projectsQueries.contextFile("p", abs).queryKey, fetch: (c) => c.fetchQuery(projectsQueries.contextFile("p", abs)) }),
+    ],
+  ])("projects.%s reads one file by absolute path with the query signal", async (read, route, oneFile) => {
+    const abs = "/ws/projects/p/a b.md";
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ content: "# A" }), { status: 200 }));
+    const { key, fetch } = oneFile(abs);
+    expect(key).toEqual(["projects", "p", read, abs]);
+    // Not under the listing's key, so invalidating a listing by prefix leaves the open file alone.
+    expect(isPrefix(projectsQueries.plans("p").queryKey, key)).toBe(false);
+    expect(isPrefix(projectsQueries.context("p").queryKey, key)).toBe(false);
+
+    await expect(fetch(new QueryClient())).resolves.toEqual({ content: "# A" });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`/api/projects/p/${route}?path=${encodeURIComponent(abs)}`);
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
   it.each<[string, (client: QueryClient) => Promise<unknown>, string]>([

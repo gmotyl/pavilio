@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BookOpen } from "lucide-react";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
 import {
   useProjectContext,
-  fetchContextFile,
+  useContextFile,
   type AdrFile,
   type ContextFile,
   type SpecFile,
@@ -128,8 +128,8 @@ export default function ContextTab({ projectName }: Props) {
   // deep-linked and restored, same as plans/notes.
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedPath = searchParams.get("file");
-  const [fileContent, setFileContent] = useState<string | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
+  // The open file, from the query cache; the realtime bridge refreshes it when it changes.
+  const { content: fileContent, error: fileError } = useContextFile(projectName, selectedPath);
 
   const setSelectedPath = useCallback(
     (path: string | null) => {
@@ -161,27 +161,6 @@ export default function ContextTab({ projectName }: Props) {
     ].find((f) => f.absolutePath === selectedPath);
     return hit?.relativeToProjectsDir ?? undefined;
   }, [data, selectedPath]);
-
-  useEffect(() => {
-    if (!selectedPath) {
-      setFileContent(null);
-      setFileError(null);
-      return;
-    }
-    let cancelled = false;
-    setFileContent(null);
-    setFileError(null);
-    fetchContextFile(projectName, selectedPath)
-      .then((r) => {
-        if (!cancelled) setFileContent(r.content);
-      })
-      .catch((e) => {
-        if (!cancelled) setFileError(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectName, selectedPath]);
 
   const grouped = useMemo(() => {
     if (!data) return null;

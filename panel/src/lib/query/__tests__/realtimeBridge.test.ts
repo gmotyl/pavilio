@@ -179,6 +179,23 @@ describe("realtime bridge", () => {
     expect(client.getQueryState(filesQueries.read("p/x.md").queryKey)?.isInvalidated).toBe(true);
   });
 
+  it("a plan or context file read is matched by its whole absolute path", async () => {
+    const abs = "/srv/ws/projects/p/plans/openspec/changes/x/design.md";
+    const keys = [projectsQueries.planFile("p", abs).queryKey, projectsQueries.contextFile("p", abs).queryKey];
+    const client = new QueryClient();
+    for (const key of keys) client.setQueryData(key, { absolutePath: abs, content: "" });
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    // A sibling file, or the same name under another root, leaves the read alone.
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/plans/openspec/changes/x/tasks.md" });
+    channel.publish({ type: "file-change", event: "change", path: "/other/srv/ws/projects/p/plans/openspec/changes/x/design.md" });
+    await settle();
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    channel.publish({ type: "file-change", event: "change", path: abs });
+    await settle();
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it("projects-change invalidates projects reads", async () => {
     const { client, channel } = bridged();
     channel.publish({ type: "projects-change" });

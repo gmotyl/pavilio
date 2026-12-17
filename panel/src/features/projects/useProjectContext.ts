@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { useWebSocket } from "../realtime/useWebSocket";
-import { projectsApi } from "../../lib/api/projects";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { projectsQueries } from "../../lib/query/keys";
+import { failureMessage } from "./readErrorMessage";
 
 export interface ContextSource {
   id: string;
@@ -48,41 +49,35 @@ export interface ContextResponse {
   openspecSpecs?: OpenSpecSpecFile[];
 }
 
+/**
+ * The project's context listing (CONTEXT files, ADRs, specs), from the query cache: a revisit
+ * shows it at once, and the realtime bridge refetches it when one of its files changes.
+ * `refresh` asks again on demand.
+ */
 export function useProjectContext(projectName: string | undefined) {
-  const { lastMessage } = useWebSocket();
-  const [data, setData] = useState<ContextResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!projectName) return;
-    setLoading(true);
-    setError(null);
-    try {
-      // An error status rejects with the body's `error`, else `HTTP <status>`.
-      setData(await projectsApi.context(projectName));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [projectName]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  // A CONTEXT.md / ADR written while this tab is open must appear without a reload.
-  useEffect(() => {
-    if (lastMessage?.type === "file-change") refresh();
-  }, [lastMessage, refresh]);
-
-  return { data, loading, error, refresh };
+  const listing = useQuery({ ...projectsQueries.context(projectName ?? ""), enabled: !!projectName });
+  const { refetch } = listing;
+  const refresh = useCallback(() => void refetch(), [refetch]);
+  return {
+    data: listing.data ?? null,
+    loading: !!projectName && listing.isPending,
+    error: listing.error ? failureMessage(listing.error) : null,
+    refresh,
+  };
 }
 
-export async function fetchContextFile(
-  projectName: string,
-  absolutePath: string,
-): Promise<{ content: string }> {
-  return projectsApi.contextFile(projectName, absolutePath);
+/**
+ * The content of the file open in the Context tab, by absolute path, from the query cache; the
+ * realtime bridge refreshes it when that file changes. A failed read reports its error only while
+ * nothing was read: a failed refresh keeps the page as it is.
+ */
+export function useContextFile(projectName: string, absolutePath: string | null) {
+  const read = useQuery({
+    ...projectsQueries.contextFile(projectName, absolutePath ?? ""),
+    enabled: !!absolutePath,
+  });
+  return {
+    content: read.data?.content ?? null,
+    error: read.data === undefined && read.error ? failureMessage(read.error) : null,
+  };
 }

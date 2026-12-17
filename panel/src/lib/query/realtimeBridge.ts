@@ -93,6 +93,10 @@ function staleAfterFileChange(key: QueryKey, path: string): boolean {
   if (domain !== "projects") return false;
   // The list summarises every project from its files, so any change may move it.
   if (key.length === 2 && a === "list") return true;
+  // A file the Plans or Context tab opened is keyed by the absolute path the server listed, the
+  // same form the watcher sends. A file in a linked repo outside the projects root is not
+  // watched, so no frame ever matches it.
+  if (key.length === 4 && (b === "planFile" || b === "contextFile")) return key[3] === path;
   if (key.length !== 3 || typeof a !== "string" || typeof b !== "string" || !PROJECT_READS.has(b)) return false;
   return restsAfter(path, a).some((rest) => feeds(b as ProjectRead, rest));
 }

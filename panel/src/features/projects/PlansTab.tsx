@@ -9,7 +9,7 @@ import {
 } from "../shell/lastPath";
 import {
   usePlansTree,
-  fetchPlanFile,
+  usePlanFile,
   isOpenSpecSource,
   isInvalidOpenSpecSource,
   type PlanArtifact,
@@ -284,9 +284,9 @@ export default function PlansTab({ projectName, archived = false }: Props) {
   // plans tab link built by useProjectTabs can restore the open plan.
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedPath = searchParams.get("file");
-  const [fileContent, setFileContent] = useState<string | null>(null);
+  // The open plan, from the query cache; the realtime bridge refreshes it when it changes.
+  const { content: fileContent, error: fileError } = usePlanFile(projectName, selectedPath);
   const speech = useDocSpeech(selectedPath, fileContent, selectedPath?.endsWith(".md") ?? false);
-  const [fileError, setFileError] = useState<string | null>(null);
   // Deliberately NOT persisted: a stored flag would strand the user back in the
   // full history weeks after a single click. A reload or project switch resets it.
   const [showArchived, setShowArchived] = useState(false);
@@ -425,29 +425,10 @@ export default function PlansTab({ projectName, archived = false }: Props) {
     [launch, changeId, sessionName],
   );
 
-  // Load plan content when selection changes
+  // A plan that cannot be read is not restored by the tab link.
   useEffect(() => {
-    if (!selectedPath) {
-      setFileContent(null);
-      setFileError(null);
-      return;
-    }
-    let cancelled = false;
-    setFileContent(null);
-    setFileError(null);
-    fetchPlanFile(projectName, selectedPath)
-      .then((r) => {
-        if (!cancelled) setFileContent(r.content);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setFileError(e instanceof Error ? e.message : String(e));
-        clearLastSectionFile(projectName, "plans");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectName, selectedPath]);
+    if (fileError) clearLastSectionFile(projectName, "plans");
+  }, [projectName, fileError]);
 
   // Persist last-open plan so the tab link can restore it
   useEffect(() => {

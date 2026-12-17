@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { screen, waitFor, fireEvent } from "@testing-library/react";
-import { renderWithRouter, mockFetchResponses } from "../../../test-utils";
+import { renderWithRouter as renderWithRouterOnly, mockFetchResponses } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import ContextTab from "../ContextTab";
+
+/** The tab reads through the query cache: each render gets a provider of its own, fresh cache. */
+const renderWithRouter: typeof renderWithRouterOnly = (ui, options = {}) =>
+  renderWithRouterOnly(ui, { wrapper: queryWrapper().wrapper, ...options });
 
 // Mirrors ContextResponse from useProjectContext.ts
 const CONTEXT = {

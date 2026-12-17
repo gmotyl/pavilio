@@ -1,9 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { renderWithRouter, mockFetchResponses } from "../../../test-utils";
+import { renderWithRouter as renderWithRouterOnly, mockFetchResponses } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import PlansTab from "../PlansTab";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference } from "../../../preferences/store";
+
+/** The tab reads through the query cache: each render gets a provider of its own, fresh cache. */
+const renderWithRouter: typeof renderWithRouterOnly = (ui, options = {}) =>
+  renderWithRouterOnly(ui, { wrapper: queryWrapper().wrapper, ...options });
 
 const tree = {
   project: "demo",

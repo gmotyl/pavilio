@@ -88,6 +88,25 @@ export const projectsQueries = {
       queryFn: () => projectsApi.wiki(p),
       ...PUSH_FRESH,
     }),
+  /**
+   * One file the Plans tab opens, by the absolute path the plans tree lists (it may lie in a
+   * linked repo outside the projects root). Its own key segment, not one under `plans`, so the
+   * tree and the open file are invalidated apart; the realtime bridge matches a `file-change`
+   * on the whole absolute path.
+   */
+  planFile: (p: string, absolutePath: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "planFile", absolutePath] as const,
+      queryFn: ({ signal }) => projectsApi.planFile(p, absolutePath, { signal }),
+      ...PUSH_FRESH,
+    }),
+  /** One file the Context tab opens, by absolute path; cached and invalidated as `planFile` is. */
+  contextFile: (p: string, absolutePath: string) =>
+    queryOptions({
+      queryKey: ["projects", p, "contextFile", absolutePath] as const,
+      queryFn: ({ signal }) => projectsApi.contextFile(p, absolutePath, { signal }),
+      ...PUSH_FRESH,
+    }),
   mockupsToday: (p: string) =>
     queryOptions({
       queryKey: ["projects", p, "mockupsToday"] as const,

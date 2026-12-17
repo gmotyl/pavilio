@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 
-import { renderWithRouter } from "../../../test-utils";
+import { renderWithRouter as renderWithRouterOnly } from "../../../test-utils";
+import { queryWrapper } from "../../../test-support/queryWrapper";
 import type { TerminalLauncher } from "../../../preferences/declarations";
 import { __resetPreferenceStoreForTests } from "../../../preferences/store";
 import type { RunBannerProps } from "../RunBanner";
@@ -32,6 +33,10 @@ vi.mock("../RunBanner", () => ({
 
 import PlansTab from "../PlansTab";
 import { startTaskRun } from "../startTaskRun";
+
+/** The tab reads through the query cache: each render gets a provider of its own, fresh cache. */
+const renderWithRouter: typeof renderWithRouterOnly = (ui, options = {}) =>
+  renderWithRouterOnly(ui, { wrapper: queryWrapper().wrapper, ...options });
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
 const globals = globalThis as unknown as PrefGlobals;
