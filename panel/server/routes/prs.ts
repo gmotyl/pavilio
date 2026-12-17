@@ -48,6 +48,27 @@ function linkedTarget(repo: string): { repoPath: string; forge?: Forge } | null 
   return entry ? { repoPath: target, forge: entry.forge } : null;
 }
 
+/**
+ * The GitHub account for `repoPath` across every linking project: one explicit `githubUser`
+ * wins over absent ones; differing or invalid explicit values are an error for that path.
+ */
+export type AccountSelection = { login?: string } | { error: "invalid" | "conflict" };
+
+export function accountFor(repoPath: string, listRepos: () => RepoEntry[] = linkedRepos): AccountSelection {
+  const logins = new Set<string>();
+  for (const r of listRepos()) {
+    if (!r.present || repoRoot(r) !== repoPath || r.githubUser === undefined) continue;
+    if (typeof r.githubUser !== "string") return { error: "invalid" };
+    logins.add(r.githubUser);
+  }
+  if (logins.size > 1) return { error: "conflict" };
+  const [login] = logins;
+  return login === undefined ? {} : { login };
+}
+
+/** Cache-key suffix: distinct per selected account (or error), so reads never cross accounts. */
+const accountKey = (a: AccountSelection): string => ("error" in a ? `!${a.error}` : (a.login ?? ""));
+
 type ResolveForge = (e: { repoPath: string; forge?: Forge }) => Promise<ResolvedForge>;
 
 const reasonOf = (e: unknown): Unavailable => (e instanceof PrUnavailableError ? e.reason : "failed");
@@ -68,9 +89,21 @@ export function createPrsRouter(
   const resolveForge = opts.resolveForge ?? createForgeResolver();
 
   /** The provider serving `target`; an unknown forge runs no forge CLI and rejects with its host. */
-  async function providerFor(target: { repoPath: string; forge?: Forge }): Promise<PrProvider> {
+  async function providerFor(
+    target: { repoPath: string; forge?: Forge },
+    account: AccountSelection = accountFor(target.repoPath),
+  ): Promise<PrProvider> {
     const r = await resolveForge(target);
     if (r.forge === "unknown") throw new PrUnavailableError("unknown-forge", `unknown forge for ${r.host || "origin"}`, r.host);
+    // Rejected before any CLI runs; GitLab paths ignore githubUser.
+    if (r.forge === "github" && "error" in account) {
+      throw new PrUnavailableError(
+        "failed",
+        account.error === "conflict"
+          ? "conflicting githubUser values link this repository"
+          : "invalid githubUser for this repository",
+      );
+    }
     return providers[r.forge];
   }
   const router = Router();
@@ -89,31 +122,34 @@ export function createPrsRouter(
     n: number,
     fresh: boolean,
   ): Promise<PullRequest & { state: PrState }> {
-    const key = `${target.repoPath}#${n}`;
+    const account = accountFor(target.repoPath);
+    const key = `${target.repoPath}#${n}@${accountKey(account)}`;
     const hit = oneCache.get(key);
     if (!fresh && hit && now() - hit.at < CACHE_TTL_MS) return hit.pr;
     const generation = (oneGeneration.get(key) ?? 0) + 1;
     oneGeneration.set(key, generation);
-    const pr = await (await providerFor(target)).getPr(target.repoPath, n);
+    const pr = await (await providerFor(target, account)).getPr(target.repoPath, n);
     if (oneGeneration.get(key) === generation) oneCache.set(key, { at: now(), pr });
     return pr;
   }
 
   function listOpen(target: { repoPath: string; forge?: Forge }): Promise<PullRequest[]> {
     const { repoPath } = target;
-    const hit = cache.get(repoPath);
+    const account = accountFor(repoPath);
+    const key = `${repoPath}@${accountKey(account)}`;
+    const hit = cache.get(key);
     if (hit && now() - hit.at < CACHE_TTL_MS) return Promise.resolve(hit.prs);
-    const pending = inFlight.get(repoPath);
+    const pending = inFlight.get(key);
     if (pending) return pending;
     // Resolution happens on a miss only: a cache hit runs nothing.
-    const p = providerFor(target)
+    const p = providerFor(target, account)
       .then((provider) => provider.listOpen(repoPath))
       .then((prs) => {
-        cache.set(repoPath, { at: now(), prs });
+        cache.set(key, { at: now(), prs });
         return prs;
       })
-      .finally(() => inFlight.delete(repoPath));
-    inFlight.set(repoPath, p);
+      .finally(() => inFlight.delete(key));
+    inFlight.set(key, p);
     return p;
   }
 
@@ -216,7 +252,14 @@ const defaultResolveForge = createForgeResolver();
 export default createPrsRouter(
   {
     // Same entry rule as every route: a forced github repo may sit on an SSH host alias.
-    github: createGitHubGhProvider({ forced: (repoPath) => linkedEntry(repoPath)?.forge === "github" }),
+    github: createGitHubGhProvider({
+      forced: (repoPath) => linkedEntry(repoPath)?.forge === "github",
+      // Routes reject invalid/conflicting selections before the provider runs.
+      githubUser: (repoPath) => {
+        const a = accountFor(repoPath);
+        return "login" in a ? a.login : undefined;
+      },
+    }),
     gitlab: createGitLabGlabProvider({ resolve: gitlabResolveFor(defaultResolveForge) }),
   },
   { resolveForge: defaultResolveForge },

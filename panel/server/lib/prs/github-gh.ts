@@ -21,6 +21,7 @@ const PR_FIELDS =
 const PR_FIELDS_NO_HEAD_OID = PR_FIELDS.replace(",headRefOid", "");
 const UNKNOWN_HEAD_OID = /Unknown JSON field: "headRefOid"/;
 // Per process: once gh said it lacks headRefOid, stop asking for it.
+// A gh CLI-version fact, not per-account: shared across every GitHub profile.
 let headRefOidUnsupported = false;
 
 export function __resetGhFieldSupportForTests(): void {

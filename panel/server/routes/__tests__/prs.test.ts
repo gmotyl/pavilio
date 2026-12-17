@@ -622,6 +622,113 @@ describe("/api/prs", () => {
   });
 });
 
+describe("GitHub profiles", () => {
+  function link(name: string, entry: Record<string, unknown>) {
+    const dir = join(projects.dir(), name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "PROJECT.md"), `# ${name}\n`);
+    writeFileSync(join(dir, "repos.json"), JSON.stringify([entry]));
+  }
+  const githubAt = async (): Promise<ResolvedForge> => ({ forge: "github", host: "github.com", projectPath: "o/r" });
+
+  it("all routes agree on duplicate paths", async () => {
+    const shared = join(projects.root(), "dup-repo");
+    mkdirSync(shared);
+    link("aa-plain", { name: "plain", path: shared });
+    link("bb-alice", { name: "alice", path: shared, githubUser: "Alice" });
+    const github = fakeProvider("github", (p) => [pr(p, 1, "2026-11-20T00:00:00Z")]);
+    const app = makeApp(createPrsRouter({ github, gitlab: github }, { resolveForge: githubAt }), "/api/prs");
+    // One explicit login plus an absent one agree.
+    expect((await request(app).get("/api/prs?project=aa-plain")).body.prs).toHaveLength(1);
+    expect((await request(app).get("/api/prs?project=bb-alice")).body.prs).toHaveLength(1);
+    expect(github.listOpen).toHaveBeenCalledTimes(1);
+
+    for (const bad of [{ githubUser: "bob" }, { githubUser: "not a login!" }]) {
+      link("cc-other", { name: "other", path: shared, ...bad });
+      github.listOpen.mockClear();
+      const fresh = makeApp(createPrsRouter({ github, gitlab: github }, { resolveForge: githubAt }), "/api/prs");
+      for (const proj of ["aa-plain", "bb-alice", "cc-other"]) {
+        const list = await request(fresh).get(`/api/prs?project=${proj}`);
+        expect(list.body.prs).toEqual([]);
+        expect(list.body.unavailable[0].reason).toBe("failed");
+      }
+      const one = await request(fresh).get("/api/prs/one").query({ project: "aa-plain", repo: "plain", number: "1" });
+      expect(one.status).toBe(502);
+      expect((await request(fresh).post("/api/prs/open").send({ repo: shared, number: 1 })).status).toBe(502);
+      expect((await request(fresh).get("/api/prs/comments").query({ repo: shared, number: "1" })).status).toBe(502);
+      expect(github.listOpen).not.toHaveBeenCalled();
+      expect(github.getPr).not.toHaveBeenCalled();
+      expect(github.openPr).not.toHaveBeenCalled();
+      expect(github.reviewComments).not.toHaveBeenCalled();
+    }
+  });
+
+  it("account changes bypass pending and warm results", async () => {
+    const repo = join(projects.root(), "acct-repo");
+    mkdirSync(repo);
+    link("acct", { name: "r", path: repo, githubUser: "alice" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const github = fakeProvider("github", (p) => [pr(p, 1, "2026-11-20T00:00:00Z")]);
+    github.listOpen.mockImplementationOnce(async (p: string) => {
+      await gate;
+      return [pr(p, 1, "2026-11-20T00:00:00Z")];
+    });
+    const app = makeApp(createPrsRouter({ github, gitlab: github }, { resolveForge: githubAt }), "/api/prs");
+    const pending = request(app).get("/api/prs?project=acct").then((r) => r);
+    await vi.waitFor(() => expect(github.listOpen).toHaveBeenCalledTimes(1));
+    link("acct", { name: "r", path: repo, githubUser: "bob" });
+    await request(app).get("/api/prs?project=acct");
+    expect(github.listOpen).toHaveBeenCalledTimes(2);
+    release();
+    await pending;
+    // Warm for bob now; switching to carol must not reuse bob's (or alice's) result.
+    await request(app).get("/api/prs?project=acct");
+    expect(github.listOpen).toHaveBeenCalledTimes(2);
+    link("acct", { name: "r", path: repo, githubUser: "carol" });
+    await request(app).get("/api/prs?project=acct");
+    expect(github.listOpen).toHaveBeenCalledTimes(3);
+
+    const q = { project: "acct", repo: "r", number: "1" };
+    await request(app).get("/api/prs/one").query(q);
+    await request(app).get("/api/prs/one").query(q);
+    expect(github.getPr).toHaveBeenCalledTimes(1);
+    link("acct", { name: "r", path: repo, githubUser: "bob" });
+    await request(app).get("/api/prs/one").query(q);
+    expect(github.getPr).toHaveBeenCalledTimes(2);
+  });
+
+  it("default GitHub and GitLab retain behavior", async () => {
+    const hub = join(projects.root(), "def-hub");
+    const lab = join(projects.root(), "def-lab");
+    mkdirSync(hub);
+    mkdirSync(lab);
+    const dir = join(projects.dir(), "def");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "PROJECT.md"), "# def\n");
+    writeFileSync(
+      join(dir, "repos.json"),
+      JSON.stringify([
+        { name: "hub", path: hub },
+        // A GitLab path ignores githubUser, even an invalid one.
+        { name: "lab", path: lab, forge: "gitlab", githubUser: "not valid!" },
+      ]),
+    );
+    const github = fakeProvider("github", (p) => [pr(p, 1, "2026-11-20T00:00:00Z")]);
+    const gitlab = fakeProvider("gitlab", (p) => [{ ...pr(p, 2, "2026-11-21T00:00:00Z"), forge: "gitlab" as const }]);
+    const resolveForge = async (e: { repoPath: string; forge?: Forge }): Promise<ResolvedForge> =>
+      e.forge === "gitlab" ? { forge: "gitlab", host: "git.example.com", projectPath: "g/l" } : await githubAt();
+    const app = makeApp(createPrsRouter({ github, gitlab }, { resolveForge }), "/api/prs");
+    const res = await request(app).get("/api/prs?project=def");
+    expect(res.body.unavailable).toEqual([]);
+    expect(res.body.prs.map((p: PullRequest) => p.forge)).toEqual(["gitlab", "github"]);
+    await request(app).get("/api/prs?project=def");
+    expect(github.listOpen).toHaveBeenCalledTimes(1);
+    expect(gitlab.listOpen).toHaveBeenCalledTimes(1);
+    expect((await request(app).post("/api/prs/open").send({ repo: lab, number: 2 })).body.body).toBe("gitlab");
+  });
+});
+
 describe("gitlabResolveFor", () => {
   const repo = "/srv/x/forced-repo";
   // origin on a host neither GitHub nor in glab's config.
