@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { Worktree } from "../../../shared/api/git";
 import { ApiError, bodyError } from "../../lib/api/client";
@@ -6,6 +6,9 @@ import { gitApi } from "../../lib/api/git";
 import { gitQueries } from "../../lib/query/keys";
 import { refreshProjects, type RepoEntry } from "../projects/useProjects";
 import "./Code.css";
+
+/** The repo segment a null root observes: no checkout path nor the workspace repo (`""`) equals it. */
+const NO_ROOT = "(no root)";
 
 /** Each present repo's checkouts, main first; a failed listing falls back to the main checkout alone. */
 export type WorktreeMap = Record<string, Worktree[]>;
@@ -126,7 +129,12 @@ export default function RefSwitcher({ project, repos, worktrees, repo, wt, onPic
   // Refs to compare against, read while picking is possible. Keyed on whether compare is
   // offered, not the callback, which is new every render.
   const canCompare = !!onCompare;
-  const listed = useQuery({ ...gitQueries.branches(root ?? ""), enabled: open && !!root && canCompare }).data?.branches;
+  // No root reads nothing: a null root must not observe the workspace repo's `""` key.
+  const listed = useQuery({
+    ...gitQueries.branches(root ?? NO_ROOT),
+    ...(root ? {} : { queryFn: skipToken }),
+    enabled: open && canCompare,
+  }).data?.branches;
 
   const close = () => {
     setOpen(false);

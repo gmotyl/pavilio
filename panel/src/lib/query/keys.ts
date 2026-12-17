@@ -1,9 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { PrState, PullRequest } from "../../../server/lib/prs/provider";
-import { ApiError, apiGet, bodyError, isClientError } from "../api/client";
+import { ApiError, ShapeError, apiGet, bodyError, isClientError } from "../api/client";
 import { gitApi } from "../api/git";
 import { projectsApi } from "../api/projects";
-import { queryDefaults } from "./queryClient";
 import type {
   BranchesResponse,
   ChangedResponse,
@@ -242,20 +241,14 @@ async function readGitFile(path: string, repo: string, ref?: string): Promise<Gi
   }
 }
 
-/** A 200 answer of an unexpected shape: asking again gets the same answer, so it is never retried. */
-class ShapeError extends Error {}
-
-/** An answer of an unexpected shape fails the read, so the cache keeps the last good one. */
+/**
+ * An answer of an unexpected shape fails the read, so the cache keeps the last good one; the
+ * client's default retry declines a `ShapeError`.
+ */
 function shaped<T>(ok: boolean, value: T, what: string): T {
   if (!ok) throw new ShapeError(`Unexpected ${what} answer`);
   return value;
 }
-
-/** The client's retry policy (5xx and network failures), except for a malformed answer. */
-const SHAPE_CHECKED = {
-  retry: (failureCount: number, error: unknown) =>
-    !(error instanceof ShapeError) && queryDefaults.queries.retry(failureCount, error),
-};
 
 /**
  * Git reads of one checkout, keyed `["git", repo, …]` (see `gitRepoKey`). Timed reads (the client
@@ -273,7 +266,6 @@ export const gitQueries = {
         const status: unknown = await gitApi.status(repo);
         return shaped(Array.isArray(status), status as StatusEntry[], "git status");
       },
-      ...SHAPE_CHECKED,
     }),
   /** The checked-out branch's name (`HEAD` when detached). */
   branch: (repo?: string) =>
@@ -283,7 +275,6 @@ export const gitQueries = {
         const head: { branch?: unknown } | null = await gitApi.branch(repo);
         return shaped(typeof head?.branch === "string", head?.branch as string, "git branch");
       },
-      ...SHAPE_CHECKED,
     }),
   /** The commit message the server suggests for the working-tree changes (a cheap heuristic). */
   suggestMessage: (repo?: string) =>
@@ -293,7 +284,6 @@ export const gitQueries = {
         const suggest: { suggestion?: unknown } | null = await gitApi.suggestMessage(repo);
         return shaped(typeof suggest?.suggestion === "string", suggest?.suggestion as string, "commit suggestion");
       },
-      ...SHAPE_CHECKED,
     }),
   /** Local and remote branches; the body is left for each hook to read, as each did before. */
   branches: (repo?: string) =>
@@ -321,7 +311,6 @@ export const gitQueries = {
         const data: { sha?: unknown } | null = await gitApi.resolve(repo, ref);
         return shaped(typeof data?.sha === "string", data?.sha as string, "git resolve");
       },
-      ...SHAPE_CHECKED,
     }),
   /** The working tree's files with their uncommitted status. */
   workTree: (repo: string) =>
