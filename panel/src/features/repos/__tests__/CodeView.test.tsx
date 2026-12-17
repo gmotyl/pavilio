@@ -472,6 +472,72 @@ describe("CodeView", () => {
       expect(calls(fetch, fileAt("src/b.ts"))).toHaveLength(1);
       expect(screen.getByTestId("file-viewer-header")).toHaveTextContent("src/b.ts");
     });
+
+    const MOVED = "d".repeat(40);
+    const fileAtSha = (sha: string, path: string) => `/api/git/file?repo=${q(MAIN)}&ref=${sha}&path=${q(path)}`;
+    /** Resolve answers: HEAD at `head()`, any other ref at the base. */
+    const resolveTo = (head: () => string) => (url: string) =>
+      jsonResponse({ sha: new URL(url, "http://x").searchParams.get("ref") === "HEAD" ? head() : BASE_SHA });
+
+    it("git-change with a moved HEAD reads tree, changed files and the open file anew", async () => {
+      let head = HEAD_SHA;
+      const { fetch } = renderCode("?view=code&cmp=main&file=src/b.ts", { "/api/git/resolve": resolveTo(() => head) });
+      await waitFor(() => expect(calls(fetch, fileAt("src/b.ts"))).toHaveLength(1));
+
+      head = MOVED;
+      pushFrame({ type: "git-change" });
+      await waitFor(() => expect(calls(fetch, fileAtSha(MOVED, "src/b.ts"))).toHaveLength(1));
+      expect(calls(fetch, treeAt)).toEqual([`${treeAt}${HEAD_SHA}`, `${treeAt}${MOVED}`]);
+      expect(calls(fetch, changedAt)).toEqual([
+        `${changedAt}&base=${BASE_SHA}&head=${HEAD_SHA}`,
+        `${changedAt}&base=${BASE_SHA}&head=${MOVED}`,
+      ]);
+    });
+
+    it("a moved HEAD keeps the open file shown while its new read loads", async () => {
+      let head = HEAD_SHA;
+      let release: (() => void) | undefined;
+      const text = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/plain" } });
+      renderCode("?view=code&cmp=main&file=src/b.ts", {
+        "/api/git/resolve": resolveTo(() => head),
+        "/api/git/file": (url) =>
+          url.includes(`ref=${MOVED}`) ? new Promise((done) => (release = () => done(text("const moved = 1;")))) : text("const old = 1;"),
+      });
+      const body = () => screen.getByTestId("file-viewer-body");
+      await waitFor(() => expect(body()).toHaveTextContent("const old = 1;"));
+
+      head = MOVED;
+      const loading = vi.fn();
+      // Record any frame that shows the loading line instead of the file.
+      const watch = new MutationObserver(() => screen.queryByText("Loading src/b.ts…") && loading());
+      watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+      try {
+        pushFrame({ type: "git-change" });
+        await waitFor(() => expect(release).toBeDefined());
+        await act(() => new Promise((done) => setTimeout(done, 50)));
+        expect(body()).toHaveTextContent("const old = 1;");
+        await act(async () => release?.());
+        await waitFor(() => expect(body()).toHaveTextContent("const moved = 1;"));
+      } finally {
+        watch.disconnect();
+      }
+      expect(loading).not.toHaveBeenCalled();
+    });
+
+    it("opening another file at a moved HEAD never shows the previous file", async () => {
+      let head = HEAD_SHA;
+      const { fetch } = renderCode("?view=code&cmp=main&file=src/b.ts", {
+        "/api/git/resolve": resolveTo(() => head),
+        "/api/git/file": (url) =>
+          url.includes("path=README.md") ? new Promise<Response>(() => {}) : new Response("const b = 1;", { status: 200 }),
+      });
+      await waitFor(() => expect(screen.getByTestId("file-viewer-body")).toHaveTextContent("const b = 1;"));
+      head = MOVED;
+      pushFrame({ type: "git-change" });
+      await waitFor(() => expect(calls(fetch, fileAtSha(MOVED, "src/b.ts"))).toHaveLength(1));
+      fireEvent.click(screen.getByTestId("ft-file-README.md"));
+      expect(await screen.findByText("Loading README.md…")).toBeInTheDocument();
+    });
   });
 });
 

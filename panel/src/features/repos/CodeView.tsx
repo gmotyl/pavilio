@@ -140,9 +140,23 @@ type Source = { kind: "work" } | { kind: "commit"; sha: string } | ({ kind: "cmp
 type Patch = { diff?: string; tooLarge?: true; size?: number; binary?: true };
 
 /**
+ * A compare read's placeholder across a re-pin: while the read at a moved HEAD loads, the answer
+ * of the same read at the previous HEAD stays shown, so the open file does not flash to its
+ * loading line. Only when every other key segment (repo, base, path) is unchanged: another file
+ * or another base never shows the previous one's answer.
+ */
+function keepAcrossRePin(key: readonly unknown[], headAt: number) {
+  return <T,>(prev: T | undefined, prevQuery?: { queryKey: readonly unknown[] }): T | undefined => {
+    const was = prevQuery?.queryKey;
+    return was && was.length === key.length && was.every((seg, i) => i === headAt || seg === key[i]) ? prev : undefined;
+  };
+}
+
+/**
  * What the viewer shows for `path` read from `source` (null while it loads). A read at a SHA is
  * cached for good; a working-tree read is re-asked on `git-change`. The file read's refusals
- * (413 / 415 / 404) are answers, shown as before: a patch in hand outranks them.
+ * (413 / 415 / 404) are answers, shown as before: a patch in hand outranks them. In compare mode a
+ * moved HEAD keeps the previous answer shown until the new one lands (`keepAcrossRePin`).
  */
 function useFileRead(root: string, path: string | null, source: Source | null, status: TreeFile["status"]): Loaded | null {
   const p = path ?? "";
@@ -150,7 +164,12 @@ function useFileRead(root: string, path: string | null, source: Source | null, s
   const sha = source?.kind === "commit" ? source.sha : source?.kind === "cmp" ? source.head : "";
   const base = source?.kind === "cmp" ? source.base : "";
   const commitDiff = useQuery({ ...gitQueries.diff(root, sha, p), enabled: kind === "commit" });
-  const refDiff = useQuery({ ...gitQueries.diffRef(root, base, sha, p), enabled: kind === "cmp" && !!status });
+  const refDiffRead = gitQueries.diffRef(root, base, sha, p);
+  const refDiff = useQuery({
+    ...refDiffRead,
+    enabled: kind === "cmp" && !!status,
+    placeholderData: kind === "cmp" ? keepAcrossRePin(refDiffRead.queryKey, 4) : undefined,
+  });
   // Against HEAD so staged edits count as uncommitted too.
   const workDiff = useQuery({ ...gitQueries.workDiff(root, p), enabled: kind === "work" && !!status });
 
@@ -164,7 +183,12 @@ function useFileRead(root: string, path: string | null, source: Source | null, s
   // A working-tree file waits for its patch, which may rule the read out; a SHA's is read alongside.
   const needFile = !!kind && status !== "D" && !skip && (kind !== "work" || !patch || patch.data !== undefined);
   const workFile = useQuery({ ...gitQueries.workFile(root, p), enabled: needFile && kind === "work" });
-  const shaFile = useQuery({ ...gitQueries.file(root, sha, p), enabled: needFile && kind !== "work" });
+  const shaFileRead = gitQueries.file(root, sha, p);
+  const shaFile = useQuery({
+    ...shaFileRead,
+    enabled: needFile && kind !== "work",
+    placeholderData: kind === "cmp" ? keepAcrossRePin(shaFileRead.queryKey, 3) : undefined,
+  });
   const file = kind === "work" ? workFile : shaFile;
 
   if (!path || !kind) return null;
