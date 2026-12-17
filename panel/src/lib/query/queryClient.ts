@@ -1,10 +1,5 @@
 import { QueryClient, type DefaultOptions } from "@tanstack/react-query";
-import { ApiError } from "../api/client";
-
-/** Whether `error` is a 4xx answer: a client error does not heal by asking again. */
-export function isClientError(error: unknown): boolean {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500;
-}
+import { isClientError } from "../api/client";
 
 /**
  * Retry a failed read at most twice, and never on a 4xx: every retry of a Todoist-backed read

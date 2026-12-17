@@ -2,6 +2,7 @@ import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectsApi } from "../../api/projects";
 import { filesQueries, projectsQueries, PUSH_FRESH, scriptsQueries } from "../keys";
+import { queryDefaults } from "../queryClient";
 
 const fetchMock = vi.fn();
 
@@ -153,5 +154,25 @@ describe("query key factory", () => {
 
     // Asserted so a spy that was never reached cannot pass silently.
     expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("files.listing retries a 503 after 2 s, as the file index does", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock
+        .mockImplementationOnce(async () => new Response("{}", { status: 503 }))
+        .mockImplementationOnce(async () => new Response("[]", { status: 200 }));
+      // The production defaults: the listing's own retry policy must win over them.
+      const client = new QueryClient({ defaultOptions: queryDefaults });
+
+      const listing = client.fetchQuery(filesQueries.listing("skills"));
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await expect(listing).resolves.toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

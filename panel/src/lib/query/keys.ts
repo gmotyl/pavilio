@@ -1,7 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
-import { apiGet } from "../api/client";
+import { apiGet, isClientError } from "../api/client";
 import { projectsApi } from "../api/projects";
-import { isClientError } from "./queryClient";
 
 /**
  * The query key factory: the one module that names every cached read's key and fetch function.
