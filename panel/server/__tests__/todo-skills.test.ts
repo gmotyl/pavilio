@@ -38,6 +38,22 @@ describe("pavilio-todo skill", () => {
     expect(text).toMatch(/no draft confirmation/i);
   });
 
+  it("pavilio-todo defines group todos and claiming them", () => {
+    const text = flat(skill());
+    expect(text).toContain("**Group todo**");
+    // A group todo: group section, no live project's prefix, listed for every project of the group.
+    expect(text).toMatch(/\*\*Group todo\*\*[^.]*group section[^.]*no live project's prefix/i);
+    expect(text).toMatch(/`\[name\]` or `name:`/);
+    expect(text).toMatch(/listed for every project of the group/i);
+    // Unprefixed in the project's own section stays the project's todo.
+    expect(text).toMatch(/without a prefix in the project's own section belongs to that project/i);
+    // The old ambiguous "belongs to the section" wording is gone.
+    expect(text).not.toMatch(/belongs to the section, not to a single project/);
+    // Claim = rename to `[project] <title>`; the Todo tab offers it as Add to <project>.
+    expect(text).toMatch(/\*\*Claim\*\*[^.]*renam[^.]*`\[project\] <title>`[^.]*that project's todo/i);
+    expect(text).toContain("`Add to <project>`");
+  });
+
   it("pavilio-todo carries the install prompt identical to the tab's", () => {
     const text = flat(skill());
     expect(text).toMatch(/Todoist is a required integration/);

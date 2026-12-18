@@ -63,7 +63,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 
    **Todoist available** → run the **Todo refresh** (the section below step 6), then render the **Todo table** (below).
 
-   **Todo table** — the project's open todos, top-level todos only, taken from the read set by project prefix per [[pavilio-todo]] (`find-tasks` on the read-set sections of Todoist project `Pavilio`). Rows: dated todos by due date ascending (overdue first), then undated todos; ties broken by priority (p1 first). Put a blank line before it:
+   **Todo table** — the project's open todos, top-level todos only, taken from the read set by project prefix per [[pavilio-todo]] (`find-tasks` on the read-set sections of Todoist project `Pavilio`). The group todos per [[pavilio-todo]] are rows too, sorted with the rest. Rows: dated todos by due date ascending (overdue first), then undated todos; ties broken by priority (p1 first). Put a blank line before it:
 
    ```markdown
    | # | Todo | Due | Status |
@@ -74,7 +74,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 
    - **Todo** = the title without its project prefix, linked to `https://app.todoist.com/app/task/<id>`.
    - **Due** = the due date as `YYYY-MM-DD`, or `—` when there is none.
-   - **Status** = the labels, comma-joined, or `—` when there are none.
+   - **Status** = the labels, comma-joined, or `—` when there are none; a group todo has `group` first in its Status cell, before its labels (`group, in-progress`, or `group` alone).
 
    Under the table, one line `Active changes: <title> (<age>) · …` — Title and Age as in step 3, newest first; with no active changes the line is omitted. Then one sentence saying what the table shows (AGENTS.md § Writing for the voice), and end the turn with the question on its own line:
    ```
@@ -83,6 +83,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
    When the Active changes line is omitted, drop the `an active change` option and ask ``Which todo — reply with its `#` — or a different task?`` instead.
    Wait for reply. The `#` column is the selection key, as in the change table (step 6).
    - **A `#`** → the todo's title and description become the task with `Todoist task <id>` attached, so fast-entry step 4's close proposal applies once the work is done.
+   - **A group todo's `#`** → first claim it per [[pavilio-todo]]: rename it through the Todoist MCP `update-tasks` to `[project] <title>` and say so in one line, `Claimed for <project>.` — the pick is the consent, so ask nothing. Then it is a picked todo like any other, with `Todoist task <id>` attached.
    - A picked todo that matches an active change's title or names its slug continues that change at **step 3: Execute** — load its scope (below) and read its `tasks.md` for the next unchecked task. A change title or slug given as the reply is accepted too and continues that change the same way.
    - Otherwise **classify the intent** (see below): build work enters the workflow at **step 1: Design**; anything with no diff at the end is answered directly.
 
@@ -120,7 +121,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 2. **Refresh window** — the previous working day through today (on Monday: Friday–Sunday). Read the files whose name starts with a `YYYY-MM-DD` date prefix inside the window, in `projects/<p>/notes/` (top level only) and `projects/<p>/progress/`. The progress file this session opened today does not count.
 3. **Todo delta** — compare the window files with the open todos already read. Derive only from what the files state; infer nothing. Three kinds:
    - **close** — a window file reports the todo's work as done.
-   - **add** — a window file names a follow-up or action item for the user, with no matching open todo; dedup by title, with the project prefix stripped from both sides (`[project]` or legacy `Project:`).
+   - **add** — a window file names a follow-up or action item for the user, with no matching open todo; dedup by title against project and group todos, with the project prefix stripped from both sides (`[project]` or legacy `Project:`).
    - **update** — a window file states a new due date or a scope change for an open todo.
 4. An empty **Todo delta** → no question; render the Todo table directly.
 5. A non-empty **Todo delta** → show it as a numbered list, one item per entry: the kind, the todo, and a one-line reason citing the file. Then ask ONE lettered question per [[pavilio-ask]] (a context line, then the options) and end the turn:

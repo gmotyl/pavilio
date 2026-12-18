@@ -72,6 +72,20 @@ describe("session-start todo table", () => {
     expect(text).toContain("<project>: backfill change summaries");
   });
 
+  it("lists group todos as rows with `group` first in their Status cell", () => {
+    const text = todoistAvailable();
+    expect(text).toMatch(/group todos[^.]*per \[\[pavilio-todo\]\][^.]*rows/i);
+    expect(text).toMatch(/\*\*Status\*\*[^.]*group todo[^.]*`group` first[^.]*`group, in-progress`/i);
+  });
+
+  it("picking a group todo claims it first, then treats it as a picked todo", () => {
+    const text = todoistAvailable();
+    expect(text).toMatch(/group todo[^.]*claim[^.]*`update-tasks`[^.]*`\[project\] <title>`/i);
+    expect(text).toContain("`Claimed for <project>.`");
+    expect(text).toMatch(/pick is the consent/i);
+    expect(text).toMatch(/then[^.]*picked todo[^.]*`Todoist task <id>`/i);
+  });
+
   it("picking a # makes the todo the task with its Todoist id attached", () => {
     const text = skill();
     expect(text).toMatch(/title and description become the task[^.]*`Todoist task <id>`/i);
@@ -177,6 +191,8 @@ describe("session-start todo refresh", () => {
     expect(text).toMatch(/\*\*close\*\*[^.]*reports the todo's work as done/i);
     expect(text).toMatch(/\*\*add\*\*[^.]*follow-up or action item for the user[^.]*no matching open todo/i);
     expect(text).toMatch(/project prefix stripped from both sides[^.]*`\[project\]`[^.]*legacy `Project:`/i);
+    // The add dedup compares against group todos too.
+    expect(text).toMatch(/\*\*add\*\*[^.]*project (todos )?and group todos/i);
     expect(text).toMatch(/\*\*update\*\*[^.]*new due date or (a )?scope change/i);
     expect(text).toMatch(/infer nothing/i);
   });
