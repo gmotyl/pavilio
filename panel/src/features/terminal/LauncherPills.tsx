@@ -1,5 +1,6 @@
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
+import { readProjectLanguage } from "../projects/useProjectLanguage";
 import { alerts } from "../alerts/store";
 import { setAnswerPaneOpen } from "./answerPaneState";
 import { clearRetryTicket } from "./answerRetry";
@@ -55,7 +56,9 @@ const SESSION_START = "pavilio-session-start";
 
 /**
  * `pavilio-session-start` for this cell, argument included when the tab knows
- * the cell's project.
+ * the cell's project, then `--lang <code>`: the Project language, or the
+ * workspace default when the project is unknown. The language is read at click
+ * time too, so a pick made after the pill rendered still goes out.
  *
  * Built HERE, at click time, rather than read during render: the row does not
  * subscribe to the session store, so a command composed in render would be
@@ -63,10 +66,9 @@ const SESSION_START = "pavilio-session-start";
  * already live — every grid subscribes to it — so the freshest answer is the
  * one taken at the moment the command is sent.
  *
- * An unknown or blank project yields the bare command, which is a valid
- * invocation: the skill then asks which project rather than being handed the
- * word `undefined`, and there is no trailing space to type a stray argument
- * separator into the prompt.
+ * An unknown or blank project yields the bare command plus `--lang`, which is
+ * a valid invocation: the skill strips `--lang` and then asks which project
+ * rather than being handed the word `undefined`.
  *
  * A cell missing from the list is refetched once before settling for the bare
  * command. The store polls every 8s, so a terminal created moments ago — an
@@ -83,7 +85,8 @@ async function sessionStartCommand(sessionId: string): Promise<string> {
     session = find();
   }
   const project = session?.project?.trim();
-  return project ? `${SESSION_START} ${project}` : SESSION_START;
+  const lang = `--lang ${readProjectLanguage(project)}`;
+  return project ? `${SESSION_START} ${project} ${lang}` : `${SESSION_START} ${lang}`;
 }
 
 /**
