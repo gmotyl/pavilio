@@ -4,7 +4,7 @@ import type { TodoListResponse, TodoTask } from "../../../../shared/api/todo";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { localISODate } from "../../time/dateLocal";
 import { bucketOf } from "../dueColumns";
-import { useCloseTodo, useMoveTodo, useTodoList, useTodoProgress } from "../useTodoList";
+import { useClaimTodo, useCloseTodo, useMoveTodo, useTodoList, useTodoProgress } from "../useTodoList";
 
 const PROJECT = "pavilio";
 
@@ -74,11 +74,15 @@ function setup() {
       close: useCloseTodo(PROJECT),
       move: useMoveTodo(PROJECT),
       progress: useTodoProgress(PROJECT),
+      claim: useClaimTodo(PROJECT),
     }),
     { wrapper },
   );
   return { client, ...hook };
 }
+
+const calls = (key: string) =>
+  fetchMock.mock.calls.filter(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${url}` === key);
 
 const tasksOf = (data: TodoListResponse | null) => (data?.status === "ok" ? data.tasks : []);
 const ids = (data: TodoListResponse | null) => tasksOf(data).map((t) => t.id);
@@ -188,6 +192,45 @@ describe("useTodoList", () => {
     settleOff(json({ error: "Todoist is down" }, 502));
     await expect(off).rejects.toThrow("Todoist is down");
     await waitFor(() => expect(labels()).toEqual(["urgent", "in-progress"]));
+  });
+
+  it("claim posts the claim, marks the todo pending, and refetches the list once it settles", async () => {
+    const settleOk = pending(`POST /api/todo/${PROJECT}/tasks/c/claim`);
+    const { result, client } = setup();
+    await waitFor(() => expect(ids(result.current.list.data)).toEqual(["a", "b", "c"]));
+
+    let claimed!: Promise<unknown>;
+    act(() => {
+      claimed = result.current.claim.claim("c");
+    });
+    // Not optimistic: the row stays as it is and is marked pending until the server answers.
+    await waitFor(() => expect(result.current.claim.claiming).toEqual(["c"]));
+    expect(calls(`POST /api/todo/${PROJECT}/tasks/c/claim`)).toHaveLength(1);
+    expect(result.current.list.data).toEqual(LIST);
+    expect(client.invalidateQueries).not.toHaveBeenCalled();
+
+    settleOk(new Response(null, { status: 204 }));
+    await act(async () => {
+      await claimed;
+    });
+    await waitFor(() => expect(result.current.claim.claiming).toEqual([]));
+    expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["todo", PROJECT] });
+  });
+
+  it("a refused claim rejects with the reason and leaves the row unchanged", async () => {
+    routes[`POST /api/todo/${PROJECT}/tasks/c/claim`] = () => json({ error: "not a group todo" }, 409);
+    routes[`POST /api/todo/${PROJECT}/tasks/a/claim`] = () => json({ error: "gone" }, 404);
+    const { result } = setup();
+    await waitFor(() => expect(ids(result.current.list.data)).toEqual(["a", "b", "c"]));
+
+    await act(async () => {
+      await expect(result.current.claim.claim("c")).rejects.toThrow("not a group todo");
+      await expect(result.current.claim.claim("a")).rejects.toThrow(
+        "The todo is no longer in this project's sections",
+      );
+    });
+    expect(result.current.list.data).toEqual(LIST);
+    expect(result.current.claim.claiming).toEqual([]);
   });
 
   it("a write with no key configured says so, not that the key was rejected", async () => {

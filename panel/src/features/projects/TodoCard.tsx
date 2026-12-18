@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type DragEvent } from "react";
 import { todoistTaskUrl } from "./todoistLinks";
 import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
@@ -57,6 +57,15 @@ export const DESC_COMPACT = [
   "[&_pre_code]:bg-transparent",
   "[&_pre_code]:p-0",
 ].join(" ");
+
+/** A label without a colour, and the `group` badge: a neutral chip (mockup). */
+const NEUTRAL_CHIP = "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)";
+
+/** A drag begun on a button is not a card drag: cancelled, and kept from the Columns wrapper. */
+function noDrag(e: DragEvent<HTMLElement>) {
+  e.preventDefault();
+  e.stopPropagation();
+}
 
 /** Long words and URLs wrap instead of widening the card (390px). */
 const WRAP = "break-words [overflow-wrap:anywhere]";
@@ -186,6 +195,10 @@ export interface TodoCardProps {
   onShowRunning?: (task: TodoTask) => boolean;
   /** An alert to show on the card, e.g. a run whose todo could not be marked in progress. */
   alertOf?: (task: TodoTask) => string | null;
+  /** `Add to <project>` on a group todo: claims it for the project. */
+  onClaim?: (task: TodoTask) => void;
+  /** Whether the todo's claim is in flight: its Add button waits for it. */
+  claimingOf?: (task: TodoTask) => boolean;
 }
 
 /** One todo, the same in the List and the Columns view (mockup). */
@@ -203,6 +216,8 @@ export function TodoCard({
   runningOf,
   onShowRunning,
   alertOf,
+  onClaim,
+  claimingOf,
 }: TodoCardProps) {
   const comments = useCardComments(projectName, task.id);
   const labelled = task.labels.some((l) => l.name === IN_PROGRESS_LABEL);
@@ -211,6 +226,7 @@ export function TodoCard({
   const running = runningOf?.(task) ?? false;
   const blocked = runBlocked !== null || launching;
   const alert = alertOf?.(task) ?? null;
+  const group = task.scope === "group";
   const runItems = [
     ...(running
       ? [{ key: "again", label: "Run again", onSelect: () => onRun(task, "plain") }]
@@ -254,7 +270,7 @@ export function TodoCard({
           <span
             key={label.name}
             data-testid="todo-label"
-            className={`inline-flex items-center gap-[3px] ${label.color ? "" : "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)"}`}
+            className={`inline-flex items-center gap-[3px] ${label.color ? "" : NEUTRAL_CHIP}`}
             style={label.color ? { color: label.color } : undefined}
           >
             <span aria-hidden="true" data-testid="todo-label-glyph">
@@ -263,6 +279,12 @@ export function TodoCard({
             {label.name}
           </span>
         ))}
+        {group && (
+          // A todo of every group member, not yet this project's own.
+          <span data-testid="todo-group-badge" className={`inline-flex items-center ${NEUTRAL_CHIP}`}>
+            group
+          </span>
+        )}
         {task.commentCount > 0 && (
           <button
             type="button"
@@ -316,6 +338,18 @@ export function TodoCard({
           title={runBlocked ?? undefined}
           partClass={`${BTN} ${HOVER}`}
         />
+        {group && (
+          <button
+            type="button"
+            data-testid="todo-claim"
+            className={`${BTN} px-2.5 ${HOVER}`}
+            disabled={claimingOf?.(task) ?? false}
+            onClick={() => onClaim?.(task)}
+            onDragStart={noDrag}
+          >
+            <span aria-hidden="true">+</span> Add to {projectName}
+          </button>
+        )}
         <button
           type="button"
           data-testid="todo-close"
