@@ -21,6 +21,23 @@ const flat = (text: string) =>
 const raw = () => read("skills/pavilio-session-start/SKILL.md");
 const skill = () => flat(raw());
 
+/** Text between two markers of the raw skill, flattened; fails loudly when a marker is missing. */
+const between = (from: string, to: string) => {
+  const text = raw();
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start + from.length);
+  expect(start, `marker ${from}`).toBeGreaterThanOrEqual(0);
+  expect(end, `marker ${to}`).toBeGreaterThan(start);
+  return flat(text.slice(start, end));
+};
+
+/** Steps 5 and 6 of the lazy start: the Todoist branch and the fallback change table. */
+const branch = () => between("5. **Branch on Todoist:**", "## Classify");
+/** The no-Todoist branch of step 5. */
+const noTodoist = () => between("**No Todoist MCP tools**", "**Todoist available**");
+/** The Todoist-available branch of step 5, up to the fallback step. */
+const todoistAvailable = () => between("**Todoist available**", "6. **Fallback: change table**");
+
 describe("session-start todo table", () => {
   it("renders the todo table with its four columns, read per pavilio-todo", () => {
     const text = skill();
@@ -47,7 +64,7 @@ describe("session-start todo table", () => {
   it("shows active changes as one line under the table, newest first", () => {
     const text = skill();
     expect(text).toContain("`Active changes: <title> (<age>) · …`");
-    expect(text).toMatch(/Active changes:[^.]*newest first/);
+    expect(branch()).toMatch(/Active changes: <title>[^.]*newest first/);
     expect(text).toMatch(/no active changes[^.]*line is omitted/i);
     // Change listing, frontmatter-only reads and the backfill stay.
     expect(text).toMatch(/\*\*one shell pass\*\*/);
@@ -63,6 +80,25 @@ describe("session-start todo table", () => {
     expect(text).toMatch(/change(’|'|)s? title or slug[^.]*accepted/i);
   });
 
+  it("backfill and the Title/Age rules are shared by both branches", () => {
+    const shared = between("3. Derive **active work**", "4. **Always display");
+    expect(shared).toMatch(/\*\*Backfill \(once per change\)\*\* — shared by both branches/);
+    expect(shared).toMatch(/\*\*Title and Age\*\* — shared by both branches/);
+    expect(shared).toMatch(/\*\*Age\*\* source, in order/);
+    const fallback = between("6. **Fallback: change table**", "## Classify");
+    expect(fallback).not.toContain("**Backfill (once per change)**");
+  });
+
+  it("drops the active-change option when the Active changes line is omitted", () => {
+    expect(todoistAvailable()).toMatch(
+      /Active changes line is omitted, drop the `an active change` option[^]*Which todo — reply with its `#` — or a different task\?/,
+    );
+  });
+
+  it("fast-entry close proposal covers a todo picked from the Todo table", () => {
+    expect(skill()).toMatch(/`Todoist task <id>` \(a Run from the panel's Todo tab, or a todo picked from the start's Todo table\)/);
+  });
+
   it("says so when no todos are open", () => {
     const text = skill();
     expect(text).toContain("`No open todos for <project>.`");
@@ -73,7 +109,11 @@ describe("session-start todo table", () => {
     const text = skill();
     expect(text).toMatch(/No Todoist MCP tools[^.]*required-integration notice[^.]*\[\[pavilio-todo\]\]/i);
     expect(raw()).toContain("| # | Title | Description | Age |");
-    expect(text).toMatch(/change table[^.]*only[^.]*(fallback|Todoist is missing|no Todoist)/i);
+    expect(branch()).toMatch(/change table[^.]*only[^.]*(fallback|Todoist is missing|no Todoist)/i);
+    expect(noTodoist()).toMatch(/fall back to the change table/i);
+    expect(noTodoist()).not.toContain("Todo table");
+    expect(todoistAvailable()).toContain("**Todo table**");
+    expect(todoistAvailable()).toContain("| # | Todo | Due | Status |");
     expect(text).toContain("Continue this change, or do you have a different task?");
     expect(text).toContain("Which change — reply with its `#` — or a different task?");
   });

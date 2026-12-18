@@ -46,6 +46,16 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
    Each `== <slug>` block prints either the frontmatter fields or one marker, which picks the backfill branch below: fields without `title:`/`summary:`, `[no frontmatter]` or `[unclosed frontmatter]` → backfill the proposal; `[no proposal] [design.md]` → design-only backfill; `[no proposal]` → neither file.
 
    Do not open `tasks.md`, specs or `design.md`, and nothing below the frontmatter — except in the one-time backfill (below) for a change that has no Change summary yet.
+
+   **Title and Age** — shared by both branches of step 5: the Active changes line under the Todo table and the change table (step 6).
+   - **Title** = frontmatter `title`; **Description** = frontmatter `summary`. A Title cell never holds a date prefix, a raw slug (when a Change summary exists) or a `Change:`/`Proposal:` prefix.
+   - **Age** source, in order: the dir's `YYYY-MM-DD-` prefix → else `git log --diff-filter=A --format=%as -- <dir> | tail -1` (the dir's first-add date) → else `—`. Buckets (N floored; singular when N is 1 — `1 day`, `1 week`, `1 month`, `1 year`): under 1 day → `today`; under 14 days → `N days`; under 8 weeks → `N weeks`; under 24 months → `N months`; else `N years`.
+
+   **Backfill (once per change)** — shared by both branches of step 5: before rendering the Active changes line or the change table, for every active change missing a Change summary (see [[pavilio-openspec-storage]] § Proposal frontmatter):
+   - `proposal.md` lacks `title` or `summary` → derive them from its H1 and the first `## Why` paragraph (no `## Why` → the first prose paragraph after the H1) and write them into the frontmatter (add the block above the H1 if absent), **keeping any field that already exists**.
+   - No `proposal.md` but a `design.md` → derive them from `design.md`'s H1 and its first prose paragraph and create a minimal `proposal.md`: the frontmatter, an H1 `# Change: <slug>`, and the line `Backfilled at session start — the design lives in [design.md](design.md).`
+   - Neither file → write nothing; the row shows a slug-derived title (date prefix dropped, dashes to spaces, sentence case) and `—` as Description.
+   - Any backfill written → commit before rendering the table — workspace auto-sync sweeps dirty edits otherwise — in the repo that holds the change dir (the workspace store → the workspace repo; a repo-native `<repo>/openspec/` → that repo), on that repo's current branch. **One** commit per repo, message `<project>: backfill change summaries` (e.g. `pavilio: backfill change summaries`). Nothing backfilled → no commit, so a second start writes nothing.
 4. **Always display the last-session summary first** — regardless of how many active changes exist: describe in 1-3 sentences what we worked on yesterday/today (from the latest progress file), then state the recommended next step in a separate sentence. When the project has group siblings (step 2), show the group-siblings list right after the summary. Only the fast-entry variant skips this.
 5. **Branch on Todoist:**
 
@@ -66,10 +76,11 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
    - **Due** = the due date as `YYYY-MM-DD`, or `—` when there is none.
    - **Status** = the labels, comma-joined, or `—` when there are none.
 
-   Under the table, one line `Active changes: <title> (<age>) · …` — Title and Age as in the change table (step 6), newest first; with no active changes the line is omitted. Then one sentence saying what the table shows (AGENTS.md § Writing for the voice), and end the turn with the question on its own line:
+   Under the table, one line `Active changes: <title> (<age>) · …` — Title and Age as in step 3, newest first; with no active changes the line is omitted. Then one sentence saying what the table shows (AGENTS.md § Writing for the voice), and end the turn with the question on its own line:
    ```
    Which todo — reply with its `#` — an active change, or a different task?
    ```
+   When the Active changes line is omitted, drop the `an active change` option and ask ``Which todo — reply with its `#` — or a different task?`` instead.
    Wait for reply. The `#` column is the selection key, as in the change table (step 6).
    - **A `#`** → the todo's title and description become the task with `Todoist task <id>` attached, so fast-entry step 4's close proposal applies once the work is done.
    - A picked todo that matches an active change's title or names its slug continues that change at **step 3: Execute** — load its scope (below) and read its `tasks.md` for the next unchecked task. A change title or slug given as the reply is accepted too and continues that change the same way.
@@ -102,14 +113,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
    | 1 | Per-machine preferences | Two panels on one workspace stop overwriting each other's preferences … | 6 days |
    ```
 
-   - **Title** = frontmatter `title`; **Description** = frontmatter `summary`. A Title cell never holds a date prefix, a raw slug (when a Change summary exists) or a `Change:`/`Proposal:` prefix.
-   - **Age** source, in order: the dir's `YYYY-MM-DD-` prefix → else `git log --diff-filter=A --format=%as -- <dir> | tail -1` (the dir's first-add date) → else `—`. Buckets (N floored; singular when N is 1 — `1 day`, `1 week`, `1 month`, `1 year`): under 1 day → `today`; under 14 days → `N days`; under 8 weeks → `N weeks`; under 24 months → `N months`; else `N years`.
-
-   **Backfill (once per change)** — before rendering the Active changes line or the change table, for every active change missing a Change summary (see [[pavilio-openspec-storage]] § Proposal frontmatter):
-   - `proposal.md` lacks `title` or `summary` → derive them from its H1 and the first `## Why` paragraph (no `## Why` → the first prose paragraph after the H1) and write them into the frontmatter (add the block above the H1 if absent), **keeping any field that already exists**.
-   - No `proposal.md` but a `design.md` → derive them from `design.md`'s H1 and its first prose paragraph and create a minimal `proposal.md`: the frontmatter, an H1 `# Change: <slug>`, and the line `Backfilled at session start — the design lives in [design.md](design.md).`
-   - Neither file → write nothing; the row shows a slug-derived title (date prefix dropped, dashes to spaces, sentence case) and `—` as Description.
-   - Any backfill written → commit before rendering the table — workspace auto-sync sweeps dirty edits otherwise — in the repo that holds the change dir (the workspace store → the workspace repo; a repo-native `<repo>/openspec/` → that repo), on that repo's current branch. **One** commit per repo, message `<project>: backfill change summaries` (e.g. `pavilio: backfill change summaries`). Nothing backfilled → no commit, so a second start writes nothing.
+   Title, Description and Age as defined in step 3.
 
 **Once the task is known** (reply to the question above, a picked todo, a selected change, or fast-entry), load context for that scope only, guided by `PROJECT.md`:
 - `CONTEXT.md` (if present) — the project glossary; with `wiki/`, walk on from it per `skills/pavilio-wiki/CONVENTIONS.md § Reading ladder` (the reading ladder: wiki index → ≤2 section indexes → ≤3 pages, no logging) instead of sweeping notes; no `wiki/` → `CONTEXT.md` whole, as before
@@ -128,7 +132,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 1. Read `<root>/AGENTS.md` if not yet read this conversation (as above), then load PROJECT.md silently (no display); the task is known, so apply the same lazy rule — load `CONTEXT.md` plus the reading ladder (as above), ADR titles, and the relevant change and specs for that scope
 2. Skip progress summary
 3. Classify the argument: a build task → enter the workflow at **step 1: Design** with it in hand. A question or a non-build ask ("what did we decide about X", "prep me for the call with Y") → answer it directly in the non-build lane; fast-entry is a shortcut past the summary, not a commitment to grill.
-4. When the task text carries `Todoist task <id>` (a Run from the panel's Todo tab), propose closing that todo once the work is done: ask once (see [[pavilio-ask]]) and close it only on the user's yes, through the Todoist MCP per [[pavilio-todo]]; on no, leave it open.
+4. When the task text carries `Todoist task <id>` (a Run from the panel's Todo tab, or a todo picked from the start's Todo table), propose closing that todo once the work is done: ask once (see [[pavilio-ask]]) and close it only on the user's yes, through the Todoist MCP per [[pavilio-todo]]; on no, leave it open.
 
 ## Classify the intent before choosing a workflow
 
