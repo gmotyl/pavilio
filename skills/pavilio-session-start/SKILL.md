@@ -1,6 +1,6 @@
 ---
 name: pavilio-session-start
-description: THE skill for the word "resume" — "resume", "resume <project>", "resume work on X", "pick up where we left off" all mean this, never /pavilio-resume (that one needs an explicit handoff file path). Starts/resumes a project session by loading recent progress, PROJECT.md and the active (un-archived) OpenSpec change dirs, then offering the project's open Todoist todos as a todo table to pick from (active changes on one line under it), then classifying the session's intent: build work enters planning mode via [[pavilio-grill]], while questions, meeting prep, note-digging, or reviews are answered directly with no grill and no change dir. Also on explicit `/pavilio-session-start`. Fast-entry form `/pavilio-session-start <project> <task>` skips the summary and goes straight at the task.
+description: THE skill for the word "resume" — "resume", "resume <project>", "resume work on X", "pick up where we left off" all mean this, never /pavilio-resume (that one needs an explicit handoff file path). Starts/resumes a project session by loading recent progress, PROJECT.md and the active (un-archived) OpenSpec change dirs, then offering the project's open Todoist todos as a todo table to pick from (after a once-a-day todo refresh; active changes on one line under it), then classifying the session's intent: build work enters planning mode via [[pavilio-grill]], while questions, meeting prep, note-digging, or reviews are answered directly with no grill and no change dir. Also on explicit `/pavilio-session-start`. Fast-entry form `/pavilio-session-start <project> <task>` skips the summary and goes straight at the task.
 ---
 
 # Pavilio Session Start
@@ -26,7 +26,7 @@ Start work on a project by loading context, checking in-progress plans, and ente
 
 If the resolved folder is missing, say so and re-resolve via `.projects.local.md` — never guess a sibling path like `<root>/<name>/`.
 
-**Then follow the lazy start logic.** With no task known yet, read only the project's open todos from Todoist (per [[pavilio-todo]]), the two files below and the frontmatter of each active change's `proposal.md`, and nothing else — no git history beyond change ages, no `CONTEXT.md`, no `adr/`, no wiki pages, no repo code, no `tasks.md`, specs or `design.md`:
+**Then follow the lazy start logic.** With no task known yet, read only the project's open todos from Todoist (per [[pavilio-todo]]), the two files below and the frontmatter of each active change's `proposal.md`, and nothing else — no git history beyond change ages, no `CONTEXT.md`, no `adr/`, no wiki pages, no repo code, no `tasks.md`, specs or `design.md`. The **Refresh window** files are the only extra reads, and only when the Todo refresh runs (below):
 
 1. Load the most recent progress file from `<root>/projects/[project]/progress/`
 2. Read `PROJECT.md` — the resume card: overview, repos + working rules, gotchas (always; capped at 60 lines for exactly this read). `STATUS.md` is **not** read at start; it holds meeting-driven state for [[pavilio-question]] / [[pavilio-manager]]. Read it only when the session turns out to be meeting prep or a status question.
@@ -61,7 +61,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 
    **No Todoist MCP tools** → show the required-integration notice per [[pavilio-todo]], then fall back to the change table (step 6).
 
-   **Todoist available** → render the **Todo table** (below).
+   **Todoist available** → run the **Todo refresh** (after step 6), then render the **Todo table** (below).
 
    **Todo table** — the project's open todos, top-level todos only, taken from the read set by project prefix per [[pavilio-todo]] (`find-tasks` on the read-set sections of Todoist project `Pavilio`). Rows: dated todos by due date ascending (overdue first), then undated todos; ties broken by priority (p1 first). Put a blank line before it:
 
@@ -115,6 +115,22 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 
    Title, Description and Age as defined in step 3.
 
+**Todo refresh** — once per project per day, in the Todoist-available branch of step 5 only, before the Todo table on a start without a task (fast-entry runs neither):
+1. Daily gate: `${XDG_STATE_HOME:-$HOME/.local/state}/pavilio/todo-refresh/<p>` (outside every repo, so auto-sync never commits it; per machine and user) already holds today's date (`date +%F`) → skip silently: no window files are read and the Todo table is rendered directly. Otherwise write today's date there (`mkdir -p` first) and go on — written before the **Todo delta** is derived, the same as the wiki catch-up gate, so a declined or empty refresh is not re-proposed the same day.
+2. **Refresh window** — the previous working day through today (on Monday: Friday–Sunday). Read the files whose name starts with a `YYYY-MM-DD` date prefix inside the window, in `projects/<p>/notes/` (top level only) and `projects/<p>/progress/`. The progress file this session opened today does not count.
+3. **Todo delta** — compare the window files with the open todos already read. Derive only from what the files state; infer nothing. Three kinds:
+   - **close** — a window file reports the todo's work as done.
+   - **add** — a window file names a follow-up or action item for the user, with no matching open todo; dedup by title, with the project prefix stripped from both sides (`[project]` or legacy `Project:`).
+   - **update** — a window file states a new due date or a scope change for an open todo.
+4. An empty **Todo delta** → no question; render the Todo table directly.
+5. A non-empty **Todo delta** → show it as a numbered list, one item per entry: the kind, the todo, and a one-line reason citing the file. Then ask ONE lettered question per [[pavilio-ask]] (a context line, then the options) and end the turn:
+   - `A) Apply all` *(recommended)*
+   - `B) Apply only the numbers I give`
+   - `C) Skip`
+
+   Stop there: nothing is written to Todoist before the answer.
+6. On the answer, apply the accepted entries (none on `C`) through the Todoist MCP: close → `complete-tasks`; add → `add-tasks` per [[pavilio-todo]] (project `Pavilio`, the todo section, the `[project]` prefix); update → `update-tasks` for a scope change, `reschedule-tasks` for a due date. Then re-read the open todos and render the **Todo table** in that reply, ending with its question.
+
 **Once the task is known** (reply to the question above, a picked todo, a selected change, or fast-entry), load context for that scope only, guided by `PROJECT.md`:
 - `CONTEXT.md` (if present) — the project glossary; with `wiki/`, walk on from it per `skills/pavilio-wiki/CONVENTIONS.md § Reading ladder` (the reading ladder: wiki index → ≤2 section indexes → ≤3 pages, no logging) instead of sweeping notes; no `wiki/` → `CONTEXT.md` whole, as before
 - `adr/` (if present) — **list filenames/titles only**, read a body only when the task touches it
@@ -133,6 +149,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 2. Skip progress summary
 3. Classify the argument: a build task → enter the workflow at **step 1: Design** with it in hand. A question or a non-build ask ("what did we decide about X", "prep me for the call with Y") → answer it directly in the non-build lane; fast-entry is a shortcut past the summary, not a commitment to grill.
 4. When the task text carries `Todoist task <id>` (a Run from the panel's Todo tab, or a todo picked from the start's Todo table), propose closing that todo once the work is done: ask once (see [[pavilio-ask]]) and close it only on the user's yes, through the Todoist MCP per [[pavilio-todo]]; on no, leave it open.
+5. No Todo refresh and no Todo table — the task is already known.
 
 ## Classify the intent before choosing a workflow
 
@@ -189,4 +206,5 @@ Rules for the rename:
 - Classify the intent before picking a workflow — **build work** begins with Design ([[pavilio-grill]]) and never jumps straight to code; **questions, meeting prep, note-digging, reviews, memos** skip grill entirely and are answered directly
 - Keep the in-session progress file focused on resume-context, not a transcript
 - With Todoist, a start without a task shows the todo table (`#`, Todo, Due, Status) and active changes as one `Active changes:` line; the change table (`#`, Title, Description, Age, newest first) is shown only when Todoist is missing. Active changes are read from `proposal.md` frontmatter only; a missing Change summary is backfilled once and committed as `<project>: backfill change summaries` in the repo holding the change dir, on its current branch
+- With Todoist, a start without a task runs the **Todo refresh** once per project per day before the todo table: a Todo delta (close / add / update) derived only from the Refresh window files, asked as one lettered question, with nothing written to Todoist before the answer; fast-entry runs neither the refresh nor the table
 - A `-wip.md` progress file must be renamed to its real theme as soon as that theme exists — same session, without being asked

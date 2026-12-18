@@ -137,3 +137,81 @@ describe("session-start todo table", () => {
     expect(rules).not.toMatch(/Active changes are always shown as the change table/);
   });
 });
+
+describe("session-start todo refresh", () => {
+  /** The Todo refresh section, up to the next bold section heading at column 0. */
+  const refresh = () => between("\n**Todo refresh** —", "**Once the task is known**");
+
+  it("runs before the table in the Todoist-available branch only", () => {
+    expect(todoistAvailable()).toMatch(/run the \*\*Todo refresh\*\*[^.]*then render the \*\*Todo table\*\*/i);
+    expect(noTodoist()).not.toMatch(/Todo refresh/);
+  });
+
+  it("is gated once per project per day, the gate written before the delta", () => {
+    const text = refresh();
+    expect(text).toContain("${XDG_STATE_HOME:-$HOME/.local/state}/pavilio/todo-refresh/<p>");
+    expect(text).toContain("date +%F");
+    expect(text).toMatch(/once per project per day/i);
+    expect(text).toMatch(/`mkdir -p` first/);
+    expect(text).toMatch(/written before the \*\*Todo delta\*\* is derived/i);
+    expect(text).toMatch(/declined or empty refresh is not re-proposed/i);
+    expect(text).toMatch(/already holds today[^.]*no window files are read/i);
+  });
+
+  it("defines the Refresh window by date prefix in notes (top level) and progress", () => {
+    const text = refresh();
+    expect(text).toMatch(/\*\*Refresh window\*\*[^.]*previous working day through today/i);
+    expect(text).toMatch(/Monday[^.]*Friday[^.]*Sunday/);
+    expect(text).toMatch(/`YYYY-MM-DD`[^.]*prefix/);
+    expect(text).toMatch(/`projects\/<p>\/notes\/` \(top level only\)/);
+    expect(text).toContain("`projects/<p>/progress/`");
+    expect(text).toMatch(/progress file this session opened[^.]*does not count/i);
+  });
+
+  it("lazy start names the window files as the only extra reads, only when the refresh runs", () => {
+    expect(skill()).toMatch(/With no task known yet[^]*Refresh window[^.]*only extra reads[^.]*only when the Todo refresh runs/i);
+  });
+
+  it("derives close / add / update only from what the window files state", () => {
+    const text = refresh();
+    expect(text).toMatch(/\*\*close\*\*[^.]*reports the todo's work as done/i);
+    expect(text).toMatch(/\*\*add\*\*[^.]*follow-up or action item for the user[^.]*no matching open todo/i);
+    expect(text).toMatch(/project prefix stripped from both sides[^.]*`\[project\]`[^.]*legacy `Project:`/i);
+    expect(text).toMatch(/\*\*update\*\*[^.]*new due date or (a )?scope change/i);
+    expect(text).toMatch(/infer nothing/i);
+  });
+
+  it("asks one lettered question and writes nothing before the answer", () => {
+    const text = refresh();
+    expect(text).toMatch(/numbered list[^.]*kind[^.]*todo[^.]*reason[^.]*file/i);
+    expect(text).toMatch(/\[\[pavilio-ask\]\]/);
+    expect(text).toContain("A) Apply all");
+    expect(text).toContain("B) Apply only the numbers I give");
+    expect(text).toContain("C) Skip");
+    expect(text).toMatch(/nothing is written to Todoist before the answer/i);
+  });
+
+  it("applies the accepted part through the Todoist MCP per pavilio-todo, then re-reads and renders", () => {
+    const text = refresh();
+    expect(text).toMatch(/`complete-tasks`/);
+    expect(text).toMatch(/`add-tasks`[^.]*\[\[pavilio-todo\]\][^.]*`Pavilio`[^.]*todo section[^.]*`\[project\]` prefix/i);
+    expect(text).toMatch(/`update-tasks`[^.]*scope/);
+    expect(text).toMatch(/`reschedule-tasks`[^.]*due date/);
+    expect(text).toMatch(/re-read the open todos[^.]*render the \*\*Todo table\*\* in (that|the same) reply/i);
+  });
+
+  it("asks nothing on an empty delta", () => {
+    expect(refresh()).toMatch(/empty \*\*Todo delta\*\*[^.]*no question[^.]*Todo table[^.]*directly/i);
+  });
+
+  it("fast-entry runs neither the refresh nor the table", () => {
+    const fast = between("**Fast-entry variant**", "## Classify");
+    expect(fast).toMatch(/no Todo refresh and no Todo table/i);
+  });
+
+  it("rules mention the refresh; the description stays one line", () => {
+    const rules = flat(raw().slice(raw().indexOf("## Rules")));
+    expect(rules).toMatch(/Todo refresh[^.]*once per project per day/i);
+    expect(raw()).toMatch(/^---\nname: pavilio-session-start\ndescription: [^\n]+\n---\n/);
+  });
+});
