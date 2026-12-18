@@ -38,6 +38,29 @@ describe("pavilio-todo skill", () => {
     expect(text).toMatch(/no draft confirmation/i);
   });
 
+  it("pavilio-todo defines group todos and claiming them", () => {
+    const text = flat(skill());
+    expect(text).toContain("**Group todo**");
+    // A group todo: group section, no live project's prefix, listed for every project of the group.
+    expect(text).toMatch(/\*\*Group todo\*\*[^.]*group section[^.]*no live project's prefix/i);
+    expect(text).toMatch(/`\[name\]` or `name:`/);
+    expect(text).toMatch(/listed for every project of the group/i);
+    // Unprefixed in the project's own section stays the project's todo.
+    expect(text).toMatch(/without a prefix in the project's own section belongs to that project/i);
+    // The old ambiguous "belongs to the section" wording is gone.
+    expect(text).not.toMatch(/belongs to the section, not to a single project/);
+    // Claim = rename to `[project] <title>`; the Todo tab offers it as Add to <project>.
+    expect(text).toMatch(/\*\*Claim\*\*[^.]*renam[^.]*`\[project\] <title>`[^.]*that project's todo/i);
+    expect(text).toContain("`Add to <project>`");
+    // Live projects exclude `archived/`; group todos exist only for a real group.
+    expect(text).toMatch(/\*\*Group todo\*\*[^.]*live project dir[^.]*`archived\/` excluded/i);
+    expect(text).toMatch(/only when the project's `group` differs from its name/i);
+    // A group-section todo prefixed with another project belongs to that project.
+    expect(text).toMatch(/todo in the group section carrying another project's prefix is that project's/i);
+    // The read set assigns unprefixed todos in the project's own section to it as well.
+    expect(text).toMatch(/belongs to the project by its project prefix or by sitting unprefixed in its own section/i);
+  });
+
   it("pavilio-todo carries the install prompt identical to the tab's", () => {
     const text = flat(skill());
     expect(text).toMatch(/Todoist is a required integration/);
@@ -90,9 +113,27 @@ describe("skills that write or read todos", () => {
     expect(text).toMatch(/\| Todoist \|[^|]*ONE dedup `find-tasks` call/);
     // Dormancy cannot rest on the date-based call alone.
     expect(text).toMatch(/undated todos[^.]*not seen/i);
-    // Unprefixed tasks belong to the section's owner; unread sections are unassigned.
-    expect(text).toMatch(/without a prefix[^.]*section's owner/i);
+    // Unprefixed in a project's own section → that project; group-section → group todo per pavilio-todo.
+    expect(text).toMatch(/without a prefix in a project's own section[^.]*that project's/i);
+    expect(text).toMatch(/group section[^.]*no live project's prefix[^.]*group todo per \[\[pavilio-todo\]\][^.]*every (group member|project of the group)/i);
     expect(text).toMatch(/unassigned[^.]*section no project reads/i);
+  });
+
+  it("manager reads group membership from PROJECT.md frontmatter within its budget", () => {
+    const raw = read("skills/pavilio-manager/SKILL.md");
+    const budget = raw.slice(raw.indexOf("## Data gathering"), raw.indexOf("## Project todos"));
+    // A budget row for group membership: every registry project's `group:` key, frontmatter only,
+    // in cross-project mode; the siblings' frontmatter in single-project mode.
+    const row = budget.split("\n").find((line) => /^\| Group membership \|/.test(line));
+    expect(row).toBeDefined();
+    const [, , cross, single] = row!.split("|").map((cell) => cell.trim());
+    expect(cross).toMatch(/`PROJECT\.md` frontmatter `group:`/);
+    expect(cross).toMatch(/frontmatter only/i);
+    expect(single).toMatch(/sibling|other/i);
+    expect(single).toMatch(/frontmatter/i);
+    // The Project todos rule names that row as the source of group membership.
+    const todos = flat(raw.slice(raw.indexOf("## Project todos"), raw.indexOf("## Reconciliation rules")));
+    expect(todos).toMatch(/group membership comes from[^.]*`PROJECT\.md` frontmatter `group:`[^.]*budget's Group membership row/i);
   });
 
   it("pavilio-todo coins no extra glossary term", () => {

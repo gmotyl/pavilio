@@ -20,9 +20,13 @@ the only provider today, reached through the Todoist MCP tools.
   So `quokka` with `group: acme` writes to section `acme`, and an ungrouped `gizmo` writes to
   section `gizmo`.
 - **Read set** — reading a project's todos covers the group section plus the project-named section (one section when the project has no group).
-  Within the read set, a todo belongs to the project by its project prefix.
+  Within the read set, a todo belongs to the project by its project prefix or by sitting unprefixed in its own section.
 - **Project prefix** — every title starts with `[project]` (`[quokka] Fix the export`). On read, also accept the legacy `Project:` prefix (`quokka: Fix the export`).
-  A todo in the read set without either prefix belongs to the section, not to a single project.
+  A todo without a prefix in the project's own section belongs to that project.
+- **Group todo** — a todo in the group section (only when the project's `group` differs from its name) whose title has no live project's prefix (`[name]` or `name:`, case-insensitive, for any live project dir under `projects/`, `archived/` excluded).
+  It is listed for every project of the group. A todo in the group section carrying another project's prefix is that project's alone.
+- **Claim** — renaming a group todo to `[project] <title>`, which makes it that project's todo.
+  The panel's Todo tab offers this as `Add to <project>`; picking a group todo in session start claims it the same way.
 - **Create if missing** — before writing, create the Todoist project `Pavilio` and the todo section when either is missing. Look them up first (`find-projects`, `find-sections`), so an existing one is never created twice.
 - **Due dates** are the calling skill's business; this convention does not set them.
 

@@ -28,6 +28,7 @@ You are a managing developer/architect advisor. You prioritize and guide — you
 | Registry | `.projects.local.md` project table | resolve project name there |
 | Notes | latest 1 file from `projects/<name>/progress/` per project (skim) | latest 2 progress files |
 | Overview | `STATUS.md` → Current Focus + Open Questions only (fall back to `PROJECT.md` `## Overview` when no `STATUS.md`) | full `STATUS.md` + `PROJECT.md` |
+| Group membership | each registry project's `PROJECT.md` frontmatter `group:` key — frontmatter only, nothing else | the project's own `group:`, plus the frontmatter `group:` of every other non-archived `projects/<p>/PROJECT.md` to find its siblings (frontmatter only, as [[pavilio-session-start]] lists group siblings) |
 | Plans | list un-archived dirs under `openspec/changes/` (active changes) across configured sources | same, for that project |
 | Todoist | ONE `find-tasks-by-date` call: `startDate=today`, include-overdue; plus, only when the create confirm is accepted, ONE dedup `find-tasks` call on the Todoist project `Pavilio` (see Reconciliation rules) | same calls, keep the project's todos per [[pavilio-todo]] |
 | PR state | `gh pr view` only for PRs referenced by active change dirs (their `proposal.md`) — **max 3 calls/run**, oldest change first | same cap |
@@ -37,7 +38,7 @@ Skip clearly dormant projects (no progress file in ~30 days AND no Todoist tasks
 
 ## Project todos
 
-Project todos are read per [[pavilio-todo]] and grouped by project prefix: a task from the call above that sits in the Todoist project `Pavilio` belongs to the project its prefix names. A task without a prefix belongs to its section's owner — the group for a group section, the project for an ungrouped project's own section. Tasks outside `Pavilio` from the date-based call are listed as unassigned, and so is a `Pavilio` task in a section no project reads — never guess their project.
+Project todos are read per [[pavilio-todo]] and grouped by project prefix: a task from the call above that sits in the Todoist project `Pavilio` belongs to the project its prefix names. A task without a prefix in a project's own section is that project's. A task in a group section with no live project's prefix is a group todo per [[pavilio-todo]], listed for every project of the group. Group membership comes from each project's `PROJECT.md` frontmatter `group:` key, read within the budget's Group membership row — never from more of the file. Tasks outside `Pavilio` from the date-based call are listed as unassigned, and so is a `Pavilio` task in a section no project reads — never guess their project.
 
 ## Reconciliation rules
 

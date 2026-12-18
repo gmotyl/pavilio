@@ -5,6 +5,7 @@ import {
   readSections,
   stripPrefix,
   taskUrl,
+  todoScope,
   todoSection,
   TODO_PROJECT,
 } from "../convention.js";
@@ -41,6 +42,39 @@ describe("todo convention", () => {
     expect(stripPrefix("[Pavilio]   A  ", "pavilio")).toBe("A");
     expect(stripPrefix("Pavilio: A", "pavilio")).toBe("A");
     expect(stripPrefix("Other title", "pavilio")).toBe("Other title");
+  });
+
+  describe("todoScope", () => {
+    const live = ["pavilio", "anytts", "ai-server-agent", "gitara"];
+
+    it("a title with the project's prefix is a project todo in either section", () => {
+      expect(todoScope("[pavilio] A", "workspace", "pavilio", "workspace", live)).toBe("project");
+      expect(todoScope("Pavilio: B", "pavilio", "pavilio", "workspace", live)).toBe("project");
+    });
+
+    it("an unprefixed title in the project's own section is a project todo", () => {
+      expect(todoScope("Loose E", "pavilio", "pavilio", "workspace", live)).toBe("project");
+      expect(todoScope("Loose E", "gitara", "gitara", null, live)).toBe("project");
+    });
+
+    it("an unprefixed title in the group section is a group todo for every member", () => {
+      expect(todoScope("Shared D", "workspace", "pavilio", "workspace", live)).toBe("group");
+      expect(todoScope("Shared D", "workspace", "anytts", "workspace", live)).toBe("group");
+    });
+
+    it("another live project's prefix hides the task", () => {
+      expect(todoScope("[ai-server-agent] C", "workspace", "pavilio", "workspace", live)).toBeNull();
+      expect(todoScope("anytts: C", "pavilio", "pavilio", "workspace", live)).toBeNull();
+    });
+
+    it("a non-live project's prefix in the group section is a group todo", () => {
+      expect(todoScope("[pavilio-x] F", "workspace", "pavilio", "workspace", live)).toBe("group");
+    });
+
+    it("an ungrouped project never has group todos", () => {
+      expect(todoScope("Shared D", "workspace", "gitara", null, live)).toBeNull();
+      expect(todoScope("Shared D", "gitara", "gitara", "gitara", live)).toBe("project");
+    });
   });
 
   it("taskUrl builds the app.todoist.com task link", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IN_PROGRESS_LABEL, TodoAuthError, compareTodos, todoistProvider, type TodoTask } from "../provider.js";
+import { IN_PROGRESS_LABEL, TodoAuthError, compareTodos, todoistProvider, type RawTodoTask, type TodoTask } from "../provider.js";
 
 const KEY = "secret-todoist-key-123";
 const BASE = "https://api.todoist.com/api/v1";
@@ -516,7 +516,7 @@ describe("todoistProvider", () => {
     const savedTz = process.env.TZ;
     process.env.TZ = "Europe/Warsaw";
     try {
-      const t = (id: string, date: string): TodoTask => ({
+      const t = (id: string, date: string): RawTodoTask => ({
         id,
         title: id,
         description: "",
@@ -541,7 +541,7 @@ describe("todoistProvider", () => {
     const savedTz = process.env.TZ;
     process.env.TZ = "Europe/Warsaw";
     try {
-      const t = (id: string, date: string, priority: 1 | 2 | 3 | 4): TodoTask => ({
+      const t = (id: string, date: string, priority: 1 | 2 | 3 | 4): RawTodoTask => ({
         id,
         title: id,
         description: "",
@@ -806,6 +806,20 @@ describe("todoistProvider", () => {
 
       // The later `off` wins: the todo is not left in progress.
       expect(taskLabels).toEqual([]);
+    });
+  });
+  describe("renameTask", () => {
+    it("renameTask sends the new content to the task", async () => {
+      const { fetchImpl, calls } = fakeFetch((c) => ({ json: { id: "t1", ...(c.body as object) } }));
+      await todoistProvider(KEY, fetchImpl).renameTask("t1", "[pavilio] Shared D");
+      expect(calls.map((c) => [c.method, c.url, c.body])).toEqual([
+        ["POST", `${BASE}/tasks/t1`, { content: "[pavilio] Shared D" }],
+      ]);
+    });
+
+    it("renameTask raises TodoAuthError on 401", async () => {
+      const { fetchImpl } = fakeFetch(() => ({ status: 401 }));
+      await expect(todoistProvider(KEY, fetchImpl).renameTask("t1", "x")).rejects.toBeInstanceOf(TodoAuthError);
     });
   });
 });

@@ -32,6 +32,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
     section: "workspace",
     labels: [],
     url: `https://app.todoist.com/app/task/${over.id}`,
+    scope: "project",
     ...over,
   };
 }
@@ -319,6 +320,53 @@ describe("TodoColumns", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(titlesIn("other")).toEqual(["Web push spike", "Someday idea"]));
     await waitFor(() => expect(dueWrites).toEqual([{ id: SPIKE.id, body: { day: "none", dropRecurrence: true } }]));
+  });
+
+  it("a press on a card action does not start a drag; a press on the card body does", async () => {
+    // A group todo, so the card carries the `Add to <project>` button.
+    const GROUP = task({ id: "g1", title: "Shared chore", scope: "group", due: due(1) });
+    server = [...server, GROUP];
+    await renderColumns();
+    const card = dragOf(GROUP);
+
+    /** Press on `el` (pointer + mouse, as a browser does), then start the drag on the wrapper. */
+    const pressThenDrag = (el: Element) => {
+      const dataTransfer = transfer();
+      const setData = vi.spyOn(dataTransfer, "setData");
+      fireEvent.pointerDown(el);
+      fireEvent.mouseDown(el);
+      // The browser fires dragstart at the draggable wrapper, never at the pressed button.
+      const notCancelled = fireEvent.dragStart(card, { dataTransfer });
+      return { setData, notCancelled };
+    };
+
+    for (const action of [
+      within(card).getByRole("button", { name: "Add to pavilio" }),
+      within(card).getByTestId("todo-run"),
+      within(card).getByRole("button", { name: "Close task" }),
+      within(card).getByTestId("todo-open"),
+    ]) {
+      const { setData, notCancelled } = pressThenDrag(action);
+      expect(notCancelled).toBe(false);
+      expect(setData).not.toHaveBeenCalled();
+      expectAtRest();
+      fireEvent.pointerUp(action);
+      fireEvent.mouseUp(action);
+    }
+
+    // The title link opts into the card drag (draggable=false): a drag from it moves the card.
+    const fromTitle = pressThenDrag(within(card).getByTestId("todo-title-link"));
+    expect(fromTitle.setData).toHaveBeenCalledWith("text/plain", GROUP.id);
+    fireEvent.dragEnd(card);
+    expectAtRest();
+
+    // Control: a press on the card body drags the card as before.
+    const { setData, notCancelled } = pressThenDrag(within(card).getByTestId("todo-title"));
+    expect(notCancelled).toBe(true);
+    expect(setData).toHaveBeenCalledWith("text/plain", GROUP.id);
+    expect(screen.getByTestId("todo-columns").dataset.dragging).toBe("true");
+    fireEvent.dragEnd(card);
+    expectAtRest();
   });
 
   it("the chosen view is stored", async () => {

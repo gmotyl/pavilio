@@ -16,6 +16,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
     section: "workspace",
     labels: [],
     url: `https://app.todoist.com/app/task/${over.id}`,
+    scope: "project",
     ...over,
   };
 }
@@ -187,6 +188,73 @@ describe("TodoCard", () => {
     // The title opens the task in the Todoist app.
     const title = within(screen.getByTestId("todo-title")).getByRole("link", { name: props.task.title });
     expect(title.getAttribute("href")).toBe(`todoist://task?id=${props.task.id}`);
+  });
+
+  it("a group todo shows a group badge and Add to <project>, a project todo neither", () => {
+    const onClaim = vi.fn();
+    const props = renderCard({
+      task: task({ id: "g1", scope: "group", labels: [{ name: "backend" }] }),
+      onClaim,
+    });
+    // The badge sits after the labels, styled as a neutral label chip.
+    const meta = screen.getByTestId("todo-group-badge").parentElement!;
+    expect([...meta.children].map((c) => c.getAttribute("data-testid"))).toEqual([
+      "todo-due",
+      "todo-label",
+      "todo-group-badge",
+    ]);
+    const badge = screen.getByTestId("todo-group-badge");
+    expect(badge.textContent).toBe("group");
+    const neutralLabel = screen.getByTestId("todo-label");
+    for (const c of ["rounded-[10px]", "bg-(--bg-elevated)", "border-(--border-default)", "text-(--text-secondary)"]) {
+      expect(neutralLabel.className).toContain(c);
+      expect(badge.className).toContain(c);
+    }
+
+    // Add sits with the actions, before Open, and is neutral at rest like them.
+    const add = screen.getByRole("button", { name: "Add to pavilio" });
+    expect(add.textContent).toBe("+ Add to pavilio");
+    const actions = screen.getByTestId("todo-actions");
+    expect([...actions.children].map((c) => c.textContent)).toEqual([
+      "▶ Run▾",
+      "? Ask · PL▾",
+      "+ Add to pavilio",
+      "✕",
+      "↗ Open",
+    ]);
+    expect(restClasses(add).filter((c) => /(yellow|red|green|accent)/.test(c))).toEqual([]);
+    expect(restClasses(add)).toContain("border-(--border-default)");
+    expect(restClasses(add)).toContain("text-(--text-secondary)");
+    fireEvent.click(add);
+    expect(onClaim).toHaveBeenCalledWith(props.task);
+    cleanup();
+
+    renderCard({ task: task({ id: "p1", scope: "project" }), onClaim });
+    expect(screen.queryByTestId("todo-group-badge")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add to / })).toBeNull();
+  });
+
+  it("Add to <project> is disabled while its claim is pending", () => {
+    const onClaim = vi.fn();
+    const props: TodoCardProps = {
+      projectName: "pavilio",
+      task: task({ id: "g1", scope: "group" }),
+      runBlocked: null,
+      launching: false,
+      askLang: "pl",
+      onRun: vi.fn(),
+      onAsk: vi.fn(),
+      onAskLang: vi.fn(),
+      onClose: vi.fn(),
+      onClearProgress: vi.fn(),
+      onClaim,
+      claimingOf: () => true,
+    };
+    render(<TodoCard {...props} />);
+    const add = screen.getByRole("button", { name: "Add to pavilio" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.click(add);
+    expect(onClaim).not.toHaveBeenCalled();
   });
 
   it("run and close are neutral at rest", () => {

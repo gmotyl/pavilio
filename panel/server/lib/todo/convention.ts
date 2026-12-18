@@ -35,6 +35,26 @@ export function stripPrefix(title: string, project: string): string {
   return title.replace(prefixPattern(project), "").trim();
 }
 
+/**
+ * How a task read from `section` is listed for `project`: `project` when its title carries the
+ * project's prefix, or it is unprefixed in the project's own section; `group` when it is in the
+ * group section (only when the group differs from the project) and carries no live project's
+ * prefix; null when it is hidden (another live project's prefix, or any other section).
+ */
+export function todoScope(
+  title: string,
+  section: string,
+  project: string,
+  group: string | null,
+  liveProjects: readonly string[],
+): "project" | "group" | null {
+  if (matchesPrefix(title, project)) return "project";
+  if (liveProjects.some((name) => name !== project && matchesPrefix(title, name))) return null;
+  if (section === project) return "project";
+  if (group && group !== project && section === group) return "group";
+  return null;
+}
+
 /** The Todoist web app link of a task. */
 export function taskUrl(id: string): string {
   return `https://app.todoist.com/app/task/${encodeURIComponent(id)}`;

@@ -39,7 +39,7 @@ export const IN_PROGRESS_LABEL = "in-progress";
 
 // --- Responses ---
 
-/** One todo row; in `GET /:project` its title is already prefix-stripped. */
+/** One todo row; in `GET /:project` a project todo's title is already prefix-stripped. */
 export interface TodoTask {
   id: string;
   title: string;
@@ -63,6 +63,11 @@ export interface TodoTask {
    */
   labels: { name: string; color?: string }[];
   url: string;
+  /**
+   * `project`: the project's own todo. `group`: in the group section with no live project's
+   * prefix — listed for every group member, claimable with `POST /:project/tasks/:id/claim`.
+   */
+  scope: "project" | "group";
 }
 
 /** One comment of `GET /:project/tasks/:id/comments`. */

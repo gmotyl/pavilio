@@ -16,6 +16,7 @@ import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher"
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import {
   TODO_UNCONFIGURED,
+  useClaimTodo,
   useCloseTodo,
   useTodoList,
   useTodoProgress,
@@ -214,6 +215,7 @@ function useLiveSessions(): SessionMeta[] {
 export function TodoTab({ projectName }: Props) {
   const { data, loading, error, refresh } = useTodoList(projectName);
   const { mutateAsync: close } = useCloseTodo(projectName);
+  const { claim, claiming } = useClaimTodo(projectName);
   const onRefresh = () => void refresh();
 
   // Run goes the same path as the Plans Run: the project's Agent CLI, its run line, useLaunchRun.
@@ -299,6 +301,11 @@ export function TodoTab({ projectName }: Props) {
     },
     [close],
   );
+  const onClaim = (task: TodoTask) => {
+    claim(task.id).catch((e: unknown) => {
+      window.alert(`Couldn't add "${task.title}" to ${projectName}: ${e instanceof Error ? e.message : String(e)}`);
+    });
+  };
 
   // What every card takes but its todo: the same in both views.
   const card: Omit<TodoCardProps, "task" | "projectName"> = {
@@ -313,6 +320,8 @@ export function TodoTab({ projectName }: Props) {
     runningOf: (task) => liveSessionOf(task) !== undefined,
     onShowRunning,
     alertOf: (task) => cardAlerts[task.id] ?? null,
+    onClaim,
+    claimingOf: (task) => claiming.includes(task.id),
   };
 
   let body;

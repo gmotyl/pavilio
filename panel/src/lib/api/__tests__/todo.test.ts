@@ -30,12 +30,14 @@ describe("todoApi", () => {
     await todoApi.close(P, ID);
     await todoApi.due(P, ID, { day: "none", dropRecurrence: true });
     await todoApi.progress(P, ID, { on: false });
+    await todoApi.claim(P, ID);
     expect(fetchMock.mock.calls).toEqual([
       [`/api/todo/${E}`],
       [`${T}/comments`],
       [`${T}/close`, JSON_POST()],
       [`${T}/due`, JSON_POST({ day: "none", dropRecurrence: true })],
       [`${T}/progress`, JSON_POST({ on: false })],
+      [`${T}/claim`, JSON_POST()],
     ]);
   });
 });

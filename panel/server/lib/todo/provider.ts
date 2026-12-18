@@ -25,7 +25,7 @@ export interface TodoProvider {
   ensureSection(projectId: string, name: string): Promise<string>;
   listSections(projectId: string): Promise<{ id: string; name: string }[]>;
   /** Open tasks of these sections, raw titles, in Todoist order (section by section). */
-  listTasks(projectId: string, sectionIds: string[]): Promise<TodoTask[]>;
+  listTasks(projectId: string, sectionIds: string[]): Promise<RawTodoTask[]>;
   closeTask(id: string): Promise<void>;
   /**
    * The task's comments. Authors are resolved to names from the current user and,
@@ -43,7 +43,12 @@ export interface TodoProvider {
    * wanted state sends no update. Adding creates the personal label first when it is missing.
    */
   setLabel(id: string, label: string, on: boolean): Promise<void>;
+  /** Replaces the task's title (Todoist `content`). */
+  renameTask(id: string, title: string): Promise<void>;
 }
+
+/** A task as Todoist lists it: the route decides its scope. */
+export type RawTodoTask = Omit<TodoTask, "scope">;
 
 export { IN_PROGRESS_LABEL } from "../../../shared/api/todo.js";
 
@@ -164,7 +169,7 @@ function dueKey(due: TodoTask["due"]): string | null {
  * due before timed ones that day), no due last; then priority (p1 first). Equal todos compare 0,
  * so a stable sort keeps Todoist order.
  */
-export function compareTodos(a: TodoTask, b: TodoTask): number {
+export function compareTodos(a: RawTodoTask, b: RawTodoTask): number {
   const ka = dueKey(a.due);
   const kb = dueKey(b.due);
   if (ka !== kb) {
@@ -346,8 +351,8 @@ export function todoistProvider(
     return sections;
   }
 
-  function toTask(t: ApiTask, labelColors: Map<string, string>, commentCounts: Map<string, number>): TodoTask {
-    const task: TodoTask = {
+  function toTask(t: ApiTask, labelColors: Map<string, string>, commentCounts: Map<string, number>): RawTodoTask {
+    const task: RawTodoTask = {
       id: t.id,
       title: t.content,
       description: t.description ?? "",
@@ -527,6 +532,10 @@ export function todoistProvider(
         const next = on ? [...labels, label] : labels.filter((l) => l !== label);
         await request<ApiTask>("POST", path, { labels: next });
       });
+    },
+
+    async renameTask(id, title) {
+      await request<ApiTask>("POST", `/tasks/${encodeURIComponent(id)}`, { content: title });
     },
 
     async listComments(taskId, projectId) {

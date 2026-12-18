@@ -55,6 +55,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
     section: "workspace",
     labels: [],
     url: `https://app.todoist.com/app/task/${over.id}`,
+    scope: "project",
     ...over,
   };
 }
@@ -223,6 +224,68 @@ describe("TodoTab actions", () => {
     settle(json({ error: "Todoist is down" }, 502));
     await waitFor(() => expect(count()).toBe("3"));
     expect(titles()).toHaveLength(3);
+  });
+
+  it("Add to <project> claims a group todo and the refetch shows it as the project's own", async () => {
+    const SHARED = task({ id: "g1", title: "Shared D", scope: "group" });
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([ROTATE, SHARED]));
+    let settle!: (r: Response) => void;
+    routes[`POST /api/todo/${PROJECT}/tasks/g1/claim`] = () => new Promise<Response>((r) => (settle = r));
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    expect(within(row(ROTATE.title)).queryByRole("button", { name: `Add to ${PROJECT}` })).toBeNull();
+    expect(within(row(SHARED.title)).getByTestId("todo-group-badge").textContent).toBe("group");
+
+    const add = within(row(SHARED.title)).getByRole("button", { name: `Add to ${PROJECT}` }) as HTMLButtonElement;
+    fireEvent.click(add);
+    await waitFor(() => expect(add.disabled).toBe(true));
+    expect(calls(`POST /api/todo/${PROJECT}/tasks/g1/claim`)).toHaveLength(1);
+    const listReads = calls(`GET /api/todo/${PROJECT}`).length;
+
+    // The server now lists it as pavilio's own todo.
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([ROTATE, { ...SHARED, scope: "project" }]));
+    settle(new Response(null, { status: 204 }));
+    await waitFor(() => expect(within(row(SHARED.title)).queryByTestId("todo-group-badge")).toBeNull());
+    expect(calls(`GET /api/todo/${PROJECT}`).length).toBeGreaterThan(listReads);
+    expect(within(row(SHARED.title)).queryByRole("button", { name: `Add to ${PROJECT}` })).toBeNull();
+    expect(globalThis.alert).not.toHaveBeenCalled();
+  });
+
+  it("a refused claim alerts the reason and leaves the row unchanged", async () => {
+    const SHARED = task({ id: "g1", title: "Shared D", scope: "group" });
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([ROTATE, SHARED]));
+    routes[`POST /api/todo/${PROJECT}/tasks/g1/claim`] = () => json({ error: "Todoist is down" }, 502);
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(SHARED.title)).getByRole("button", { name: `Add to ${PROJECT}` }));
+    await waitFor(() =>
+      expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining("Todoist is down")),
+    );
+    expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining(`"Shared D"`));
+    expect(titles()).toEqual([ROTATE.title, SHARED.title]);
+    expect(within(row(SHARED.title)).getByTestId("todo-group-badge")).toBeTruthy();
+    const add = within(row(SHARED.title)).getByRole("button", { name: `Add to ${PROJECT}` }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+  });
+
+  it("the tab count includes group todos", async () => {
+    function TabsWithTodo() {
+      const todoCount = useTodoCount(PROJECT);
+      const { tabs } = useProjectTabs({ projectName: PROJECT, section: "todo", hasRepos: false, todoCount });
+      return <ProjectTabsBar tabs={tabs} onToggleSearch={() => {}} />;
+    }
+    routes[`GET /api/todo/${PROJECT}`] = () =>
+      json(ok([ROTATE, task({ id: "g1", title: "Shared D", scope: "group" }), task({ id: "g2", scope: "group" })]));
+    render(
+      <MemoryRouter>
+        <TabsWithTodo />
+        <TodoTab projectName={PROJECT} />
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("todo-row");
+    const link = screen.getByTestId("project-tabs-bar").querySelector(`a[href="/project/${PROJECT}/todo"]`)!;
+    await waitFor(() => expect(within(link as HTMLElement).queryByTestId("tab-count")?.textContent).toBe("3"));
   });
 
   it("a failed launch shows the run error line", async () => {

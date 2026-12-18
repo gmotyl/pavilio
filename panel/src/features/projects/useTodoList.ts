@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useMutationState, useQuery, type QueryKey } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   IN_PROGRESS_LABEL,
   type TodoComment,
@@ -150,6 +150,28 @@ export function useTodoProgress(project: string) {
         return { ...task, labels };
       }),
   });
+}
+
+/** The key claims run under, so a card can tell its claim is in flight. */
+const claimKey = (project: string): QueryKey => [...todoKey(project), "claim"];
+
+/**
+ * Claims a group todo for the project. Not optimistic: the row stays as it is while the claim is
+ * pending (`claiming` holds its id), and the list is refetched once the claim settles, so the
+ * server's rename decides how the row looks. `claim` rejects with the reason, so the tab can alert it.
+ */
+export function useClaimTodo(project: string) {
+  const client = useQueryClient();
+  const { mutateAsync } = useMutation<void, Error, string>({
+    mutationKey: claimKey(project),
+    mutationFn: (id) => explained(todoApi.claim(project, id), taskFailure),
+    onSettled: () => client.invalidateQueries({ queryKey: todoKey(project) }),
+  });
+  const claiming = useMutationState({
+    filters: { mutationKey: claimKey(project), status: "pending" },
+    select: (mutation) => mutation.state.variables as string,
+  });
+  return { claim: mutateAsync, claiming };
 }
 
 /**
