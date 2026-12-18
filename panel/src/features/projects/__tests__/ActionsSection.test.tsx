@@ -343,6 +343,27 @@ describe("ActionsSection", () => {
     expect(opts.detail).toContain("no pty");
   });
 
+  it("a second click while the launch is pending starts nothing", async () => {
+    let settle: () => void = () => {};
+    launches.fn.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (settle = resolve)),
+    );
+    mount();
+    const run = screen.getByRole("button", { name: "Run Process meetings" });
+    const other = screen.getByRole("button", { name: "Run Knowledge harvest" });
+    fireEvent.click(run);
+    fireEvent.click(run);
+    // One Run at a time: every action card waits for the pending launch.
+    fireEvent.click(other);
+    expect(launches.fn).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(run.getAttribute("aria-disabled")).toBe("true"));
+    expect(other.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => settle());
+    await waitFor(() => expect(run.getAttribute("aria-disabled")).toBe("false"));
+    fireEvent.click(run);
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(2));
+  });
+
   it("blocked card shows its reason and does not run", () => {
     writePreference(preferences.homeActions, [
       { label: "Ghost", runner: "claude", text: "x", project: "nope" },

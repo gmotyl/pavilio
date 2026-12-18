@@ -6,6 +6,7 @@ import { preferences, type HomeAction } from "../../preferences/declarations";
 import { alerts } from "../alerts/store";
 import { actionBlocker, actionRunLine } from "./homeActions";
 import { useLaunchRun } from "./useLaunchRun";
+import { useLaunchGate, type LaunchGate } from "./useLaunchGate";
 import { taskTerminalName } from "./taskTerminalName";
 import { getSessions } from "../terminal/sessionStore";
 import { useProjects } from "./useProjects";
@@ -21,6 +22,7 @@ function ActionCard({
   line,
   hint,
   touch,
+  gate,
   onEdit,
   dragProps,
 }: {
@@ -33,12 +35,16 @@ function ActionCard({
   /** Touch is the active input: Edit is shown (an overlay, like on hover — the
    *  layout never changes between input modes, so a press cannot move a card). */
   touch: boolean;
+  /** The section's launch gate: one Run at a time across every card. */
+  gate: LaunchGate;
   onEdit: (index: number) => void;
   dragProps: ReturnType<ReturnType<typeof useCardDrag>["cardProps"]>;
 }) {
   // One hook per card: the launch hook is bound to a single project.
   const launch = useLaunchRun(action.project);
   const isShell = action.runner === "shell";
+  // Blocked, or another card's launch is still starting.
+  const off = blocker !== null || gate.busy;
 
   const run = () => {
     if (blocker !== null || line === null) return;
@@ -48,11 +54,15 @@ function ActionCard({
       .filter((s) => s.project === action.project)
       .map((s) => s.name);
     const name = taskTerminalName(action.label.replace(/\s+/g, " ").trim(), taken);
-    launch(line, { name }).catch((err: unknown) => {
-      alerts.error(`Couldn't run ${action.label}`, {
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    });
+    // Through the gate: a second click before this launch settles would read
+    // the same sessions and start a twin terminal under the same name.
+    gate.start(() =>
+      launch(line, { name }).catch((err: unknown) => {
+        alerts.error(`Couldn't run ${action.label}`, {
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }),
+    );
   };
 
   return (
@@ -85,15 +95,15 @@ function ActionCard({
         type="button"
         title={`Run ${action.label} (${action.project} · ${action.runner})`}
         aria-label={`Run ${action.label}`}
-        aria-disabled={blocker !== null}
+        aria-disabled={off}
         onClick={run}
         className={`flex-1 min-w-0 grid items-center text-left pl-3 pr-3 [@media(hover:none)]:pr-8 py-2 rounded-[10px] transition-colors ${
-          blocker !== null ? "" : "hover:bg-[var(--bg-hover)]"
+          off ? "" : "hover:bg-[var(--bg-hover)]"
         } focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]`}
         style={{
           gridTemplateColumns: "16px 1fr",
           gap: "2px 8px",
-          cursor: blocker !== null ? "not-allowed" : "pointer",
+          cursor: blocker !== null ? "not-allowed" : gate.busy ? "progress" : "pointer",
           opacity: blocker !== null ? 0.7 : 1,
         }}
       >
@@ -165,6 +175,9 @@ export function ActionsSection({
   project?: string;
 }) {
   const [actions, setActions] = usePreference(preferences.homeActions);
+  // One Run at a time, as on the Todo and Plans tabs: while a launch is
+  // pending every action card is disabled (one gate for the whole section).
+  const gate = useLaunchGate();
   const isMobile = useIsMobile();
   const touch = useTouchActive();
   // Content-based keys (a repeat gets an occurrence suffix) stay with their
@@ -285,6 +298,7 @@ export function ActionsSection({
               line={actionRunLine(action, launchers)}
               hint={hintOf(action)}
               touch={touch}
+              gate={gate}
               onEdit={(i) => {
                 setModal(i);
                 onEdit(i);
