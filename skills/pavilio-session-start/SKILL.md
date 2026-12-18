@@ -1,6 +1,6 @@
 ---
 name: pavilio-session-start
-description: THE skill for the word "resume" — "resume", "resume <project>", "resume work on X", "pick up where we left off" all mean this, never /pavilio-resume (that one needs an explicit handoff file path). Starts/resumes a project session by loading recent progress, PROJECT.md, and the active (un-archived) OpenSpec change dirs, then classifying the session's intent: build work enters planning mode via [[pavilio-grill]], while questions, meeting prep, note-digging, or reviews are answered directly with no grill and no change dir. Also on explicit `/pavilio-session-start`. Fast-entry form `/pavilio-session-start <project> <task>` skips the summary and goes straight at the task.
+description: THE skill for the word "resume" — "resume", "resume <project>", "resume work on X", "pick up where we left off" all mean this, never /pavilio-resume (that one needs an explicit handoff file path). Starts/resumes a project session by loading recent progress, PROJECT.md and the active (un-archived) OpenSpec change dirs, then offering the project's open Todoist todos as a todo table to pick from (active changes on one line under it), then classifying the session's intent: build work enters planning mode via [[pavilio-grill]], while questions, meeting prep, note-digging, or reviews are answered directly with no grill and no change dir. Also on explicit `/pavilio-session-start`. Fast-entry form `/pavilio-session-start <project> <task>` skips the summary and goes straight at the task.
 ---
 
 # Pavilio Session Start
@@ -26,7 +26,7 @@ Start work on a project by loading context, checking in-progress plans, and ente
 
 If the resolved folder is missing, say so and re-resolve via `.projects.local.md` — never guess a sibling path like `<root>/<name>/`.
 
-**Then follow the lazy start logic.** With no task known yet, read only the two files below plus the frontmatter of each active change's `proposal.md`, and nothing else — no git history beyond change ages, no `CONTEXT.md`, no `adr/`, no wiki pages, no repo code, no `tasks.md`, specs or `design.md`:
+**Then follow the lazy start logic.** With no task known yet, read only the project's open todos from Todoist (per [[pavilio-todo]]), the two files below and the frontmatter of each active change's `proposal.md`, and nothing else — no git history beyond change ages, no `CONTEXT.md`, no `adr/`, no wiki pages, no repo code, no `tasks.md`, specs or `design.md`:
 
 1. Load the most recent progress file from `<root>/projects/[project]/progress/`
 2. Read `PROJECT.md` — the resume card: overview, repos + working rules, gotchas (always; capped at 60 lines for exactly this read). `STATUS.md` is **not** read at start; it holds meeting-driven state for [[pavilio-question]] / [[pavilio-manager]]. Read it only when the session turns out to be meeting prep or a status question.
@@ -47,7 +47,37 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 
    Do not open `tasks.md`, specs or `design.md`, and nothing below the frontmatter — except in the one-time backfill (below) for a change that has no Change summary yet.
 4. **Always display the last-session summary first** — regardless of how many active changes exist: describe in 1-3 sentences what we worked on yesterday/today (from the latest progress file), then state the recommended next step in a separate sentence. When the project has group siblings (step 2), show the group-siblings list right after the summary. Only the fast-entry variant skips this.
-5. **Branch on the active changes found:**
+5. **Branch on Todoist:**
+
+   **No Todoist MCP tools** → show the required-integration notice per [[pavilio-todo]], then fall back to the change table (step 6).
+
+   **Todoist available** → render the **Todo table** (below).
+
+   **Todo table** — the project's open todos, top-level todos only, taken from the read set by project prefix per [[pavilio-todo]] (`find-tasks` on the read-set sections of Todoist project `Pavilio`). Rows: dated todos by due date ascending (overdue first), then undated todos; ties broken by priority (p1 first). Put a blank line before it:
+
+   ```markdown
+   | # | Todo | Due | Status |
+   |---|---|---|---|
+   | 1 | [Fix the comments toggle](https://app.todoist.com/app/task/6abc) | 2026-12-17 | bug |
+   | 2 | [Write the release notes](https://app.todoist.com/app/task/6def) | — | — |
+   ```
+
+   - **Todo** = the title without its project prefix, linked to `https://app.todoist.com/app/task/<id>`.
+   - **Due** = the due date as `YYYY-MM-DD`, or `—` when there is none.
+   - **Status** = the labels, comma-joined, or `—` when there are none.
+
+   Under the table, one line `Active changes: <title> (<age>) · …` — Title and Age as in the change table (step 6), newest first; with no active changes the line is omitted. Then one sentence saying what the table shows (AGENTS.md § Writing for the voice), and end the turn with the question on its own line:
+   ```
+   Which todo — reply with its `#` — an active change, or a different task?
+   ```
+   Wait for reply. The `#` column is the selection key, as in the change table (step 6).
+   - **A `#`** → the todo's title and description become the task with `Todoist task <id>` attached, so fast-entry step 4's close proposal applies once the work is done.
+   - A picked todo that matches an active change's title or names its slug continues that change at **step 3: Execute** — load its scope (below) and read its `tasks.md` for the next unchecked task. A change title or slug given as the reply is accepted too and continues that change the same way.
+   - Otherwise **classify the intent** (see below): build work enters the workflow at **step 1: Design**; anything with no diff at the end is answered directly.
+
+   **No open todos** → `No open todos for <project>.`, then the Active changes line, then "What do you want to work on today?" Wait for reply and classify the intent.
+
+6. **Fallback: change table** — only when no Todoist MCP tools exist (step 5). Branch on the active changes found:
 
    **None** → After the summary, ask: "What do you want to work on today?" Wait for reply, then **classify the intent** (see below) and take the matching lane — build work enters the workflow at **step 1: Design**; a question, meeting prep, or anything else with no diff at the end does not.
 
@@ -75,13 +105,13 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
    - **Title** = frontmatter `title`; **Description** = frontmatter `summary`. A Title cell never holds a date prefix, a raw slug (when a Change summary exists) or a `Change:`/`Proposal:` prefix.
    - **Age** source, in order: the dir's `YYYY-MM-DD-` prefix → else `git log --diff-filter=A --format=%as -- <dir> | tail -1` (the dir's first-add date) → else `—`. Buckets (N floored; singular when N is 1 — `1 day`, `1 week`, `1 month`, `1 year`): under 1 day → `today`; under 14 days → `N days`; under 8 weeks → `N weeks`; under 24 months → `N months`; else `N years`.
 
-   **Backfill (once per change)** — before rendering, for every active change missing a Change summary (see [[pavilio-openspec-storage]] § Proposal frontmatter):
+   **Backfill (once per change)** — before rendering the Active changes line or the change table, for every active change missing a Change summary (see [[pavilio-openspec-storage]] § Proposal frontmatter):
    - `proposal.md` lacks `title` or `summary` → derive them from its H1 and the first `## Why` paragraph (no `## Why` → the first prose paragraph after the H1) and write them into the frontmatter (add the block above the H1 if absent), **keeping any field that already exists**.
    - No `proposal.md` but a `design.md` → derive them from `design.md`'s H1 and its first prose paragraph and create a minimal `proposal.md`: the frontmatter, an H1 `# Change: <slug>`, and the line `Backfilled at session start — the design lives in [design.md](design.md).`
    - Neither file → write nothing; the row shows a slug-derived title (date prefix dropped, dashes to spaces, sentence case) and `—` as Description.
    - Any backfill written → commit before rendering the table — workspace auto-sync sweeps dirty edits otherwise — in the repo that holds the change dir (the workspace store → the workspace repo; a repo-native `<repo>/openspec/` → that repo), on that repo's current branch. **One** commit per repo, message `<project>: backfill change summaries` (e.g. `pavilio: backfill change summaries`). Nothing backfilled → no commit, so a second start writes nothing.
 
-**Once the task is known** (reply to the question above, a selected change, or fast-entry), load context for that scope only, guided by `PROJECT.md`:
+**Once the task is known** (reply to the question above, a picked todo, a selected change, or fast-entry), load context for that scope only, guided by `PROJECT.md`:
 - `CONTEXT.md` (if present) — the project glossary; with `wiki/`, walk on from it per `skills/pavilio-wiki/CONVENTIONS.md § Reading ladder` (the reading ladder: wiki index → ≤2 section indexes → ≤3 pages, no logging) instead of sweeping notes; no `wiki/` → `CONTEXT.md` whole, as before
 - `adr/` (if present) — **list filenames/titles only**, read a body only when the task touches it
 - the relevant change dir (`proposal.md`, `design.md`, `tasks.md`) and only the specs under `openspec/specs/` for the capabilities in scope
@@ -154,5 +184,5 @@ Rules for the rename:
 - Use the `context-mode` MCP (`ctx_search`, `ctx_execute`, `ctx_execute_file`) for codebase exploration and any operation that would otherwise dump a large output into context. Do **not** fall back to `ls`/`find`/glob browsing — the one exception is the single change-listing pass in lazy-start step 3. If `context-mode` is not installed, prompt the user to install it from https://github.com/mksglu/context-mode and run `/context-mode:ctx-doctor` to verify.
 - Classify the intent before picking a workflow — **build work** begins with Design ([[pavilio-grill]]) and never jumps straight to code; **questions, meeting prep, note-digging, reviews, memos** skip grill entirely and are answered directly
 - Keep the in-session progress file focused on resume-context, not a transcript
-- Active changes are always shown as the change table (`#`, Title, Description, Age, newest first), read from `proposal.md` frontmatter only; a missing Change summary is backfilled once and committed as `<project>: backfill change summaries` in the repo holding the change dir, on its current branch
+- With Todoist, a start without a task shows the todo table (`#`, Todo, Due, Status) and active changes as one `Active changes:` line; the change table (`#`, Title, Description, Age, newest first) is shown only when Todoist is missing. Active changes are read from `proposal.md` frontmatter only; a missing Change summary is backfilled once and committed as `<project>: backfill change summaries` in the repo holding the change dir, on its current branch
 - A `-wip.md` progress file must be renamed to its real theme as soon as that theme exists — same session, without being asked
