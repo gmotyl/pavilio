@@ -132,7 +132,7 @@ describe("TodoTab actions", () => {
     expect(run.disabled).toBe(false);
     fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch.mock.calls[0]![0]).toBe(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)));
+    expect(launch.mock.calls[0]![0]).toBe(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE, "en")));
     expect(launchProjects.every((p) => p === PROJECT)).toBe(true);
   });
 
@@ -593,7 +593,7 @@ describe("TodoTab task terminals", () => {
 
     fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE, "en")), {
       name: `${ROTATE.title} (2)`,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });
@@ -609,7 +609,7 @@ describe("TodoTab task terminals", () => {
     fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
     fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-goal"));
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE, "en")), {
       name: ROTATE.title,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });
@@ -682,7 +682,7 @@ describe("TodoTab task terminals", () => {
     fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
     expect(show).not.toHaveBeenCalled();
-    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, labelled)), {
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, labelled, "en")), {
       name: ROTATE.title,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });

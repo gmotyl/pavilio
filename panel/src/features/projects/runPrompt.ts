@@ -236,30 +236,55 @@ export function explainRunLine(
   return plainRunLine(launcher, lang === "pl" ? `${objective}${POLISH_REQUEST}` : objective);
 }
 
-/**
- * The objective a Todo-tab Run types (inside the launcher's run loop, via
- * {@link taskRunLine}): a session-start fast entry naming the project, the
- * todo's title and its description's first line, then the Todoist task id and
- * link so the session reads the comments itself. The todo text is external
- * input; {@link composeRunLine} folds its control characters and quotes it.
- */
-export function todoRunObjective(
-  project: string,
-  task: { id: string; title: string; description: string; url: string },
-): string {
+/** The sentence that closes every todo objective: the Project language, named. */
+export function answerIn(lang: StoryLanguage): string {
+  return `Answer in ${lang === "pl" ? "Polish" : "English"}.`;
+}
+
+type TodoPromptTask = Pick<TodoTask, "id" | "title" | "description" | "url">;
+
+/** ` — <first description line>`, or "" when that line is blank. */
+function descriptionPart(task: TodoPromptTask): string {
   const descLine = task.description.split("\n")[0]?.trim() ?? "";
+  return descLine ? ` — ${descLine}` : "";
+}
+
+/**
+ * The objective a Todo-tab Run types (as a plain prompt or inside the
+ * launcher's run loop, via {@link taskRunLine}): a session-start fast entry
+ * naming the project, the todo's title and its description's first line, then
+ * the Todoist task id and link so the session reads the comments itself, and
+ * {@link answerIn} `lang`. The todo text is external input;
+ * {@link composeRunLine} folds its control characters and quotes it.
+ */
+export function todoRunObjective(project: string, task: TodoPromptTask, lang: StoryLanguage): string {
   return (
     `Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. ` +
-    `${project} ${task.title}${descLine ? ` — ${descLine}` : ""} ` +
-    `(Todoist task ${task.id}: ${task.url}; read its comments via the Todoist MCP first)`
+    `${project} ${task.title}${descriptionPart(task)} ` +
+    `(Todoist task ${task.id}: ${task.url}; read its comments via the Todoist MCP first) ` +
+    answerIn(lang)
+  );
+}
+
+/**
+ * The objective a Todo-tab Grill types (as a plain prompt, via
+ * {@link plainRunLine}): pavilio-grill on the todo — project, title, first
+ * description line, Todoist id and link — answered in `lang`.
+ */
+export function todoGrillObjective(project: string, task: TodoPromptTask, lang: StoryLanguage): string {
+  return (
+    `Read and follow the instructions in skills/pavilio-grill/SKILL.md exactly. ` +
+    `Project ${project}: ${task.title}${descriptionPart(task)} ` +
+    `(Todoist task ${task.id}: ${task.url}; read its comments via the Todoist MCP first). ` +
+    answerIn(lang)
   );
 }
 
 /**
  * The objective a Todo-tab Ask types (as a plain prompt, via {@link plainRunLine}): a
  * session-start fast entry that explains the todo, checks it against the project's notes and
- * code, changes nothing and ends with one recommendation, answered in `lang` (the PR-stories
- * language). The todo text is external input; {@link plainRunLine} folds and quotes it.
+ * code, changes nothing and ends with one recommendation, answered in `lang` (the Project
+ * language, via {@link answerIn}). The todo text is external input; {@link plainRunLine} folds and quotes it.
  */
 export function todoAskObjective(project: string, task: TodoTask, lang: StoryLanguage): string {
   return (
@@ -268,6 +293,6 @@ export function todoAskObjective(project: string, task: TodoTask, lang: StoryLan
     `(Todoist task ${task.id}: ${task.url}; read its description and comments via the Todoist MCP) ` +
     `and check against the project's notes and code whether it is still current. Change nothing. ` +
     `End with one recommendation: close it, update it, or keep it. ` +
-    `Answer in ${lang === "pl" ? "Polish" : "English"}.`
+    answerIn(lang)
   );
 }

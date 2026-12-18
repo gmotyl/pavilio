@@ -268,7 +268,7 @@ export function TodoTab({ projectName }: Props) {
   };
   const onRun = (task: TodoTask, mode: RunMode) => {
     if (!launcher) return;
-    const objective = todoRunObjective(projectName, task);
+    const objective = todoRunObjective(projectName, task, askLang);
     launchTask(task, mode === "goal" ? taskRunLine(launcher, objective) : plainRunLine(launcher, objective));
   };
   const onAsk = (task: TodoTask, lang: StoryLanguage) => {
