@@ -8,14 +8,14 @@ import {
 } from "../../shared/api/todo.js";
 import { parseBody } from "../lib/api/parse-body.js";
 import { localISODate } from "../lib/dateLocal.js";
-import { isProjectDir } from "../lib/project-dir.js";
+import { isProjectDir, liveProjectNames } from "../lib/project-dir.js";
 import { projectGroup } from "../lib/projects/group.js";
 import {
   TODO_PROJECT,
-  matchesPrefix,
   projectUrl,
   readSections,
   stripPrefix,
+  todoScope,
   todoSection,
 } from "../lib/todo/convention.js";
 import { readTodoKey } from "../lib/todo/mcpKey.js";
@@ -38,6 +38,8 @@ import {
  *   POST /:project/tasks/:id/due        { day, dropRecurrence? } → 204 | 400 | 404
  *                                          | 409 (`none` on a recurring todo without dropRecurrence)
  *   POST /:project/tasks/:id/progress   { on } → 204 | 400 | 404
+ *   POST /:project/tasks/:id/claim      → 204 (renamed to `[<project>] <title>`) | 404
+ *                                          | 409 (not a group todo)
  *
  * Every task route also answers 401 { status: "unconfigured" } when no key is set, 401
  * { status: "rejected" } when Todoist refuses the key, and 502 { error } for any other failure.
@@ -65,8 +67,10 @@ interface Loaded {
 }
 
 /**
- * The project's todos: prefix-matching open tasks from its read sections, titles
- * stripped, sorted by due date then priority (compareTodos). With `ensureWrite`,
+ * The project's todos: open tasks of its read sections classified by todoScope against
+ * the live project names (read once per request) — project todos with their prefix
+ * stripped, group todos as titled, other projects' tasks dropped — sorted by due date
+ * then priority (compareTodos). With `ensureWrite`,
  * the Todoist project and write section are created
  * when missing (a section failure becomes a warning); without it nothing is
  * created and a missing Todoist project yields null. Read sections that do not
@@ -77,18 +81,21 @@ async function loadReadSet(
   project: string,
   group: string | null,
   ensureWrite: true,
+  liveProjects: readonly string[],
 ): Promise<Loaded>;
 async function loadReadSet(
   provider: TodoProvider,
   project: string,
   group: string | null,
   ensureWrite: false,
+  liveProjects: readonly string[],
 ): Promise<Loaded | null>;
 async function loadReadSet(
   provider: TodoProvider,
   project: string,
   group: string | null,
   ensureWrite: boolean,
+  liveProjects: readonly string[],
 ): Promise<Loaded | null> {
   const writeSection = todoSection(project, group);
   const sections = readSections(project, group);
@@ -111,10 +118,13 @@ async function loadReadSet(
   const raw = present.length
     ? await provider.listTasks(projectId, present.map((name) => ids.get(name)!))
     : [];
-  const tasks = raw
-    .filter((t) => matchesPrefix(t.title, project))
-    .map((t) => ({ ...t, title: stripPrefix(t.title, project) }))
-    .sort(compareTodos);
+  const tasks: TodoTask[] = [];
+  for (const t of raw) {
+    const scope = todoScope(t.title, t.section, project, group, liveProjects);
+    if (scope === "project") tasks.push({ ...t, title: stripPrefix(t.title, project), scope });
+    else if (scope === "group") tasks.push({ ...t, scope });
+  }
+  tasks.sort(compareTodos);
   return {
     projectId,
     set: { writeSection, sectionUrl: projectUrl(projectId), sections, tasks, ...(warning ? { warning } : {}) },
@@ -153,7 +163,13 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
     const key = readTodoKey(workspaceRoot);
     if (!key) return res.json({ status: "unconfigured" } satisfies TodoListResponse);
     try {
-      const { set } = await loadReadSet(factory(key), project, found.group, true);
+      const { set } = await loadReadSet(
+        factory(key),
+        project,
+        found.group,
+        true,
+        liveProjectNames(projectsDir),
+      );
       res.json({ status: "ok", ...set } satisfies TodoListResponse);
     } catch (err) {
       sendFailure(res, err, key, 200);
@@ -178,7 +194,13 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
       if (!key) return void res.status(401).json({ status: "unconfigured" });
       try {
         const provider = factory(key);
-        const loaded = await loadReadSet(provider, project, found.group, false);
+        const loaded = await loadReadSet(
+          provider,
+          project,
+          found.group,
+          false,
+          liveProjectNames(projectsDir),
+        );
         const task = loaded?.set.tasks.find((t) => t.id === id);
         if (!loaded || !task) {
           return void res.status(404).json({ error: `Task ${id} is not a todo of ${project}` });
@@ -225,6 +247,17 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
     if (!body) return;
     await taskRoute(async (provider, id, _projectId, res) => {
       await provider.setLabel(id, IN_PROGRESS_LABEL, body.on);
+      res.status(204).end();
+    })(req, res);
+  });
+
+  router.post("/:project/tasks/:id/claim", async (req, res) => {
+    const { project } = req.params;
+    await taskRoute(async (provider, id, _projectId, res, task) => {
+      if (task.scope !== "group") {
+        return void res.status(409).json({ error: `Task ${id} is not a group todo of ${project}` });
+      }
+      await provider.renameTask(id, `[${project}] ${task.title}`);
       res.status(204).end();
     })(req, res);
   });

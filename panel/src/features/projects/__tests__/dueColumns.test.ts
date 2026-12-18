@@ -16,6 +16,7 @@ function task(due?: string, recurring = false): TodoTask {
     section: "",
     labels: [],
     url: "https://app.todoist.com/app/task/1",
+    scope: "project",
   };
 }
 

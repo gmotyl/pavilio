@@ -341,6 +341,7 @@ describe("todoRunObjective", () => {
     title: "Rotate the Todoist key",
     description: "Check the public repo.\nSecond line stays out.",
     url: "https://app.todoist.com/app/task/8123",
+    scope: "project",
   };
 
   it("todoRunObjective carries project, title, first description line, id and url", () => {
@@ -392,6 +393,7 @@ describe("todoAskObjective", () => {
       section: "",
       labels: [],
       url: "https://app.todoist.com/app/task/8123",
+      scope: "project" as const,
     };
     const body =
       "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +

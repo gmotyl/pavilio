@@ -32,6 +32,7 @@ function task(over: Partial<TodoTask> & { id: string }): TodoTask {
     section: "workspace",
     labels: [],
     url: `https://app.todoist.com/app/task/${over.id}`,
+    scope: "project",
     ...over,
   };
 }

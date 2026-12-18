@@ -1,9 +1,9 @@
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { makeApp, withProjectsDir } from "../../test-kit";
-import { TodoAuthError, todoistProvider, type TodoProvider, type TodoTask } from "../../lib/todo/provider";
+import { TodoAuthError, todoistProvider, type TodoProvider, type RawTodoTask, type TodoTask } from "../../lib/todo/provider";
 import { createTodoRouter, type TodoProviderFactory } from "../todo";
 
 const KEY = "sekret-todoist-key-123";
@@ -15,6 +15,9 @@ function seedProject(name: string, group?: string) {
   writeFileSync(join(ws.dir(), name, "PROJECT.md"), `${fm}# ${name}\n`);
 }
 
+// `[ai-server-agent] C` in the default fake belongs to a live project, so it stays foreign.
+beforeEach(() => seedProject("ai-server-agent", "workspace"));
+
 function writeKey(key = KEY) {
   writeFileSync(
     join(ws.root(), ".mcp.json"),
@@ -22,7 +25,7 @@ function writeKey(key = KEY) {
   );
 }
 
-function task(id: string, title: string, section: string): TodoTask {
+function task(id: string, title: string, section: string): RawTodoTask {
   return {
     id,
     title,
@@ -39,7 +42,7 @@ function task(id: string, title: string, section: string): TodoTask {
 /** A fake Todoist: sections by name, tasks keyed by section id. */
 function fakeProvider(opts: {
   sections?: { id: string; name: string }[];
-  tasks?: Record<string, TodoTask[]>;
+  tasks?: Record<string, RawTodoTask[]>;
   ensureSectionError?: Error;
 } = {}) {
   const sections = opts.sections ?? [
@@ -66,6 +69,7 @@ function fakeProvider(opts: {
     closeTask: vi.fn<TodoProvider["closeTask"]>(async () => {}),
     setDue: vi.fn<TodoProvider["setDue"]>(async () => {}),
     setLabel: vi.fn<TodoProvider["setLabel"]>(async () => {}),
+    renameTask: vi.fn<TodoProvider["renameTask"]>(async () => {}),
     listComments: vi.fn<TodoProvider["listComments"]>(async () => [
       { author: "greg", postedAt: "2026-12-15T10:00:00Z", content: "note" },
     ]),
@@ -152,7 +156,7 @@ describe("todo routes", () => {
   it("passes due time and labels through unchanged", async () => {
     seedProject("pavilio", "workspace");
     writeKey();
-    const timed: TodoTask = {
+    const timed: RawTodoTask = {
       ...task("1", "[pavilio] A", "workspace"),
       due: { date: "2031-03-10T09:00:00", time: "09:00", isOverdue: false, isToday: true },
       labels: [{ name: "important", color: "#db4035" }, { name: "next" }],
@@ -160,13 +164,13 @@ describe("todo routes", () => {
     const { app } = appWith(fakeProvider({ tasks: { "s-ws": [timed] } }));
     const res = await request(app).get("/api/todo/pavilio");
     expect(res.status).toBe(200);
-    expect(res.body.tasks).toEqual([{ ...timed, title: "A" }]);
+    expect(res.body.tasks).toEqual([{ ...timed, title: "A", scope: "project" }]);
   });
 
   it("sorts by due day and time (all-day first within a day), then priority, no date last", async () => {
     seedProject("pavilio", "workspace");
     writeKey();
-    const t = (id: string, section: string, priority: TodoTask["priority"], date?: string): TodoTask => ({
+    const t = (id: string, section: string, priority: TodoTask["priority"], date?: string): RawTodoTask => ({
       ...task(id, `[pavilio] ${id}`, section),
       priority,
       ...(date ? { due: { date, isOverdue: false, isToday: false } } : {}),
@@ -456,6 +460,124 @@ describe("todo routes", () => {
       expect((await request(app).post("/api/todo/pavilio/tasks/1/progress")).status).toBe(400);
       expect(factory).not.toHaveBeenCalled();
       expect(provider.setLabel).not.toHaveBeenCalled();
+    });
+  });
+  describe("group todos", () => {
+    /** The plan's scenario: A, B, E are pavilio's, C is ai-server-agent's, D is the group's. */
+    function scenario() {
+      return fakeProvider({
+        tasks: {
+          "s-ws": [
+            task("A", "[pavilio] A", "workspace"),
+            task("C", "[ai-server-agent] C", "workspace"),
+            task("D", "Shared D", "workspace"),
+            task("X", "[pavilio-x] X", "workspace"),
+          ],
+          "s-pv": [task("B", "[pavilio] B", "pavilio"), task("E", "Loose E", "pavilio")],
+          "s-at": [task("F", "Loose F", "anytts")],
+        },
+        sections: [
+          { id: "s-ws", name: "workspace" },
+          { id: "s-pv", name: "pavilio" },
+          { id: "s-at", name: "anytts" },
+          { id: "s-gi", name: "gitara" },
+        ],
+      });
+    }
+    const rows = (body: { tasks: TodoTask[] }) => body.tasks.map((t) => [t.id, t.title, t.scope]);
+
+    it("lists project todos, group todos, and hides another live project's", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const res = await request(appWith(scenario()).app).get("/api/todo/pavilio");
+      expect(res.status).toBe(200);
+      expect(rows(res.body)).toEqual([
+        ["A", "A", "project"],
+        ["D", "Shared D", "group"],
+        // `pavilio-x` is not a live project: its prefix does not hide the task.
+        ["X", "[pavilio-x] X", "group"],
+        ["B", "B", "project"],
+        ["E", "Loose E", "project"],
+      ]);
+    });
+
+    it("a sibling of the group lists the group todo too", async () => {
+      seedProject("pavilio", "workspace");
+      seedProject("anytts", "workspace");
+      writeKey();
+      const res = await request(appWith(scenario()).app).get("/api/todo/anytts");
+      expect(rows(res.body)).toEqual([
+        ["D", "Shared D", "group"],
+        ["X", "[pavilio-x] X", "group"],
+        ["F", "Loose F", "project"],
+      ]);
+    });
+
+    it("an ungrouped project has no group todos and lists its section's unprefixed tasks", async () => {
+      seedProject("gitara");
+      writeKey();
+      const provider = scenario();
+      const res = await request(appWith(provider).app).get("/api/todo/gitara");
+      expect(res.body.sections).toEqual(["gitara"]);
+      expect(provider.listTasks).toHaveBeenCalledWith("p1", ["s-gi"]);
+
+      const own = fakeProvider({
+        sections: [{ id: "s-gi", name: "gitara" }],
+        tasks: { "s-gi": [task("G", "Practice", "gitara"), task("H", "[gitara] Tune", "gitara")] },
+      });
+      const res2 = await request(appWith(own).app).get("/api/todo/gitara");
+      expect(rows(res2.body)).toEqual([
+        ["G", "Practice", "project"],
+        ["H", "Tune", "project"],
+      ]);
+    });
+
+    it("close works on a group todo", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = scenario();
+      expect((await request(appWith(provider).app).post("/api/todo/pavilio/tasks/D/close")).status).toBe(204);
+      expect(provider.closeTask).toHaveBeenCalledWith("D");
+    });
+
+    it("claim renames a group todo to the project's prefix", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = scenario();
+      const res = await request(appWith(provider).app).post("/api/todo/pavilio/tasks/D/claim");
+      expect(res.status).toBe(204);
+      expect(provider.renameTask).toHaveBeenCalledTimes(1);
+      expect(provider.renameTask).toHaveBeenCalledWith("D", "[pavilio] Shared D");
+    });
+
+    it("claim answers 409 for a project todo and renames nothing", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = scenario();
+      const { app } = appWith(provider);
+      for (const id of ["A", "E"]) {
+        const res = await request(app).post(`/api/todo/pavilio/tasks/${id}/claim`);
+        expect(res.status).toBe(409);
+        expect(res.body.error).toEqual(expect.any(String));
+      }
+      expect(provider.renameTask).not.toHaveBeenCalled();
+    });
+
+    it("claim answers 404 outside the read set, 401 without a key, 502 on failure", async () => {
+      seedProject("pavilio", "workspace");
+      const provider = scenario();
+      const { app } = appWith(provider);
+      expect((await request(app).post("/api/todo/pavilio/tasks/D/claim")).status).toBe(401);
+      writeKey();
+      expect((await request(app).post("/api/todo/pavilio/tasks/C/claim")).status).toBe(404);
+      expect((await request(app).post("/api/todo/pavilio/tasks/F/claim")).status).toBe(404);
+      expect((await request(app).post("/api/todo/nope/tasks/D/claim")).status).toBe(404);
+      expect(provider.renameTask).not.toHaveBeenCalled();
+
+      provider.renameTask.mockRejectedValue(new Error(`boom ${KEY}`));
+      const failed = await request(app).post("/api/todo/pavilio/tasks/D/claim");
+      expect(failed.status).toBe(502);
+      expect(failed.text).not.toContain(KEY);
     });
   });
 });

@@ -1,4 +1,4 @@
-import { existsSync } from "fs";
+import { existsSync, readdirSync } from "fs";
 import { join } from "path";
 
 /**
@@ -8,4 +8,11 @@ import { join } from "path";
 export function isProjectDir(projectsDir: string, name: string): boolean {
   if (!name || name === "." || name === ".." || /[/\\]/.test(name)) return false;
   return existsSync(join(projectsDir, name, "PROJECT.md"));
+}
+
+/** The names of every live project dir under `projectsDir` (`archived/` has no PROJECT.md). */
+export function liveProjectNames(projectsDir: string): string[] {
+  return readdirSync(projectsDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && isProjectDir(projectsDir, e.name))
+    .map((e) => e.name);
 }
