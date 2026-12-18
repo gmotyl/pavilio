@@ -29,6 +29,7 @@ const PORTABLE = [
   "plans.taskPrompt",
   "plans.taskPrompt.override",
   "project.color",
+  "project.language",
   "project.mark",
   "project.runLauncher",
   "projects.favorites",
@@ -162,6 +163,8 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
   ["plans.taskPrompt.override", null, "project"],
   // `null` is "no pick": the project follows `plans.runBanner.launcher`.
   ["project.runLauncher", null, "project"],
+  // `null` is "no pick": the project follows `repos.storyLanguage`.
+  ["project.language", null, "project"],
   ["projects.favorites", [], "global"],
   ["repos.view", "code", "project"],
   ["repos.prFilter", { preset: "review", author: null }, "project"],
