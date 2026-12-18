@@ -119,6 +119,23 @@ describe("skills that write or read todos", () => {
     expect(text).toMatch(/unassigned[^.]*section no project reads/i);
   });
 
+  it("manager reads group membership from PROJECT.md frontmatter within its budget", () => {
+    const raw = read("skills/pavilio-manager/SKILL.md");
+    const budget = raw.slice(raw.indexOf("## Data gathering"), raw.indexOf("## Project todos"));
+    // A budget row for group membership: every registry project's `group:` key, frontmatter only,
+    // in cross-project mode; the siblings' frontmatter in single-project mode.
+    const row = budget.split("\n").find((line) => /^\| Group membership \|/.test(line));
+    expect(row).toBeDefined();
+    const [, , cross, single] = row!.split("|").map((cell) => cell.trim());
+    expect(cross).toMatch(/`PROJECT\.md` frontmatter `group:`/);
+    expect(cross).toMatch(/frontmatter only/i);
+    expect(single).toMatch(/sibling|other/i);
+    expect(single).toMatch(/frontmatter/i);
+    // The Project todos rule names that row as the source of group membership.
+    const todos = flat(raw.slice(raw.indexOf("## Project todos"), raw.indexOf("## Reconciliation rules")));
+    expect(todos).toMatch(/group membership comes from[^.]*`PROJECT\.md` frontmatter `group:`[^.]*budget's Group membership row/i);
+  });
+
   it("pavilio-todo coins no extra glossary term", () => {
     expect(read("skills/pavilio-todo/SKILL.md")).not.toMatch(/provider project/i);
   });
