@@ -52,6 +52,13 @@ describe("pavilio-todo skill", () => {
     // Claim = rename to `[project] <title>`; the Todo tab offers it as Add to <project>.
     expect(text).toMatch(/\*\*Claim\*\*[^.]*renam[^.]*`\[project\] <title>`[^.]*that project's todo/i);
     expect(text).toContain("`Add to <project>`");
+    // Live projects exclude `archived/`; group todos exist only for a real group.
+    expect(text).toMatch(/\*\*Group todo\*\*[^.]*live project dir[^.]*`archived\/` excluded/i);
+    expect(text).toMatch(/only when the project's `group` differs from its name/i);
+    // A group-section todo prefixed with another project belongs to that project.
+    expect(text).toMatch(/todo in the group section carrying another project's prefix is that project's/i);
+    // The read set assigns unprefixed todos in the project's own section to it as well.
+    expect(text).toMatch(/belongs to the project by its project prefix or by sitting unprefixed in its own section/i);
   });
 
   it("pavilio-todo carries the install prompt identical to the tab's", () => {
@@ -106,8 +113,9 @@ describe("skills that write or read todos", () => {
     expect(text).toMatch(/\| Todoist \|[^|]*ONE dedup `find-tasks` call/);
     // Dormancy cannot rest on the date-based call alone.
     expect(text).toMatch(/undated todos[^.]*not seen/i);
-    // Unprefixed tasks belong to the section's owner; unread sections are unassigned.
-    expect(text).toMatch(/without a prefix[^.]*section's owner/i);
+    // Unprefixed in a project's own section → that project; group-section → group todo per pavilio-todo.
+    expect(text).toMatch(/without a prefix in a project's own section[^.]*that project's/i);
+    expect(text).toMatch(/group section[^.]*no live project's prefix[^.]*group todo per \[\[pavilio-todo\]\][^.]*every (group member|project of the group)/i);
     expect(text).toMatch(/unassigned[^.]*section no project reads/i);
   });
 

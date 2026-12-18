@@ -37,7 +37,7 @@ Skip clearly dormant projects (no progress file in ~30 days AND no Todoist tasks
 
 ## Project todos
 
-Project todos are read per [[pavilio-todo]] and grouped by project prefix: a task from the call above that sits in the Todoist project `Pavilio` belongs to the project its prefix names. A task without a prefix belongs to its section's owner — the group for a group section, the project for an ungrouped project's own section. Tasks outside `Pavilio` from the date-based call are listed as unassigned, and so is a `Pavilio` task in a section no project reads — never guess their project.
+Project todos are read per [[pavilio-todo]] and grouped by project prefix: a task from the call above that sits in the Todoist project `Pavilio` belongs to the project its prefix names. A task without a prefix in a project's own section is that project's. A task in a group section with no live project's prefix is a group todo per [[pavilio-todo]], listed for every project of the group. Tasks outside `Pavilio` from the date-based call are listed as unassigned, and so is a `Pavilio` task in a section no project reads — never guess their project.
 
 ## Reconciliation rules
 

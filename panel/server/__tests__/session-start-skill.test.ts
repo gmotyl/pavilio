@@ -83,7 +83,13 @@ describe("session-start todo table", () => {
     expect(text).toMatch(/group todo[^.]*claim[^.]*`update-tasks`[^.]*`\[project\] <title>`/i);
     expect(text).toContain("`Claimed for <project>.`");
     expect(text).toMatch(/pick is the consent/i);
+    // The claim changes only the title.
+    expect(text).toMatch(/only the title changes[^.]*no labels, due date or section/i);
     expect(text).toMatch(/then[^.]*picked todo[^.]*`Todoist task <id>`/i);
+  });
+
+  it("the Todo table reads todos by prefix or by sitting unprefixed in the own section", () => {
+    expect(todoistAvailable()).toMatch(/by project prefix or by sitting unprefixed in its own section per \[\[pavilio-todo\]\]/i);
   });
 
   it("picking a # makes the todo the task with its Todoist id attached", () => {

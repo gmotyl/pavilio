@@ -550,6 +550,18 @@ describe("todo routes", () => {
       expect(provider.renameTask).toHaveBeenCalledWith("D", "[pavilio] Shared D");
     });
 
+    it("claim trims the group todo's title before prefixing it", async () => {
+      seedProject("pavilio", "workspace");
+      writeKey();
+      const provider = fakeProvider({
+        sections: [{ id: "s-ws", name: "workspace" }],
+        tasks: { "s-ws": [task("D", "  Shared D", "workspace")] },
+      });
+      const res = await request(appWith(provider).app).post("/api/todo/pavilio/tasks/D/claim");
+      expect(res.status).toBe(204);
+      expect(provider.renameTask).toHaveBeenCalledWith("D", "[pavilio] Shared D");
+    });
+
     it("claim answers 409 for a project todo and renames nothing", async () => {
       seedProject("pavilio", "workspace");
       writeKey();

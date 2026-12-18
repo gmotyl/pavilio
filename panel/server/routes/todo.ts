@@ -257,7 +257,7 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
       if (task.scope !== "group") {
         return void res.status(409).json({ error: `Task ${id} is not a group todo of ${project}` });
       }
-      await provider.renameTask(id, `[${project}] ${task.title}`);
+      await provider.renameTask(id, `[${project}] ${task.title.trim()}`);
       res.status(204).end();
     })(req, res);
   });
