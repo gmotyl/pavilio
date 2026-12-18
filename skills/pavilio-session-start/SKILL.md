@@ -11,12 +11,19 @@ Start work on a project by loading context, checking in-progress plans, and ente
 
 - `/pavilio-session-start [project]` — start/resume a project session (project name optional if previously set this conversation)
 - `/pavilio-session-start [project] <task description>` — fast-entry: skip summary, jump straight to designing the described task
+- `--lang <code>` (`en` or `pl`) anywhere in the argument — answer this session in that language; the panel's terminal `start` pill always sends it (`pavilio-session-start <project> --lang pl`). It is stripped before anything else (see **Arguments**)
 
 ## Behavior
 
 **Path anchor (read this first):** every `projects/...` path below is relative to the **workspace repo root** (`git rev-parse --show-toplevel`, e.g. `/Users/.../git/prv/projects`). That repo is itself named `projects`, and the project folders live in its **`projects/` subdirectory** — so a project's notes dir is `<root>/projects/<name>/`. Do **not** collapse the `projects/projects` nesting: `<root>/<name>/` does not exist. The authoritative name→path map is the **Notes Path** column of `.projects.local.md` at the repo root — resolve the project against it and confirm the folder exists before loading anything.
 
 **Workspace rules first:** if the workspace `<root>/AGENTS.md` has not been read in this conversation yet, read it now, before project resolution and before any output. It holds the rules every answer follows: answer formatting (the closing `## 80/20` section), concision, close-the-loop questions, no secrets in notes, and writing for the voice. A slash command can start a conversation before the agent has opened it, so never assume an earlier turn did. Already read this conversation → don't re-read. The lazy rule below limits *project* context only; it never excuses skipping `AGENTS.md`.
+
+**Arguments (before project resolution):** a `--lang <code>` token pair anywhere in the argument is removed first, before project resolution and task detection; what is left is the argument for everything below. `--lang pl` → every reply of this session is in Polish, `--lang en` → in English, overriding the usual reply-language rule (reply in the user's language). An unknown code (anything but `en`/`pl`) is dropped with its token and ignored — the usual reply-language rule applies. Examples:
+- `pavilio --lang pl` → argument `pavilio`: the normal (non-fast-entry) start for `pavilio`, answered in Polish
+- `pavilio --lang en fix the speech bar` → argument `pavilio fix the speech bar`: fast entry with the task `fix the speech bar`, answered in English
+- `--lang en` alone → no argument: resolve the project as usual (`pwd`, remembered, or ask), answered in English
+- `pavilio --lang de` → argument `pavilio`: the normal start, `--lang de` ignored, the usual reply language
 
 **Project resolution (in order):**
 1. `[project]` argument provided → look it up in `.projects.local.md`, use its Notes Path, remember it for this conversation
@@ -210,6 +217,7 @@ Rules for the rename:
 
 - `<root>/AGENTS.md` is read once per conversation, before the first output of this skill — in both the full and the fast-entry start — and every reply from then on follows its answer formatting, including the closing `## 80/20` section
 - Always remember the project for subsequent [[pavilio-session-end]] calls in this conversation
+- `--lang <code>` is stripped from the argument before project resolution and task detection, never read as a project or a task; `en`/`pl` set the session's answer language over the usual reply-language rule, an unknown code is dropped and ignored
 - Use the `context-mode` MCP (`ctx_search`, `ctx_execute`, `ctx_execute_file`) for codebase exploration and any operation that would otherwise dump a large output into context. Do **not** fall back to `ls`/`find`/glob browsing — the one exception is the single change-listing pass in lazy-start step 3. If `context-mode` is not installed, prompt the user to install it from https://github.com/mksglu/context-mode and run `/context-mode:ctx-doctor` to verify.
 - Classify the intent before picking a workflow — **build work** begins with Design ([[pavilio-grill]]) and never jumps straight to code; **questions, meeting prep, note-digging, reviews, memos** skip grill entirely and are answered directly
 - Keep the in-session progress file focused on resume-context, not a transcript
