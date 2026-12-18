@@ -6,6 +6,8 @@ import { preferences, type HomeAction } from "../../preferences/declarations";
 import { alerts } from "../alerts/store";
 import { actionBlocker, actionRunLine } from "./homeActions";
 import { useLaunchRun } from "./useLaunchRun";
+import { taskTerminalName } from "./taskTerminalName";
+import { getSessions } from "../terminal/sessionStore";
 import { useProjects } from "./useProjects";
 import { useCardDrag } from "./useCardDrag";
 import { dropStyle } from "../shell/useSidebarDrag";
@@ -40,7 +42,13 @@ function ActionCard({
 
   const run = () => {
     if (blocker !== null || line === null) return;
-    launch(line).catch((err: unknown) => {
+    // The terminal is named after the action, free among the project's live
+    // sessions (read at click time): the todo task-terminal rule, no prefix.
+    const taken = getSessions()
+      .filter((s) => s.project === action.project)
+      .map((s) => s.name);
+    const name = taskTerminalName(action.label.replace(/\s+/g, " ").trim(), taken);
+    launch(line, { name }).catch((err: unknown) => {
       alerts.error(`Couldn't run ${action.label}`, {
         detail: err instanceof Error ? err.message : String(err),
       });

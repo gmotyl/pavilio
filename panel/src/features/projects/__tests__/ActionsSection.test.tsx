@@ -23,14 +23,20 @@ vi.mock("../useProjects", () => ({ useProjects: () => PROJECTS }));
 vi.mock("../../mobile-access/MobileAccessButton", () => ({ MobileAccessButton: () => null }));
 
 const launches = vi.hoisted(() => ({
-  fn: vi.fn(async (_line: string) => {}),
+  fn: vi.fn(async (_line: string, _opts?: unknown) => {}),
   projects: [] as string[],
 }));
 vi.mock("../useLaunchRun", () => ({
   useLaunchRun: (project: string) => {
     launches.projects.push(project);
-    return (line: string) => launches.fn(line);
+    return (line: string, opts?: unknown) => launches.fn(line, opts);
   },
+}));
+// The live sessions an action's terminal name must not collide with.
+const live = vi.hoisted(() => ({ sessions: [] as { project: string; name: string }[] }));
+vi.mock("../../terminal/sessionStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../terminal/sessionStore")>()),
+  getSessions: () => live.sessions,
 }));
 vi.mock("../../alerts/store", () => ({
   alerts: { error: vi.fn(), success: vi.fn() },
@@ -53,6 +59,7 @@ function mount() {
 describe("ActionsSection", () => {
   beforeEach(() => {
     PROJECTS = ALL;
+    live.sessions = [];
     __resetPreferenceStoreForTests();
     launches.fn.mockClear();
     launches.fn.mockImplementation(async () => {});
@@ -280,6 +287,50 @@ describe("ActionsSection", () => {
     expect(line).toContain("pavilio-note-batch");
     expect(line.startsWith("claude")).toBe(true);
     expect(launches.projects).toContain("workspace");
+  });
+
+  it("clicking an action names its terminal after the label", async () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Run Process meetings" }));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    const [line, opts] = launches.fn.mock.calls[0]!;
+    expect(line).toContain("pavilio-note-batch");
+    // No prefix and no todo link.
+    expect(opts).toEqual({ name: "Process meetings" });
+  });
+
+  it("a taken action name gets a numeric suffix", async () => {
+    // Taken in this project; the same name elsewhere does not count.
+    live.sessions = [
+      { project: "workspace", name: "Process meetings" },
+      { project: "northwind", name: "Process meetings (2)" },
+    ];
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Run Process meetings" }));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    expect(launches.fn.mock.calls[0]![1]).toEqual({ name: "Process meetings (2)" });
+  });
+
+  it("a long action label is cut to 40 characters", async () => {
+    const label = "Summarise every meeting of the week into notes!!";
+    const long = `${label}${"x".repeat(50 - label.length)}`;
+    expect(long).toHaveLength(50);
+    writePreference(preferences.homeActions, [
+      { label: `  ${long.slice(0, 20)}   ${long.slice(20)} `, runner: "claude", text: "x", project: "workspace" },
+    ]);
+    mount();
+    fireEvent.click(screen.getByTestId("action-run-0"));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    // Whitespace collapsed and trimmed, then cut.
+    expect(launches.fn.mock.calls[0]![1]).toEqual({ name: `${`${long.slice(0, 20)} ${long.slice(20)}`.slice(0, 40)}…` });
+  });
+
+  it("a shell action is named after its label", async () => {
+    writePreference(preferences.homeActions, [{ label: "Pull", runner: "shell", text: "pnpm pull", project: "workspace" }]);
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Run Pull" }));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    expect(launches.fn.mock.calls[0]).toEqual(["pnpm pull", { name: "Pull" }]);
   });
 
   it("failed launch raises an error alert", async () => {

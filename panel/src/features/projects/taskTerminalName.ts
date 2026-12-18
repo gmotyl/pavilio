@@ -3,7 +3,7 @@ const MAX_TITLE = 40;
 
 /**
  * The name of a task terminal for a todo titled `title` (prefix already stripped): `prefix`
- * (e.g. `? ` for Ask) plus the title cut to {@link MAX_TITLE} characters with `…`; when that
+ * (e.g. `💡 ` for Ask) plus the title cut to {@link MAX_TITLE} characters with `…`; when that
  * name is in `taken`, ` (2)`, ` (3)` … is appended until it is free.
  */
 export function taskTerminalName(title: string, taken: string[], prefix = ""): string {
