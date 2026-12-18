@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Unavailable } from "../../../server/lib/prs/provider";
-import { preferences, type StoryLanguage } from "../../preferences/declarations";
-import { usePreference } from "../../preferences/usePreference";
+import type { StoryLanguage } from "../../preferences/declarations";
 import { useFileIndexState } from "../explorer/useFileIndex";
 import { explainable, explainRunLine } from "../projects/runPrompt";
 import { useLaunchRun } from "../projects/useLaunchRun";
@@ -12,6 +11,7 @@ import PrFilter from "./PrFilter";
 import { settleExplaining, startExplaining, useExplaining, type Explaining } from "./explainingStore";
 import PrRow, { moveListFocus, prKey } from "./PrRow";
 import { StoryLanguageMenu } from "./StoryLanguageMenu";
+import { useProjectLanguage } from "../projects/useProjectLanguage";
 import type { ReposViewProps } from "./types";
 import type { PrsState, PullRequest } from "./usePrs";
 import "./Prs.css";
@@ -339,7 +339,8 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
   const { stories, indexError } = useStoryPaths(project);
   const explaining = useExplaining(project);
   const now = useSettleExplaining(project, prs.all, stories, explaining);
-  const [lang, setLang] = usePreference(preferences.storyLanguage);
+  // The Project language: a pick here is this project's own.
+  const { lang, setLang } = useProjectLanguage(project);
   const projectLauncher = useProjectLauncher(project);
   const blockedReason = launcherBlockedReason(projectLauncher);
   const launchRun = useLaunchRun(project);

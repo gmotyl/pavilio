@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderUi, screen, waitFor, within } from "@testing-library/react";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -103,6 +103,7 @@ beforeEach(() => {
   writePreference(preferences.reposPrFilter, { preset: "all", author: null }, "pavilio");
   writePreference(preferences.terminalLaunchers, [CLAUDE]);
   writePreference(preferences.storyLanguage, "en");
+  for (const p of ["pavilio", "demo-app"]) writePreference(preferences.projectLanguage, null, p);
   vi.mocked(startTaskRun).mockClear();
   __resetExplainingForTests();
 });
@@ -749,24 +750,47 @@ describe("PrsView", () => {
         expect(half).toBeEnabled();
       });
 
-      it("picking PL writes the preference and every half reads PL", async () => {
-        renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+      it("language pick is stored for the project only", async () => {
+        writePreference(preferences.reposPrFilter, { preset: "all", author: null }, "demo-app");
+        renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "demo-app");
         await waitFor(() => expect(rows()).toHaveLength(2));
-        await within(rows()[0]).findByRole("button", { name: "Story" });
-        // The ↻ carries the language too (option A).
-        expect(within(rows()[0]).getByRole("button", { name: "Rebuild story for #7" }).closest(".pr-split")).toContainElement(
-          langHalf(rows()[0]),
-        );
+        await within(rows()[1]).findByRole("button", { name: "Explain" });
 
         fireEvent.click(langHalf(rows()[1]));
         fireEvent.click(screen.getByRole("menuitemradio", { name: "Polski — PL" }));
-        expect(readPreference(preferences.storyLanguage)).toBe("pl");
+        expect(readPreference(preferences.projectLanguage, "demo-app")).toBe("pl");
+        expect(readPreference(preferences.storyLanguage)).toBe("en");
         const halves = screen.getAllByRole("button", { name: "Story language: Polish" });
         expect(halves).toHaveLength(2);
         for (const h of halves) expect(h).toHaveTextContent("PL ▾");
         expect(screen.queryByRole("button", { name: "Story language: English" })).toBeNull();
         // Picking only sets the language; it starts nothing.
         expect(vi.mocked(startTaskRun)).not.toHaveBeenCalled();
+        cleanup();
+
+        // Another project still reads the workspace default.
+        renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        for (const r of rows()) expect(langHalf(r)).toHaveTextContent("EN ▾");
+      });
+
+      it("language menu footer says this project", async () => {
+        renderPrs(one());
+        const r = await row();
+        await within(r).findByRole("button", { name: "Explain" });
+        fireEvent.click(langHalf(r));
+        const menu = screen.getByRole("menu", { name: "Story language" });
+        expect(menu).toHaveTextContent("Applies to this project");
+        expect(menu).not.toHaveTextContent("Applies to every project");
+      });
+
+      it("Explain uses the project language", async () => {
+        writePreference(preferences.projectLanguage, "pl", "pavilio");
+        renderPrs(one());
+        const r = await row();
+        fireEvent.click(await within(r).findByRole("button", { name: "Explain" }));
+        await waitFor(() => expect(vi.mocked(startTaskRun)).toHaveBeenCalledTimes(1));
+        expect(vi.mocked(startTaskRun).mock.calls[0][0].runLine).toContain(" Write the story in Polish.");
       });
 
       it("Polish launch sends the Polish line", async () => {
@@ -888,7 +912,7 @@ describe("PrsView", () => {
         fireEvent.click(langHalf(rows()[0]));
         expect(screen.getByRole("menu", { name: "Story language" })).toBeInTheDocument();
         fireEvent.click(screen.getByRole("menuitemradio", { name: "Polski — PL" }));
-        expect(readPreference(preferences.storyLanguage)).toBe("pl");
+        expect(readPreference(preferences.projectLanguage, "pavilio")).toBe("pl");
         expect(vi.mocked(startTaskRun)).not.toHaveBeenCalled();
       });
 

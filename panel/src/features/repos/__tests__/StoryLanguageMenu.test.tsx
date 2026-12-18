@@ -21,7 +21,7 @@ describe("StoryLanguageMenu", () => {
     const items = within(menu).getAllByRole("menuitemradio");
     expect(items.map((i) => i.textContent)).toEqual(["Polski — PL", "English — EN"]);
     expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["false", "true"]);
-    expect(within(menu).getByText("Applies to every project")).toBeInTheDocument();
+    expect(within(menu).getByText("Applies to this project")).toBeInTheDocument();
     // Opening puts focus on the current choice; arrows move without leaving the menu.
     expect(items[1]).toHaveFocus();
     fireEvent.keyDown(items[1], { key: "ArrowDown" });

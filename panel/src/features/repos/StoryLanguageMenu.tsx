@@ -19,8 +19,8 @@ interface Props {
 
 /**
  * The right half of a story launch split button: `EN ▾` / `PL ▾`, opening the
- * story-language menu. The choice is global, so the caller holds the value and
- * every half in the list reads the same one.
+ * story-language menu. The choice is the Project language, so the caller holds
+ * the value and every half in the project's list reads the same one.
  *
  * Same open/close shape as `LayoutPresetMenu` (an invisible backdrop closes it
  * on click, Escape on the keyboard), with arrow keys between the two items as in
@@ -117,7 +117,7 @@ export function StoryLanguageMenu({ lang, onPick, disabled = false, tabIndex, te
                 {o.label}
               </button>
             ))}
-            <div className="pr-lang-ft">Applies to every project</div>
+            <div className="pr-lang-ft">Applies to this project</div>
           </div>
         </>
       )}
