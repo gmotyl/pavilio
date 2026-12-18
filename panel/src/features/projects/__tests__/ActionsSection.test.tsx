@@ -23,14 +23,20 @@ vi.mock("../useProjects", () => ({ useProjects: () => PROJECTS }));
 vi.mock("../../mobile-access/MobileAccessButton", () => ({ MobileAccessButton: () => null }));
 
 const launches = vi.hoisted(() => ({
-  fn: vi.fn(async (_line: string) => {}),
+  fn: vi.fn(async (_line: string, _opts?: unknown) => {}),
   projects: [] as string[],
 }));
 vi.mock("../useLaunchRun", () => ({
   useLaunchRun: (project: string) => {
     launches.projects.push(project);
-    return (line: string) => launches.fn(line);
+    return (line: string, opts?: unknown) => launches.fn(line, opts);
   },
+}));
+// The live sessions an action's terminal name must not collide with.
+const live = vi.hoisted(() => ({ sessions: [] as { project: string; name: string }[] }));
+vi.mock("../../terminal/sessionStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../terminal/sessionStore")>()),
+  getSessions: () => live.sessions,
 }));
 vi.mock("../../alerts/store", () => ({
   alerts: { error: vi.fn(), success: vi.fn() },
@@ -53,6 +59,7 @@ function mount() {
 describe("ActionsSection", () => {
   beforeEach(() => {
     PROJECTS = ALL;
+    live.sessions = [];
     __resetPreferenceStoreForTests();
     launches.fn.mockClear();
     launches.fn.mockImplementation(async () => {});
@@ -282,6 +289,50 @@ describe("ActionsSection", () => {
     expect(launches.projects).toContain("workspace");
   });
 
+  it("clicking an action names its terminal after the label", async () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Run Process meetings" }));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    const [line, opts] = launches.fn.mock.calls[0]!;
+    expect(line).toContain("pavilio-note-batch");
+    // No prefix and no todo link.
+    expect(opts).toEqual({ name: "Process meetings" });
+  });
+
+  it("a taken action name gets a numeric suffix", async () => {
+    // Taken in this project; the same name elsewhere does not count.
+    live.sessions = [
+      { project: "workspace", name: "Process meetings" },
+      { project: "northwind", name: "Process meetings (2)" },
+    ];
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Run Process meetings" }));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    expect(launches.fn.mock.calls[0]![1]).toEqual({ name: "Process meetings (2)" });
+  });
+
+  it("a long action label is cut to 40 characters", async () => {
+    const label = "Summarise every meeting of the week into notes!!";
+    const long = `${label}${"x".repeat(50 - label.length)}`;
+    expect(long).toHaveLength(50);
+    writePreference(preferences.homeActions, [
+      { label: `  ${long.slice(0, 20)}   ${long.slice(20)} `, runner: "claude", text: "x", project: "workspace" },
+    ]);
+    mount();
+    fireEvent.click(screen.getByTestId("action-run-0"));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    // Whitespace collapsed and trimmed, then cut.
+    expect(launches.fn.mock.calls[0]![1]).toEqual({ name: `${`${long.slice(0, 20)} ${long.slice(20)}`.slice(0, 40)}…` });
+  });
+
+  it("a shell action is named after its label", async () => {
+    writePreference(preferences.homeActions, [{ label: "Pull", runner: "shell", text: "pnpm pull", project: "workspace" }]);
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Run Pull" }));
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(1));
+    expect(launches.fn.mock.calls[0]).toEqual(["pnpm pull", { name: "Pull" }]);
+  });
+
   it("failed launch raises an error alert", async () => {
     launches.fn.mockRejectedValueOnce(new Error("no pty"));
     mount();
@@ -290,6 +341,27 @@ describe("ActionsSection", () => {
     const [title, opts] = vi.mocked(alerts.error).mock.calls[0] as [string, { detail?: string }];
     expect(title).toContain("Knowledge harvest");
     expect(opts.detail).toContain("no pty");
+  });
+
+  it("a second click while the launch is pending starts nothing", async () => {
+    let settle: () => void = () => {};
+    launches.fn.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (settle = resolve)),
+    );
+    mount();
+    const run = screen.getByRole("button", { name: "Run Process meetings" });
+    const other = screen.getByRole("button", { name: "Run Knowledge harvest" });
+    fireEvent.click(run);
+    fireEvent.click(run);
+    // One Run at a time: every action card waits for the pending launch.
+    fireEvent.click(other);
+    expect(launches.fn).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(run.getAttribute("aria-disabled")).toBe("true"));
+    expect(other.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => settle());
+    await waitFor(() => expect(run.getAttribute("aria-disabled")).toBe("false"));
+    fireEvent.click(run);
+    await waitFor(() => expect(launches.fn).toHaveBeenCalledTimes(2));
   });
 
   it("blocked card shows its reason and does not run", () => {
@@ -358,9 +430,26 @@ describe("ActionsSection", () => {
       expect(screen.getByTestId("actions-section-head").textContent).toContain("2");
     });
 
-    it("renders nothing when the project has no actions", () => {
+    it("project with no actions still shows + New action", () => {
       mountFor("gitara");
-      expect(screen.queryByTestId("actions-section")).toBeNull();
+      expect(screen.getByTestId("actions-section")).toBeTruthy();
+      expect(screen.getByTestId("actions-section-head").textContent).toContain("0");
+      expect(screen.getByTestId("actions-new")).toBeTruthy();
+      expect(screen.queryByTestId(/^action-card-/)).toBeNull();
+    });
+
+    it("first action saved from an empty project appears with count 1", () => {
+      mountFor("gitara");
+      fireEvent.click(screen.getByTestId("actions-new"));
+      expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("gitara");
+      fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Tune" } });
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "tune it" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const grid = screen.getByTestId("actions-grid");
+      expect([...grid.children].map((c) => c.getAttribute("data-testid"))).toEqual(["action-card-3", "actions-new"]);
+      expect(screen.getByText("Tune")).toBeTruthy();
+      expect(screen.getByTestId("actions-section-head").textContent).toContain("1");
     });
 
     it("Edit and Delete act on the real entry of the full list", () => {

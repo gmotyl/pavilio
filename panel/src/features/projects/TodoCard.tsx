@@ -2,13 +2,15 @@ import { useState } from "react";
 import { todoistTaskUrl } from "./todoistLinks";
 import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
-import type { StoryLanguage } from "../../preferences/declarations";
 import { SplitButton } from "./SplitButton";
 import { dueDay } from "./dueColumns";
 import { fetchTodoComments, type TodoComment, type TodoTask } from "./useTodoList";
 
-/** How a Run sends the objective: a plain prompt, or inside the launcher's run loop. */
-export type RunMode = "plain" | "goal";
+/**
+ * What a Run menu item starts: the todo as a plain prompt, inside the launcher's run loop, a
+ * pavilio-grill design session, or an Ask that explains and changes nothing.
+ */
+export type RunMode = "plain" | "goal" | "grill" | "ask";
 
 /** A card button, padding aside: neutral at rest (mockup). */
 const BTN =
@@ -166,15 +168,11 @@ function useCardComments(projectName: string, id: string) {
 export interface TodoCardProps {
   projectName: string;
   task: TodoTask;
-  /** Why Run and Ask are disabled (the Plans Run hint), or null when the launcher is ready. */
+  /** Why Run is disabled (the Plans Run hint), or null when the launcher is ready. */
   runBlocked: string | null;
-  /** A launch is still starting: every Run and Ask waits for it. */
+  /** A launch is still starting: every Run waits for it. */
   launching: boolean;
-  /** The Ask language (the PR stories one). */
-  askLang: StoryLanguage;
   onRun: (task: TodoTask, mode: RunMode) => void;
-  onAsk: (task: TodoTask, lang: StoryLanguage) => void;
-  onAskLang: (lang: StoryLanguage) => void;
   onClose: (task: TodoTask) => void;
   onClearProgress: (task: TodoTask) => void;
   /**
@@ -201,10 +199,7 @@ export function TodoCard({
   task,
   runBlocked,
   launching,
-  askLang,
   onRun,
-  onAsk,
-  onAskLang,
   onClose,
   onClearProgress,
   runningOf,
@@ -228,6 +223,8 @@ export function TodoCard({
           { key: "plain", label: "▶ Run", hint: "plain prompt", onSelect: () => onRun(task, "plain") },
           { key: "goal", label: "◎ Run with /goal", hint: "launcher run loop", onSelect: () => onRun(task, "goal") },
         ]),
+    { key: "grill", label: "🔥 Grill", hint: "design first", onSelect: () => onRun(task, "grill") },
+    { key: "ask", label: "💡 Ask", hint: "explain, change nothing", onSelect: () => onRun(task, "ask") },
     ...(labelled ? [{ key: "clear", label: "Clear in progress", onSelect: () => onClearProgress(task) }] : []),
   ];
   return (
@@ -317,20 +314,6 @@ export function TodoCard({
           disabled={blocked}
           title={runBlocked ?? (running ? "Running in a terminal" : undefined)}
           partClass={`${BTN} ${RUN_TINT}`}
-        />
-        <SplitButton
-          testId="todo-ask"
-          main={`? Ask · ${askLang.toUpperCase()}`}
-          onMain={() => onAsk(task, askLang)}
-          caretLabel="Ask language"
-          menuLabel="Ask language"
-          items={[
-            { key: "en", label: "Ask in English", checked: askLang === "en", onSelect: () => onAskLang("en") },
-            { key: "pl", label: "Ask in Polish", checked: askLang === "pl", onSelect: () => onAskLang("pl") },
-          ]}
-          disabled={blocked}
-          title={runBlocked ?? undefined}
-          partClass={`${BTN} ${HOVER}`}
         />
         {group && (
           <button

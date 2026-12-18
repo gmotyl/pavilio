@@ -75,6 +75,7 @@ const SAMPLES: Record<string, readonly unknown[]> = {
   "plans.runBanner.launcher": [null, "codex", "true", "240", "null", "{}"],
   // `optionalStr`: a project's own launcher name, or `null` for "no pick".
   "project.runLauncher": [null, "opencode", "true", "240", "null", "{}"],
+  "project.language": [null, "en", "pl"],
 
   // ── oneOf ───────────────────────────────────────────────────────────────
   "repos.view": ["review", "code", "prs"],
@@ -165,7 +166,7 @@ const SAMPLES: Record<string, readonly unknown[]> = {
 };
 
 /** How many declarations the samples above are known to cover. */
-const DECLARATION_COUNT = 71;
+const DECLARATION_COUNT = 72;
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
 const globals = globalThis as unknown as PrefGlobals;

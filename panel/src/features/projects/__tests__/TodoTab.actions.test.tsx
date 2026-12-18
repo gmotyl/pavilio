@@ -6,9 +6,9 @@ import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
 import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { TodoTab } from "../TodoTab";
-import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "../runPrompt";
+import { plainRunLine, taskRunLine, todoAskObjective, todoGrillObjective, todoRunObjective } from "../runPrompt";
 import { preferences } from "../../../preferences/declarations";
-import { __resetPreferenceStoreForTests, readPreference } from "../../../preferences/store";
+import { __resetPreferenceStoreForTests, writePreference } from "../../../preferences/store";
 import { __resetSessionStoreForTests, refreshSessions } from "../../terminal/sessionStore";
 import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import { BLOCKED_TEXT, type ProjectLauncher } from "../useProjectLauncher";
@@ -132,7 +132,7 @@ describe("TodoTab actions", () => {
     expect(run.disabled).toBe(false);
     fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch.mock.calls[0]![0]).toBe(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)));
+    expect(launch.mock.calls[0]![0]).toBe(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE, "en")));
     expect(launchProjects.every((p) => p === PROJECT)).toBe(true);
   });
 
@@ -593,7 +593,7 @@ describe("TodoTab task terminals", () => {
 
     fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run"));
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, ROTATE, "en")), {
       name: `${ROTATE.title} (2)`,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });
@@ -609,29 +609,61 @@ describe("TodoTab task terminals", () => {
     fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
     fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-goal"));
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE)), {
+    expect(launch).toHaveBeenCalledWith(taskRunLine(READY, todoRunObjective(PROJECT, ROTATE, "en")), {
       name: ROTATE.title,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });
     await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
   });
 
-  it("ask starts a linked terminal in the stories language", async () => {
+  it("Grill opens a 🔥 terminal with the grill objective as a plain prompt", async () => {
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
 
-    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask-caret"));
-    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask-item-pl"));
-    expect(readPreference(preferences.storyLanguage)).toBe("pl");
-    expect(launch).not.toHaveBeenCalled();
-
-    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-ask"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-grill"));
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoAskObjective(PROJECT, ROTATE, "pl")), {
-      name: `? ${ROTATE.title}`,
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoGrillObjective(PROJECT, ROTATE, "en")), {
+      name: `🔥 ${ROTATE.title}`,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });
     await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+  });
+
+  it("Ask opens a 💡 terminal and marks the todo in progress", async () => {
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-ask"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoAskObjective(PROJECT, ROTATE, "en")), {
+      name: `💡 ${ROTATE.title}`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    await waitFor(() => expect(progressBodies(ROTATE.id)).toEqual([{ on: true }]));
+  });
+
+  it("every todo prompt uses the project language", async () => {
+    // The project picks Polish; the workspace default stays English.
+    writePreference(preferences.projectLanguage, "pl", PROJECT);
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+
+    for (const mode of ["plain", "goal", "grill", "ask"] as const) {
+      await waitFor(() => expect((within(row(ROTATE.title)).getByTestId("todo-run") as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+      fireEvent.click(within(row(ROTATE.title)).getByTestId(`todo-run-item-${mode}`));
+    }
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(4));
+    const lines = launch.mock.calls.map(([line]) => line);
+    expect(lines).toEqual([
+      plainRunLine(READY, todoRunObjective(PROJECT, ROTATE, "pl")),
+      taskRunLine(READY, todoRunObjective(PROJECT, ROTATE, "pl")),
+      plainRunLine(READY, todoGrillObjective(PROJECT, ROTATE, "pl")),
+      plainRunLine(READY, todoAskObjective(PROJECT, ROTATE, "pl")),
+    ]);
+    for (const line of lines) expect(line).toContain("Answer in Polish.");
   });
 
   it("the spinning run focuses the live task terminal", async () => {
@@ -648,6 +680,26 @@ describe("TodoTab task terminals", () => {
     expect(launch).not.toHaveBeenCalled();
     expect(within(row(ROTATE.title)).queryByTestId("todo-run-item-again")).toBeNull();
     expect(progressBodies(ROTATE.id)).toEqual([]);
+  });
+
+  it("Grill while a run is live opens a second 🔥 terminal", async () => {
+    const running = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
+    liveSessions = [session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-grill"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoGrillObjective(PROJECT, running, "en")), {
+      name: `🔥 ${ROTATE.title}`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    // The first terminal keeps running: it is neither focused nor closed.
+    expect(show).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
   });
 
   it("a labelled todo without a live terminal shows a plain Run with Clear in progress", async () => {
@@ -682,7 +734,7 @@ describe("TodoTab task terminals", () => {
     fireEvent.click(run);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
     expect(show).not.toHaveBeenCalled();
-    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, labelled)), {
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoRunObjective(PROJECT, labelled, "en")), {
       name: ROTATE.title,
       todo: { project: PROJECT, taskId: ROTATE.id },
     });

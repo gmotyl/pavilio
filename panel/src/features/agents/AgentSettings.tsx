@@ -14,6 +14,7 @@ import { ShortcutSettings } from "./ShortcutSettings";
 import { CopyPreferencesSection } from "../settings/CopyPreferencesSection";
 import { ActivityLedSection } from "../settings/ActivityLedSection";
 import { preferences } from "../../preferences/declarations";
+import { AnswerLanguageToggle } from "../repos/AnswerLanguageToggle";
 import { usePreference } from "../../preferences/usePreference";
 
 interface SettingsFile {
@@ -186,6 +187,32 @@ function ResearchSettings() {
       <p data-testid="research-spikes-root-help" className="text-xs mt-2" style={{ color: "var(--text-muted)" }}>
         Each project&apos;s spikes repo (research or ordinary) is created here as <code>&lt;root&gt;/&lt;project&gt;</code>. A blank
         field restores the default.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The workspace default answer language (`storyLanguage`): what every project
+ * without its own Project language answers in. A project's own pick (Overview →
+ * Project settings) is untouched by a change here.
+ */
+function DefaultLanguageSettings() {
+  const [lang, setLang] = usePreference(preferences.storyLanguage);
+  return (
+    <div className="rounded p-4 max-w-[640px] bg-(--bg-surface) border border-(--border-subtle)">
+      <div className="flex items-center gap-3 flex-wrap text-sm text-(--text-primary)">
+        <span id="default-answer-language">Default answer language</span>
+        <AnswerLanguageToggle
+          lang={lang}
+          onPick={setLang}
+          labelledBy="default-answer-language"
+          testIdPrefix="default-answer-language"
+        />
+      </div>
+      <p className="text-xs mt-2 text-(--text-muted)">
+        What agents answer in for every project without its own Answer language (set on the project&apos;s
+        Overview): todo runs, PR stories and the terminal start pill.
       </p>
     </div>
   );
@@ -645,6 +672,9 @@ export default function AgentSettings() {
         </div>
         <div className="mt-4">
           <DefaultObjectiveSettings />
+        </div>
+        <div className="mt-4">
+          <DefaultLanguageSettings />
         </div>
         <div className="mt-4">
           <ShortcutSettings />

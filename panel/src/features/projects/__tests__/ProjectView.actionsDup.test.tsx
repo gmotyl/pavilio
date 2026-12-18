@@ -42,7 +42,8 @@ describe("ProjectView — Actions block across navigation", () => {
       </MemoryRouter>,
     );
     // Each hop waits for its destination to render, then counts Actions
-    // blocks there: one on Workspace's overview, none anywhere else.
+    // blocks there: one on every overview (pavilio's has no actions but still
+    // offers + New action), none on other tabs.
     const settle = async (project: string, overview: boolean) => {
       await waitFor(() =>
         expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(project),
@@ -55,7 +56,7 @@ describe("ProjectView — Actions block across navigation", () => {
     const hops: [string, string, boolean, number][] = [
       ["ctx", "workspace", false, 0],
       ["ov", "workspace", true, 1],
-      ["pav", "pavilio", true, 0],
+      ["pav", "pavilio", true, 1],
       ["ov", "workspace", true, 1],
       ["ctx", "workspace", false, 0],
       ["ov", "workspace", true, 1],

@@ -83,8 +83,9 @@ export const reposPreferences = {
     portable: true,
   }),
   /**
-   * The language Explain and ↻ ask a PR story for. Global, not per project:
-   * it is the reader's language, and the menu says "Applies to every project".
+   * The workspace default answer language: what every project without its
+   * own `projectLanguage` answers in (todo prompts, PR stories, the terminal
+   * start pill). The key keeps its old name, so nothing migrates.
    */
   storyLanguage: definePreference<StoryLanguage>({
     key: "repos.storyLanguage", // was: nothing — new with story languages

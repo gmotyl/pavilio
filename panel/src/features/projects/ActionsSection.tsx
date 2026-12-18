@@ -6,6 +6,9 @@ import { preferences, type HomeAction } from "../../preferences/declarations";
 import { alerts } from "../alerts/store";
 import { actionBlocker, actionRunLine } from "./homeActions";
 import { useLaunchRun } from "./useLaunchRun";
+import { useLaunchGate, type LaunchGate } from "./useLaunchGate";
+import { taskTerminalName } from "./taskTerminalName";
+import { getSessions } from "../terminal/sessionStore";
 import { useProjects } from "./useProjects";
 import { useCardDrag } from "./useCardDrag";
 import { dropStyle } from "../shell/useSidebarDrag";
@@ -19,6 +22,7 @@ function ActionCard({
   line,
   hint,
   touch,
+  gate,
   onEdit,
   dragProps,
 }: {
@@ -31,20 +35,34 @@ function ActionCard({
   /** Touch is the active input: Edit is shown (an overlay, like on hover — the
    *  layout never changes between input modes, so a press cannot move a card). */
   touch: boolean;
+  /** The section's launch gate: one Run at a time across every card. */
+  gate: LaunchGate;
   onEdit: (index: number) => void;
   dragProps: ReturnType<ReturnType<typeof useCardDrag>["cardProps"]>;
 }) {
   // One hook per card: the launch hook is bound to a single project.
   const launch = useLaunchRun(action.project);
   const isShell = action.runner === "shell";
+  // Blocked, or another card's launch is still starting.
+  const off = blocker !== null || gate.busy;
 
   const run = () => {
     if (blocker !== null || line === null) return;
-    launch(line).catch((err: unknown) => {
-      alerts.error(`Couldn't run ${action.label}`, {
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    });
+    // The terminal is named after the action, free among the project's live
+    // sessions (read at click time): the todo task-terminal rule, no prefix.
+    const taken = getSessions()
+      .filter((s) => s.project === action.project)
+      .map((s) => s.name);
+    const name = taskTerminalName(action.label.replace(/\s+/g, " ").trim(), taken);
+    // Through the gate: a second click before this launch settles would read
+    // the same sessions and start a twin terminal under the same name.
+    gate.start(() =>
+      launch(line, { name }).catch((err: unknown) => {
+        alerts.error(`Couldn't run ${action.label}`, {
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }),
+    );
   };
 
   return (
@@ -77,15 +95,15 @@ function ActionCard({
         type="button"
         title={`Run ${action.label} (${action.project} · ${action.runner})`}
         aria-label={`Run ${action.label}`}
-        aria-disabled={blocker !== null}
+        aria-disabled={off}
         onClick={run}
         className={`flex-1 min-w-0 grid items-center text-left pl-3 pr-3 [@media(hover:none)]:pr-8 py-2 rounded-[10px] transition-colors ${
-          blocker !== null ? "" : "hover:bg-[var(--bg-hover)]"
+          off ? "" : "hover:bg-[var(--bg-hover)]"
         } focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]`}
         style={{
           gridTemplateColumns: "16px 1fr",
           gap: "2px 8px",
-          cursor: blocker !== null ? "not-allowed" : "pointer",
+          cursor: blocker !== null ? "not-allowed" : gate.busy ? "progress" : "pointer",
           opacity: blocker !== null ? 0.7 : 1,
         }}
       >
@@ -150,10 +168,16 @@ export function ActionsSection({
 }: {
   onEdit?: (index: number) => void;
   onNew?: () => void;
-  /** Show only this project's actions (no drag, New defaults to it); hidden when it has none. */
+  /**
+   * Show only this project's actions (no drag, New defaults to it). The section
+   * always renders: with none it shows count 0 and only + New action.
+   */
   project?: string;
 }) {
   const [actions, setActions] = usePreference(preferences.homeActions);
+  // One Run at a time, as on the Todo and Plans tabs: while a launch is
+  // pending every action card is disabled (one gate for the whole section).
+  const gate = useLaunchGate();
   const isMobile = useIsMobile();
   const touch = useTouchActive();
   // Content-based keys (a repeat gets an occurrence suffix) stay with their
@@ -205,7 +229,6 @@ export function ActionsSection({
       onClose={() => setModal(undefined)}
     />
   );
-  const hideCards = project !== undefined && visible.length === 0;
   // Cards that would look identical (same label and glyph: shell vs agent)
   // name what tells them apart — the project and/or the agent; everywhere
   // else that is redundant.
@@ -235,67 +258,66 @@ export function ActionsSection({
     return parts.length > 0 ? parts.join(" · ") : null;
   };
 
-  // The modal is a sibling of the section (not inside it) so hiding the cards
-  // never remounts it.
+  // The modal is a sibling of the section (not inside it), so a re-render of
+  // the cards never remounts it.
   return (
     <>
-      {!hideCards && (
-        <section data-testid="actions-section" className="mb-6">
-          <div
-            data-testid="actions-section-head"
-            className="flex items-center gap-2 mb-2 text-[13px] font-semibold uppercase tracking-wider"
-            style={{ color: "var(--text-tertiary)" }}
+      <section data-testid="actions-section" className="mb-6">
+        <div
+          data-testid="actions-section-head"
+          className="flex items-center gap-2 mb-2 text-[13px] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--text-tertiary)" }}
+        >
+          Actions
+          <span
+            className="rounded-full px-2 text-[11px] font-normal"
+            style={{ background: "var(--bg-hover)" }}
           >
-            Actions
-            <span
-              className="rounded-full px-2 text-[11px] font-normal"
-              style={{ background: "var(--bg-hover)" }}
-            >
-              {visible.length}
-            </span>
-            <span
-              className="flex-1 border-t"
-              style={{ borderColor: "var(--border-subtle)" }}
-            />
-          </div>
-          {/* auto-fill with a 210px floor: one column at 390px, more as room grows. */}
-          <div
-            data-testid="actions-grid"
-            className="grid gap-2.5"
-            style={{
-              gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
-            }}
-          >
-            {visible.map(({ action, i }) => (
-              <ActionCard
-                key={keys[i]}
-                dragProps={cardProps(keys[i])}
-                action={action}
-                index={i}
-                blocker={actionBlocker(action, launchers, names)}
-                line={actionRunLine(action, launchers)}
-                hint={hintOf(action)}
-                touch={touch}
-                onEdit={(i) => {
-                  setModal(i);
-                  onEdit(i);
-                }}
-              />
-            ))}
-            <button
-              data-testid="actions-new"
-              type="button"
-              onClick={() => {
-                setModal(null);
-                onNew();
+            {visible.length}
+          </span>
+          <span
+            className="flex-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+        </div>
+        {/* auto-fill with a 210px floor: one column at 390px, more as room grows. */}
+        <div
+          data-testid="actions-grid"
+          className="grid gap-2.5"
+          style={{
+            gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
+          }}
+        >
+          {visible.map(({ action, i }) => (
+            <ActionCard
+              key={keys[i]}
+              dragProps={cardProps(keys[i])}
+              action={action}
+              index={i}
+              blocker={actionBlocker(action, launchers, names)}
+              line={actionRunLine(action, launchers)}
+              hint={hintOf(action)}
+              touch={touch}
+              gate={gate}
+              onEdit={(i) => {
+                setModal(i);
+                onEdit(i);
               }}
-              className="rounded-[10px] border border-dashed border-[var(--border-subtle)] text-sm px-3 py-2 cursor-pointer transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            >
-              + New action
-            </button>
-          </div>
-        </section>
-      )}
+            />
+          ))}
+          <button
+            data-testid="actions-new"
+            type="button"
+            onClick={() => {
+              setModal(null);
+              onNew();
+            }}
+            className="rounded-[10px] border border-dashed border-[var(--border-subtle)] text-sm px-3 py-2 cursor-pointer transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            + New action
+          </button>
+        </div>
+      </section>
       {modalEl}
     </>
   );

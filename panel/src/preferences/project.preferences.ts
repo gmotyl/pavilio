@@ -1,8 +1,28 @@
 /** The `project` preferences: one slice of the registry `declarations.ts` assembles. */
 
-import { optionalStr } from "./codecs";
+import { oneOf, optionalStr } from "./codecs";
 import { PROJECT_COLOR_HEX_RE, parseProjectMark } from "../features/projects/projectIdentity";
+import type { StoryLanguage } from "./repos.preferences";
 import { definePreference, type PreferenceCodec } from "./types";
+
+const storyLanguageCodec = oneOf<StoryLanguage>(["en", "pl"]);
+
+/**
+ * An optional answer language: blank is "no pick" (`null`), and an unknown
+ * stored value also reads as `null`, so the workspace default applies.
+ */
+const optionalLanguage: PreferenceCodec<StoryLanguage | null> = {
+  parse(raw) {
+    if (raw === "") return null;
+    try {
+      return storyLanguageCodec.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  serialize: (value) => value ?? "",
+  storesText: true,
+};
 
 export const projectPreferences = {
   /**
@@ -47,6 +67,18 @@ export const projectPreferences = {
     scope: "project",
     default: null,
     codec: optionalStr,
+    portable: true,
+  }),
+  /**
+   * The project's own answer language. `null` (stored blank) is "no pick": the
+   * project follows the workspace default (`storyLanguage`). Scope argument:
+   * the project name.
+   */
+  projectLanguage: definePreference<StoryLanguage | null>({
+    key: "project.language", // was: nothing — new with the per-project answer language
+    scope: "project",
+    default: null,
+    codec: optionalLanguage,
     portable: true,
   }),
 };

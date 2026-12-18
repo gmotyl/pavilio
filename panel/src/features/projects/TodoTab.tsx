@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { copyToClipboard } from "../../lib/clipboard";
-import { preferences, type StoryLanguage } from "../../preferences/declarations";
+import { preferences } from "../../preferences/declarations";
 import type { TodoView } from "../../preferences/todo.preferences";
 import { usePreference } from "../../preferences/usePreference";
-import { plainRunLine, taskRunLine, todoAskObjective, todoRunObjective } from "./runPrompt";
+import { plainRunLine, taskRunLine, todoAskObjective, todoGrillObjective, todoRunObjective } from "./runPrompt";
 import { TodoCard, type RunMode, type TodoCardProps } from "./TodoCard";
 import { TodoColumns } from "./TodoColumns";
 import { todoistAddUrl } from "./todoistLinks";
@@ -13,6 +13,7 @@ import type { SessionMeta } from "../terminal/useTerminalSessions";
 import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun, useShowTerminal } from "./useLaunchRun";
 import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
+import { useProjectLanguage } from "./useProjectLanguage";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import {
   TODO_UNCONFIGURED,
@@ -241,7 +242,7 @@ export function TodoTab({ projectName }: Props) {
   const { launcher } = projectLauncher;
   const { mutateAsync: progress } = useTodoProgress(projectName);
   /**
-   * Starts a task terminal for `task` typing `line`: named after the todo (`prefix` for Ask),
+   * Starts a task terminal for `task` typing `line`: named after the todo (`prefix` for Grill and Ask),
    * linked to it, focused, and the todo then marked in progress. A label write that fails leaves
    * the terminal running and says so on the card.
    */
@@ -266,13 +267,20 @@ export function TodoTab({ projectName }: Props) {
       ),
     );
   };
+  // Every todo prompt answers in the Project language.
+  const { lang } = useProjectLanguage(projectName);
   const onRun = (task: TodoTask, mode: RunMode) => {
     if (!launcher) return;
-    const objective = todoRunObjective(projectName, task);
-    launchTask(task, mode === "goal" ? taskRunLine(launcher, objective) : plainRunLine(launcher, objective));
-  };
-  const onAsk = (task: TodoTask, lang: StoryLanguage) => {
-    if (launcher) launchTask(task, plainRunLine(launcher, todoAskObjective(projectName, task, lang)), "? ");
+    switch (mode) {
+      case "goal":
+        return launchTask(task, taskRunLine(launcher, todoRunObjective(projectName, task, lang)));
+      case "grill":
+        return launchTask(task, plainRunLine(launcher, todoGrillObjective(projectName, task, lang)), "🔥 ");
+      case "ask":
+        return launchTask(task, plainRunLine(launcher, todoAskObjective(projectName, task, lang)), "💡 ");
+      default:
+        return launchTask(task, plainRunLine(launcher, todoRunObjective(projectName, task, lang)));
+    }
   };
   // The todo's live task terminal: the store's list, so the spinner follows it opening and closing.
   const liveSessionOf = (task: TodoTask) =>
@@ -284,8 +292,6 @@ export function TodoTab({ projectName }: Props) {
     showTerminal(live.project, live.id);
     return true;
   };
-  // The Ask language is the PR stories one: one choice for both.
-  const [askLang, setAskLang] = usePreference(preferences.storyLanguage);
   // List or Columns, stored per machine.
   const [view, setView] = usePreference(preferences.todoView);
   const onClearProgress = (task: TodoTask) => {
@@ -311,10 +317,7 @@ export function TodoTab({ projectName }: Props) {
   const card: Omit<TodoCardProps, "task" | "projectName"> = {
     runBlocked,
     launching: gate.busy,
-    askLang,
     onRun,
-    onAsk,
-    onAskLang: setAskLang,
     onClose,
     onClearProgress,
     runningOf: (task) => liveSessionOf(task) !== undefined,

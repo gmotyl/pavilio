@@ -150,6 +150,9 @@ beforeEach(() => {
   // The submit queue is module state keyed by session: a return still queued
   // from the previous test would fire into this one's `send`.
   __resetPtySubmitForTests();
+  // The start pill carries the Project language: English everywhere unless a test picks.
+  writePreference(preferences.storyLanguage, "en");
+  for (const p of ["pavilio", "my-blog"]) writePreference(preferences.projectLanguage, null, p);
 });
 
 afterEach(() => {
@@ -367,7 +370,7 @@ describe("LauncherPills", () => {
       // Verbatim, with no leading slash: this is prompt text typed into a
       // running agent, not a client-side slash command. The project is this
       // cell's, resolved by session id — `cell-b`'s would load the wrong one.
-      await expectRan(send, "pavilio-session-start my-blog");
+      await expectRan(send, "pavilio-session-start my-blog --lang en");
     });
 
     it("refetches the list when the cell is newer than the last load", async () => {
@@ -385,7 +388,7 @@ describe("LauncherPills", () => {
       seedServer([session("cell-b", "pavilio"), session("cell-a", "my-blog")]);
       await user.click(screen.getByRole("button", { name: "start" }));
 
-      await expectRan(send, "pavilio-session-start my-blog");
+      await expectRan(send, "pavilio-session-start my-blog --lang en");
     });
 
     it("sends the bare command when the cell's project is unknown", async () => {
@@ -404,7 +407,7 @@ describe("LauncherPills", () => {
       // The bare command, which is a valid invocation. Not a trailing space,
       // and not the word `undefined` — both of which would be typed into the
       // prompt exactly as written.
-      await expectRan(send, "pavilio-session-start");
+      await expectRan(send, "pavilio-session-start --lang en");
     });
 
     it("sends the bare command when the session carries an empty project", async () => {
@@ -421,7 +424,56 @@ describe("LauncherPills", () => {
 
       await user.click(screen.getByRole("button", { name: "start" }));
 
-      await expectRan(send, "pavilio-session-start");
+      await expectRan(send, "pavilio-session-start --lang en");
+    });
+
+    it("start pill sends the project language", async () => {
+      const user = userEvent.setup();
+      const send = vi.fn((_data: string) => true);
+      writePreference(preferences.projectLanguage, "pl", "pavilio");
+      await seedSessions([session("cell-a", "pavilio")]);
+      renderBar(speechWith({ state: "empty" }), send);
+
+      await user.click(screen.getByRole("button", { name: "claude" }));
+      resetSends(send);
+
+      await user.click(screen.getByRole("button", { name: "start" }));
+
+      // Once, with its return: the skill strips `--lang` before resolving the project.
+      await expectRan(send, "pavilio-session-start pavilio --lang pl");
+    });
+
+    it("start pill without a project sends the workspace default", async () => {
+      const user = userEvent.setup();
+      const send = vi.fn((_data: string) => true);
+      // Another project's own pick does not leak into a cell with no project.
+      writePreference(preferences.storyLanguage, "pl");
+      writePreference(preferences.projectLanguage, "en", "my-blog");
+      seedServer([]);
+      renderBar(speechWith({ state: "empty" }), send);
+
+      await user.click(screen.getByRole("button", { name: "claude" }));
+      resetSends(send);
+
+      await user.click(screen.getByRole("button", { name: "start" }));
+
+      await expectRan(send, "pavilio-session-start --lang pl");
+    });
+
+    it("start pill reads the language at click time", async () => {
+      const user = userEvent.setup();
+      const send = vi.fn((_data: string) => true);
+      await seedSessions([session("cell-a", "pavilio")]);
+      renderBar(speechWith({ state: "empty" }), send);
+
+      await user.click(screen.getByRole("button", { name: "claude" }));
+      resetSends(send);
+
+      // Picked after the pill rendered: the press still carries it.
+      writePreference(preferences.projectLanguage, "pl", "pavilio");
+      await user.click(screen.getByRole("button", { name: "start" }));
+
+      await expectRan(send, "pavilio-session-start pavilio --lang pl");
     });
 
     it("keeps the start pill live for a second press", async () => {
@@ -441,7 +493,7 @@ describe("LauncherPills", () => {
       // visible in the prompt either way.
       // Two presses, two submits — and the second command is not written
       // until the first has been submitted.
-      await expectRan(send, "pavilio-session-start pavilio", "pavilio-session-start pavilio");
+      await expectRan(send, "pavilio-session-start pavilio --lang en", "pavilio-session-start pavilio --lang en");
       expect(startPill()).toBeEnabled();
     });
 

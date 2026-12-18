@@ -35,10 +35,7 @@ function renderCard(over: Partial<TodoCardProps> & { task: TodoTask }) {
     projectName: "pavilio",
     runBlocked: null,
     launching: false,
-    askLang: "pl",
     onRun: vi.fn(),
-    onAsk: vi.fn(),
-    onAskLang: vi.fn(),
     onClose: vi.fn(),
     onClearProgress: vi.fn(),
     ...over,
@@ -145,36 +142,15 @@ describe("TodoCard", () => {
     expect(screen.getByTestId("todo-comments-toggle").textContent).toBe("💬 2");
   });
 
-  it("card actions are Run and Ask split buttons, close and open", () => {
-    const props = renderCard({ task: task({ id: "t1" }), askLang: "pl" });
+  it("card has no Ask button", () => {
+    const props = renderCard({ task: task({ id: "t1" }) });
     const actions = screen.getByTestId("todo-actions");
-    expect([...actions.children].map((c) => c.textContent)).toEqual(["▶ Run▾", "? Ask · PL▾", "✕", "↗ Open"]);
+    expect([...actions.children].map((c) => c.textContent)).toEqual(["▶ Run▾", "✕", "↗ Open"]);
+    expect(screen.queryByTestId("todo-ask")).toBeNull();
 
-    // Run: main part runs plain; the menu offers Run and Run with /goal.
+    // Run: the main part runs plain.
     fireEvent.click(screen.getByTestId("todo-run"));
     expect(props.onRun).toHaveBeenLastCalledWith(props.task, "plain");
-    const runCaret = screen.getByRole("button", { name: "More run options" });
-    expect(runCaret.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(runCaret);
-    const runMenu = screen.getByRole("menu", { name: "Run" });
-    expect(within(runMenu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      "▶ Runplain prompt",
-      "◎ Run with /goallauncher run loop",
-    ]);
-    fireEvent.click(within(runMenu).getByRole("menuitem", { name: /Run with \/goal/ }));
-    expect(props.onRun).toHaveBeenLastCalledWith(props.task, "goal");
-    expect(screen.queryByRole("menu", { name: "Run" })).toBeNull();
-
-    // Ask: main part asks in the stored language; the menu switches it.
-    fireEvent.click(screen.getByTestId("todo-ask"));
-    expect(props.onAsk).toHaveBeenLastCalledWith(props.task, "pl");
-    fireEvent.click(screen.getByRole("button", { name: "Ask language" }));
-    const askMenu = screen.getByRole("menu", { name: "Ask language" });
-    const langs = within(askMenu).getAllByRole("menuitemradio");
-    expect(langs.map((i) => i.textContent)).toEqual(["Ask in English", "Ask in Polish"]);
-    expect(langs.map((i) => i.getAttribute("aria-checked"))).toEqual(["false", "true"]);
-    fireEvent.click(langs[0]!);
-    expect(props.onAskLang).toHaveBeenCalledWith("en");
 
     // Close is an icon button with a name; Open links to Todoist in a new tab.
     const close = screen.getByRole("button", { name: "Close task" });
@@ -188,6 +164,33 @@ describe("TodoCard", () => {
     // The title opens the task in the Todoist app.
     const title = within(screen.getByTestId("todo-title")).getByRole("link", { name: props.task.title });
     expect(title.getAttribute("href")).toBe(`todoist://task?id=${props.task.id}`);
+  });
+
+  it("run menu lists Run, Run with /goal, Grill, Ask in order", () => {
+    const props = renderCard({ task: task({ id: "t1" }) });
+    const runCaret = screen.getByRole("button", { name: "More run options" });
+    expect(runCaret.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(runCaret);
+    const runMenu = screen.getByRole("menu", { name: "Run" });
+    expect(within(runMenu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "▶ Runplain prompt",
+      "◎ Run with /goallauncher run loop",
+      "🔥 Grilldesign first",
+      "💡 Askexplain, change nothing",
+    ]);
+    fireEvent.click(within(runMenu).getByRole("menuitem", { name: /Run with \/goal/ }));
+    expect(props.onRun).toHaveBeenLastCalledWith(props.task, "goal");
+    expect(screen.queryByRole("menu", { name: "Run" })).toBeNull();
+    // Each item runs with its own mode.
+    for (const [name, mode] of [
+      [/^▶ Run/, "plain"],
+      [/Grill/, "grill"],
+      [/Ask/, "ask"],
+    ] as const) {
+      fireEvent.click(runCaret);
+      fireEvent.click(screen.getByRole("menuitem", { name }));
+      expect(props.onRun).toHaveBeenLastCalledWith(props.task, mode);
+    }
   });
 
   it("a group todo shows a group badge and Add to <project>, a project todo neither", () => {
@@ -217,7 +220,6 @@ describe("TodoCard", () => {
     const actions = screen.getByTestId("todo-actions");
     expect([...actions.children].map((c) => c.textContent)).toEqual([
       "▶ Run▾",
-      "? Ask · PL▾",
       "+ Add to pavilio",
       "✕",
       "↗ Open",
@@ -241,10 +243,7 @@ describe("TodoCard", () => {
       task: task({ id: "g1", scope: "group" }),
       runBlocked: null,
       launching: false,
-      askLang: "pl",
       onRun: vi.fn(),
-      onAsk: vi.fn(),
-      onAskLang: vi.fn(),
       onClose: vi.fn(),
       onClearProgress: vi.fn(),
       onClaim,
@@ -277,7 +276,7 @@ describe("TodoCard", () => {
     expect(close.className).toContain("focus-visible:text-(--red)");
   });
 
-  it("a live linked terminal shows a spinning Run with Run again and Clear in progress", () => {
+  it("running run menu lists Run again, Grill, Ask, Clear in progress", () => {
     const onShowRunning = vi.fn(() => true);
     const props = renderCard({
       task: task({ id: "t1", labels: [{ name: "in-progress", color: "#f2b33d" }] }),
@@ -302,6 +301,8 @@ describe("TodoCard", () => {
     const menu = screen.getByRole("menu", { name: "Run" });
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
       "Run again",
+      "🔥 Grilldesign first",
+      "💡 Askexplain, change nothing",
       "Clear in progress",
     ]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Clear in progress" }));
@@ -332,6 +333,8 @@ describe("TodoCard", () => {
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
       "▶ Runplain prompt",
       "◎ Run with /goallauncher run loop",
+      "🔥 Grilldesign first",
+      "💡 Askexplain, change nothing",
       "Clear in progress",
     ]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Clear in progress" }));
@@ -347,25 +350,27 @@ describe("TodoCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     const menu = screen.getByRole("menu", { name: "Run" });
     // Nothing to clear without the label.
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Run again"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Run again",
+      "🔥 Grilldesign first",
+      "💡 Askexplain, change nothing",
+    ]);
   });
 
-  it("run and ask are disabled when the launcher is not ready", () => {
+  it("both run parts are disabled when the launcher is not ready", () => {
     const props = renderCard({ task: task({ id: "t1" }), runBlocked: BLOCKED_TEXT });
     const parts = [
       screen.getByTestId("todo-run"),
       screen.getByRole("button", { name: "More run options" }),
-      screen.getByTestId("todo-ask"),
-      screen.getByRole("button", { name: "Ask language" }),
     ] as HTMLButtonElement[];
     for (const el of parts) {
       expect(el.disabled).toBe(true);
       expect(el.getAttribute("title")).toBe(BLOCKED_TEXT);
     }
     fireEvent.click(parts[0]!);
-    fireEvent.click(parts[2]!);
+    fireEvent.click(parts[1]!);
     expect(props.onRun).not.toHaveBeenCalled();
-    expect(props.onAsk).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu", { name: "Run" })).toBeNull();
     // Close and Open still work.
     expect((screen.getByRole("button", { name: "Close task" }) as HTMLButtonElement).disabled).toBe(false);
   });

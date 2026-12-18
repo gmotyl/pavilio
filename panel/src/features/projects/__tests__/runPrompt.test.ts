@@ -8,6 +8,8 @@ import {
   explainRunLine,
   plainRunLine,
   todoAskObjective,
+  todoGrillObjective,
+  answerIn,
   composeRunLine,
   resolveObjective,
   runLineParts,
@@ -344,23 +346,65 @@ describe("todoRunObjective", () => {
     scope: "project",
   };
 
+  const BODY =
+    "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +
+    "pavilio Rotate the Todoist key — Check the public repo. " +
+    "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first)";
+
   it("todoRunObjective carries project, title, first description line, id and url", () => {
-    expect(todoRunObjective("pavilio", TASK)).toBe(
-      "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +
-        "pavilio Rotate the Todoist key — Check the public repo. " +
-        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first)",
-    );
+    expect(todoRunObjective("pavilio", TASK, "en")).toBe(`${BODY} Answer in English.`);
+  });
+
+  it("todoRunObjective ends with the answer language", () => {
+    expect(todoRunObjective("pavilio", TASK, "pl")).toBe(`${BODY} Answer in Polish.`);
   });
 
   it("todoRunObjective omits the dash without a description", () => {
-    const objective = todoRunObjective("pavilio", { ...TASK, description: "" });
+    const objective = todoRunObjective("pavilio", { ...TASK, description: "" }, "en");
     expect(objective).toBe(
       "Read and follow the instructions in skills/pavilio-session-start/SKILL.md exactly. " +
         "pavilio Rotate the Todoist key " +
-        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first)",
+        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first) " +
+        "Answer in English.",
     );
     // A blank first line counts as no description.
-    expect(todoRunObjective("pavilio", { ...TASK, description: "  \nbody" })).toBe(objective);
+    expect(todoRunObjective("pavilio", { ...TASK, description: "  \nbody" }, "en")).toBe(objective);
+  });
+});
+
+describe("todoGrillObjective", () => {
+  const TASK = {
+    id: "8123",
+    title: "Run menu",
+    description: "add grill\nmore",
+    url: "https://app.todoist.com/app/task/8123",
+  };
+
+  it("todoGrillObjective starts pavilio-grill with the todo's first description line", () => {
+    expect(todoGrillObjective("pavilio", TASK, "pl")).toBe(
+      "Read and follow the instructions in skills/pavilio-grill/SKILL.md exactly. " +
+        "Project pavilio: Run menu — add grill " +
+        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first). " +
+        "Answer in Polish.",
+    );
+  });
+
+  it("todoGrillObjective omits the dash without a description", () => {
+    const objective = todoGrillObjective("pavilio", { ...TASK, description: "" }, "en");
+    expect(objective).toBe(
+      "Read and follow the instructions in skills/pavilio-grill/SKILL.md exactly. " +
+        "Project pavilio: Run menu " +
+        "(Todoist task 8123: https://app.todoist.com/app/task/8123; read its comments via the Todoist MCP first). " +
+        "Answer in English.",
+    );
+    expect(objective).not.toContain(" — ");
+  });
+});
+
+describe("answerIn", () => {
+  it("names the language as a sentence", () => {
+    expect(answerIn("pl")).toBe("Answer in Polish.");
+    expect(answerIn("en")).toBe("Answer in English.");
   });
 });
 
@@ -382,7 +426,7 @@ describe("plainRunLine", () => {
 });
 
 describe("todoAskObjective", () => {
-  it("todoAskObjective names the todo and the language", () => {
+  it("todoAskObjective keeps its text and language sentence", () => {
     const task = {
       id: "8123",
       title: "Rotate key",
