@@ -14,7 +14,7 @@ vi.mock("../../../lib/api/todo", () => ({ todoApi }));
 const sessions = [
   { id: "s1", name: "alpha" },
   { id: "s2", name: "beta" },
-  { id: "s3", name: "? Spike", todo: { project: "pavilio", taskId: "t3" } },
+  { id: "s3", name: "💡 Spike", todo: { project: "pavilio", taskId: "t3" } },
 ];
 
 function Surface({ kill, hidden = false, tag }: { kill: (id: string) => void; hidden?: boolean; tag: string }) {

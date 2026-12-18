@@ -9,13 +9,14 @@ export type TaskTodoChoice = "close" | "clear";
 
 /**
  * The todo's title for a task terminal: from the project's cached todo list when the Todo tab
- * has loaded it, else the session name, which Run and Ask derive from the title (Ask prefixes
- * `? `). A renamed session or an unvisited Todo tab therefore shows the session's name.
+ * has loaded it, else the session name, which Run, Grill and Ask derive from the title (Grill
+ * prefixes `🔥 `, Ask `💡 `; Ask sessions started before that rename still carry `? `, so it is
+ * stripped too). A renamed session or an unvisited Todo tab therefore shows the session's name.
  */
 export function taskTodoTitle(client: QueryClient | undefined, todo: TodoLink, sessionName: string): string {
   const list = client?.getQueryData<TodoListResponse>(todoKey(todo.project));
   const task = list?.status === "ok" ? list.tasks.find((t) => t.id === todo.taskId) : undefined;
-  return task?.title ?? sessionName.replace(/^\? /, "");
+  return task?.title ?? sessionName.replace(/^(?:💡|🔥|\?) /u, "");
 }
 
 /**

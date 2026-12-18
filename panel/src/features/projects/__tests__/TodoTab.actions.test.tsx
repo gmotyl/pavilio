@@ -682,6 +682,26 @@ describe("TodoTab task terminals", () => {
     expect(progressBodies(ROTATE.id)).toEqual([]);
   });
 
+  it("Grill while a run is live opens a second 🔥 terminal", async () => {
+    const running = { ...ROTATE, labels: [IN_PROGRESS] };
+    routes[`GET /api/todo/${PROJECT}`] = () => json(ok([running, ARCHIVE]));
+    liveSessions = [session("s9", ROTATE.title, PROJECT, ROTATE.id)];
+    render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    await act(() => refreshSessions());
+
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-caret"));
+    fireEvent.click(within(row(ROTATE.title)).getByTestId("todo-run-item-grill"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(plainRunLine(READY, todoGrillObjective(PROJECT, running, "en")), {
+      name: `🔥 ${ROTATE.title}`,
+      todo: { project: PROJECT, taskId: ROTATE.id },
+    });
+    // The first terminal keeps running: it is neither focused nor closed.
+    expect(show).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
+  });
+
   it("a labelled todo without a live terminal shows a plain Run with Clear in progress", async () => {
     const labelled = { ...ROTATE, labels: [IN_PROGRESS] };
     routes[`GET /api/todo/${PROJECT}`] = () => json(ok([labelled, ARCHIVE]));

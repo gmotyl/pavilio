@@ -45,7 +45,7 @@ describe("bulk close of task terminals", () => {
     sessions: [
       { id: "a", name: "rotate-key", working: false, todo: { project: "motyl", taskId: "t1" } },
       { id: "b", name: "shell", working: false },
-      { id: "c", name: "? Spike", working: true, todo: { project: "wingtip", taskId: "t2" } },
+      { id: "c", name: "💡 Spike", working: true, todo: { project: "wingtip", taskId: "t2" } },
     ],
   };
 
@@ -58,7 +58,7 @@ describe("bulk close of task terminals", () => {
           sessions: [
             { id: "a", name: "rotate-key", working: false, todo: { project: "motyl", taskId: "t1" } },
             { id: "b", name: "shell", working: false },
-            { id: "c", name: "? Spike", working: true, todo: { project: "wingtip", taskId: "t2" } },
+            { id: "c", name: "💡 Spike", working: true, todo: { project: "wingtip", taskId: "t2" } },
           ],
         },
         onCancel: () => {},

@@ -60,20 +60,24 @@ describe("CloseTaskDialog", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("names the todo after the session when the todo list is not cached", () => {
-    client.removeQueries({ queryKey: todoKey("pavilio") });
-    const onConfirm = killsAll();
-    render(
-      <ConfirmCloseTerminalModal
-        session={{ id: "s2", name: "? Rotate key", todo: TODO }}
-        onCancel={() => {}}
-        onConfirm={onConfirm}
-      />,
-      { wrapper: wrap },
-    );
-    const body = screen.getByRole("dialog", { name: "Close the task too?" }).querySelector("b");
-    expect(body?.textContent).toBe("Rotate key");
-  });
+  // 💡 Ask and 🔥 Grill terminals, plus `? ` on Ask terminals started before that rename.
+  it.each(["💡 Rotate key", "🔥 Rotate key", "? Rotate key", "Rotate key"])(
+    "names the todo after the session %j when the todo list is not cached",
+    (name) => {
+      client.removeQueries({ queryKey: todoKey("pavilio") });
+      const onConfirm = killsAll();
+      render(
+        <ConfirmCloseTerminalModal
+          session={{ id: "s2", name, todo: TODO }}
+          onCancel={() => {}}
+          onConfirm={onConfirm}
+        />,
+        { wrapper: wrap },
+      );
+      const body = screen.getByRole("dialog", { name: "Close the task too?" }).querySelector("b");
+      expect(body?.textContent).toBe("Rotate key");
+    },
+  );
 
   it("yes closes the todo and the terminal", async () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
