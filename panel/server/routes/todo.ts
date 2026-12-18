@@ -8,6 +8,7 @@ import {
 } from "../../shared/api/todo.js";
 import { parseBody } from "../lib/api/parse-body.js";
 import { localISODate } from "../lib/dateLocal.js";
+import { createKeyedSerial } from "../lib/keyedSerial.js";
 import { isProjectDir, liveProjectNames } from "../lib/project-dir.js";
 import { projectGroup } from "../lib/projects/group.js";
 import {
@@ -251,15 +252,24 @@ export function createTodoRouter(options: TodoRouterOptions): Router {
     })(req, res);
   });
 
+  /**
+   * Claims of one task run one at a time: the whole check-then-rename, read set included,
+   * so a queued claim re-reads Todoist after the first rename and sees the new title (404
+   * from a sibling, as the prefix is another live project's; 409 from the same project).
+   * The lock covers this panel server only — two panel instances against one Todoist
+   * account are not serialised, an accepted limit.
+   */
+  const claims = createKeyedSerial();
+
   router.post("/:project/tasks/:id/claim", async (req, res) => {
-    const { project } = req.params;
-    await taskRoute(async (provider, id, _projectId, res, task) => {
+    const { project, id } = req.params;
+    await claims.run(id, () => taskRoute(async (provider, id, _projectId, res, task) => {
       if (task.scope !== "group") {
         return void res.status(409).json({ error: `Task ${id} is not a group todo of ${project}` });
       }
       await provider.renameTask(id, `[${project}] ${task.title.trim()}`);
       res.status(204).end();
-    })(req, res);
+    })(req, res));
   });
 
   return router;

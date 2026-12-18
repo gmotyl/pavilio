@@ -591,5 +591,71 @@ describe("todo routes", () => {
       expect(failed.status).toBe(502);
       expect(failed.text).not.toContain(KEY);
     });
+
+    describe("concurrent claims", () => {
+      /**
+       * A fake whose rename really changes the stored title, and holds it until both
+       * requests have read the set (or a fallback delay, when a lock keeps the second
+       * request from reading before the first rename ends) — so the claims overlap.
+       */
+      function racy() {
+        const shared = task("D", "Shared D", "workspace");
+        const provider = fakeProvider({
+          sections: [{ id: "s-ws", name: "workspace" }],
+          tasks: { "s-ws": [shared] },
+        });
+        provider.renameTask.mockImplementation(async (_id, title) => {
+          const started = Date.now();
+          while (provider.listTasks.mock.calls.length < 2 && Date.now() - started < 50) {
+            await new Promise((r) => setTimeout(r, 2));
+          }
+          shared.title = title;
+        });
+        return provider;
+      }
+
+      it("from two projects of the group: one 204, the other 404, one rename", async () => {
+        seedProject("pavilio", "workspace");
+        seedProject("anytts", "workspace");
+        writeKey();
+        const provider = racy();
+        const { app } = appWith(provider);
+        const statuses = (
+          await Promise.all([
+            request(app).post("/api/todo/pavilio/tasks/D/claim"),
+            request(app).post("/api/todo/anytts/tasks/D/claim"),
+          ])
+        ).map((r) => r.status);
+        expect(statuses.sort()).toEqual([204, 404]);
+        expect(provider.renameTask).toHaveBeenCalledTimes(1);
+      });
+
+      it("from one project twice: 204 then 409, one rename", async () => {
+        seedProject("pavilio", "workspace");
+        writeKey();
+        const provider = racy();
+        const { app } = appWith(provider);
+        const statuses = (
+          await Promise.all([
+            request(app).post("/api/todo/pavilio/tasks/D/claim"),
+            request(app).post("/api/todo/pavilio/tasks/D/claim"),
+          ])
+        ).map((r) => r.status);
+        expect(statuses.sort()).toEqual([204, 409]);
+        expect(provider.renameTask).toHaveBeenCalledTimes(1);
+        expect(provider.renameTask).toHaveBeenCalledWith("D", "[pavilio] Shared D");
+      });
+
+      it("a failed rename releases the task for the next claim", async () => {
+        seedProject("pavilio", "workspace");
+        writeKey();
+        const provider = racy();
+        const { app } = appWith(provider);
+        provider.renameTask.mockRejectedValueOnce(new Error("boom"));
+        expect((await request(app).post("/api/todo/pavilio/tasks/D/claim")).status).toBe(502);
+        expect((await request(app).post("/api/todo/pavilio/tasks/D/claim")).status).toBe(204);
+        expect(provider.renameTask).toHaveBeenCalledTimes(2);
+      });
+    });
   });
 });
