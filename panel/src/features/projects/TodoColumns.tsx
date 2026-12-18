@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent, type SyntheticEvent } from "react";
 import { localISODate } from "../time/dateLocal";
 import { RecurrenceDialog } from "./RecurrenceDialog";
 import { TodoCard, type TodoCardProps } from "./TodoCard";
@@ -13,6 +13,13 @@ const COLUMNS: { column: DueColumn; title: string; hint?: string }[] = [
   { column: "future", title: "Future" },
   { column: "other", title: "Other", hint: "Drop: remove the date" },
 ];
+
+/**
+ * A press on one of these is a card action, not a card drag. `dragstart` fires at the draggable
+ * wrapper, never at the pressed control, so the wrapper decides from where the press began.
+ * The title link opts out (draggable=false): a drag from the title moves the card.
+ */
+const ACTION_SELECTOR = 'button, a[href]:not([draggable="false"]), [role="menu"], [role^="menuitem"]';
 
 /** The drag payload's type: the todo id, as plain text. */
 const DRAG_TYPE = "text/plain";
@@ -72,7 +79,20 @@ export function TodoColumns({ projectName, tasks, card }: Props) {
 
   const accepts = (column: DueColumn) => dragged !== null && dropAction(dragged, column) !== "refuse";
 
+  /** Whether the current press began on a card action; set on press, cleared on release. */
+  const pressOnAction = useRef(false);
+  const onPress = (e: SyntheticEvent) => {
+    pressOnAction.current = e.target instanceof Element && e.target.closest(ACTION_SELECTOR) !== null;
+  };
+  const onRelease = () => {
+    pressOnAction.current = false;
+  };
+
   const onDragStart = (task: TodoTask) => (e: DragEvent<HTMLDivElement>) => {
+    if (pressOnAction.current) {
+      e.preventDefault();
+      return;
+    }
     e.dataTransfer.setData(DRAG_TYPE, task.id);
     e.dataTransfer.effectAllowed = "move";
     setMoveError(task.id, null);
@@ -148,6 +168,10 @@ export function TodoColumns({ projectName, tasks, card }: Props) {
                   data-testid="todo-drag"
                   data-id={t.id}
                   draggable
+                  onPointerDownCapture={onPress}
+                  onMouseDownCapture={onPress}
+                  onPointerUpCapture={onRelease}
+                  onMouseUpCapture={onRelease}
                   onDragStart={onDragStart(t)}
                   onDragEnd={endDrag}
                   className="flex min-w-0 cursor-grab flex-col gap-1 active:cursor-grabbing"

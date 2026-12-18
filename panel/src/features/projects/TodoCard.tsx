@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from "react";
+import { useState } from "react";
 import { todoistTaskUrl } from "./todoistLinks";
 import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
@@ -60,12 +60,6 @@ export const DESC_COMPACT = [
 
 /** A label without a colour, and the `group` badge: a neutral chip (mockup). */
 const NEUTRAL_CHIP = "px-1.5 rounded-[10px] bg-(--bg-elevated) border border-(--border-default) text-(--text-secondary)";
-
-/** A drag begun on a button is not a card drag: cancelled, and kept from the Columns wrapper. */
-function noDrag(e: DragEvent<HTMLElement>) {
-  e.preventDefault();
-  e.stopPropagation();
-}
 
 /** Long words and URLs wrap instead of widening the card (390px). */
 const WRAP = "break-words [overflow-wrap:anywhere]";
@@ -345,7 +339,6 @@ export function TodoCard({
             className={`${BTN} px-2.5 ${HOVER}`}
             disabled={claimingOf?.(task) ?? false}
             onClick={() => onClaim?.(task)}
-            onDragStart={noDrag}
           >
             <span aria-hidden="true">+</span> Add to {projectName}
           </button>

@@ -234,9 +234,8 @@ describe("TodoCard", () => {
     expect(screen.queryByRole("button", { name: /^Add to / })).toBeNull();
   });
 
-  it("Add to <project> is disabled while its claim is pending and does not start a drag", () => {
+  it("Add to <project> is disabled while its claim is pending", () => {
     const onClaim = vi.fn();
-    const onDragStart = vi.fn();
     const props: TodoCardProps = {
       projectName: "pavilio",
       task: task({ id: "g1", scope: "group" }),
@@ -251,20 +250,11 @@ describe("TodoCard", () => {
       onClaim,
       claimingOf: () => true,
     };
-    // Inside a draggable wrapper, as the Columns view puts the card.
-    render(
-      <div draggable onDragStart={onDragStart}>
-        <TodoCard {...props} />
-      </div>,
-    );
+    render(<TodoCard {...props} />);
     const add = screen.getByRole("button", { name: "Add to pavilio" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
     fireEvent.click(add);
     expect(onClaim).not.toHaveBeenCalled();
-    // A drag begun on the button is cancelled and never reaches the card's drag handler.
-    const notCancelled = fireEvent.dragStart(add);
-    expect(notCancelled).toBe(false);
-    expect(onDragStart).not.toHaveBeenCalled();
   });
 
   it("run and close are neutral at rest", () => {
