@@ -150,7 +150,10 @@ export function ActionsSection({
 }: {
   onEdit?: (index: number) => void;
   onNew?: () => void;
-  /** Show only this project's actions (no drag, New defaults to it); hidden when it has none. */
+  /**
+   * Show only this project's actions (no drag, New defaults to it). The section
+   * always renders: with none it shows count 0 and only + New action.
+   */
   project?: string;
 }) {
   const [actions, setActions] = usePreference(preferences.homeActions);
@@ -205,7 +208,6 @@ export function ActionsSection({
       onClose={() => setModal(undefined)}
     />
   );
-  const hideCards = project !== undefined && visible.length === 0;
   // Cards that would look identical (same label and glyph: shell vs agent)
   // name what tells them apart — the project and/or the agent; everywhere
   // else that is redundant.
@@ -235,67 +237,65 @@ export function ActionsSection({
     return parts.length > 0 ? parts.join(" · ") : null;
   };
 
-  // The modal is a sibling of the section (not inside it) so hiding the cards
-  // never remounts it.
+  // The modal is a sibling of the section (not inside it), so a re-render of
+  // the cards never remounts it.
   return (
     <>
-      {!hideCards && (
-        <section data-testid="actions-section" className="mb-6">
-          <div
-            data-testid="actions-section-head"
-            className="flex items-center gap-2 mb-2 text-[13px] font-semibold uppercase tracking-wider"
-            style={{ color: "var(--text-tertiary)" }}
+      <section data-testid="actions-section" className="mb-6">
+        <div
+          data-testid="actions-section-head"
+          className="flex items-center gap-2 mb-2 text-[13px] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--text-tertiary)" }}
+        >
+          Actions
+          <span
+            className="rounded-full px-2 text-[11px] font-normal"
+            style={{ background: "var(--bg-hover)" }}
           >
-            Actions
-            <span
-              className="rounded-full px-2 text-[11px] font-normal"
-              style={{ background: "var(--bg-hover)" }}
-            >
-              {visible.length}
-            </span>
-            <span
-              className="flex-1 border-t"
-              style={{ borderColor: "var(--border-subtle)" }}
-            />
-          </div>
-          {/* auto-fill with a 210px floor: one column at 390px, more as room grows. */}
-          <div
-            data-testid="actions-grid"
-            className="grid gap-2.5"
-            style={{
-              gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
-            }}
-          >
-            {visible.map(({ action, i }) => (
-              <ActionCard
-                key={keys[i]}
-                dragProps={cardProps(keys[i])}
-                action={action}
-                index={i}
-                blocker={actionBlocker(action, launchers, names)}
-                line={actionRunLine(action, launchers)}
-                hint={hintOf(action)}
-                touch={touch}
-                onEdit={(i) => {
-                  setModal(i);
-                  onEdit(i);
-                }}
-              />
-            ))}
-            <button
-              data-testid="actions-new"
-              type="button"
-              onClick={() => {
-                setModal(null);
-                onNew();
+            {visible.length}
+          </span>
+          <span
+            className="flex-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+        </div>
+        {/* auto-fill with a 210px floor: one column at 390px, more as room grows. */}
+        <div
+          data-testid="actions-grid"
+          className="grid gap-2.5"
+          style={{
+            gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
+          }}
+        >
+          {visible.map(({ action, i }) => (
+            <ActionCard
+              key={keys[i]}
+              dragProps={cardProps(keys[i])}
+              action={action}
+              index={i}
+              blocker={actionBlocker(action, launchers, names)}
+              line={actionRunLine(action, launchers)}
+              hint={hintOf(action)}
+              touch={touch}
+              onEdit={(i) => {
+                setModal(i);
+                onEdit(i);
               }}
-              className="rounded-[10px] border border-dashed border-[var(--border-subtle)] text-sm px-3 py-2 cursor-pointer transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            >
-              + New action
-            </button>
-          </div>
-        </section>
-      )}
+            />
+          ))}
+          <button
+            data-testid="actions-new"
+            type="button"
+            onClick={() => {
+              setModal(null);
+              onNew();
+            }}
+            className="rounded-[10px] border border-dashed border-[var(--border-subtle)] text-sm px-3 py-2 cursor-pointer transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            + New action
+          </button>
+        </div>
+      </section>
       {modalEl}
     </>
   );

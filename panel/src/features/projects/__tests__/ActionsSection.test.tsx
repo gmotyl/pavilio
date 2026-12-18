@@ -358,9 +358,26 @@ describe("ActionsSection", () => {
       expect(screen.getByTestId("actions-section-head").textContent).toContain("2");
     });
 
-    it("renders nothing when the project has no actions", () => {
+    it("project with no actions still shows + New action", () => {
       mountFor("gitara");
-      expect(screen.queryByTestId("actions-section")).toBeNull();
+      expect(screen.getByTestId("actions-section")).toBeTruthy();
+      expect(screen.getByTestId("actions-section-head").textContent).toContain("0");
+      expect(screen.getByTestId("actions-new")).toBeTruthy();
+      expect(screen.queryByTestId(/^action-card-/)).toBeNull();
+    });
+
+    it("first action saved from an empty project appears with count 1", () => {
+      mountFor("gitara");
+      fireEvent.click(screen.getByTestId("actions-new"));
+      expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("gitara");
+      fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Tune" } });
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "tune it" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const grid = screen.getByTestId("actions-grid");
+      expect([...grid.children].map((c) => c.getAttribute("data-testid"))).toEqual(["action-card-3", "actions-new"]);
+      expect(screen.getByText("Tune")).toBeTruthy();
+      expect(screen.getByTestId("actions-section-head").textContent).toContain("1");
     });
 
     it("Edit and Delete act on the real entry of the full list", () => {
