@@ -13,7 +13,8 @@ import { DefaultObjectiveSettings } from "./DefaultObjectiveSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { CopyPreferencesSection } from "../settings/CopyPreferencesSection";
 import { ActivityLedSection } from "../settings/ActivityLedSection";
-import { preferences, type StoryLanguage } from "../../preferences/declarations";
+import { preferences } from "../../preferences/declarations";
+import { AnswerLanguageToggle } from "../repos/AnswerLanguageToggle";
 import { usePreference } from "../../preferences/usePreference";
 
 interface SettingsFile {
@@ -198,37 +199,16 @@ function ResearchSettings() {
  */
 function DefaultLanguageSettings() {
   const [lang, setLang] = usePreference(preferences.storyLanguage);
-  const options: { lang: StoryLanguage; label: string }[] = [
-    { lang: "en", label: "EN" },
-    { lang: "pl", label: "PL" },
-  ];
   return (
     <div className="rounded p-4 max-w-[640px] bg-(--bg-surface) border border-(--border-subtle)">
       <div className="flex items-center gap-3 flex-wrap text-sm text-(--text-primary)">
         <span id="default-answer-language">Default answer language</span>
-        <div
-          role="group"
-          aria-labelledby="default-answer-language"
-          className="inline-flex rounded-md overflow-hidden border border-(--border-default)"
-        >
-          {options.map((option, index) => {
-            const on = option.lang === lang;
-            return (
-              <button
-                key={option.lang}
-                type="button"
-                data-testid={`default-answer-language-${option.lang}`}
-                aria-pressed={on}
-                onClick={() => setLang(option.lang)}
-                className={`text-xs px-3 py-1 ${index === 0 ? "" : "border-l border-(--border-default)"} ${
-                  on ? "bg-(--accent-dim) text-(--accent)" : "bg-transparent text-(--text-secondary)"
-                }`}
-              >
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
+        <AnswerLanguageToggle
+          lang={lang}
+          onPick={setLang}
+          labelledBy="default-answer-language"
+          testIdPrefix="default-answer-language"
+        />
       </div>
       <p className="text-xs mt-2 text-(--text-muted)">
         What agents answer in for every project without its own Answer language (set on the project&apos;s

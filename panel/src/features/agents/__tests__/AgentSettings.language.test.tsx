@@ -43,13 +43,15 @@ describe("AgentSettings default answer language", () => {
 
   it("a project override survives a default change", async () => {
     const user = userEvent.setup();
-    writePreference(preferences.storyLanguage, "pl");
+    // Default EN; alpha holds its own raw "en" pick (the hook cannot store a
+    // pick equal to the default, so it goes straight into the store).
     writePreference(preferences.projectLanguage, "en", "alpha");
     const group = await renderSettings();
-    expect(pressed(group)).toEqual(["PL"]);
-    await user.click(within(group).getByRole("button", { name: "EN" }));
+    expect(pressed(group)).toEqual(["EN"]);
     await user.click(within(group).getByRole("button", { name: "PL" }));
+    expect(pressed(group)).toEqual(["PL"]);
     expect(readPreference(preferences.storyLanguage)).toBe("pl");
     expect(readProjectLanguage("alpha")).toBe("en");
+    expect(readProjectLanguage("beta")).toBe("pl");
   });
 });
