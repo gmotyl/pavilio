@@ -185,9 +185,14 @@ describe("session-start todo refresh", () => {
     const text = refresh();
     expect(text).toMatch(/numbered list[^.]*kind[^.]*todo[^.]*reason[^.]*file/i);
     expect(text).toMatch(/\[\[pavilio-ask\]\]/);
-    expect(text).toContain("A) Apply all");
-    expect(text).toContain("B) Apply only the numbers I give");
-    expect(text).toContain("C) Skip");
+    expect(text).toContain("- **A)** Apply all *(recommended)*");
+    expect(text).toContain("- **B)** Apply only the numbers I give");
+    expect(text).toContain("- **C)** Skip");
+    expect(text).toContain("- **D)** Other, tell me how");
+    // D) is the last option, per pavilio-ask rule 3.
+    expect(text.indexOf("**D)**")).toBeGreaterThan(text.indexOf("**C)**"));
+    expect(text).toContain("Reply `B 1, 3` to apply only those items");
+    expect(text).toMatch(/bare `B`[^.]*ask once which numbers/i);
     expect(text).toMatch(/nothing is written to Todoist before the answer/i);
   });
 
@@ -198,6 +203,7 @@ describe("session-start todo refresh", () => {
     expect(text).toMatch(/`update-tasks`[^.]*scope/);
     expect(text).toMatch(/`reschedule-tasks`[^.]*due date/);
     expect(text).toMatch(/re-read the open todos[^.]*render the \*\*Todo table\*\* in (that|the same) reply/i);
+    expect(text).toMatch(/no open todos remain[^.]*`No open todos for <project>\.`/i);
   });
 
   it("asks nothing on an empty delta", () => {

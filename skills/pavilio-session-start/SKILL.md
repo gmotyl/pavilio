@@ -61,7 +61,7 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
 
    **No Todoist MCP tools** → show the required-integration notice per [[pavilio-todo]], then fall back to the change table (step 6).
 
-   **Todoist available** → run the **Todo refresh** (after step 6), then render the **Todo table** (below).
+   **Todoist available** → run the **Todo refresh** (the section below step 6), then render the **Todo table** (below).
 
    **Todo table** — the project's open todos, top-level todos only, taken from the read set by project prefix per [[pavilio-todo]] (`find-tasks` on the read-set sections of Todoist project `Pavilio`). Rows: dated todos by due date ascending (overdue first), then undated todos; ties broken by priority (p1 first). Put a blank line before it:
 
@@ -124,12 +124,19 @@ If the resolved folder is missing, say so and re-resolve via `.projects.local.md
    - **update** — a window file states a new due date or a scope change for an open todo.
 4. An empty **Todo delta** → no question; render the Todo table directly.
 5. A non-empty **Todo delta** → show it as a numbered list, one item per entry: the kind, the todo, and a one-line reason citing the file. Then ask ONE lettered question per [[pavilio-ask]] (a context line, then the options) and end the turn:
-   - `A) Apply all` *(recommended)*
-   - `B) Apply only the numbers I give`
-   - `C) Skip`
+
+   - **A)** Apply all *(recommended)*
+
+   - **B)** Apply only the numbers I give
+
+   - **C)** Skip
+
+   - **D)** Other, tell me how
+
+   After the list, the reply grammar on its own line: ``Reply `B 1, 3` to apply only those items.`` A bare `B` → ask once which numbers.
 
    Stop there: nothing is written to Todoist before the answer.
-6. On the answer, apply the accepted entries (none on `C`) through the Todoist MCP: close → `complete-tasks`; add → `add-tasks` per [[pavilio-todo]] (project `Pavilio`, the todo section, the `[project]` prefix); update → `update-tasks` for a scope change, `reschedule-tasks` for a due date. Then re-read the open todos and render the **Todo table** in that reply, ending with its question.
+6. On the answer, apply the accepted entries (all on `A`, the given numbers on `B`, none on `C`, as told on `D`) through the Todoist MCP: close → `complete-tasks`; add → `add-tasks` per [[pavilio-todo]] (project `Pavilio`, the todo section, the `[project]` prefix); update → `update-tasks` for a scope change, `reschedule-tasks` for a due date. Then re-read the open todos and render the **Todo table** in that reply, ending with its question — or, when no open todos remain, take the **No open todos** path (`No open todos for <project>.`) instead.
 
 **Once the task is known** (reply to the question above, a picked todo, a selected change, or fast-entry), load context for that scope only, guided by `PROJECT.md`:
 - `CONTEXT.md` (if present) — the project glossary; with `wiki/`, walk on from it per `skills/pavilio-wiki/CONVENTIONS.md § Reading ladder` (the reading ladder: wiki index → ≤2 section indexes → ≤3 pages, no logging) instead of sweeping notes; no `wiki/` → `CONTEXT.md` whole, as before
