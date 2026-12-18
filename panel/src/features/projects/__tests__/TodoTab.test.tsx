@@ -200,12 +200,12 @@ describe("TodoTab", () => {
     expect(within(r1!).queryByTestId("todo-section")).toBeNull();
   });
 
-  it("orders actions Run, Ask, Close, Open", async () => {
+  it("orders actions Run, Close, Open", async () => {
     answers = [() => json(ok([ROTATE]))];
     renderTab();
     const [row] = await screen.findAllByTestId("todo-row");
     const actions = within(row!).getByTestId("todo-actions");
-    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run▾", "? Ask · EN▾", "✕", "↗ Open"]);
+    expect([...actions.children].map((b) => b.textContent)).toEqual(["▶ Run▾", "✕", "↗ Open"]);
     // The actions wrap onto more lines in a narrow pane.
     expect(actions.className).toContain("flex-wrap");
   });
