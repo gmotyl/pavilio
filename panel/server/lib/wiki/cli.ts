@@ -19,6 +19,7 @@ import { releaseLock, takeLock } from "./lock";
 import { countMentions } from "./mentions";
 import { projectKind } from "../projects/kind";
 import { panelLink } from "./panel-link";
+import { walkWikiPages } from "./pages";
 import { resolveProject, type FetchLike } from "./project";
 import { oneLine, saveAtlassian } from "./save-atlassian";
 
@@ -59,7 +60,9 @@ const USAGE = `usage: scripts/wiki <command> [args]
   lint <p>                                  {broken, orphans, malformed, untyped, stale, codeIdentifiers,
                                             missingUrl, diagrams[, diagramCheck]}: diagrams = mermaid blocks
                                             that fail to parse; diagramCheck = why it was skipped
-  config                                    {sessionStartIngest, writerModel}
+  stats <p>                                 {pages}: .md pages under wiki/ except raw/, log.md and
+                                            every index.md (no wiki/ → 0)
+  config                                    {sessionStartIngest, writerModel, searchMinPages}
   fetch-article <p> <url>                   {raw, title, warning?}
   fetch-youtube <p> <url>                   {raw, title, track}: transcript via uvx yt-dlp into
                                             raw/youtube-<id>.md | exit 2 {ask, reason} without uv
@@ -312,6 +315,12 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
       const [p] = only(parsed, 1, "lint <p>");
       projectDir(workspaceRoot, p);
       return ok({ ...lintWiki(workspaceRoot, p), ...(await lintDiagrams(workspaceRoot, p)) });
+    }
+    case "stats": {
+      const [p] = only(parsed, 1, "stats <p>");
+      const pages = walkWikiPages(join(projectDir(workspaceRoot, p), "wiki"));
+      // Generated indexes are navigation, not content: index.md at any depth is left out.
+      return ok({ pages: pages.filter((page) => !/(^|\/)index\.md$/.test(page.path)).length });
     }
     case "config": {
       only(parsed, 0, "no arguments");

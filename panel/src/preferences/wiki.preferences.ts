@@ -1,6 +1,6 @@
 /** The `wiki` preferences: one slice of the registry `declarations.ts` assembles. */
 
-import { bool, str } from "./codecs";
+import { bool, num, str } from "./codecs";
 import { definePreference } from "./types";
 
 export const wikiPreferences = {
@@ -25,6 +25,17 @@ export const wikiPreferences = {
     scope: "global",
     default: "haiku",
     codec: str,
+    portable: true,
+  }),
+  /**
+   * Page count above which the wiki's reading ladder may ask qmd first
+   * (design.md D5). Below it the indexes are cheap enough on their own.
+   */
+  wikiSearchMinPages: definePreference({
+    key: "wiki.searchMinPages", // was: nothing — new with qmd in the ladder
+    scope: "global",
+    default: 300,
+    codec: num,
     portable: true,
   }),
 };
