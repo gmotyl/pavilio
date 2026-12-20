@@ -7,6 +7,7 @@ import { projectKind } from "../projects/kind";
 import { slugifyProjectTitle } from "../../../shared/projects/slug";
 import { readActiveProjects, readArchivedProjects } from "../registry";
 import { lineHash as saltedLineHash, sectionItems, sectionRange, splitDated, withoutLines } from "./open-questions";
+import { RECORDS_START } from "./records";
 import { extractWikiLinks, parseWikiLink } from "./wikilinks";
 
 /**
@@ -250,7 +251,8 @@ function parseTarget(target: string): { project: string; page: string } {
 
 /**
  * `scripts/wiki backlink`: add `- [[<target project>:<page>]]` (`knowledge` for a bare `wiki/…`
- * target) under the source page's `## Knowledge` heading, created at the end when absent. A page
+ * target) under the source page's `## Knowledge` heading, created at the end (above a generated
+ * records block) when absent. A page
  * that already links the target is left alone (even when that project is no longer a target).
  * A new link's project must be one of `knowledgeTargets` (the global wiki or a group wiki);
  * ambiguous targets throw. `keep` (ingest re-appending a link it captured before `source_writer`
@@ -277,7 +279,12 @@ export function addBacklink(
 
   const text = readFileSync(path, "utf8");
   const lines = text.split("\n");
-  const range = sectionRange(lines, KNOWLEDGE_HEADING);
+  // The generated records block (`scripts/wiki index`) always closes the page and is rewritten
+  // wholesale, so `## Knowledge` ends at its start marker and a new section goes above it.
+  const blockAt = lines.findIndex((l) => l.trim() === RECORDS_START);
+  const found = sectionRange(lines, KNOWLEDGE_HEADING);
+  const range: [number, number] | null =
+    found && (blockAt === -1 || found[0] <= blockAt) ? [found[0], blockAt === -1 ? found[1] : Math.min(found[1], blockAt)] : null;
   // A link already present stays a no-op even when its project is no longer a target (archived,
   // renamed, ambiguous): ingest re-appends existing lines and must not lose them.
   if (range) {
@@ -303,6 +310,14 @@ export function addBacklink(
     let next = lines.join("\n");
     if (!next.endsWith("\n")) next += "\n";
     writeFileSync(path, next);
+    return { added: true };
+  }
+  if (blockAt !== -1) {
+    let at = blockAt;
+    while (at > 0 && lines[at - 1].trim() === "") at--;
+    const before = lines.slice(0, at);
+    lines.splice(0, blockAt, ...before, ...(at > 0 ? [""] : []), KNOWLEDGE_HEADING, link, "");
+    writeFileSync(path, lines.join("\n"));
     return { added: true };
   }
   let body = text;

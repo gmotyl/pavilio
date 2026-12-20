@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join, dirname } from "path";
 
 import { applyRecordsBlocks, RECORDS_END, RECORDS_START } from "../records";
+import { extractWikiLinks } from "../wikilinks";
 
 let wikiDir = "";
 
@@ -193,5 +194,59 @@ describe("applyRecordsBlocks", () => {
 
     expect(() => applyRecordsBlocks(wikiDir)).not.toThrow();
     expect(listLines(block("concepts/x.md"))).toEqual(["- 2026-11-03 — [[notes/2026-11-03_kickoff|Kickoff]]"]);
+  });
+
+  it("repo page source links the repo page, not its raw directory", () => {
+    write(
+      "repos/widget/overview.md",
+      page({ type: "repo", title: '"Widget repo"', created: "2026-10-09", raw: '"wiki/raw/repos/widget"' }, "# Widget repo\n"),
+    );
+    write("concepts/widget.md", page({ type: "concept", sources: '["wiki/repos/widget/overview.md"]' }, "# Widget\n"));
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/widget.md"))).toEqual(["- 2026-10-09 — [[wiki/repos/widget/overview|Widget repo]]"]);
+  });
+
+  it("generated block links are ignored on the next run", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    write("concepts/x.md", page({ type: "concept", sources: '["wiki/sources/note-a.md"]' }, "# X\n"));
+    // A note carrying a stale generated block (e.g. a page moved from concepts/): its block's links
+    // are not the note's own and must not make it a related answer of the page they point at.
+    write(
+      "notes/moved.md",
+      page({ type: "note", title: '"Moved"' }, `# Moved\n\n${RECORDS_START}\n## Records\n- [[wiki/concepts/x|X]]\n${RECORDS_END}\n`),
+    );
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(block("concepts/x.md")).not.toContain("### Related answers");
+  });
+
+  it("titles with pipe or brackets keep the link valid", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff | phase [1]");
+    write(
+      "sources/article-a.md",
+      page({ type: "source", title: '"Edge [beta] | notes"', created: "2026-10-05", raw: '"wiki/raw/article-a.md"', url: '"https://example.com/a"' }),
+    );
+    write(
+      "concepts/x.md",
+      page({ type: "concept", title: '"X | [draft]"', sources: '["wiki/sources/note-a.md", "wiki/sources/article-a.md"]' }, "# X\n"),
+    );
+
+    applyRecordsBlocks(wikiDir);
+
+    const lines = listLines(block("concepts/x.md"));
+    expect(lines).toEqual([
+      "- 2026-11-03 — [[notes/2026-11-03_kickoff|Kickoff phase 1]]",
+      "- 2026-10-05 — [Edge beta notes](https://example.com/a)",
+    ]);
+    expect(listLines(block("sources/note-a.md"))).toEqual(["- [[wiki/concepts/x|X draft]]"]);
+    for (const line of [...lines, ...listLines(block("sources/note-a.md"))]) {
+      if (!line.includes("[[")) continue;
+      const links = extractWikiLinks(line);
+      expect(links).toHaveLength(1);
+      expect(line.endsWith(`${links[0].label}]]`)).toBe(true);
+    }
   });
 });

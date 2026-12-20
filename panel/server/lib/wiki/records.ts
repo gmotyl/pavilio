@@ -37,6 +37,7 @@ const isAnswer = (path: string) => (path.startsWith("notes/") || path.startsWith
 
 /** Project-relative wikilink key of a wiki page, e.g. `concepts/x.md` → `wiki/concepts/x`. */
 const pageKey = (wikiRelPath: string) => `wiki/${wikiRelPath.replace(/\.md$/, "")}`;
+// `pageTitle` already drops `[`, `]` and `|` (shared with index.md), so titles never break a link.
 const pageLink = (page: WikiPage) => `[[${pageKey(page.path)}|${pageTitle(page)}]]`;
 
 /**
@@ -52,7 +53,11 @@ function sourcePath(entry: string): string | null {
 
 type RecordLine = { key: string; date: string; line: string };
 
-/** The Records line of one source page, or null when it has neither `record:` nor `raw:`. */
+/**
+ * The Records line of one `sources:` page, or null when it has neither `record:` nor `raw:`. A
+ * page outside `sources/` (e.g. a `repos/` page whose `raw:` is a snapshot directory) links
+ * itself, since its raw is not a page.
+ */
 function recordLine(source: WikiPage): RecordLine | null {
   const { record, raw, url, created } = source.frontmatter;
   const target = record?.trim() || raw?.trim();
@@ -60,11 +65,17 @@ function recordLine(source: WikiPage): RecordLine | null {
   const prefix = /^\d{4}-\d{2}-\d{2}/.exec(basename(target))?.[0];
   const date = prefix ?? created ?? "";
   const title = pageTitle(source);
-  const link =
-    !record?.trim() && url?.trim()
-      ? `[${title}](${url.trim().replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")})`
-      : `[[${target.replace(/\.md$/, "")}|${title}]]`;
-  return { key: target, date, line: `- ${date ? `${date} — ` : ""}${link}` };
+  let key = target;
+  let link: string;
+  if (!isSource(source.path)) {
+    key = pageKey(source.path);
+    link = `[[${key}|${title}]]`;
+  } else if (!record?.trim() && url?.trim()) {
+    link = `[${title}](${url.trim().replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
+  } else {
+    link = `[[${target.replace(/\.md$/, "")}|${title}]]`;
+  }
+  return { key, date, line: `- ${date ? `${date} — ` : ""}${link}` };
 }
 
 function renderBlock(sections: { heading: string; lines: string[] }[]): string | null {
