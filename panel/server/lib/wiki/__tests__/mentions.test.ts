@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
-import { countMentions } from "../mentions";
+import { countMentions, isHighTrust } from "../mentions";
 import { walkWikiPages } from "../pages";
 
 let projectDir = "";
@@ -107,5 +107,32 @@ describe("countMentions", () => {
     write("wiki/sources/b.md", page("source", { concepts: ["speech"] }));
     const pages = walkWikiPages(join(projectDir, "wiki")).filter((p) => p.path !== "sources/b.md");
     expect(countMentions(projectDir, { pages }).slugs).toEqual({ "concepts/speech": ["sources/a.md"] });
+  });
+
+  it("one high-trust source qualifies a slug for create", () => {
+    write("wiki/sources/note-2026-10-01-standup.md", page("source", { concepts: ["speech"] }));
+    write("wiki/sources/progress-2026-10-02.md", page("source", { concepts: ["relay"] }));
+
+    expect(countMentions(projectDir).qualifying).toEqual(["concepts/speech"]);
+  });
+});
+
+describe("isHighTrust", () => {
+  it("isHighTrust accepts note memo adr file snippet kinds and rejects others", () => {
+    for (const kind of ["note", "memo", "adr", "file", "snippet"]) {
+      expect(isHighTrust(`wiki/sources/${kind}-x.md`)).toBe(true);
+      expect(isHighTrust(`sources/${kind}-2026-10-01-y.md`)).toBe(true);
+    }
+    for (const path of [
+      "wiki/sources/progress-x.md",
+      "wiki/sources/article-x.md",
+      "wiki/sources/youtube-x.md",
+      "wiki/sources/notes-x.md",
+      "wiki/sources/note.md",
+      "wiki/notes/note-x.md",
+      "wiki/repos/pavilio/note-x.md",
+    ]) {
+      expect(isHighTrust(path)).toBe(false);
+    }
   });
 });

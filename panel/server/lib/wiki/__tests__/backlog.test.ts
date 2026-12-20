@@ -99,4 +99,39 @@ describe("pageBacklog", () => {
       waiting: [],
     });
   });
+
+  it("one high-trust source qualifies a slug for create", () => {
+    write("wiki/sources/note-2026-10-01-standup.md", source({ concepts: ["speech"] }));
+
+    expect(pageBacklog(projectDir)).toEqual({
+      create: { "concepts/speech": ["wiki/sources/note-2026-10-01-standup.md"] },
+      update: {},
+      waiting: [],
+    });
+  });
+
+  it("one progress source leaves a slug waiting", () => {
+    write("wiki/sources/progress-2026-10-01.md", source({ concepts: ["speech"] }));
+
+    expect(pageBacklog(projectDir)).toEqual({ create: {}, update: {}, waiting: ["concepts/speech"] });
+  });
+
+  it("research article alone stays waiting, snippet alone qualifies", () => {
+    write("PROJECT.md", "---\nkind: research\n---\n# Research\n");
+    write("wiki/sources/article-some-post.md", source({ concepts: ["rag"] }));
+    write("wiki/sources/snippet-2026-10-01-quote.md", source({ concepts: ["chunking"] }));
+
+    expect(pageBacklog(projectDir)).toEqual({
+      create: { "concepts/chunking": ["wiki/sources/snippet-2026-10-01-quote.md"] },
+      update: {},
+      waiting: ["concepts/rag"],
+    });
+  });
+
+  it("notes pages never count toward the threshold", () => {
+    write("wiki/sources/progress-2026-10-01.md", source({ concepts: ["speech"] }));
+    write("wiki/notes/note-2026-10-02.md", source({ concepts: ["speech"] }));
+
+    expect(pageBacklog(projectDir)).toEqual({ create: {}, update: {}, waiting: ["concepts/speech"] });
+  });
 });
