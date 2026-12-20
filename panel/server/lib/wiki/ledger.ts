@@ -32,6 +32,11 @@ export type PendingOptions = {
    * like the note skill pass the file they just wrote. A missing file yields nothing.
    */
   only?: string | string[];
+  /**
+   * Return `only` paths even when their ledgered hash is unchanged (status `changed`), so an
+   * ingested record can be ingested again. Has no effect without `only`.
+   */
+  rewrite?: boolean;
   /** Local date `YYYY-MM-DD`, or a Date read in local time; defaults to now. */
   today?: string | Date;
 };
@@ -133,7 +138,7 @@ export function pendingRecords(projectDir: string, opts: PendingOptions = {}): P
   for (const path of candidates) {
     const hash = hashRecord(readFileSync(join(projectDir, path)));
     const seen = ledger.get(path);
-    if (seen === hash) continue;
+    if (seen === hash && !(opts.rewrite && opts.only !== undefined)) continue;
     pending.push({ path, hash, status: seen === undefined ? "new" : "changed" });
   }
   return pending;

@@ -46,6 +46,9 @@ const USAGE = `usage: scripts/wiki <command> [args]
                                             /view/…) for a projects-relative path, no host;
                                             a leading projects/ is stripped
   pending <p> [--only <path>]...            {pending: [{path, hash, status}]}; --only repeats
+          [--rewrite]                       --rewrite also returns ledgered unchanged --only
+                                            paths (status changed) to re-ingest them; needs
+                                            --only, else exit 1 {error}
   record <p> <path> <hash>                  {ok: true}
   lock take|release <p> --session <id>      {held, takenOver[, busy]} (release adds released;
                                             busy: guard still busy, nothing decided — retry)
@@ -142,7 +145,7 @@ class UnknownCommand extends Error {}
 type Parsed = { positional: string[]; flags: Map<string, string[]> };
 
 /** Flags that take no value: present → `"true"`. */
-const SWITCHES = new Set(["keep"]);
+const SWITCHES = new Set(["keep", "rewrite"]);
 
 /**
  * `--flag value` and `--flag=value`; a flag without a value is an error. Repeats are kept in order.
@@ -267,10 +270,12 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
       return ok({ link: panelLink(path.replace(/^projects\//, "")) });
     }
     case "pending": {
-      const [p] = only(parsed, 1, "pending <p> [--only <path>]...", ["only"]);
+      const [p] = only(parsed, 1, "pending <p> [--only <path>]... [--rewrite]", ["only", "rewrite"]);
       const dir = projectDir(workspaceRoot, p);
       const onlyPaths = parsed.flags.get("only");
-      return ok({ pending: pendingRecords(dir, onlyPaths === undefined ? {} : { only: onlyPaths }) });
+      const rewrite = parsed.flags.has("rewrite");
+      if (rewrite && onlyPaths === undefined) throw new CliError("--rewrite needs --only");
+      return ok({ pending: pendingRecords(dir, onlyPaths === undefined ? {} : { only: onlyPaths, rewrite }) });
     }
     case "record": {
       const [p, path, hash] = only(parsed, 3, "record <p> <path> <hash>");

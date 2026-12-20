@@ -318,6 +318,21 @@ describe("wiki cli", () => {
     ]);
   });
 
+  it("rewrite requires only", async () => {
+    const note = "notes/2026-10-01_1000_kickoff.md";
+    const hash = (await cli(["pending", "demo", "--only", note])).json.pending[0].hash;
+    expect((await cli(["record", "demo", note, hash])).code).toBe(0);
+    expect((await cli(["pending", "demo", "--only", note])).json).toEqual({ pending: [] });
+    expect(await cli(["pending", "demo", "--only", note, "--rewrite"])).toMatchObject({
+      code: 0,
+      json: { pending: [{ path: note, hash, status: "changed" }] },
+    });
+
+    const res = await cli(["pending", "demo", "--rewrite"]);
+    expect(res.code).toBe(1);
+    expect(res.json).toEqual({ error: "--rewrite needs --only" });
+  });
+
   it("rejects a repeated single-value flag instead of keeping the last", async () => {
     const res = await cli(["project", "--name", "demo", "--name", "other"]);
     expect(res.code).toBe(1);
