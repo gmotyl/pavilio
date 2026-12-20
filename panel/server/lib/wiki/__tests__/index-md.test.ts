@@ -180,4 +180,21 @@ describe("buildIndex", () => {
     expect(existsSync(join(wikiDir, "questions/index.md"))).toBe(true);
     expect(read("index.md")).not.toContain("notes/index");
   });
+
+  it("buildIndex applies records blocks", () => {
+    seed();
+    write(
+      "sources/notes/2026-10-19-a.md",
+      page({ type: "source", title: "Kickoff", description: "First meeting", record: '"notes/2026-10-19_10-00-00_kickoff.md"' }),
+    );
+    write("concepts/speech.md", page({ type: "concept", title: "Speech", sources: '["wiki/sources/notes/2026-10-19-a.md"]' }, "# Speech\n"));
+
+    expect(buildIndex(wikiDir)).toMatchObject({ ok: true });
+
+    expect(read("concepts/speech.md")).toContain("- 2026-10-19 — [[notes/2026-10-19_10-00-00_kickoff|Kickoff]]");
+    expect(read("sources/notes/2026-10-19-a.md")).toContain("- [[wiki/concepts/speech|Speech]]");
+    const before = ["concepts/speech.md", "sources/notes/2026-10-19-a.md"].map(read);
+    buildIndex(wikiDir);
+    expect(["concepts/speech.md", "sources/notes/2026-10-19-a.md"].map(read)).toEqual(before);
+  });
 });

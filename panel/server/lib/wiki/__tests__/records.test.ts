@@ -1,0 +1,197 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "fs";
+import { tmpdir } from "os";
+import { join, dirname } from "path";
+
+import { applyRecordsBlocks, RECORDS_END, RECORDS_START } from "../records";
+
+let wikiDir = "";
+
+function write(rel: string, text: string) {
+  const abs = join(wikiDir, rel);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, text);
+}
+
+const read = (rel: string) => readFileSync(join(wikiDir, rel), "utf8");
+
+function page(fm: Record<string, string>, body = "") {
+  const lines = Object.entries(fm).map(([k, v]) => `${k}: ${v}`);
+  return `---\n${lines.join("\n")}\n---\n${body}`;
+}
+
+/** The generated block of a page, or null when it has none. */
+function block(rel: string): string | null {
+  const text = read(rel);
+  const start = text.indexOf(RECORDS_START);
+  if (start === -1) return null;
+  return text.slice(start, text.indexOf(RECORDS_END) + RECORDS_END.length);
+}
+
+const listLines = (text: string | null) => (text ?? "").split("\n").filter((l) => l.startsWith("- "));
+
+function noteSource(slug: string, record: string, title: string, extra: Record<string, string> = {}) {
+  write(`sources/${slug}.md`, page({ type: "source", title: JSON.stringify(title), record: JSON.stringify(record), ...extra }, `# ${title}\n\nFrom [[${record.replace(/\.md$/, "")}]]\n`));
+}
+
+beforeEach(() => {
+  wikiDir = mkdtempSync(join(tmpdir(), "wiki-records-"));
+});
+
+afterEach(() => {
+  rmSync(wikiDir, { recursive: true, force: true });
+});
+
+describe("applyRecordsBlocks", () => {
+  it("knowledge page lists records newest first", () => {
+    noteSource("note-a", "notes/2026-11-03_10-00-00_kickoff.md", "Kickoff");
+    noteSource("note-b", "notes/2026-12-01_15-01-50_side_menu.md", "Side Menu Ownership");
+    noteSource("note-c", "notes/2026-11-26_09-00-00_wallet.md", "Wallet entry point");
+    write(
+      "entities/jane-doe.md",
+      page(
+        {
+          type: "entity",
+          sources: JSON.stringify(["wiki/sources/note-a.md", "wiki/sources/note-b.md", "wiki/sources/note-c.md"]),
+        },
+        "# Jane Doe\n\nPM.\n",
+      ),
+    );
+
+    const result = applyRecordsBlocks(wikiDir);
+
+    expect(result.changed).toContain("entities/jane-doe.md");
+    const text = read("entities/jane-doe.md");
+    expect(text.trimEnd().endsWith(RECORDS_END)).toBe(true);
+    expect(block("entities/jane-doe.md")).toContain("## Records");
+    expect(listLines(block("entities/jane-doe.md"))).toEqual([
+      "- 2026-12-01 — [[notes/2026-12-01_15-01-50_side_menu|Side Menu Ownership]]",
+      "- 2026-11-26 — [[notes/2026-11-26_09-00-00_wallet|Wallet entry point]]",
+      "- 2026-11-03 — [[notes/2026-11-03_10-00-00_kickoff|Kickoff]]",
+    ]);
+    expect(block("entities/jane-doe.md")).not.toContain("### Related answers");
+  });
+
+  it("outside material links its original url", () => {
+    write(
+      "sources/article-edge.md",
+      page({
+        type: "source",
+        title: '"Edge TTS limits"',
+        created: "2026-10-05",
+        raw: '"wiki/raw/article-edge.md"',
+        url: '"https://example.com/edge"',
+      }),
+    );
+    write("sources/snippet-x.md", page({ type: "source", title: '"A snippet"', created: "2026-10-07", raw: '"wiki/raw/snippet-x.md"' }));
+    write(
+      "concepts/speech.md",
+      page({ type: "concept", sources: JSON.stringify(["wiki/sources/article-edge.md", "wiki/sources/snippet-x.md"]) }, "# Speech\n"),
+    );
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/speech.md"))).toEqual([
+      "- 2026-10-07 — [[wiki/raw/snippet-x|A snippet]]",
+      "- 2026-10-05 — [Edge TTS limits](https://example.com/edge)",
+    ]);
+  });
+
+  it("duplicate records are listed once", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    noteSource("note-a2", "notes/2026-11-03_kickoff.md", "Kickoff again");
+    write(
+      "concepts/x.md",
+      page({ type: "concept", sources: JSON.stringify(["wiki/sources/note-a.md", "wiki/sources/note-a2.md"]) }, "# X\n"),
+    );
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/x.md"))).toHaveLength(1);
+  });
+
+  it("related answers list linking notes and questions", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    write("concepts/side-menu.md", page({ type: "concept", sources: '["wiki/sources/note-a.md"]' }, "# Side menu\n"));
+    write("concepts/other.md", page({ type: "concept", sources: '["wiki/sources/note-a.md"]' }, "# Other\n"));
+    write("notes/side-menu.md", page({ type: "note", title: '"Side menu notes"' }, "See [[wiki/concepts/side-menu]].\n"));
+    write(
+      "questions/2026-12-05-side-menu-owner.md",
+      page({ type: "question" }, "# Who owns the side menu?\n\n## Cited\n- [[wiki/concepts/side-menu|Side menu]]\n"),
+    );
+    // A source page linking the concept is not an answer.
+    write("sources/note-b.md", page({ type: "source", record: '"notes/2026-11-04_b.md"' }, "[[wiki/concepts/side-menu]]\n"));
+
+    applyRecordsBlocks(wikiDir);
+
+    const text = block("concepts/side-menu.md")!;
+    const answers = text.slice(text.indexOf("### Related answers"));
+    expect(text).toContain("### Related answers");
+    expect(listLines(answers)).toEqual([
+      "- [[wiki/notes/side-menu|Side menu notes]]",
+      "- [[wiki/questions/2026-12-05-side-menu-owner|Who owns the side menu?]]",
+    ]);
+    expect(block("concepts/other.md")).not.toContain("### Related answers");
+  });
+
+  it("source page gets cited-by below knowledge backlinks", () => {
+    write(
+      "sources/note-x.md",
+      page({ type: "source", title: '"Note X"', record: '"notes/2026-11-03_x.md"' }, "# Note X\n\nBody.\n\n## Knowledge\n- [[knowledge:wiki/entities/edge-tts]]\n"),
+    );
+    write("concepts/zeta.md", page({ type: "concept", title: '"Zeta"', sources: '["wiki/sources/note-x.md"]' }, "# Zeta\n"));
+    write("concepts/alpha.md", page({ type: "concept", title: '"Alpha"', sources: '["wiki/sources/note-x.md"]' }, "# Alpha\n"));
+
+    applyRecordsBlocks(wikiDir);
+
+    const text = read("sources/note-x.md");
+    expect(text.indexOf("## Knowledge")).toBeGreaterThan(-1);
+    expect(text.indexOf(RECORDS_START)).toBeGreaterThan(text.indexOf("- [[knowledge:wiki/entities/edge-tts]]"));
+    expect(block("sources/note-x.md")).toContain("## Cited by");
+    expect(listLines(block("sources/note-x.md"))).toEqual(["- [[wiki/concepts/alpha|Alpha]]", "- [[wiki/concepts/zeta|Zeta]]"]);
+    expect(text.trimEnd().endsWith(RECORDS_END)).toBe(true);
+  });
+
+  it("empty list removes the block", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    write("concepts/x.md", page({ type: "concept", sources: '["wiki/sources/note-a.md"]' }, "# X\n\nBody.\n"));
+    write("concepts/lonely.md", page({ type: "concept" }, "# Lonely\n"));
+    applyRecordsBlocks(wikiDir);
+    expect(block("concepts/x.md")).not.toBeNull();
+    expect(block("sources/note-a.md")).not.toBeNull();
+    expect(block("concepts/lonely.md")).toBeNull();
+
+    // The concept drops its only source: both blocks go away.
+    write("concepts/x.md", read("concepts/x.md").replace('sources: ["wiki/sources/note-a.md"]', "sources: []"));
+    const result = applyRecordsBlocks(wikiDir);
+
+    expect(result.changed.sort()).toEqual(["concepts/x.md", "sources/note-a.md"]);
+    expect(block("concepts/x.md")).toBeNull();
+    expect(block("sources/note-a.md")).toBeNull();
+    expect(read("concepts/x.md").endsWith("Body.\n")).toBe(true);
+  });
+
+  it("rerun is idempotent", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    write("concepts/side-menu.md", page({ type: "concept", sources: '["wiki/sources/note-a.md"]' }, "# Side menu\n"));
+    write("notes/side-menu.md", page({ type: "note" }, "# Side menu notes\n\n[[wiki/concepts/side-menu]]\n"));
+    applyRecordsBlocks(wikiDir);
+    const files = ["concepts/side-menu.md", "sources/note-a.md", "notes/side-menu.md"];
+    const first = files.map(read);
+
+    expect(applyRecordsBlocks(wikiDir).changed).toEqual([]);
+    expect(files.map(read)).toEqual(first);
+  });
+
+  it("source page without record or raw is skipped", () => {
+    write("sources/broken.md", page({ type: "source", title: '"Broken"', created: "2026-10-01" }, "# Broken\n"));
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    write(
+      "concepts/x.md",
+      page({ type: "concept", sources: JSON.stringify(["wiki/sources/broken.md", "wiki/sources/note-a.md", "wiki/sources/missing.md"]) }, "# X\n"),
+    );
+
+    expect(() => applyRecordsBlocks(wikiDir)).not.toThrow();
+    expect(listLines(block("concepts/x.md"))).toEqual(["- 2026-11-03 — [[notes/2026-11-03_kickoff|Kickoff]]"]);
+  });
+});
