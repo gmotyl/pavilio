@@ -411,6 +411,26 @@ describe("harvest", () => {
     expect(harvestStatus(root, new Date(2026, 9, 22))).toEqual({ lastRun: "2026-10-25", daysAgo: 0, waiting: 0, waitingGroup: 0 });
   });
 
+  it("harvest status reads a titled harvest heading", () => {
+    write("projects/knowledge/PROJECT.md", "---\nkind: knowledge\n---\n");
+    write(
+      "projects/knowledge/wiki/log.md",
+      "# Log\n\n## [2026-12-01] harvest\n- picked: a\n\n## 2026-12-20 10:00 harvest (manual) | SSE backpressure\n- picked: b\n",
+    );
+    expect(harvestStatus(root, new Date(2026, 11, 22))).toEqual({ lastRun: "2026-12-20", daysAgo: 2, waiting: 0, waitingGroup: 0 });
+  });
+
+  it("titled ingest heading is not a harvest", () => {
+    write("projects/knowledge/PROJECT.md", "---\nkind: knowledge\n---\n");
+    write(
+      "projects/knowledge/wiki/log.md",
+      "# Log\n\n## [2026-12-01] harvest\n- picked: a\n\n" +
+        "## 2026-12-20 10:00 ingest (explicit) | harvest backlog\n- sources: x\n\n" +
+        "## 2026-12-21 08:00 ingest (checkpoint) | Harvest notes +2\n- sources: y\n",
+    );
+    expect(harvestStatus(root, new Date(2026, 11, 22))).toEqual({ lastRun: "2026-12-01", daysAgo: 21, waiting: 0, waitingGroup: 0 });
+  });
+
   it("knowledgeTargets maps ungrouped and grouped knowledge projects", () => {
     write("projects/knowledge/PROJECT.md", "---\nkind: knowledge\n---\n");
     expect(knowledgeTargets(root)).toEqual({ global: "knowledge", groups: {} });

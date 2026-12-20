@@ -349,7 +349,11 @@ export function addBacklink(
   return { added: true };
 }
 
-/** `## [2026-10-12] harvest` (also `## 2026-10-12 14:05 harvest`) → the date. */
+/**
+ * `## [2026-10-12] harvest` (also `## 2026-10-12 14:05 harvest (manual) | <title>`) → the date.
+ * Anchored on the prefix, so a ` | <title>` suffix is ignored and an ingest heading whose title
+ * mentions "harvest" never matches.
+ */
 const HARVEST_ENTRY = /^##\s+\[?(\d{4}-\d{2}-\d{2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?\]?\s+harvest\b/;
 
 /** Calendar days between two `YYYY-MM-DD` dates. */
