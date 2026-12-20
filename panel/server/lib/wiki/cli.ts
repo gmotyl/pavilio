@@ -6,6 +6,7 @@ import { parseAtlassianUrl } from "./atlassian-url";
 import { pageBacklog } from "./backlog";
 import { cloneRepo } from "./clone-repo";
 import { readWikiConfig, type WikiConfig } from "./config";
+import { listContradictions, removeContradiction } from "./contradictions";
 import { preferencesFileFor } from "../../config";
 import { fetchArticle } from "./fetch-article";
 import { fetchYoutube, UvMissingError, type Runner } from "./fetch-youtube";
@@ -89,6 +90,11 @@ const USAGE = `usage: scripts/wiki <command> [args]
   harvest-status                            {lastRun, daysAgo, waiting, waitingGroup}: newest harvest
                                             entry in knowledge/wiki/log.md (null = never),
                                             candidates waiting, of which from ## Group candidates
+  contradictions <p>                        {count, items: [{id, date, text}]}: the bullets under
+                                            ## Contradictions of wiki/open-questions.md (none or
+                                            no file → count 0); id = hash of the bullet line
+  contradictions <p> --remove <id>          {removed}: drop that bullet with its indented
+                                            sub-lines; an unknown id is {removed:false}
   targets                                   {global, groups: {<group>: <project>}}: the harvest
                                             targets — non-archived kind: knowledge projects, keyed
                                             by group: (none → global) | exit 1 {error} when ambiguous
@@ -377,6 +383,12 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
       ]);
       projectDir(workspaceRoot, p);
       return ok({ ...addBacklink(workspaceRoot, p, page, target, { keep: flag("keep") === "true" }) });
+    }
+    case "contradictions": {
+      const [p] = only(parsed, 1, "contradictions <p> [--remove <id>]", ["remove"]);
+      const dir = projectDir(workspaceRoot, p);
+      const id = flag("remove");
+      return ok(id === undefined ? { ...listContradictions(dir) } : { ...removeContradiction(dir, id) });
     }
     case "targets": {
       only(parsed, 0, "no arguments");

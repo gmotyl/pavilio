@@ -284,6 +284,26 @@ describe("wiki cli", () => {
     expect(status).toMatchObject({ code: 0, json: { lastRun: null, daysAgo: null, waiting: 1, waitingGroup: 0 } });
   });
 
+  it("cli contradictions prints count json", async () => {
+    expect(await cli(["contradictions", "demo"])).toMatchObject({ code: 0, json: { count: 0, items: [] } });
+    write(
+      "wiki/open-questions.md",
+      "## Gaps\n- g\n\n## Contradictions\n- 2026-12-01 — [[wiki/concepts/x]] says A, [[wiki/sources/y]] says B. (ingest)\n  - detail\n- 2026-12-02 — two\n",
+    );
+    const listed = await cli(["contradictions", "demo"]);
+    expect(listed).toMatchObject({ code: 0, json: { count: 2 } });
+    expect(listed.json.items[1]).toMatchObject({ date: "2026-12-02", text: "two" });
+
+    const removed = await cli(["contradictions", "demo", "--remove", listed.json.items[0].id]);
+    expect(removed).toMatchObject({ code: 0, json: { removed: true } });
+    expect(readFileSync(join(project, "wiki/open-questions.md"), "utf8")).toBe(
+      "## Gaps\n- g\n\n## Contradictions\n- 2026-12-02 — two\n",
+    );
+    expect(await cli(["contradictions", "demo", "--remove", "nope"])).toMatchObject({ code: 0, json: { removed: false } });
+    expect((await cli(["contradictions"])).code).toBe(1);
+    expect((await cli(["contradictions", "missing"])).code).toBe(1);
+  });
+
   it("pending takes --only more than once", async () => {
     write("notes/2026-10-02_1000_retro.md", "# retro\n");
     const res = await cli([
