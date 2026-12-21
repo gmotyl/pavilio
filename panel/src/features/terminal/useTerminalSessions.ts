@@ -126,7 +126,7 @@ export function nextProjectName(
  * The accepted edge: a session renamed by hand to exactly `pavilio-9` re-enters
  * the set, and its title starts showing again.
  */
-export function isAutoName(session: SessionMeta): boolean {
+export function isAutoName(session: Pick<SessionMeta, "name" | "project">): boolean {
   return new RegExp(`^${escapeForRegExp(session.project)}-\\d+$`).test(
     session.name,
   );
@@ -138,7 +138,7 @@ export function isAutoName(session: SessionMeta): boolean {
  * process inside the terminal publishes — including a title that arrives after
  * the rename.
  */
-export function sessionLabel(session: SessionMeta): string {
+export function sessionLabel(session: Pick<SessionMeta, "name" | "project" | "title">): string {
   return isAutoName(session) ? session.title ?? session.name : session.name;
 }
 

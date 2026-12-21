@@ -25,6 +25,7 @@ import type { LayoutPreset, TileLayout } from "./tileLayout";
 import type { LayoutCommitKind } from "./orderingReducer";
 import type { GridSpeech } from "../speech/types";
 import { TerminalFullscreenLayer } from "./TerminalFullscreenLayer";
+import { RestoreSessionsDialog } from "./RestoreSessionsDialog";
 import type { TerminalFullscreen } from "./useTerminalFullscreen";
 import { useCloseFocusedShortcut } from "./useCloseFocusedShortcut";
 import { attentionFilterKeep, attentionFilterWaveIds } from "./attentionFilter";
@@ -450,6 +451,8 @@ export function TerminalsSurface({
           />
         )}
       </div>
+      {/* Every terminal view hosts it; the dialog itself lets only one of them show it. */}
+      <RestoreSessionsDialog />
     </TerminalFullscreenLayer>
   );
 }
