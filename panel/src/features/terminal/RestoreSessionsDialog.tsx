@@ -2,19 +2,14 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, SquareTerminal } from "lucide-react";
+import type { RestoreResult } from "../../../server/lib/session-restore";
 import type { SnapshotSession } from "../../../server/lib/session-snapshot";
 import { apiGet, apiPost, statusMessage } from "../../lib/api/client";
 import { queryClient } from "../../lib/query/queryClient";
 import { alerts } from "../alerts/store";
 import { refreshSessions, terminalSessionsQuery } from "./sessionStore";
 import { useProjectColors } from "./useProjectColors";
-import { sessionLabel, type SessionMeta } from "./useTerminalSessions";
-
-/** `POST /api/terminal/restore` answer. */
-interface RestoreResult {
-  sessions: SessionMeta[];
-  skipped: { id: string; reason: string }[];
-}
+import { sessionLabel } from "./useTerminalSessions";
 
 /**
  * Every terminal view mounts the dialog, and several can be mounted at once (a project's
@@ -52,6 +47,71 @@ function useIsDialogOwner(): boolean {
   return useSyncExternalStore(subscribeClaims, currentOwner, currentOwner) === token;
 }
 
+/**
+ * The offer is a once-per-page-load thing, shared by every instance (so a handover keeps it):
+ * `checked` — the first loaded session list has been looked at, so `/restorable` is asked at
+ * most once and only if that list was empty; `offer` — its answer; `dismissed` — Cancel, a
+ * successful Restore, or sessions going live ended the offer for this page load.
+ */
+interface OfferState {
+  checked: boolean;
+  offer: SnapshotSession[] | null;
+  dismissed: boolean;
+}
+
+const INITIAL_OFFER: OfferState = { checked: false, offer: null, dismissed: false };
+let offerState: OfferState = INITIAL_OFFER;
+/** Bumped by the test reset so a `/restorable` answer from a previous "page" is dropped. */
+let offerGeneration = 0;
+const offerListeners = new Set<() => void>();
+
+function setOfferState(patch: Partial<OfferState>): void {
+  offerState = { ...offerState, ...patch };
+  for (const l of [...offerListeners]) l();
+}
+
+function subscribeOffer(l: () => void): () => void {
+  offerListeners.add(l);
+  return () => {
+    offerListeners.delete(l);
+  };
+}
+
+const getOfferState = () => offerState;
+
+/** Ends the offer for this page load, in every instance. */
+function dismissOffer(): void {
+  setOfferState({ dismissed: true });
+}
+
+/** Looks at the first loaded session list once: asks for the snapshot only if it is empty. */
+function checkFirstList(live: readonly unknown[]): void {
+  if (offerState.checked) return;
+  if (live.length > 0) {
+    setOfferState({ checked: true, dismissed: true });
+    return;
+  }
+  setOfferState({ checked: true });
+  const generation = offerGeneration;
+  // Not tied to the asking instance: a handover mid-request still gets the answer.
+  apiGet<{ sessions?: unknown }>("/api/terminal/restorable")
+    .then((answer) => {
+      if (generation !== offerGeneration) return;
+      const sessions = Array.isArray(answer?.sessions) ? (answer.sessions as SnapshotSession[]) : [];
+      setOfferState({ offer: sessions });
+    })
+    .catch((err: unknown) => {
+      if (generation === offerGeneration) console.warn("[terminal] restorable sessions fetch failed:", err);
+    });
+}
+
+/** Test-only: what a page reload does — forget the check, the offer and the dismissal. */
+export function __resetRestoreDialogForTests(): void {
+  offerGeneration += 1;
+  offerState = INITIAL_OFFER;
+  for (const l of [...offerListeners]) l();
+}
+
 const BTN =
   "px-3 py-1.5 rounded-md border text-[13px] cursor-pointer focus-visible:outline-2 " +
   "focus-visible:outline-(--accent) focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
@@ -66,10 +126,12 @@ function skippedLine(skipped: RestoreResult["skipped"], offered: SnapshotSession
 }
 
 /**
- * Offers the sessions of the last run on a bare panel: shown once the session list has loaded
- * empty and the server's snapshot holds at least one session. Every row starts checked;
- * Restore recreates the checked ones, Cancel closes it for as long as this view stays mounted
- * (a refresh with still no sessions offers it again).
+ * Offers the sessions of the last run on a bare panel, once per page load: only when the first
+ * session list this page loads is empty and the server's snapshot holds at least one session.
+ * A list that turns empty later (the last terminal closed) never asks. Every row starts checked;
+ * Restore recreates the checked ones. Cancel, a successful Restore, or sessions going live while
+ * it is open end the offer for the page load in every terminal view; only a page reload offers
+ * it again.
  *
  * It only reads the session list's cache, never fetches it: the store every terminal view
  * subscribes to owns that request. Same modal shape as `CloseTaskDialog`: portalled, Escape
@@ -78,55 +140,48 @@ function skippedLine(skipped: RestoreResult["skipped"], offered: SnapshotSession
 export function RestoreSessionsDialog() {
   const owner = useIsDialogOwner();
   const { data: live, isSuccess } = useQuery({ ...terminalSessionsQuery, enabled: false }, queryClient);
-  const bare = isSuccess && live.length === 0;
-  const [dismissed, setDismissed] = useState(false);
-  const [offer, setOffer] = useState<SnapshotSession[] | null>(null);
-  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  const { checked: listChecked, offer, dismissed } = useSyncExternalStore(subscribeOffer, getOfferState, getOfferState);
+  // Rows the user unticked: every row starts checked, here and after a handover.
+  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const bare = isSuccess && live.length === 0;
 
   useEffect(() => {
-    if (!owner || !bare || dismissed) return;
-    const controller = new AbortController();
-    apiGet<{ sessions?: unknown }>("/api/terminal/restorable", { signal: controller.signal })
-      .then((answer) => {
-        const sessions = Array.isArray(answer?.sessions) ? (answer.sessions as SnapshotSession[]) : [];
-        setOffer(sessions);
-        setChecked(new Set(sessions.map((s) => s.id)));
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) console.warn("[terminal] restorable sessions fetch failed:", err);
-      });
-    return () => {
-      controller.abort();
-      // A list that turned live and empty again must be asked anew, never offered from memory.
-      setOffer(null);
-    };
-  }, [owner, bare, dismissed]);
+    if (owner && isSuccess && !listChecked) checkFirstList(live);
+  }, [owner, isSuccess, live, listChecked]);
+
+  // Sessions went live while the offer stood: it is stale, never show it again.
+  useEffect(() => {
+    if (owner && isSuccess && !bare && offer !== null && !dismissed) dismissOffer();
+  }, [owner, isSuccess, bare, offer, dismissed]);
 
   const open = owner && bare && !dismissed && offer !== null && offer.length > 0;
   if (!open) return null;
 
-  const cancel = () => setDismissed(true);
+  const checked: ReadonlySet<string> = new Set(offer.filter((s) => !unchecked.has(s.id)).map((s) => s.id));
 
   const restore = async () => {
     const ids = offer.filter((s) => checked.has(s.id)).map((s) => s.id);
-    if (ids.length === 0 || busy) return;
+    if (ids.length === 0 || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       const result = await apiPost<RestoreResult>("/api/terminal/restore", { ids });
       if (result?.skipped?.length) alerts.warning(skippedLine(result.skipped, offer));
-      setDismissed(true);
+      dismissOffer();
       // The terminal-sessions frame brings the new list too; this does not wait for it.
       void refreshSessions();
     } catch (err) {
       alerts.error("Restoring sessions failed", { detail: statusMessage(err) });
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   const toggle = (id: string) =>
-    setChecked((prev) => {
+    setUnchecked((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -139,7 +194,7 @@ export function RestoreSessionsDialog() {
       checked={checked}
       busy={busy}
       onToggle={toggle}
-      onCancel={cancel}
+      onCancel={dismissOffer}
       onRestore={() => void restore()}
     />
   );

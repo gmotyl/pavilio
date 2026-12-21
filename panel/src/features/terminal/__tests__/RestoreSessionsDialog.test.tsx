@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SnapshotSession } from "../../../../server/lib/session-snapshot";
 import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
-import { RestoreSessionsDialog } from "../RestoreSessionsDialog";
-import { __resetSessionStoreForTests, subscribeSessions } from "../sessionStore";
+import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreSessionsDialog";
+import { __resetSessionStoreForTests, refreshSessions, subscribeSessions } from "../sessionStore";
 import type { SessionMeta } from "../useTerminalSessions";
 
 // The store's realtime dependency, stubbed so no socket is opened.
@@ -54,10 +54,15 @@ let restoreAnswer: { sessions: SessionMeta[]; skipped: { id: string; reason: str
 const json = (body: unknown, status = 200) =>
   ({ ok: true, status, json: () => Promise.resolve(body) }) as unknown as Response;
 
+/** While set, the restore POST answers only once it resolves. */
+let restoreGate: Promise<void> | null = null;
+
 const fetchMock = vi.fn((url: string, init?: RequestInit) => {
   if (url === "/api/terminal/sessions") return Promise.resolve(json(liveSessions));
   if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: restorable }));
-  if (url === "/api/terminal/restore" && init?.method === "POST") return Promise.resolve(json(restoreAnswer, 201));
+  if (url === "/api/terminal/restore" && init?.method === "POST") {
+    return (restoreGate ?? Promise.resolve()).then(() => json(restoreAnswer, 201));
+  }
   return Promise.reject(new Error(`unexpected fetch ${url}`));
 });
 
@@ -76,11 +81,22 @@ beforeEach(() => {
   liveSessions = [];
   restorable = snapshot;
   restoreAnswer = { sessions: [], skipped: [] };
+  restoreGate = null;
   __resetAlertsForTests();
 });
 
+/** What a page reload does to the module state: the next load is a fresh page. */
+function reloadPage(): void {
+  __resetSessionStoreForTests();
+  __resetRestoreDialogForTests();
+}
+
+/** Lets a would-be request (or its answer) land before asserting it did not. */
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
 afterEach(() => {
   __resetSessionStoreForTests();
+  __resetRestoreDialogForTests();
   vi.unstubAllGlobals();
 });
 
@@ -135,11 +151,71 @@ describe("RestoreSessionsDialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(posts()).toHaveLength(0);
 
-    // A remount (a refresh) with still no sessions offers it again.
+    // A page reload with still no sessions offers it again.
     first.unmount();
+    reloadPage();
+    await loadSessionList();
     render(<RestoreSessionsDialog />);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(posts()).toHaveLength(0);
+  });
+
+  it("cancel holds across terminal views", async () => {
+    await loadSessionList();
+    const first = render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    first.unmount();
+    // Another terminal view (or the same one, navigated back to) mounts it again.
+    render(<RestoreSessionsDialog />);
+
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
+  it("escape closes without a request", async () => {
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await settle();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("closing the last session does not re-offer it", async () => {
+    liveSessions = [live("x")];
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await settle();
+
+    // The last terminal closes: the list turns empty while the snapshot still names it.
+    liveSessions = [];
+    await act(() => refreshSessions());
+
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+  });
+
+  it("an open dialog closes when sessions go live", async () => {
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    liveSessions = [live("x")];
+    await act(() => refreshSessions());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // A stale offer is never shown again, nor asked for anew, once the list is bare again.
+    liveSessions = [];
+    await act(() => refreshSessions());
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
   });
 
   it("restore posts only checked ids", async () => {
@@ -188,6 +264,48 @@ describe("RestoreSessionsDialog", () => {
     expect(toast!.title).toContain("work-2");
     expect(toast!.title).toContain("run-as user not found: greg-ip");
     expect(toast!.title).not.toContain("\n");
+  });
+
+  it("two skipped sessions are reported on one line", async () => {
+    restoreAnswer = {
+      sessions: [],
+      skipped: [
+        { id: "a", reason: "cwd missing" },
+        { id: "b", reason: "run-as user not found: greg-ip" },
+      ],
+    };
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(getAlertsSnapshot()).toHaveLength(1));
+    const [toast] = getAlertsSnapshot();
+    expect(toast!.title).toBe(
+      "Not restored: Fix the restore dialog (cwd missing), work-2 (run-as user not found: greg-ip)",
+    );
+  });
+
+  it("restore is disabled while the request is in flight", async () => {
+    let release!: () => void;
+    restoreGate = new Promise<void>((r) => {
+      release = r;
+    });
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    const restore = screen.getByRole("button", { name: "Restore" });
+    fireEvent.click(restore);
+    fireEvent.click(restore);
+    await waitFor(() => expect(restore).toBeDisabled());
+    fireEvent.click(restore);
+    expect(posts()).toHaveLength(1);
+
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toHaveLength(1);
   });
 
   it("shows one dialog when several terminal views mount it", async () => {
