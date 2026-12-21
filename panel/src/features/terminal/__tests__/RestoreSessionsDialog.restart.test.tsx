@@ -321,7 +321,7 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
   });
 
-  it("a failed restorable request does not hold the layout", async () => {
+  it("a transient restorable failure holds the layout until a retry settles the offer", async () => {
     liveSessions = [live("a"), live("b")];
     render(<RestoreSessionsDialog />);
     const { result } = renderHook(() => useTerminalSessions("pavilio"));
@@ -329,18 +329,45 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a", "b"]));
     expect(isRestorePending()).toBe(false);
 
-    // The panel restarts bare and cannot say what it had: nothing to offer, nothing to keep.
+    // The panel restarts bare and cannot say yet what it had: that says nothing, keep the layout.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     restorableFails = true;
     liveSessions = [];
     await publishReconnect();
     await waitFor(() => expect(calls("/api/terminal/restorable")).toHaveLength(1));
+    await settle();
     expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
+    expect(isRestorePending()).toBe(true);
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a", "b"]);
 
+    // The retry answers: the snapshot is confirmed empty, so nothing comes back and it prunes.
+    restorableFails = false;
+    restorable = [];
+    await waitFor(() => expect(calls("/api/terminal/restorable")).toHaveLength(2), { timeout: 3000 });
+    warn.mockRestore();
     await waitFor(() => expect(isRestorePending()).toBe(false));
     await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a restorable request that keeps failing releases the layout once the retries run out", async () => {
+    liveSessions = [live("a"), live("b")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b"]));
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a", "b"]));
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    restorableFails = true;
+    liveSessions = [];
+    await publishReconnect();
+    await waitFor(() => expect(isRestorePending()).toBe(false), { timeout: 4000 });
+    warn.mockRestore();
+    expect(calls("/api/terminal/restorable")).toHaveLength(3);
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(calls("/api/terminal/restorable")).toHaveLength(3);
   });
 
   it("a restore whose refresh fails keeps the layout until a list holds the restored sessions", async () => {

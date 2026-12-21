@@ -142,7 +142,21 @@ function checkFirstList(live: readonly unknown[]): void {
     return;
   }
   setOfferState({ checked: true });
-  const generation = offerGeneration;
+  askRestorable(offerGeneration, 1);
+}
+
+/** How many times `/restorable` is asked before a failure counts as "nothing to offer". */
+const RESTORABLE_ATTEMPTS = 3;
+/** Delay before the first retry; doubled for each one after it. */
+const RESTORABLE_RETRY_MS = 300;
+let restorableRetry: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Asks for the snapshot. A failure says nothing about what the last run had, so the offer stays
+ * unknown (and the grids keep their ids) while it is retried with backoff; only once the
+ * attempts run out does it settle as empty, so a failing endpoint cannot hold the layout forever.
+ */
+function askRestorable(generation: number, attempt: number): void {
   // Not tied to the asking instance: a handover mid-request still gets the answer.
   apiGet<{ sessions?: unknown }>("/api/terminal/restorable")
     .then((answer) => {
@@ -153,9 +167,23 @@ function checkFirstList(live: readonly unknown[]): void {
     .catch((err: unknown) => {
       if (generation !== offerGeneration) return;
       console.warn("[terminal] restorable sessions fetch failed:", err);
-      // Nothing to offer: settles the pending restore so the grids prune again.
-      setOfferState({ offer: [] });
+      // Sessions went live meanwhile: the offer is over, nothing left to ask.
+      if (offerState.dismissed) return;
+      if (attempt >= RESTORABLE_ATTEMPTS) {
+        // Nothing to offer: settles the pending restore so the grids prune again.
+        setOfferState({ offer: [] });
+        return;
+      }
+      restorableRetry = setTimeout(() => {
+        restorableRetry = null;
+        if (generation === offerGeneration && !offerState.dismissed) askRestorable(generation, attempt + 1);
+      }, RESTORABLE_RETRY_MS * 2 ** (attempt - 1));
     });
+}
+
+function cancelRestorableRetry(): void {
+  if (restorableRetry !== null) clearTimeout(restorableRetry);
+  restorableRetry = null;
 }
 
 /**
@@ -189,6 +217,7 @@ function armOffer(): void {
   const stopRealtime = subscribeRealtime((frame) => {
     if (frame.type !== REALTIME_RECONNECT_FRAME.type) return;
     offerGeneration += 1;
+    cancelRestorableRetry();
     const query = queryClient.getQueryCache().find({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
     staleFirstLoad =
       query && query.state.data === undefined && query.state.fetchStatus !== "idle" ? query.promise : undefined;
@@ -237,6 +266,7 @@ export function __resetRestoreDialogForTests(): void {
   stopWatching?.();
   stopWatching = null;
   staleFirstLoad = undefined;
+  cancelRestorableRetry();
   offerGeneration += 1;
   offerState = { ...INITIAL_OFFER, generation: offerGeneration };
   publishPending();
