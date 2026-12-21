@@ -140,7 +140,7 @@ describe("session restore", () => {
 
   it("unsafe conversation id restores a plain shell", () => {
     // Re-validated at type time: a snapshot edited on disk must not reach the shell.
-    for (const conversationId of ["", "a b", "x;rm -rf /", "$(id)", "a\nb", "'q'"]) {
+    for (const conversationId of ["", "a b", "x;rm -rf /", "$(id)", "a\nb", "'q'", "-x", "--flag"]) {
       expect(resumeCommand({ kind: "claude", conversationId, cwd: "/srv" })).toBeNull()
     }
     for (const cwd of ["relative", "/srv/a\nrm -rf ~", "/srv/a\rb", "/srv/\0x", "/srv/\x1b[2J"]) {

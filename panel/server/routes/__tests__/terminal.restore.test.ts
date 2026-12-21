@@ -7,6 +7,19 @@ import { configMock, makeApp } from "../../test-kit"
 
 vi.mock("../../config", () => configMock(() => join(tmpdir(), "projects")))
 
+// Fictional account, so a restored run-as session goes through the wrapped spawn path.
+const RUN_AS_USER = "pavilio-runas-target"
+vi.mock("../../lib/os-users", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/os-users")>()
+  return {
+    ...actual,
+    listOsUsers: () => [
+      { username: RUN_AS_USER, homeDir: "/home/pavilio-runas-target", shell: "/bin/bash", uid: 64001, gid: 64002 },
+    ],
+    hasGitBindMount: () => true,
+  }
+})
+
 const realtime = vi.hoisted(() => ({ broadcast: vi.fn() }))
 vi.mock("../../watcher", () => ({ broadcast: realtime.broadcast }))
 
@@ -135,6 +148,35 @@ describe("restore routes", () => {
     expect(again.status).toBe(201)
     expect(again.body.sessions).toEqual([])
     expect(again.body.skipped).toEqual([{ id: ID_A, reason: expect.stringMatching(/already live/) }])
+  })
+
+  it("restore with null and malformed snapshot entries does not 500", async () => {
+    writeFileSync(
+      snapshotPath(),
+      JSON.stringify({ version: 1, savedAt: "x", sessions: [null, { id: 7 }, "junk", saved[1]] }),
+    )
+    const restorable = await request(app()).get("/api/terminal/restorable")
+    expect(restorable.status).toBe(200)
+    expect(restorable.body).toEqual({ sessions: [saved[1]] })
+
+    const res = await request(app())
+      .post("/api/terminal/restore")
+      .send({ ids: [ID_A, ID_B] })
+    expect(res.status).toBe(201)
+    expect(res.body.sessions.map((s: { id: string }) => s.id)).toEqual([ID_B])
+    expect(res.body.skipped).toEqual([{ id: ID_A, reason: expect.stringMatching(/not in the snapshot/) }])
+  })
+
+  it("restore carries runAsUser onto the restored session", async () => {
+    writeFileSync(
+      snapshotPath(),
+      JSON.stringify({ version: 1, savedAt: "x", sessions: [{ ...saved[1], runAsUser: RUN_AS_USER }] }),
+    )
+    const res = await request(app()).post("/api/terminal/restore").send({ ids: [ID_B] })
+    expect(res.status).toBe(201)
+    expect(res.body.skipped).toEqual([])
+    expect(res.body.sessions[0]).toMatchObject({ id: ID_B, runAsUser: RUN_AS_USER })
+    expect(listSessions().find((s) => s.id === ID_B)).toMatchObject({ runAsUser: RUN_AS_USER })
   })
 
   it("restore rejects a malformed body", async () => {

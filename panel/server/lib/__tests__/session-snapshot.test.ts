@@ -237,4 +237,51 @@ describe("session snapshot", () => {
     writeFileSync(snapshotPath(), JSON.stringify({ version: 1, savedAt: "x", sessions: [] }))
     expect(readSnapshot()).toEqual({ version: 1, savedAt: "x", sessions: [] })
   })
+
+  it("readSnapshot drops null and malformed entries", () => {
+    const valid = {
+      id: "3f2b8c1e-4d5a-4b6c-8e9f-0a1b2c3d4e5f",
+      name: "contoso-1",
+      project: "contoso",
+      cwd: "/srv/repo",
+      createdAt: "2026-12-20T10:00:00.000Z",
+      title: "building",
+      todo: { project: "contoso", taskId: "t-1" },
+      runAsUser: "someone",
+      agent: { kind: "claude", conversationId: "conv-1", cwd: "/srv/repo" },
+    }
+    const minimal = { id: "m", name: "n", project: "p", cwd: "/c", createdAt: "t" }
+    writeFileSync(
+      snapshotPath(),
+      JSON.stringify({
+        version: 1,
+        savedAt: "x",
+        sessions: [
+          null,
+          valid,
+          "junk",
+          { ...minimal, id: 42 },
+          { name: "no-id", project: "p", cwd: "/c", createdAt: "t" },
+          { ...minimal, todo: { project: "p" } },
+          { ...minimal, runAsUser: 7 },
+          { ...minimal, title: null },
+          minimal,
+        ],
+      }),
+    )
+    expect(readSnapshot()?.sessions).toEqual([valid, minimal])
+  })
+
+  it("readSnapshot keeps an entry but drops its invalid agent binding", () => {
+    const entry = { id: "m", name: "n", project: "p", cwd: "/c", createdAt: "t" }
+    writeFileSync(
+      snapshotPath(),
+      JSON.stringify({
+        version: 1,
+        savedAt: "x",
+        sessions: [{ ...entry, agent: { kind: "claude", conversationId: "--flag", cwd: "/srv" } }],
+      }),
+    )
+    expect(readSnapshot()?.sessions).toEqual([entry])
+  })
 })

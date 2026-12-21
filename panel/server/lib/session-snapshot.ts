@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentBinding } from "../../shared/api/terminal.js";
+import { z } from "zod";
+import { agentBindingBody, type AgentBinding } from "../../shared/api/terminal.js";
 
 /**
  * Session snapshot: the on-disk copy of the live terminal session list this
@@ -29,6 +30,32 @@ export interface SessionSnapshot {
   version: 1;
   savedAt: string;
   sessions: SnapshotSession[];
+}
+
+/**
+ * One saved entry as read back from disk, minus `agent` (validated on its own
+ * so a bad binding costs only the resume, not the session). Unknown keys are
+ * stripped.
+ */
+const snapshotEntry = z.object({
+  id: z.string(),
+  name: z.string(),
+  project: z.string(),
+  cwd: z.string(),
+  createdAt: z.string(),
+  title: z.string().optional(),
+  todo: z.object({ project: z.string(), taskId: z.string() }).optional(),
+  runAsUser: z.string().optional(),
+});
+
+/** A valid entry, or `null`; an invalid agent binding is dropped from an otherwise valid entry. */
+function parseEntry(raw: unknown): SnapshotSession | null {
+  const entry = snapshotEntry.safeParse(raw);
+  if (!entry.success) return null;
+  const agentRaw = (raw as { agent?: unknown }).agent;
+  if (agentRaw === undefined) return entry.data;
+  const agent = agentBindingBody.safeParse(agentRaw);
+  return agent.success ? { ...entry.data, agent: agent.data } : entry.data;
 }
 
 const DEFAULT_PORT = 3010;
@@ -101,7 +128,10 @@ function writeNow(): void {
   }
 }
 
-/** The saved snapshot, or `null` when missing, unparsable or of an unknown version. */
+/**
+ * The saved snapshot, or `null` when missing, unparsable or of an unknown
+ * version. Malformed entries are dropped; the rest are returned.
+ */
 export function readSnapshot(): SessionSnapshot | null {
   let raw: string;
   try {
@@ -112,7 +142,11 @@ export function readSnapshot(): SessionSnapshot | null {
   try {
     const parsed = JSON.parse(raw) as Partial<SessionSnapshot> | null;
     if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.sessions)) return null;
-    return parsed as SessionSnapshot;
+    // A hand-edited or truncated file must not reach restore or the client.
+    const sessions = (parsed.sessions as unknown[])
+      .map(parseEntry)
+      .filter((s): s is SnapshotSession => s !== null);
+    return { ...parsed, sessions } as SessionSnapshot;
   } catch (err) {
     console.warn("[session-snapshot] unparsable snapshot:", err);
     return null;

@@ -1,5 +1,9 @@
 import { userInfo } from "node:os";
-import type { AgentBinding } from "../../shared/api/terminal.js";
+import {
+  CONVERSATION_ID_MAX,
+  CONVERSATION_ID_RE,
+  type AgentBinding,
+} from "../../shared/api/terminal.js";
 import { isDirectoryOnThisMachine } from "./discovery";
 import { listOsUsers } from "./os-users";
 import { readSnapshot, type SnapshotSession } from "./session-snapshot";
@@ -19,7 +23,6 @@ import {
 /** How long a silent shell gets before the resume command is typed anyway. */
 export const RESUME_FALLBACK_MS = { owner: 2000, runAs: 5000 } as const;
 
-const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 const ABSOLUTE_PATH_RE = /^(\/|[A-Za-z]:[\\/])/;
 // C0 controls and DEL: a newline or CR would end the typed line early.
 // eslint-disable-next-line no-control-regex
@@ -37,7 +40,13 @@ function shellQuote(value: string): string {
  */
 export function resumeCommand(agent: AgentBinding): string | null {
   const { kind, conversationId, cwd } = agent ?? ({} as AgentBinding);
-  if (typeof conversationId !== "string" || !CONVERSATION_ID_RE.test(conversationId)) return null;
+  if (
+    typeof conversationId !== "string" ||
+    conversationId.length > CONVERSATION_ID_MAX ||
+    !CONVERSATION_ID_RE.test(conversationId)
+  ) {
+    return null;
+  }
   if (typeof cwd !== "string" || !ABSOLUTE_PATH_RE.test(cwd) || CONTROL_CHAR_RE.test(cwd)) {
     return null;
   }

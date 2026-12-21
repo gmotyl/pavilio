@@ -134,6 +134,18 @@ describe("terminal-manager restore fields", () => {
     for (const conversationId of ["", "a b", "x;rm -rf /", "$(id)", "a/b", "a\nb", "'q'"]) {
       expect(agentBindingBody.safeParse({ ...ok, conversationId }).success).toBe(false)
     }
+    // A leading '-' would be read as an option by the agent CLI.
+    for (const conversationId of ["-x", "--flag", "_x", "a".repeat(201)]) {
+      expect(agentBindingBody.safeParse({ ...ok, conversationId }).success).toBe(false)
+    }
+    // Real id formats: Claude / codex UUIDs, opencode `ses_...`.
+    for (const conversationId of [
+      "3f2b8c1e-4d5a-4b6c-8e9f-0a1b2c3d4e5f",
+      "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b",
+      "ses_4f1a2b3c4d5eAbCdEfGhIjKl",
+    ]) {
+      expect(agentBindingBody.safeParse({ ...ok, conversationId }).success).toBe(true)
+    }
     expect(agentBindingBody.safeParse({ ...ok, cwd: "relative/dir" }).success).toBe(false)
     expect(agentBindingBody.safeParse({ ...ok, kind: "gemini" }).success).toBe(false)
   })
