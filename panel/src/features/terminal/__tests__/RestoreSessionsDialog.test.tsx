@@ -6,14 +6,26 @@ import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreS
 import { __resetSessionStoreForTests, refreshSessions, subscribeSessions } from "../sessionStore";
 import type { SessionMeta } from "../useTerminalSessions";
 
-// The store's realtime dependency, stubbed so no socket is opened.
+// The realtime channel, stubbed so no socket is opened; `emit` plays a frame to every subscriber.
+const realtime = vi.hoisted(() => ({ listeners: new Set<(frame: { type: string }) => void>() }));
 vi.mock("../../realtime/channel", async () => {
   const actual = await vi.importActual<typeof import("../../realtime/channel")>("../../realtime/channel");
   return {
     REALTIME_RECONNECT_FRAME: actual.REALTIME_RECONNECT_FRAME,
-    subscribeRealtime: () => () => {},
+    subscribeRealtime: (listener: (frame: { type: string }) => void) => {
+      realtime.listeners.add(listener);
+      return () => {
+        realtime.listeners.delete(listener);
+      };
+    },
   };
 });
+
+/** What the channel publishes once its socket is back after the panel restarted. */
+const emitReconnect = () =>
+  act(() => {
+    for (const listener of [...realtime.listeners]) listener({ type: "realtime-reconnect" });
+  });
 
 const live = (id: string): SessionMeta => ({
   id,
@@ -57,8 +69,11 @@ const json = (body: unknown, status = 200) =>
 /** While set, the restore POST answers only once it resolves. */
 let restoreGate: Promise<void> | null = null;
 
+/** While set, the session list GET answers only once it resolves (with the list as it is then). */
+let sessionsGate: Promise<void> | null = null;
+
 const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-  if (url === "/api/terminal/sessions") return Promise.resolve(json(liveSessions));
+  if (url === "/api/terminal/sessions") return (sessionsGate ?? Promise.resolve()).then(() => json(liveSessions));
   if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: restorable }));
   if (url === "/api/terminal/restore" && init?.method === "POST") {
     return (restoreGate ?? Promise.resolve()).then(() => json(restoreAnswer, 201));
@@ -82,6 +97,7 @@ beforeEach(() => {
   restorable = snapshot;
   restoreAnswer = { sessions: [], skipped: [] };
   restoreGate = null;
+  sessionsGate = null;
   __resetAlertsForTests();
 });
 
@@ -321,5 +337,86 @@ describe("RestoreSessionsDialog", () => {
     // The view that showed it goes away: the other one takes over.
     first.unmount();
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("a reconnect after a restart offers it once", async () => {
+    liveSessions = [live("x")];
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await settle();
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+
+    // The panel restarts: the open tab's socket comes back and the list it refetches is bare.
+    liveSessions = [];
+    await emitReconnect();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // A later list change without a reconnect does not offer it again.
+    await act(() => refreshSessions());
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
+  it("a reconnect with live sessions does not offer it", async () => {
+    liveSessions = [live("x")];
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await settle();
+
+    const listGets = calls("/api/terminal/sessions").length;
+    await emitReconnect();
+    await waitFor(() => expect(calls("/api/terminal/sessions").length).toBeGreaterThan(listGets));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+  });
+
+  it("the stale list is not examined after a reconnect", async () => {
+    liveSessions = [live("x")];
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await settle();
+
+    // The refetched list is held back: the cache still holds the pre-restart list meanwhile.
+    let release!: () => void;
+    sessionsGate = new Promise<void>((r) => {
+      release = r;
+    });
+    liveSessions = [];
+    await emitReconnect();
+    // Renders while only the stale list is cached must not settle the re-armed check.
+    await settle();
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+
+    await act(async () => release());
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
+  it("a double click sends one restore", async () => {
+    let release!: () => void;
+    restoreGate = new Promise<void>((r) => {
+      release = r;
+    });
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    // Two native clicks in one tick, outside act: React has not re-rendered (nor disabled the
+    // button) between them, so only the in-flight ref can stop the second one.
+    const restore = screen.getByRole("button", { name: "Restore" });
+    restore.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    restore.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await waitFor(() => expect(restore).toBeDisabled());
+    expect(posts()).toHaveLength(1);
+
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toHaveLength(1);
   });
 });

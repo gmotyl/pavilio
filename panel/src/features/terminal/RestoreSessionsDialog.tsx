@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
+import { matchQuery, useQuery } from "@tanstack/react-query";
 import { Bot, SquareTerminal } from "lucide-react";
 import type { RestoreResult } from "../../../server/lib/session-restore";
 import type { SnapshotSession } from "../../../server/lib/session-snapshot";
 import { apiGet, apiPost, statusMessage } from "../../lib/api/client";
+import { TERMINAL_SESSIONS_KEY } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
 import { alerts } from "../alerts/store";
+import { REALTIME_RECONNECT_FRAME, subscribeRealtime } from "../realtime/channel";
 import { refreshSessions, terminalSessionsQuery } from "./sessionStore";
 import { useProjectColors } from "./useProjectColors";
 import { sessionLabel } from "./useTerminalSessions";
@@ -51,17 +53,23 @@ function useIsDialogOwner(): boolean {
  * The offer is a once-per-page-load thing, shared by every instance (so a handover keeps it):
  * `checked` — the first loaded session list has been looked at, so `/restorable` is asked at
  * most once and only if that list was empty; `offer` — its answer; `dismissed` — Cancel, a
- * successful Restore, or sessions going live ended the offer for this page load.
+ * successful Restore, or sessions going live ended the offer for this page load;
+ * `awaitingFresh` — a reconnect re-armed the check and the cached list predates it, so the
+ * check waits for the next fetched list.
+ *
+ * A panel restart does not reload an open page, only its socket reconnects, so a reconnect
+ * counts as a new "page load" for the offer: it starts over on the list fetched after it.
  */
 interface OfferState {
   checked: boolean;
   offer: SnapshotSession[] | null;
   dismissed: boolean;
+  awaitingFresh: boolean;
 }
 
-const INITIAL_OFFER: OfferState = { checked: false, offer: null, dismissed: false };
+const INITIAL_OFFER: OfferState = { checked: false, offer: null, dismissed: false, awaitingFresh: false };
 let offerState: OfferState = INITIAL_OFFER;
-/** Bumped by the test reset so a `/restorable` answer from a previous "page" is dropped. */
+/** Bumped on every re-arm so a `/restorable` answer from before it is dropped. */
 let offerGeneration = 0;
 const offerListeners = new Set<() => void>();
 
@@ -105,8 +113,40 @@ function checkFirstList(live: readonly unknown[]): void {
     });
 }
 
+/**
+ * The realtime reconnect re-arms the one-time check; the next successful fetch of the session
+ * list releases it. Gated on the query cache's `success` event rather than on `dataUpdatedAt`:
+ * a timestamp taken at the reconnect can equal the stale list's in the same millisecond.
+ *
+ * Accepted side effect: the frame cannot tell a panel restart from a network blip, so a blip
+ * while the panel is bare after a Cancel offers it once more. Telling them apart would need a
+ * server boot id in the frame.
+ */
+let stopWatching: (() => void) | null = null;
+
+function watchReconnects(): void {
+  if (stopWatching) return;
+  const stopRealtime = subscribeRealtime((frame) => {
+    if (frame.type !== REALTIME_RECONNECT_FRAME.type) return;
+    offerGeneration += 1;
+    setOfferState({ ...INITIAL_OFFER, awaitingFresh: true });
+  });
+  const stopCache = queryClient.getQueryCache().subscribe((event) => {
+    if (!offerState.awaitingFresh || event.type !== "updated" || event.action.type !== "success") return;
+    if (matchQuery({ queryKey: TERMINAL_SESSIONS_KEY, exact: true }, event.query)) {
+      setOfferState({ awaitingFresh: false });
+    }
+  });
+  stopWatching = () => {
+    stopRealtime();
+    stopCache();
+  };
+}
+
 /** Test-only: what a page reload does — forget the check, the offer and the dismissal. */
 export function __resetRestoreDialogForTests(): void {
+  stopWatching?.();
+  stopWatching = null;
   offerGeneration += 1;
   offerState = INITIAL_OFFER;
   for (const l of [...offerListeners]) l();
@@ -128,7 +168,9 @@ function skippedLine(skipped: RestoreResult["skipped"], offered: SnapshotSession
 /**
  * Offers the sessions of the last run on a bare panel, once per page load: only when the first
  * session list this page loads is empty and the server's snapshot holds at least one session.
- * A list that turns empty later (the last terminal closed) never asks. Every row starts checked;
+ * A list that turns empty later (the last terminal closed) never asks. A realtime reconnect
+ * (the panel restarted under an open page) counts as a new page load: the first list fetched
+ * after it is examined the same way. Every row starts checked;
  * Restore recreates the checked ones. Cancel, a successful Restore, or sessions going live while
  * it is open end the offer for the page load in every terminal view; only a page reload offers
  * it again.
@@ -140,7 +182,12 @@ function skippedLine(skipped: RestoreResult["skipped"], offered: SnapshotSession
 export function RestoreSessionsDialog() {
   const owner = useIsDialogOwner();
   const { data: live, isSuccess } = useQuery({ ...terminalSessionsQuery, enabled: false }, queryClient);
-  const { checked: listChecked, offer, dismissed } = useSyncExternalStore(subscribeOffer, getOfferState, getOfferState);
+  const {
+    checked: listChecked,
+    offer,
+    dismissed,
+    awaitingFresh,
+  } = useSyncExternalStore(subscribeOffer, getOfferState, getOfferState);
   // Rows the user unticked: every row starts checked, here and after a handover.
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
@@ -148,8 +195,12 @@ export function RestoreSessionsDialog() {
   const bare = isSuccess && live.length === 0;
 
   useEffect(() => {
-    if (owner && isSuccess && !listChecked) checkFirstList(live);
-  }, [owner, isSuccess, live, listChecked]);
+    if (owner) watchReconnects();
+  }, [owner]);
+
+  useEffect(() => {
+    if (owner && isSuccess && !listChecked && !awaitingFresh) checkFirstList(live);
+  }, [owner, isSuccess, live, listChecked, awaitingFresh]);
 
   // Sessions went live while the offer stood: it is stale, never show it again.
   useEffect(() => {
