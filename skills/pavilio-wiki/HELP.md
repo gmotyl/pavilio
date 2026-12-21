@@ -11,7 +11,7 @@ https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f
 
 - **Raw** — the records themselves: meeting notes, memos, ADRs, progress files, archived changes,
   plus snapshots of outside material in `wiki/raw/` (articles, YouTube transcripts, Confluence,
-  Jira, quoted snippets, cloned repos). Never rewritten by the wiki.
+  Jira, quoted snippets, cloned repos). Written once; snapshots and clones may be refreshed.
 - **Wiki pages** — `sources/` (one page per record), `entities/` (people, services,
   repositories, organisations), `concepts/` (ideas, techniques, processes), `repos/` (code),
   `overview.md`, `questions/`, `notes/`, `open-questions.md` and `log.md`.
@@ -48,7 +48,8 @@ read from the source page's kind:
 - **High-trust** — meeting notes, memos, ADRs, your own files and quoted snippets (resolution
   snippets too). **One** mention is enough, and the writer keeps everything durable: every named
   person and topic, every decision with its reason, every action item with its owner.
-- **Ordinary** — progress files, archived changes, articles, YouTube, Confluence, Jira, repos.
+- **Ordinary** — progress files, archived changes, context snapshots, articles, YouTube,
+  Confluence, Jira, repos.
   It takes **two** different sources, and the writer keeps only the main points.
 
 Questions and notes never count: they are built from the wiki, so the wiki cannot confirm itself.

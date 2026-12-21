@@ -65,7 +65,9 @@ is optional, and only its `## Archived Projects` rows are refused.
   harvest, or `/pavilio-wiki knowledge ingest <input>…` to ingest into the knowledge project.
 - The bare verb `help` (alone, or after a project) → **Help** (§ 8). A quoted question containing
   the word (`"how does the help mode work?"`) is still a query.
-- `resolve` → **Resolve** (§ 7).
+- The bare verb `resolve` (alone, or after a project) → **Resolve** (§ 7). Like `help` and
+  `ingest`, it counts only as the first remaining word with nothing after it; a question that
+  contains it (`"how do we resolve the relay timeout?"`) is a query.
 - First remaining word is `ingest` → **Ingest**; `ingest --discuss <input>` → discussed ingest
   (§ 4 → Discussed ingest). Only this verb ingests: paths and URLs inside a question are question
   text.
@@ -142,6 +144,10 @@ before taking the lock or fetching anything. Otherwise the run is the normal seq
 one stop after step 3 (Route): the main agent reads the raw file or record whole, shows 3–5
 takeaways and asks ONE question (`pavilio-ask`): what to emphasise or drop. The answer goes to
 that `source_writer` as `emphasis` (`agents/source_writer.md`); everything after is unchanged.
+The lock is held while waiting for the answer, so on the answer first re-run `scripts/wiki lock
+take <p> --session <id>` with the same session id: on your own lock it refreshes the timestamp and
+answers `held: true`; `held: false` means the wait passed 15 minutes and another session took the
+stale lock over — say so and stop without writing (no release: the lock is no longer yours).
 
 ### Atlassian fetch
 
@@ -519,19 +525,33 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
    (`scripts/wiki panel-link`), then
    A) the first claim holds, B) the second claim holds, C) both, scoped — tell me how, D) skip.
 4. On an answer (A–C):
+   - re-check the lock first — the wait for the answer may have outlasted it: `scripts/wiki lock
+     take <p> --session <id>` with the same session id. On your own lock it refreshes the
+     timestamp and answers `held: true`; `held: false` means the wait passed 15 minutes and
+     another session took the stale lock over — say so and stop without writing anything (no
+     release: the lock is no longer yours);
    - write `wiki/raw/snippet-<YYYY-MM-DD>-resolve-<slug>.md` verbatim: the item text, the answer
-     and the date (`<slug>` from the page the item is about);
-   - ordinary project → ingest it as § 4 does for an in-project raw file (`scripts/wiki pending <p>
-     --only wiki/raw/<file>`), under the lock already held (skip § 4 steps 2, 12 and 13 — the
-     commit is below): it is high-trust, so its source page qualifies on its own, and
-     `page_writer` runs for the pages the item names, stating what holds now. A `kind: knowledge`
-     wiki (no source pages) → one `page_writer` in knowledge-wiki mode per page the item names,
-     with the answer as one claim whose origin is the snippet;
-   - `scripts/wiki contradictions <p> --remove <id>`;
+     and the date (`<slug>` = the slug of the first knowledge page linked in the item);
+   - remove the item now, before any ingest — the nested ingest may append a link to the item,
+     which changes its id: `scripts/wiki contradictions <p> --remove <id>` and check `removed:
+     true`. `removed: false` → re-run `scripts/wiki contradictions <p>`, find the item by its text
+     and remove that id; not found → report it, keep the snippet, release, stop;
+   - ordinary project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki
+     pending <p> --only wiki/raw/<file>`), under the lock already held (skip § 4 steps 2, 12 and
+     13 — the commit is below): it is high-trust, so its source page qualifies on its own, and
+     `page_writer` runs for the pages the item names, stating what holds now. This nested ingest
+     also writes its normal `ingest` log entry and ledger record — intended, next to the `resolve`
+     entry below. A `kind: knowledge` wiki (no source pages) → one `page_writer` in knowledge-wiki
+     mode per page the item names, with the answer as one claim whose origin is the snippet
+     (`agents/page_writer.md § Knowledge-wiki mode`); then record the snippet in the ledger so a
+     later catch-up ingest does not take it again: `scripts/wiki pending <p> --only
+     wiki/raw/<file>` gives its `hash`, then `scripts/wiki record <p> wiki/raw/<file> <hash>`
+     (project-relative path);
    - the `resolve` log entry (`PAGES.md § log.md`), `scripts/wiki index <p>` (exit 1 → no commit,
      report, release, stop), commit `projects/<p>/wiki` as `<p>: wiki resolve <slug>`.
    D) leaves the item and writes nothing for it. Then the next item.
-5. Release the lock at the end, also on every early stop after step 2.
+5. Release the lock at the end, also on every early stop after step 2 — except after a re-check
+   answered `held: false`.
 
 ## 8. Help
 

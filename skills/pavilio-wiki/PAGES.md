@@ -87,8 +87,8 @@ Every entity and concept page ends with a records block that `scripts/wiki index
 wholesale on each run; `page_writer` drops it when it rewrites the page, and nobody edits it.
 
 - `## Records` — one line per record behind the page's `sources:`, newest first, deduped by
-  record: `- <date> — <link>`. Date = the `YYYY-MM-DD` filename prefix of `record:` (else of
-  `raw:`), else the source page's `created`; an undated source prints `- <link>`. Link title = the
+  record: `- <date> — <link>`. Date = the `YYYY-MM-DD` filename prefix of `record:`; if there is no
+  `record:`, of `raw:`; else the source page's `created`; an undated source prints `- <link>`. Link title = the
   source page's title. The link goes to the workspace record (`record:`); a source page with only
   `raw:` links the original `url` as a markdown link when it has one, else the raw file; a
   `repos/<repo>/` page links itself. A source with neither `record:` nor `raw:` is skipped, and so
