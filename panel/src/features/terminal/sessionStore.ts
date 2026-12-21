@@ -1,18 +1,73 @@
+import { QueryObserver } from "@tanstack/react-query";
+import { queryClient } from "../../lib/query/queryClient";
 import { REALTIME_RECONNECT_FRAME, subscribeRealtime } from "../realtime/channel";
 import type { SessionMeta } from "./useTerminalSessions";
 
 const ENDPOINT = "/api/terminal/sessions";
-const POLL_MS = 8000;
+
+/** The one cache key of the tab-wide session list. */
+export const TERMINAL_SESSIONS_KEY = ["terminal-sessions"] as const;
+
+/** Realtime frame the server broadcasts whenever the session list changes. */
+export const TERMINAL_SESSIONS_FRAME = "terminal-sessions";
+
+/**
+ * Safety net only: every change to the list is pushed as a `terminal-sessions`
+ * frame, so this catches nothing but a frame lost without a reconnect.
+ */
+const SAFETY_REFETCH_MS = 60_000;
 
 type Listener = (sessions: SessionMeta[]) => void;
+
+/**
+ * GET the list. Failures throw so the query keeps its last good data; each is
+ * logged here once, because nothing else reports them.
+ */
+async function fetchSessionList(): Promise<SessionMeta[]> {
+  let next: unknown;
+  try {
+    const res = await fetch(ENDPOINT);
+    if (!res.ok) {
+      console.warn(`[terminal] session store got ${res.status} from server`);
+      throw new Error(`GET ${ENDPOINT} returned ${res.status}`);
+    }
+    next = await res.json();
+  } catch (err) {
+    if (!(err instanceof Error && err.message.startsWith(`GET ${ENDPOINT}`))) {
+      console.warn("[terminal] session store fetch failed:", err);
+    }
+    throw err;
+  }
+  // A non-array 200 (an error object, a wrapped `{ sessions }`) must never be
+  // cached: one tab-wide list means one bad response breaks every consumer's
+  // `sessions.map(...)` at once.
+  if (!Array.isArray(next)) {
+    console.warn("[terminal] session store got a non-array list from server");
+    throw new Error(`GET ${ENDPOINT} returned a non-array list`);
+  }
+  return next as SessionMeta[];
+}
+
+/**
+ * Push-fresh (never stale on its own: frames invalidate it) and not retried — the
+ * next frame or the safety refetch is the retry. Structural sharing keeps the
+ * previous array (and every unchanged session object) when a refetch returns an
+ * equal list, which is what lets consumers keying effects off `[sessions]` skip
+ * an unchanged republish.
+ */
+export const terminalSessionsQuery = {
+  queryKey: TERMINAL_SESSIONS_KEY,
+  queryFn: fetchSessionList,
+  staleTime: Infinity,
+  retry: false,
+} as const;
 
 const listeners = new Set<Listener>();
 
 let sessions: SessionMeta[] = [];
-let started = false;
-let poll: ReturnType<typeof setInterval> | null = null;
+let observer: QueryObserver<SessionMeta[], Error, SessionMeta[], SessionMeta[], typeof TERMINAL_SESSIONS_KEY> | null = null;
+let stopObserver: (() => void) | null = null;
 let stopRealtime: (() => void) | null = null;
-let loadGen = 0;
 
 function notify(listener: Listener): void {
   // Isolated: the store is tab-wide, so one broken consumer must not stop the
@@ -24,97 +79,43 @@ function notify(listener: Listener): void {
   }
 }
 
-/** By value: every payload carries a fresh `todo` object, so `===` would never hold. */
-function sameTodo(a: SessionMeta["todo"], b: SessionMeta["todo"]): boolean {
-  if (!a || !b) return a === b;
-  return a.project === b.project && a.taskId === b.taskId;
-}
-
 /**
- * Shallow per-field, because every `SessionMeta` field is a primitive except
- * `todo`, which is compared by value — and generic over the keys so a field
- * added later is compared too (a new object field must get its own case here).
+ * Publish whatever the cache holds now. Idempotent by reference: structural
+ * sharing hands back the very same array for an unchanged list, so both the
+ * observer and `refreshSessions` may call this without double-notifying.
  */
-function sameSession(a: SessionMeta, b: SessionMeta): boolean {
-  const keys = Object.keys(a) as (keyof SessionMeta)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) =>
-    key === "todo" ? sameTodo(a.todo, b.todo) : a[key] === b[key],
-  );
-}
-
-/**
- * The id sequence is the cheap gate — an add, a removal or a reorder is a
- * change and stops here. Past it the ids line up, so a changed field (a rename)
- * is the only thing left that can make this a different list.
- */
-function isUnchanged(next: SessionMeta[]): boolean {
-  if (next.length !== sessions.length) return false;
-  if (!next.every((s, i) => s.id === sessions[i].id)) return false;
-  return next.every((s, i) => sameSession(s, sessions[i]));
-}
-
-/**
- * An unchanged list keeps its array reference, so consumers keying effects off
- * `[sessions]` (per-session activity subscriptions, busy-tracker id lists) do
- * not re-derive everything every poll.
- */
-function publish(next: SessionMeta[]): void {
-  if (isUnchanged(next)) return;
+function publishFromCache(): void {
+  const next = queryClient.getQueryData<SessionMeta[]>(TERMINAL_SESSIONS_KEY);
+  if (!next || next === sessions) return;
+  // The first answer of an empty list is no change from the empty start.
+  if (next.length === 0 && sessions.length === 0) {
+    sessions = next;
+    return;
+  }
   sessions = next;
   // Copy first: a listener may unsubscribe while being notified.
   for (const listener of [...listeners]) notify(listener);
 }
 
-async function load(): Promise<void> {
-  // Overlapping loads are routine — a realtime frame or a refresh lands on top of
-  // the poll — and responses can come back out of order. Without this generation
-  // stamp the last request to *resolve* wins over the last one issued, so an older
-  // list silently overwrites a newer one for the whole tab.
-  const gen = ++loadGen;
-  let next: SessionMeta[];
-  try {
-    const res = await fetch(ENDPOINT);
-    if (!res.ok) {
-      console.warn(`[terminal] session store got ${res.status} from server`);
-      return; // keep what we have; the poll will try again
-    }
-    next = (await res.json()) as SessionMeta[];
-  } catch (err) {
-    console.warn("[terminal] session store fetch failed:", err);
-    return;
-  }
-  // A non-array 200 (an error object, a wrapped `{ sessions }`) does not throw
-  // on the way in: `.length` is undefined, which `isUnchanged` reads as "changed",
-  // so it would be published and every consumer's `sessions.map(...)` would break.
-  // One tab-wide store means one bad response reaches every surface at once.
-  if (!Array.isArray(next)) {
-    console.warn("[terminal] session store got a non-array list from server");
-    return; // keep what we have; the poll will try again
-  }
-  // Superseded by a later load, or fenced off by a reset.
-  if (gen !== loadGen) return;
-  publish(next);
-}
-
 /**
- * The list is tab-scoped, not subscriber-scoped: one fetch, one poll and one
- * realtime refetch serve every surface, and they keep running once the last
- * subscriber leaves so a returning one finds the list already warm.
+ * The list is tab-scoped, not subscriber-scoped: one query, one safety refetch
+ * and one realtime listener serve every surface, and they keep running once the
+ * last subscriber leaves so a returning one finds the list already warm.
  */
 function start(): void {
-  if (started) return;
-  started = true;
-  void load();
-  poll = setInterval(() => void load(), POLL_MS);
-  // Covers sessions created or killed elsewhere, plus whatever was missed
-  // while the socket was down.
+  if (observer) return;
+  observer = new QueryObserver(queryClient, {
+    ...terminalSessionsQuery,
+    refetchInterval: SAFETY_REFETCH_MS,
+  });
+  stopObserver = observer.subscribe(() => publishFromCache());
+  // Data a consumer already loaded before the store started.
+  publishFromCache();
   stopRealtime = subscribeRealtime((frame) => {
-    // A reconnect publishes two frames — the neutral one and the file-change
-    // one — and the file-change frame already carries the refetch. Skipping
-    // the neutral one keeps a reconnect at the single GET it has always been.
-    if (frame.type === REALTIME_RECONNECT_FRAME.type) return;
-    void load();
+    // Only a list change, or a reconnect (which may have swallowed one), can
+    // change the list; every other frame would be a wasted GET.
+    if (frame.type !== TERMINAL_SESSIONS_FRAME && frame.type !== REALTIME_RECONNECT_FRAME.type) return;
+    void queryClient.invalidateQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
   });
 }
 
@@ -122,7 +123,7 @@ function start(): void {
  * Start listening to the shared cross-project session list. Returns the
  * unsubscribe. The listener is called with the current list right away, because
  * a session list is state rather than an event — a late subscriber that waited
- * for the next poll would render an empty grid for up to 8s.
+ * for the next frame would render an empty grid until one arrived.
  */
 export function subscribeSessions(listener: Listener): () => void {
   listeners.add(listener);
@@ -139,40 +140,60 @@ export function sessionSubscriberCount(): number {
 }
 
 /**
- * The list as last fetched. This is the store's live array, handed out by
+ * The list as last fetched. This is the cache's live array, handed out by
  * reference on purpose — the stable identity is what lets consumers skip work on
- * an unchanged republish. Callers must treat it as frozen: an in-place `.sort()`
- * in ordering code would rewrite the stability gate's own baseline, so the store
- * would then compare the next payload against a list it never received and stop
- * publishing real changes. Copy before mutating.
+ * an unchanged republish. Callers must treat it as frozen: structural sharing
+ * diffs the next payload against it, so an in-place `.sort()` would corrupt the
+ * baseline. Copy before mutating.
  */
 export function getSessions(): SessionMeta[] {
   return sessions;
 }
 
 /**
- * Force a refetch; resolves once this load is done with. A load superseded by a
- * later one resolves without publishing — nothing is lost, because the load that
- * superseded it publishes in its place.
+ * The full list, for a consumer that filters it itself. `fresh: false` serves
+ * the cache (joining a GET already in flight); `fresh: true` issues a new GET,
+ * cancelling one in flight so the last request issued wins — a GET sent before
+ * a create must not answer for it. Rejects when the GET fails.
  */
-export function refreshSessions(): Promise<void> {
-  return load();
+export async function loadSessionList(fresh: boolean): Promise<SessionMeta[]> {
+  if (!fresh) return queryClient.fetchQuery(terminalSessionsQuery);
+  const cached = queryClient.getQueryCache().find({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
+  // Explicit, because a refetch with `cancelRefetch` still joins an in-flight
+  // *first* load rather than replacing it. Silent: the cancelled fetch's callers
+  // are handed this new request's answer instead of an error.
+  if (cached && cached.state.fetchStatus !== "idle") void cached.cancel({ silent: true });
+  return queryClient.fetchQuery({ ...terminalSessionsQuery, staleTime: 0 });
 }
 
 /**
- * Test-only teardown: clears the list, subscribers and the poll. The production
- * path never stops the store, so suites need this to avoid leaking one between
- * files.
+ * Force a refetch; resolves once subscribers have the result. A failed GET keeps
+ * the list as it was (already logged by the fetch).
+ */
+export async function refreshSessions(): Promise<void> {
+  try {
+    await loadSessionList(true);
+  } catch {
+    // Logged by the fetch; the previous list stays.
+  }
+  publishFromCache();
+}
+
+/**
+ * Test-only teardown: clears the list, subscribers, the safety refetch and the
+ * cached query. The production path never stops the store, so suites need this
+ * to avoid leaking one between files.
  */
 export function __resetSessionStoreForTests(): void {
-  // A fence, not just a clear: a load still in flight would otherwise land after
-  // the reset and republish into the cleared store, leaking one test into the next.
-  loadGen += 1;
-  started = false;
   sessions = [];
   listeners.clear();
-  if (poll) clearInterval(poll);
-  poll = null;
+  stopObserver?.();
+  stopObserver = null;
+  observer?.destroy();
+  observer = null;
   stopRealtime?.();
   stopRealtime = null;
+  // Removing the query cancels a GET still in flight, so its answer cannot land
+  // in the next test's cache.
+  queryClient.removeQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
 }

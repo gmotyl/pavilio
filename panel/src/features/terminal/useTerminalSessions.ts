@@ -4,6 +4,7 @@ import { clearPreference, readPreference, writePreference } from "../../preferen
 import { isPreferenceScope } from "../../preferences/types";
 import { destroyTerminal } from "./terminalInstances";
 import { useTerminalOrdering } from "./useTerminalOrdering";
+import { loadSessionList } from "./sessionStore";
 import type { TodoLink } from "../../../shared/api/terminal";
 
 export const TERMINAL_FOCUS_EVENT = "panel-terminal-focus";
@@ -182,42 +183,41 @@ export function useTerminalSessions(project: string) {
   const latestFetch = useRef(0);
   const listProject = useRef(project);
 
-  const fetchSessions = useCallback(async () => {
+  // `fresh: false` serves the shared cache (joining a GET already in flight, so
+  // every surface mounting together costs one request); `fresh: true` asks the
+  // server again, for a session this list has not seen yet.
+  const loadSessions = useCallback(async (fresh: boolean) => {
     const seq = ++latestFetch.current;
     const current = () => seq === latestFetch.current && listProject.current === project;
+    let data: SessionMeta[];
     try {
-      const res = await fetch("/api/terminal/sessions");
-      if (!current()) return;
-      if (!res.ok) {
-        console.warn(
-          `[terminal] GET /api/terminal/sessions returned ${res.status}`,
-        );
-        return;
-      }
-      const data: SessionMeta[] = await res.json();
-      if (!current()) return;
-      const filtered = data.filter((s) => s.project === project);
-      setSessions(filtered);
-      syncIds(filtered.map((s) => s.id));
-      // A pending focus is settled by the latest successful answer only: every
-      // pending mark starts a GET, so the latest one was sent after it. If that
-      // answer still lacks the session, the adopt effect may fall back. A
-      // failed GET says nothing about the session, so focus stays on the
-      // launched terminal until a later list settles it.
-      setPendingFocusId(null);
-    } catch (err) {
-      console.warn(`[terminal] fetch sessions failed:`, err);
+      data = await loadSessionList(fresh);
+    } catch {
+      // Logged by the store's fetch; a superseded load lands here too.
+      return;
     }
+    if (!current()) return;
+    const filtered = data.filter((s) => s.project === project);
+    setSessions(filtered);
+    syncIds(filtered.map((s) => s.id));
+    // A pending focus is settled by the latest successful answer only: every
+    // pending mark starts a GET, so the latest one was sent after it. If that
+    // answer still lacks the session, the adopt effect may fall back. A
+    // failed GET says nothing about the session, so focus stays on the
+    // launched terminal until a later list settles it.
+    setPendingFocusId(null);
   }, [project, syncIds]);
 
+  const fetchSessions = useCallback(() => loadSessions(true), [loadSessions]);
+
   useEffect(() => {
-    fetchSessions();
-    // A session moved to another project: this per-project list owns its own
-    // fetch (not the shared store), so it refetches on the move's signal.
+    void loadSessions(false);
+    // A session moved to another project: this per-project list reads the
+    // shared query on demand, so it asks again on the move's signal.
     const onMoved = () => void fetchSessions();
     window.addEventListener(SESSION_MOVED_EVENT, onMoved);
     return () => window.removeEventListener(SESSION_MOVED_EVENT, onMoved);
-  }, [fetchSessions]);
+  }, [loadSessions, fetchSessions]);
 
   // Adopt the session the surface actually shows when the stored focus cannot
   // name it. The focus key is only written by an explicit act — a sidebar row

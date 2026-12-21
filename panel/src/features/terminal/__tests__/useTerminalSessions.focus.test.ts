@@ -147,14 +147,14 @@ describe("useTerminalSessions — superseded session-list responses", () => {
     });
     await waitFor(() => expect(answers).toHaveLength(1));
 
+    // The list is shared across projects, so the switch joins the GET already in
+    // flight rather than sending its own; the answer is filtered for the project
+    // shown when it lands, never the one that asked.
     rerender({ project: "motyl" });
-    await waitFor(() => expect(answers).toHaveLength(2));
     const all = [...SESSIONS, session("m1", "motyl-1", "motyl")];
-    await act(async () => answers[1](all));
-    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["m1"]));
-
     await act(async () => answers[0](all));
-    expect(result.current.sessions.map((s) => s.id)).toEqual(["m1"]);
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["m1"]));
+    expect(answers).toHaveLength(1);
   });
 });
 
