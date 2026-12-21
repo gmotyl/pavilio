@@ -109,13 +109,19 @@ export function scheduleSnapshot(): void {
 }
 
 /**
- * Stops all further writes and deletes, and drops a pending one. Called by
- * the shutdown sweep, whose session closes must not empty the snapshot.
+ * Stops all further writes and deletes. Called by the shutdown sweep, whose
+ * session closes must not empty the snapshot. A write still pending (a change
+ * inside the debounce window) is flushed first, synchronously, so a clean
+ * stop keeps it; with nothing pending the file is left as it is.
  */
 export function freezeSnapshot(): void {
+  if (frozen) return;
+  if (timer) {
+    clearTimeout(timer);
+    timer = undefined;
+    writeNow();
+  }
   frozen = true;
-  if (timer) clearTimeout(timer);
-  timer = undefined;
 }
 
 function writeNow(): void {

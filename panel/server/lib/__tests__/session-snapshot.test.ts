@@ -194,18 +194,51 @@ describe("session snapshot", () => {
 
   it("shutdown sweep leaves the snapshot untouched", async () => {
     vi.useRealTimers()
-    const a = createSession(base)
     createSession(base)
-    // A change still inside the debounce window when shutdown starts.
+    createSession(base)
+    // Flushed before shutdown starts: nothing is pending.
     await new Promise((r) => setTimeout(r, 300))
     const before = readFileSync(snapshotPath(), "utf8")
-    updateSession(a.id, { name: "late-rename" })
+    const renamesBefore = fsCalls.renames.length
 
     await closeAllSessions({ hupToTermMs: null, termToKillMs: 10, afterKillMs: 10 })
     expect(listSessions()).toEqual([])
     await new Promise((r) => setTimeout(r, 300))
 
+    // Neither the sweep's exits nor the freeze itself rewrote the file.
     expect(readFileSync(snapshotPath(), "utf8")).toBe(before)
+    expect(fsCalls.renames.length).toBe(renamesBefore)
+  })
+
+  it("shutdown flushes a change still inside the debounce window", async () => {
+    vi.useRealTimers()
+    const a = createSession(base)
+    const b = createSession(base)
+    await new Promise((r) => setTimeout(r, 300))
+    // A rename and a bind inside the 250 ms window right before a clean stop.
+    updateSession(a.id, { name: "late-rename" })
+    setSessionAgent(b.id, { kind: "claude", conversationId: "conv-late", cwd: "/work" })
+
+    await closeAllSessions({ hupToTermMs: null, termToKillMs: 10, afterKillMs: 10 })
+    expect(listSessions()).toEqual([])
+    await new Promise((r) => setTimeout(r, 300))
+
+    // The pending change is on disk; the sweep's own exits are not recorded.
+    const saved = new Map((readSnapshot()?.sessions ?? []).map((s) => [s.id, s]))
+    expect([...saved.keys()].sort()).toEqual([a.id, b.id].sort())
+    expect(saved.get(a.id)?.name).toBe("late-rename")
+    expect(saved.get(b.id)?.agent).toEqual({ kind: "claude", conversationId: "conv-late", cwd: "/work" })
+  })
+
+  it("shutdown with no snapshot and nothing pending writes none", async () => {
+    vi.useRealTimers()
+    createSession(base)
+    await new Promise((r) => setTimeout(r, 300))
+    rmSync(snapshotPath())
+
+    await closeAllSessions({ hupToTermMs: null, termToKillMs: 10, afterKillMs: 10 })
+    await new Promise((r) => setTimeout(r, 300))
+    expect(existsSync(snapshotPath())).toBe(false)
   })
 
   it("write failure is logged and swallowed", () => {
