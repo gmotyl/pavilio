@@ -2,14 +2,17 @@ import { readFileSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 
 import { pageTitle } from "./index-md";
-import { walkWikiPages, type WikiPage } from "./pages";
-import { extractWikiLinks, wikiLinkKey } from "./wikilinks";
+import { resolveWikiLink } from "./links";
+import { parsePage, walkWikiPages, type WikiPage } from "./pages";
+import { extractWikiLinks, parseWikiLink, wikiLinkKey } from "./wikilinks";
 
 /**
  * Generated Records section (design D3 / D7), rewritten by `scripts/wiki index`.
  *
  * - Knowledge page (`entities/`, `concepts/`): `## Records` — one line per record behind its
- *   `sources:` (date, title, link), newest first, deduped; then `### Related answers` — the
+ *   `sources:` (date, title, link), newest first, deduped by project + record; a
+ *   `<project>:wiki/sources/…` entry (a harvested knowledge or group page) is read from that
+ *   project's wiki and its line links `[[<project>:…]]`; then `### Related answers` — the
  *   `notes/` and `questions/` pages whose body links it, when any.
  * - Source page (`sources/`): `## Cited by` — the knowledge pages whose `sources:` lists it,
  *   alphabetical by title.
@@ -41,14 +44,15 @@ const pageKey = (wikiRelPath: string) => `wiki/${wikiRelPath.replace(/\.md$/, ""
 const pageLink = (page: WikiPage) => `[[${pageKey(page.path)}|${pageTitle(page)}]]`;
 
 /**
- * A `sources:` entry as a wiki-relative path (`wiki/sources/a.md` → `sources/a.md`). Entries
- * pointing into another project (`<project>:…`) cannot be resolved here and yield null.
+ * A `sources:` entry (the `parseWikiLink` form, optionally bracketed) as its wiki-relative path
+ * (`wiki/sources/a.md` → `sources/a.md`) and, for a `<project>:` entry naming another project,
+ * that project (`origin`); the own project's prefix counts as local.
  */
-function sourcePath(entry: string): string | null {
-  let s = entry.trim().replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
-  if (!s || s.includes(":")) return null;
-  s = s.replace(/^wiki\//, "");
-  return s.endsWith(".md") ? s : `${s}.md`;
+function sourceRef(entry: string, project: string): { origin: string | null; path: string } | null {
+  const link = parseWikiLink(entry.trim().replace(/^\[\[|\]\]$/g, ""));
+  if (!link) return null;
+  const origin = link.project && link.project !== project ? link.project : null;
+  return { origin, path: `${link.target.replace(/^wiki\//, "")}.md` };
 }
 
 type RecordLine = { key: string; date: string; line: string };
@@ -56,24 +60,26 @@ type RecordLine = { key: string; date: string; line: string };
 /**
  * The Records line of one `sources:` page, or null when it has neither `record:` nor `raw:`. A
  * page outside `sources/` (e.g. a `repos/` page whose `raw:` is a snapshot directory) links
- * itself, since its raw is not a page.
+ * itself, since its raw is not a page. A page from another project (`origin`) gets its wikilink
+ * and its dedupe key prefixed with `<origin>:`.
  */
-function recordLine(source: WikiPage): RecordLine | null {
+function recordLine(source: WikiPage, origin: string | null): RecordLine | null {
   const { record, raw, url, created } = source.frontmatter;
   const target = record?.trim() || raw?.trim();
   if (!target) return null;
   const prefix = /^\d{4}-\d{2}-\d{2}/.exec(basename(target))?.[0];
   const date = prefix ?? created ?? "";
   const title = pageTitle(source);
-  let key = target;
+  const q = origin ? `${origin}:` : "";
+  let key = q + target;
   let link: string;
   if (!isSource(source.path)) {
-    key = pageKey(source.path);
+    key = q + pageKey(source.path);
     link = `[[${key}|${title}]]`;
   } else if (!record?.trim() && url?.trim()) {
     link = `[${title}](${url.trim().replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
   } else {
-    link = `[[${target.replace(/\.md$/, "")}|${title}]]`;
+    link = `[[${q}${target.replace(/\.md$/, "")}|${title}]]`;
   }
   return { key, date, line: `- ${date ? `${date} — ` : ""}${link}` };
 }
@@ -98,6 +104,29 @@ export function applyRecordsBlocks(wikiDir: string): { changed: string[] } {
     .map((p) => ({ ...p, body: stripRecordsBlock(p.body) }));
   const byPath = new Map(pages.map((p) => [p.path, p]));
   const project = basename(dirname(resolve(wikiDir)));
+  const projectsDir = dirname(dirname(resolve(wikiDir)));
+
+  // `<origin>:<path>` → that project's source page (archived projects too, as `resolveWikiLink`
+  // finds them); null when the project, the page or its frontmatter is missing or broken.
+  const foreign = new Map<string, WikiPage | null>();
+  const foreignSource = (origin: string, path: string): WikiPage | null => {
+    const id = `${origin}:${path}`;
+    if (!foreign.has(id)) {
+      const target = pageKey(path);
+      const found = resolveWikiLink({ raw: `${origin}:${target}`, project: origin, target, label: "" }, { projectsDir, project });
+      let page: WikiPage | null = null;
+      if (found.exists) {
+        try {
+          const parsed = parsePage(readFileSync(found.absPath, "utf8"));
+          if (!parsed.frontmatterError) page = { path, ...parsed };
+        } catch {
+          // Unreadable → skipped like a missing page.
+        }
+      }
+      foreign.set(id, page);
+    }
+    return foreign.get(id)!;
+  };
 
   // Knowledge page key → the notes/questions linking it.
   const answers = new Map<string, WikiPage[]>();
@@ -120,13 +149,18 @@ export function applyRecordsBlocks(wikiDir: string): { changed: string[] } {
     const records = new Map<string, RecordLine>();
     const cited = new Set<string>();
     for (const entry of page.frontmatter.sources ?? []) {
-      const path = sourcePath(entry);
-      const source = path ? byPath.get(path) : undefined;
-      if (!path || !source || cited.has(path)) continue;
-      cited.add(path);
-      if (!citedBy.has(path)) citedBy.set(path, []);
-      citedBy.get(path)!.push(page);
-      const line = recordLine(source);
+      const ref = sourceRef(entry, project);
+      if (!ref) continue;
+      const { origin, path } = ref;
+      const source = origin ? foreignSource(origin, path) : byPath.get(path);
+      const id = origin ? `${origin}:${path}` : path;
+      if (!source || cited.has(id)) continue;
+      cited.add(id);
+      if (!origin) {
+        if (!citedBy.has(path)) citedBy.set(path, []);
+        citedBy.get(path)!.push(page);
+      }
+      const line = recordLine(source, origin);
       if (line && !records.has(line.key)) records.set(line.key, line);
     }
     const recordLines = [...records.values()]

@@ -250,3 +250,74 @@ describe("applyRecordsBlocks", () => {
     }
   });
 });
+
+describe("applyRecordsBlocks across projects", () => {
+  let root = "";
+  const wiki = (project: string) => join(root, project, "wiki");
+  const put = (project: string, rel: string, text: string) => {
+    const abs = join(wiki(project), rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, text);
+  };
+  const get = (project: string, rel: string) => readFileSync(join(wiki(project), rel), "utf8");
+  const records = (rel: string) => {
+    const text = get("knowledge", rel);
+    const start = text.indexOf(RECORDS_START);
+    return start === -1 ? [] : listLines(text.slice(start, text.indexOf(RECORDS_END)));
+  };
+  const source = (project: string, slug: string, record: string, title: string) =>
+    put(project, `sources/${slug}.md`, page({ type: "source", title: JSON.stringify(title), record: JSON.stringify(record) }, `# ${title}\n`));
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "wiki-records-xp-"));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("harvested page lists the origin project's record", () => {
+    source("alpha", "note-a", "notes/2026-11-03_10-00-00_kickoff.md", "Kickoff");
+    put("knowledge", "concepts/x.md", page({ type: "concept", sources: '["alpha:wiki/sources/note-a.md"]' }, "# X\n"));
+
+    expect(applyRecordsBlocks(wiki("knowledge")).changed).toEqual(["concepts/x.md"]);
+
+    expect(records("concepts/x.md")).toEqual(["- 2026-11-03 — [[alpha:notes/2026-11-03_10-00-00_kickoff|Kickoff]]"]);
+    // The origin wiki is never written.
+    expect(get("alpha", "sources/note-a.md")).not.toContain(RECORDS_START);
+  });
+
+  it("same record dedupes only within one project", () => {
+    source("alpha", "note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    source("alpha", "note-a2", "notes/2026-11-03_kickoff.md", "Kickoff again");
+    source("beta", "note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    put(
+      "knowledge",
+      "concepts/x.md",
+      page({ type: "concept", sources: JSON.stringify(["alpha:wiki/sources/note-a.md", "[[alpha:wiki/sources/note-a2]]", "beta:wiki/sources/note-a.md"]) }, "# X\n"),
+    );
+
+    applyRecordsBlocks(wiki("knowledge"));
+
+    expect(records("concepts/x.md")).toEqual([
+      "- 2026-11-03 — [[alpha:notes/2026-11-03_kickoff|Kickoff]]",
+      "- 2026-11-03 — [[beta:notes/2026-11-03_kickoff|Kickoff]]",
+    ]);
+  });
+
+  it("missing project or page is skipped; rerun is byte-stable", () => {
+    source("alpha", "note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    put(
+      "knowledge",
+      "concepts/x.md",
+      page({ type: "concept", sources: JSON.stringify(["alpha:wiki/sources/note-a.md", "alpha:wiki/sources/gone.md", "ghost:wiki/sources/a.md"]) }, "# X\n"),
+    );
+
+    applyRecordsBlocks(wiki("knowledge"));
+    const first = get("knowledge", "concepts/x.md");
+
+    expect(records("concepts/x.md")).toEqual(["- 2026-11-03 — [[alpha:notes/2026-11-03_kickoff|Kickoff]]"]);
+    expect(applyRecordsBlocks(wiki("knowledge")).changed).toEqual([]);
+    expect(get("knowledge", "concepts/x.md")).toBe(first);
+  });
+});

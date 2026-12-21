@@ -58,9 +58,10 @@ A term the project glossary (`CONTEXT.md`) links to a concept page needs only on
 ## The Records section
 
 Every person and concept page ends with a generated `## Records` list: the meetings, notes and
-other records behind it, newest first, plus `### Related answers` (questions and notes that link
-the page). Source pages end with `## Cited by`. Nobody writes these by hand —
-`scripts/wiki index` regenerates them on every run.
+other records behind it (in a knowledge or group wiki, the origin projects' records), newest
+first, plus `### Related answers` (questions and notes that link the page). Source pages end
+with `## Cited by`. Nobody writes these by hand — `scripts/wiki index` regenerates them on every
+run.
 
 ## How a question is answered (the reading ladder)
 
