@@ -174,6 +174,33 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     expect(calls("/api/terminal/restorable")).toHaveLength(1);
   });
 
+  it("a first list GET sent before the reconnect does not answer for the restarted panel", async () => {
+    // The page's first GET is in flight when the panel restarts; it answers with the old run's
+    // live sessions only after the reconnect.
+    let answerFirst!: () => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerFirst = () => resolve(json([live("x")]));
+        }),
+    );
+    render(<RestoreSessionsDialog />);
+    subscribeSessions(() => {});
+    await waitFor(() => expect(calls("/api/terminal/sessions")).toHaveLength(1));
+
+    liveSessions = [];
+    await publishReconnect();
+    await settle();
+
+    await act(async () => answerFirst());
+    await settle();
+
+    // The follow-up GET after the stale answer finds the bare panel: that one is examined.
+    expect(calls("/api/terminal/sessions").length).toBeGreaterThan(1);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
   it("a project grid open across the restart gets its order, tiles and minimised set back", async () => {
     liveSessions = [live("a"), live("b"), live("c")];
     render(<RestoreSessionsDialog />);

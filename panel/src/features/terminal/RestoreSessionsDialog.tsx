@@ -152,7 +152,7 @@ function checkFirstList(live: readonly unknown[]): void {
  * mounted later only renders what is left.
  *
  * The realtime reconnect re-arms the one-time check; the next successful fetch of the session
- * list releases it. Gated on the query cache's `success` event rather than on `dataUpdatedAt`:
+ * list started after it releases it (`staleFirstLoad`). Gated on the query cache's `success` event rather than on `dataUpdatedAt`:
  * a timestamp taken at the reconnect can equal the stale list's in the same millisecond.
  *
  * Accepted side effect: the frame cannot tell a panel restart from a network blip, so a blip
@@ -161,11 +161,23 @@ function checkFirstList(live: readonly unknown[]): void {
  */
 let stopWatching: (() => void) | null = null;
 
+/**
+ * A first load of the list that was in flight when the reconnect re-armed the check. The
+ * reconnect's invalidation joins such a load instead of replacing it (a load with data is
+ * cancelled and replaced, so only one without data can be stale), and the store queues a
+ * follow-up GET behind it. Its answer was asked for before the restart and must not settle
+ * the re-armed check: only a list from a request started after the reconnect may.
+ */
+let staleFirstLoad: Promise<unknown> | undefined;
+
 function armOffer(): void {
   if (stopWatching) return;
   const stopRealtime = subscribeRealtime((frame) => {
     if (frame.type !== REALTIME_RECONNECT_FRAME.type) return;
     offerGeneration += 1;
+    const query = queryClient.getQueryCache().find({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
+    staleFirstLoad =
+      query && query.state.data === undefined && query.state.fetchStatus !== "idle" ? query.promise : undefined;
     setOfferState({ ...INITIAL_OFFER, awaitingFresh: true, restoring: offerState.restoring, generation: offerGeneration });
   });
   const stopCache = queryClient.getQueryCache().subscribe((event) => {
@@ -173,6 +185,12 @@ function armOffer(): void {
     if (!matchQuery({ queryKey: TERMINAL_SESSIONS_KEY, exact: true }, event.query)) return;
     const live = event.query.state.data;
     if (!Array.isArray(live)) return;
+    // `promise` is still the settling fetch's own while its `success` is dispatched.
+    if (staleFirstLoad !== undefined) {
+      const stale = event.query.promise === staleFirstLoad;
+      staleFirstLoad = undefined;
+      if (stale) return;
+    }
     if (offerState.awaitingFresh) setOfferState({ awaitingFresh: false });
     if (!offerState.checked) {
       checkFirstList(live);
@@ -193,6 +211,7 @@ function armOffer(): void {
 export function __resetRestoreDialogForTests(): void {
   stopWatching?.();
   stopWatching = null;
+  staleFirstLoad = undefined;
   offerGeneration += 1;
   offerState = { ...INITIAL_OFFER, generation: offerGeneration };
   publishPending();
