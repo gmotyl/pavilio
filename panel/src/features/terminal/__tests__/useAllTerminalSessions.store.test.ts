@@ -90,7 +90,7 @@ describe("useAllTerminalSessions over the shared session store", () => {
     await settle();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions");
+    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions", expect.anything());
     expect(idsOf(first)).toEqual(["a", "b"]);
     expect(idsOf(second)).toEqual(["a", "b"]);
     // The same list object, not two equal copies.

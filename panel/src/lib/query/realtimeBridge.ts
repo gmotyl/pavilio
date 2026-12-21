@@ -6,6 +6,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { TERMINAL_SESSIONS_KEY } from "./keys";
 
 /**
  * The realtime bridge: the single listener that turns realtime frames into cache invalidations
@@ -159,7 +160,8 @@ function flush(
 ): void {
   const paths = [...pending.paths];
   const filters: InvalidateQueryFilters = pending.all
-    ? {}
+    ? // Everything but the session list, whose owner already refetches it on the reconnect frame.
+      { predicate: ({ queryKey }) => queryKey[0] !== TERMINAL_SESSIONS_KEY[0] }
     : {
         predicate: ({ queryKey }) =>
           pending.domains.has(queryKey[0] as string) || paths.some((path) => staleAfterFileChange(queryKey, path)),

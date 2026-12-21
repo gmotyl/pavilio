@@ -1,12 +1,13 @@
 import { QueryObserver } from "@tanstack/react-query";
+import { TERMINAL_SESSIONS_KEY } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
 import { REALTIME_RECONNECT_FRAME, subscribeRealtime } from "../realtime/channel";
 import type { SessionMeta } from "./useTerminalSessions";
 
 const ENDPOINT = "/api/terminal/sessions";
 
-/** The one cache key of the tab-wide session list. */
-export const TERMINAL_SESSIONS_KEY = ["terminal-sessions"] as const;
+/** The one cache key of the tab-wide session list (named in `lib/query/keys`). */
+export { TERMINAL_SESSIONS_KEY };
 
 /** Realtime frame the server broadcasts whenever the session list changes. */
 export const TERMINAL_SESSIONS_FRAME = "terminal-sessions";
@@ -19,21 +20,26 @@ const SAFETY_REFETCH_MS = 60_000;
 
 type Listener = (sessions: SessionMeta[]) => void;
 
+/** A non-OK answer: already logged where it was thrown, so the catch below skips it. */
+class SessionListHttpError extends Error {}
+
 /**
  * GET the list. Failures throw so the query keeps its last good data; each is
- * logged here once, because nothing else reports them.
+ * logged here once, because nothing else reports them. The query's `signal`
+ * aborts a GET the query cancelled, so it never reaches the server twice.
  */
-async function fetchSessionList(): Promise<SessionMeta[]> {
+async function fetchSessionList({ signal }: { signal?: AbortSignal } = {}): Promise<SessionMeta[]> {
   let next: unknown;
   try {
-    const res = await fetch(ENDPOINT);
+    const res = await fetch(ENDPOINT, { signal });
     if (!res.ok) {
       console.warn(`[terminal] session store got ${res.status} from server`);
-      throw new Error(`GET ${ENDPOINT} returned ${res.status}`);
+      throw new SessionListHttpError(`GET ${ENDPOINT} returned ${res.status}`);
     }
     next = await res.json();
   } catch (err) {
-    if (!(err instanceof Error && err.message.startsWith(`GET ${ENDPOINT}`))) {
+    // A cancelled GET is superseded, not failed.
+    if (!(err instanceof SessionListHttpError) && !signal?.aborted) {
       console.warn("[terminal] session store fetch failed:", err);
     }
     throw err;
@@ -62,10 +68,18 @@ export const terminalSessionsQuery = {
   retry: false,
 } as const;
 
+type SessionsObserver = QueryObserver<
+  SessionMeta[],
+  Error,
+  SessionMeta[],
+  SessionMeta[],
+  typeof TERMINAL_SESSIONS_KEY
+>;
+
 const listeners = new Set<Listener>();
 
 let sessions: SessionMeta[] = [];
-let observer: QueryObserver<SessionMeta[], Error, SessionMeta[], SessionMeta[], typeof TERMINAL_SESSIONS_KEY> | null = null;
+let observer: SessionsObserver | null = null;
 let stopObserver: (() => void) | null = null;
 let stopRealtime: (() => void) | null = null;
 

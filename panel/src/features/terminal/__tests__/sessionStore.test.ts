@@ -12,10 +12,10 @@ import {
 // The store's realtime dependency, stubbed so a test can hand it a frame
 // without opening a socket.
 const realtime = vi.hoisted(() => {
-  const listeners = new Set<(frame: { type: string }) => void>();
+  const listeners = new Set<(frame: { type: string; path?: string }) => void>();
   return {
     listeners,
-    subscribeRealtime(listener: (frame: { type: string }) => void) {
+    subscribeRealtime(listener: (frame: { type: string; path?: string }) => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -54,7 +54,7 @@ function emitReconnect(): void {
     listener({ ...REALTIME_RECONNECT_FRAME });
   }
   for (const listener of [...realtime.listeners]) {
-    listener({ type: "file-change" });
+    listener({ type: "file-change", path: "" });
   }
 }
 
@@ -115,7 +115,7 @@ describe("terminal session store", () => {
     await flush();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions");
+    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions", expect.anything());
 
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -157,8 +157,9 @@ describe("terminal session store", () => {
   });
 
   it("one refetch per reconnect, not one per reconnect frame", async () => {
-    // A reconnect publishes two frames. Both reach this listener; only the
-    // neutral one refetches, so a reconnect costs a single GET.
+    // A reconnect publishes two frames. Both reach the store's listener; only
+    // the neutral one refetches. The realtime bridge, not mounted here, also
+    // sees both: `sessionStore.bridge.test.ts` pins that it stays out of it.
     subscribeSessions(vi.fn());
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
