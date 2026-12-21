@@ -139,8 +139,9 @@ show the count and confirm first.
 
 ### Discussed ingest
 
-`ingest --discuss <input>` takes exactly one input. None or more than one → refuse with the reason
-before taking the lock or fetching anything. Otherwise the run is the normal sequence below, with
+`ingest --discuss <input>` takes exactly one input, and it must not be a repo URL (a repo goes to
+`repo_writer`, which takes no `emphasis`). None, more than one, or a repo URL → refuse with the
+reason before taking the lock, cloning or fetching anything. Otherwise the run is the normal sequence below, with
 one stop after step 3 (Route): the main agent reads the raw file or record whole, shows 3–5
 takeaways and asks ONE question (`pavilio-ask`): what to emphasise or drop. The answer goes to
 that `source_writer` as `emphasis` (`agents/source_writer.md`); everything after is unchanged.
@@ -525,7 +526,9 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
    after a few seconds. `held: false` → say another session is writing, stop.
 3. One item per turn (`pavilio-ask`): re-run `scripts/wiki contradictions <p>` first — an earlier
    item's ingest may have changed the list — and take the first item from that fresh list not yet
-   shown in this run (none left → go to step 5). Show both claims — the item's `text` and its
+   shown in this run (none left → go to step 5). Track shown items by their exact lines (bullet
+   plus `details`), never by `id`: an id carries an occurrence index, so after an identical
+   bullet is removed the next one inherits its id. Show both claims — the item's `text` and its
    `details` (the sub-lines often carry the claims themselves) — with their panel links
    (`scripts/wiki panel-link`), then
    A) the first claim holds, B) the second claim holds, C) both, scoped — tell me how, D) skip.
@@ -539,13 +542,11 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      `details` lines, the answer and the date (`<slug>` = the bare stem of the first knowledge page linked in the item,
      e.g. `utterance`, never `concepts/utterance`; no knowledge page linked → the stem of the
      first linked page of any kind; `<id6>` = the first 6 characters of the item id, so two items
-     on the same page and day never share a file);
+     on the same page and day rarely share a file). Never overwrite: when that file already exists
+     (identical bullets share an id prefix), add `-2`, `-3`, … before `.md` until the name is free;
    - copy the item's exact lines (its bullet through its last sub-line) from
-     `wiki/open-questions.md` — the restore text if the item has to come back;
-   - remove the item now, before any ingest — the nested ingest may append a link to the item,
-     which changes its id: `scripts/wiki contradictions <p> --remove <id>` and check `removed:
-     true`. `removed: false` → re-run `scripts/wiki contradictions <p>`, find the item by its text
-     and remove that id; not found → report it, keep the snippet and go on with the next item;
+     `wiki/open-questions.md` — the restore text if the item has to come back, and its identity
+     for the removal below;
    - update the named pages (the `entities/` and `concepts/` pages the item links). Ordinary
      project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki pending
      <p> --only wiki/raw/<file>`) under the lock already held, running § 4 steps 1 and 3–7 only:
@@ -553,21 +554,30 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      receipt's slugs plus every named page's namespaced slug (`entities/x`, `concepts/x`).
      `--touched` only narrows the backlog — a named page the snippet's source page does not tag
      never shows up in `create`/`update` — so step 7 runs `page_writer` for every slug in the
-     backlog and also for each named page not in it, given the snippet's source page; every named
-     page gets a writer, stating what holds now. A `kind: knowledge` wiki (no source pages) → one
+     backlog and also for each named page not in it. Every named page's writer is given the
+     snippet's source page among its inputs, also when the backlog already lists that page with
+     other sources only; every named page gets a writer, stating what holds now. A `kind: knowledge` wiki (no source pages) → one
      `page_writer` in knowledge-wiki mode per named page, with the answer as one claim whose
      origin is the snippet (`agents/page_writer.md § Knowledge-wiki mode`); a writer that fails or
      edits nothing is re-run once, as § 4 step 7 does;
    - gate: every named page updated — its writer returned with an edit and, ordinary project, its
      slug is gone from § 4 step 7's re-run `backlog`, the retry included? No → failure path:
-     re-append the copied lines, unchanged, under `## Contradictions`; no ledger record, no
+     the item is still in place (it is removed only below); no ledger record, no
      `ingest` or `resolve` log entry, no commit (the ledger and log steps below have not run, so
      the snippet stays unledgered and the next catch-up ingest retries it); release the lock,
      report the pages that did not update (or the index `error` and `page`) and what is left in
      the working tree (the snippet, its source page, any page that did update), stop;
    - all updated → index first, before anything is ledgered or logged: ordinary project → § 4
      steps 8–9 (index, overview, index again); `kind: knowledge` wiki → `scripts/wiki index <p>`.
-     Any index exit 1 → the failure path above;
+     Any index exit 1 → the failure path above. Any other `scripts/wiki` error up to here (e.g.
+     `pending` or `backlog`) is the global exit-1 rule: the item was not removed yet, so nothing
+     needs restoring;
+   - only now remove the item — after the writers and the index, before § 4 step 11 can append a
+     link to it (which changes its id): re-run `scripts/wiki contradictions <p>`, find the item
+     whose bullet and `details` equal the copied lines, and `scripts/wiki contradictions <p>
+     --remove <id>` with that listing's id; check `removed: true`. Not found → it is already
+     gone; report it and carry on. From here on, any `scripts/wiki` exit 1 first re-appends the
+     copied lines, unchanged, under `## Contradictions`, then releases the lock and stops;
    - then the ledger: ordinary project → § 4 steps 10–11 (ledger record, the normal `ingest` log
      entry next to the `resolve` one). `kind: knowledge` wiki → record the snippet so a later
      catch-up does not take it again — `scripts/wiki pending <p> --only wiki/raw/<file>` gives its

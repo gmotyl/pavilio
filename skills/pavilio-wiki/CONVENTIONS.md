@@ -104,7 +104,7 @@ next run picks them up; a page with an empty backlog is up to date.
 | `notes/` | query | new, or enriched in place |
 | `open-questions.md` | query, ingest, harvest, resolve, `lint --suggest` | append items (`lint --suggest`: `## Gaps`); people resolve and delete them; resolve removes `## Contradictions` items |
 | `open-questions.md` `## Contradictions` | ingest, harvest (`page_writer` reports) | append items; resolve removes the answered one (`scripts/wiki contradictions <p> --remove <id>`) |
-| `raw/snippet-<date>-resolve-<slug>-<id6>.md` | resolve | resolution snippet (item + answer + date); written once, then ingested with `--only` (a `kind: knowledge` wiki: cited by `page_writer`, then ledgered with `scripts/wiki record`) |
+| `raw/snippet-<date>-resolve-<slug>-<id6>[-<n>].md` | resolve | resolution snippet (item + answer + date); written once, never overwritten (a taken name gets `-2`, `-3`, …), then ingested with `--only` (a `kind: knowledge` wiki: cited by `page_writer`, then ledgered with `scripts/wiki record`) |
 | records block (`<!-- records:start … -->` … `<!-- records:end -->`) | `scripts/wiki index` | generated at the end of every knowledge and source page; writers drop it when they rewrite a page |
 | `log.md` | query, ingest, harvest, resolve, `lint --suggest`, `scripts/wiki record` | append-only |
 | `sources/` `## Knowledge` | `scripts/wiki backlink` | harvest; ingest re-adds after a rewrite (`--keep`) |
@@ -187,10 +187,15 @@ It is the budget, not a minimum — stop as soon as the question is answered.
 2b. qmd search — only when **both** hold: `qmd` is on PATH and the wiki is large
    (`scripts/wiki stats <p>` → `pages` greater than `scripts/wiki config` → `searchMinPages`,
    default 300). Run `bash skills/pavilio-search/qmd-ensure.sh`, then
-   `qmd query "<question>" -c <project>` and keep only hits under `wiki/`. The top hits replace
-   step 3 (no section indexes); step 4's ≤3 pages budget and knowledge-before-source order stay.
-   qmd missing, the ensure script failing, or no hit under `wiki/` → continue with step 3 as if
-   2b did not exist; never an error, never a hard dependency.
+   `qmd query "<question>" -c <project>` and keep only hits on readable pages: `wiki/entities/`,
+   `wiki/concepts/`, `wiki/sources/`, `wiki/questions/`, `wiki/notes/`, and `wiki/repos/` only
+   for a code question. Hits on `wiki/raw/`, `log.md`, `open-questions.md` or any `index.md` are
+   dropped — they never count as hits. The remaining top hits replace step 3 (no section
+   indexes); step 4's ≤3 pages budget and knowledge-before-source order stay. The collection must
+   be this workspace's: its `path:` in qmd's `index.yml` (`$QMD_INDEX_YML`, default
+   `~/.config/qmd/index.yml`) must be `<workspace>/projects/<project>`, else skip 2b.
+   qmd missing, the ensure script failing, a foreign collection, or no remaining hit → continue
+   with step 3 as if 2b did not exist; never an error, never a hard dependency.
 
 3. ≤2 section indexes, chosen by their one-line descriptions.
 4. ≤3 pages, chosen by their index descriptions: knowledge pages before source pages. Open a

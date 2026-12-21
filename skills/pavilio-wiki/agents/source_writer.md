@@ -61,7 +61,9 @@ One file, `page`, shaped per `skills/pavilio-wiki/PAGES.md § Source page`; link
   also returned as a `group` item. A fact about this project alone is neither. One finding is
   either `generic` or `group`, never both — true outside the group → `generic`.
 - An input with no durable knowledge → still write a short page (`description` says so) with empty
-  lists (never when `high_trust: true`: people and action items are durable).
+  lists. With `high_trust: true` that applies only when nothing remains after dropping status lines
+  (e.g. only test counts and branch names); a named person, a decision or an action item is
+  durable, so its lists are never empty. Never invent a tag to fill an empty list.
 - `high_trust: true` — the record is ingested in full; only the selectivity of the `entities:` /
   `concepts:` rule above ("not every word") is replaced — reusing existing slugs and glossary names
   still applies:
