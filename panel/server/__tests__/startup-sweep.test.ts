@@ -123,6 +123,8 @@ import { readMirrorIdSync } from "../lib/syncRole.js";
 import { LEGACY_PREFERENCES, preferencesPathFor } from "../lib/preferencesPath.js";
 import { WORKSPACE_ROOT } from "../../panel.config.js";
 import { join } from "node:path";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { registerPanelServer } from "../lib/panel-listener.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -173,6 +175,32 @@ describe("startPanel session snapshot port", () => {
     await startPanel(() => {});
     expect(setSnapshotPort).toHaveBeenCalledTimes(1);
     expect(setSnapshotPort).toHaveBeenCalledWith(0);
+  });
+
+  it("follows the port findFreePort stepped to when the configured one is taken", async () => {
+    // findFreePort is called from inside its own module, so a module mock
+    // cannot reach it: hold the configured port with a real listener instead
+    // and let the real probe step past it.
+    const squatter = createNetServer();
+    await new Promise<void>((resolve) => squatter.listen(0, "127.0.0.1", () => resolve()));
+    const taken = (squatter.address() as AddressInfo).port;
+    vi.mocked(getConfig).mockReturnValue({
+      port: taken,
+      projectsDir: "/tmp/pavilio-startup-sweep-projects",
+      tlsCert: undefined,
+      tlsKey: undefined,
+    } as unknown as ReturnType<typeof getConfig>);
+
+    try {
+      await startPanel(() => {});
+    } finally {
+      await new Promise<void>((resolve) => squatter.close(() => resolve()));
+    }
+
+    const resolved = vi.mocked(registerPanelServer).mock.calls.at(-1)?.[1];
+    expect(resolved).toBeGreaterThan(taken);
+    expect(setSnapshotPort).toHaveBeenCalledTimes(1);
+    expect(setSnapshotPort).toHaveBeenCalledWith(resolved);
   });
 });
 

@@ -73,10 +73,17 @@ let restoreGate: Promise<void> | null = null;
 /** While set, the session list GET answers only once it resolves (with the list as it is then). */
 let sessionsGate: Promise<void> | null = null;
 
+/** How many of the next restore POSTs fail before reaching the server. */
+let restoreFailures = 0;
+
 const fetchMock = vi.fn((url: string, init?: RequestInit) => {
   if (url === "/api/terminal/sessions") return (sessionsGate ?? Promise.resolve()).then(() => json(liveSessions));
   if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: restorable }));
   if (url === "/api/terminal/restore" && init?.method === "POST") {
+    if (restoreFailures > 0) {
+      restoreFailures -= 1;
+      return Promise.reject(new Error("network down"));
+    }
     return (restoreGate ?? Promise.resolve()).then(() => json(restoreAnswer, 201));
   }
   return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -99,6 +106,7 @@ beforeEach(() => {
   restoreAnswer = { sessions: [], skipped: [] };
   restoreGate = null;
   sessionsGate = null;
+  restoreFailures = 0;
   __resetAlertsForTests();
 });
 
@@ -369,6 +377,53 @@ describe("RestoreSessionsDialog", () => {
     fireEvent.click(restore);
     await waitFor(() => expect(restore).toBeDisabled());
     fireEvent.click(restore);
+    expect(posts()).toHaveLength(1);
+
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("a failed restore re-enables Restore", async () => {
+    restoreFailures = 1;
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(getAlertsSnapshot()[0]?.title).toBe("Restoring sessions failed"));
+    expect(posts()).toHaveLength(1);
+    // The offer stands: both buttons are back, Cancel no longer reads Hide.
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Restore" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+
+    // A retry sends a second POST, and this one succeeds.
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toHaveLength(2);
+  });
+
+  it("a reconnect during the restore keeps Restore disabled", async () => {
+    let release!: () => void;
+    restoreGate = new Promise<void>((r) => {
+      release = r;
+    });
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+
+    // The socket drops and comes back while the POST is held: the re-armed check finds the
+    // list still bare and offers the snapshot again, but the first POST is still running.
+    await emitReconnect();
+    await waitFor(() => expect(calls("/api/terminal/restorable")).toHaveLength(2));
+    await screen.findByRole("dialog");
+    const restore = screen.getByRole("button", { name: "Restore" });
+    expect(restore).toBeDisabled();
+    fireEvent.click(restore);
+    await settle();
     expect(posts()).toHaveLength(1);
 
     await act(async () => release());

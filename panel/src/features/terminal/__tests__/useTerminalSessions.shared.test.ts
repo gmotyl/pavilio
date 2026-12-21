@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __resetSessionStoreForTests, refreshSessions } from "../sessionStore";
-import { useTerminalSessions, type SessionMeta } from "../useTerminalSessions";
+import { queryClient } from "../../../lib/query/queryClient";
+import { __resetSessionStoreForTests, refreshSessions, TERMINAL_SESSIONS_KEY } from "../sessionStore";
+import { TERMINAL_FOCUS_EVENT, useTerminalSessions, type SessionMeta } from "../useTerminalSessions";
 
 // The store's realtime dependency, stubbed so no socket opens.
 vi.mock("../../realtime/channel", async () => {
@@ -80,5 +81,32 @@ describe("useTerminalSessions — follows the shared session list", () => {
       await refreshSessions();
     });
     await waitFor(() => expect(ids(result.current.sessions)).toEqual(["b", "a", "c"]));
+  });
+
+  it("a shared-list publish does not settle a pending focus", async () => {
+    body = [session("a"), session("b")];
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a", "b"]));
+    await waitFor(() => expect(result.current.focusedId).toBe("a"));
+
+    // A run launched elsewhere hands focus to "c", which this list has not
+    // fetched yet; the GET that would deliver it is held.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(TERMINAL_FOCUS_EVENT, { detail: { project: "pavilio", sessionId: "c" } }),
+      );
+    });
+    expect(result.current.focusedId).toBe("c");
+
+    // Meanwhile the shared list publishes an answer that predates the launch:
+    // it changes this project's sessions but still lacks "c".
+    act(() => {
+      queryClient.setQueryData(TERMINAL_SESSIONS_KEY, [session("a"), session("b"), session("d")]);
+    });
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a", "b", "d"]));
+
+    // Still pending: the adopt effect must not snap focus back to a listed session.
+    expect(result.current.focusedId).toBe("c");
   });
 });
