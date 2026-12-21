@@ -69,13 +69,23 @@ let liveSessions: SessionMeta[] = [];
 let sessionsGate: Promise<void> | null = null;
 /** While set, `/restorable` fails. */
 let restorableFails = false;
+/** How many of the next session list GETs fail. */
+let sessionsFailures = 0;
 /** While set, the restore POST answers only once it resolves. */
 let restoreGate: Promise<void> | null = null;
 
 const json = (body: unknown) => ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as unknown as Response;
 
 const fetchMock = vi.fn((url: string) => {
-  if (url === "/api/terminal/sessions") return (sessionsGate ?? Promise.resolve()).then(() => json(liveSessions));
+  if (url === "/api/terminal/sessions") {
+    return (sessionsGate ?? Promise.resolve()).then(() => {
+      if (sessionsFailures > 0) {
+        sessionsFailures -= 1;
+        return Promise.reject(new Error("session list unavailable"));
+      }
+      return json(liveSessions);
+    });
+  }
   if (url === "/api/terminal/restorable") {
     if (restorableFails) return Promise.reject(new Error("restorable unavailable"));
     return Promise.resolve(json({ sessions: restorable }));
@@ -112,6 +122,7 @@ beforeEach(() => {
   liveSessions = [live("x")];
   sessionsGate = null;
   restorableFails = false;
+  sessionsFailures = 0;
   restoreGate = null;
   restorable = snapshot;
   afterRestore = [];
@@ -330,6 +341,79 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     await waitFor(() => expect(isRestorePending()).toBe(false));
     await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a restore whose refresh fails keeps the layout until a list holds the restored sessions", async () => {
+    liveSessions = [live("a"), live("b"), live("c")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b", "c"]));
+
+    act(() => result.current.reorder("c", "a"));
+    const presets = getLayoutPresets(3);
+    act(() => result.current.applyPreset(presets[presets.length - 1]!));
+    const order = result.current.sessions.map((s) => s.id);
+    const tiles = result.current.tiles;
+
+    restorable = [live("a"), live("b"), live("c")];
+    afterRestore = [live("a"), live("b"), live("c")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+
+    // The POST restores everything, but the refresh GET after it fails.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    sessionsFailures = 1;
+    fireEvent.click(screen.getByTestId("restore-sessions-restore"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await settle();
+    warn.mockRestore();
+    expect(result.current.sessions).toEqual([]);
+    expect(isRestorePending()).toBe(true);
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
+    expect(readPreference(preferences.terminalGrid, "pavilio")).toEqual(tiles);
+
+    // The next good list holds them: reconciled into the arrangement they left.
+    act(() => {
+      for (const listener of [...realtime.listeners]) listener({ type: "terminal-sessions" });
+    });
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(order));
+    await settle();
+    expect(result.current.tiles).toEqual(tiles);
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
+  });
+
+  it("restored sessions that never show up release the layout after a few lists", async () => {
+    liveSessions = [live("a"), live("b")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b"]));
+
+    restorable = [live("a"), live("b")];
+    afterRestore = [live("a"), live("b")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    sessionsFailures = 1;
+    fireEvent.click(screen.getByTestId("restore-sessions-restore"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await settle();
+    warn.mockRestore();
+    expect(isRestorePending()).toBe(true);
+
+    // The server lost "b" again: lists that lack it hold the layout a bounded number of times.
+    liveSessions = [live("a")];
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        for (const listener of [...realtime.listeners]) listener({ type: "terminal-sessions" });
+      });
+      await settle();
+    }
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a"]));
   });
 
   it("a list frame during the restore keeps the layout until the refresh lands", async () => {

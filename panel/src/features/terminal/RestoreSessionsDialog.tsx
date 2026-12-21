@@ -59,7 +59,9 @@ function useIsDialogOwner(): boolean {
  * `awaitingFresh` — a reconnect re-armed the check and the cached list predates it, so the
  * check waits for the next fetched list; `restoring` — a restore POST is in flight. That one is
  * tab-wide too, so a view mounted before it settles (navigated away and back) cannot send a second
- * one; a re-arm keeps it, because the POST it tracks is still running.
+ * one; a re-arm keeps it, because the POST it tracks is still running. `awaitingRestored` — a
+ * restore POST succeeded and the grids keep their layout until a fetched list holds the sessions it
+ * brought back (see `RESTORED_LIST_LIMIT`).
  *
  * A panel restart does not reload an open page, only its socket reconnects, so a reconnect
  * counts as a new "page load" for the offer: it starts over on the list fetched after it.
@@ -70,6 +72,7 @@ interface OfferState {
   dismissed: boolean;
   awaitingFresh: boolean;
   restoring: boolean;
+  awaitingRestored: { ids: readonly string[]; lists: number } | null;
   /** Which arming this offer belongs to (`offerGeneration` when it was armed); keys the selection. */
   generation: number;
 }
@@ -80,8 +83,17 @@ const INITIAL_OFFER: OfferState = {
   dismissed: false,
   awaitingFresh: false,
   restoring: false,
+  awaitingRestored: null,
   generation: 0,
 };
+
+/**
+ * How many successful session lists may lack a restored session before the grids stop waiting
+ * for it. The refresh after the POST can fail, and the lists before the next good one say nothing;
+ * but a session that never shows up (it died right after its respawn) must not hold the layout
+ * for the page's life.
+ */
+const RESTORED_LIST_LIMIT = 3;
 let offerState: OfferState = INITIAL_OFFER;
 /** Bumped on every re-arm so a `/restorable` answer from before it is dropped. */
 let offerGeneration = 0;
@@ -99,10 +111,12 @@ function setOfferState(patch: Partial<OfferState>): void {
  * a bare list lacks (see `restorePending`), so a restore lands in the arrangement it left.
  */
 function publishPending(): void {
-  const { checked, offer, dismissed, awaitingFresh, restoring } = offerState;
+  const { checked, offer, dismissed, awaitingFresh, restoring, awaitingRestored } = offerState;
   setRestorePending(
     stopWatching !== null &&
-      (restoring || (!dismissed && (!checked || awaitingFresh || offer === null || offer.length > 0))),
+      (restoring ||
+        awaitingRestored !== null ||
+        (!dismissed && (!checked || awaitingFresh || offer === null || offer.length > 0))),
   );
 }
 
@@ -192,6 +206,17 @@ function armOffer(): void {
       if (stale) return;
     }
     if (offerState.awaitingFresh) setOfferState({ awaitingFresh: false });
+    // The store published this list to the grids before this event (its observer is notified
+    // first), so releasing here lets them reconcile against a list that holds the restore.
+    const awaiting = offerState.awaitingRestored;
+    if (awaiting) {
+      const ids = new Set(live.map((s: { id?: unknown }) => s?.id));
+      const lists = awaiting.lists + 1;
+      setOfferState({
+        awaitingRestored:
+          awaiting.ids.every((id) => ids.has(id)) || lists >= RESTORED_LIST_LIMIT ? null : { ...awaiting, lists },
+      });
+    }
     if (!offerState.checked) {
       checkFirstList(live);
       return;
@@ -299,6 +324,13 @@ export function RestoreSessionsDialog() {
       const result = await apiPost<RestoreResult>("/api/terminal/restore", { ids });
       const issues = issuesLine(result, offer);
       if (issues) alerts.warning(issues);
+      // Held until a fetched list holds what came back, not until the refresh resolves: a failed
+      // refresh leaves the pre-restore list, and pruning against it would lose their places.
+      const skipped = new Set((result?.skipped ?? []).map((issue) => issue.id));
+      const restored = Array.isArray(result?.sessions)
+        ? result.sessions.map((s) => s.id)
+        : ids.filter((id) => !skipped.has(id));
+      if (restored.length > 0) setOfferState({ awaitingRestored: { ids: restored, lists: 0 } });
       // The list first, then the dismissal: ending the offer lets the grids prune against the
       // latest list, which must already hold the restored sessions or their places are lost.
       await refreshSessions();
