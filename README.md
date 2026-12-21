@@ -101,7 +101,7 @@ on the machine — see [docs/agents.md](./docs/agents.md).
 | `/pavilio-session-start` | Start or resume a project session and classify its intent |
 | `/pavilio-todo` | Add a todo to the current project; the single convention for where project todos live |
 | `/pavilio-ui-design` | Design a UI surface with a token plan and interface copy, then mock it up |
-| `/pavilio-wiki` | Query, ingest into, or lint a project's LLM wiki |
+| `/pavilio-wiki` | Query, ingest into, or lint a project's LLM wiki; `resolve` settles contradictions, `help` explains how it works |
 | `/pavilio-wiki-ingest-knowledge` | Harvest well-sourced findings into the shared `knowledge` wiki |
 | `/pavilio-wiki-migrate` | Backfill a project's wiki from its whole history |
 | `/pavilio-wiki-research` | Research a topic into a wiki from web sources, round by round |
