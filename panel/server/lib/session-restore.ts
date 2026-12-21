@@ -1,9 +1,11 @@
+import { statSync } from "node:fs";
 import { platform, userInfo } from "node:os";
 import {
   agentBindingBody,
   CONVERSATION_ID_MAX,
   CONVERSATION_ID_RE,
   type AgentBinding,
+  type RestoreIssue,
 } from "../../shared/api/terminal.js";
 import { isDirectoryOnThisMachine } from "./discovery";
 import { listOsUsers } from "./os-users";
@@ -125,7 +127,25 @@ function typeWhenReady(id: string, command: string, fallbackMs: number): void {
 
 export interface RestoreResult {
   sessions: TerminalSessionMeta[];
-  skipped: { id: string; reason: string }[];
+  /** Ids that were not recreated, each with why. */
+  skipped: RestoreIssue[];
+  /** Recreated sessions whose agent was not resumed, each with why. */
+  notes: RestoreIssue[];
+}
+
+/**
+ * True only when `path` is known not to be a directory: missing, or something
+ * else. A path that cannot be inspected (EACCES under another account's home,
+ * as a run-as agent's cwd may be) is not judged missing, so its resume is
+ * still typed and the shell's own `cd` decides.
+ */
+function directoryIsMissing(path: string): boolean {
+  try {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return !stat || !stat.isDirectory();
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOTDIR";
+  }
 }
 
 /** The saved sessions a restore can offer: none while any session is live. */
@@ -146,7 +166,7 @@ export function restoreSessions(
   opts: { fallbackCwd: string; cols?: number; rows?: number },
 ): RestoreResult {
   const saved = new Map((readSnapshot()?.sessions ?? []).map((s) => [s.id, s]));
-  const result: RestoreResult = { sessions: [], skipped: [] };
+  const result: RestoreResult = { sessions: [], skipped: [], notes: [] };
   const live = new Set(listSessions().map((s) => s.id));
 
   for (const id of ids) {
@@ -199,7 +219,11 @@ export function restoreSessions(
     result.sessions.push(meta);
 
     const command = entry.agent ? resumeCommand(entry.agent) : null;
-    if (command) {
+    // The resume line's `cd` would fail and the agent would never start, while
+    // the restore looked complete: say so instead of typing it.
+    if (command && directoryIsMissing(entry.agent!.cwd)) {
+      result.notes.push({ id: meta.id, reason: `agent working directory not found: ${entry.agent!.cwd}` });
+    } else if (command) {
       const fallbackMs = meta.runAsUser ? RESUME_FALLBACK_MS.runAs : RESUME_FALLBACK_MS.owner;
       typeWhenReady(meta.id, command, fallbackMs);
     }

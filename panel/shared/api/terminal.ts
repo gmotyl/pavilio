@@ -72,3 +72,13 @@ export const restoreBody = z.object(
   { error: "request body must be an object" },
 );
 export type RestoreBody = z.infer<typeof restoreBody>;
+
+/**
+ * POST /restore — one entry of the response's `skipped` (the session was not
+ * recreated) or `notes` (it was recreated, but something about it did not come
+ * back: e.g. its agent was not resumed because the agent's cwd is gone).
+ */
+export interface RestoreIssue {
+  id: string;
+  reason: string;
+}

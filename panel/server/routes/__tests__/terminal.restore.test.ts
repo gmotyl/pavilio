@@ -73,7 +73,7 @@ const saved = [
     createdAt: "2026-12-20T10:00:00.000Z",
     title: "building",
     todo: { project: "contoso", taskId: "t-1" },
-    agent: { kind: "claude", conversationId: "conv-1", cwd: "/srv/repo" },
+    agent: { kind: "claude", conversationId: "conv-1", cwd: "/srv/pavilio-test-repo-that-does-not-exist" },
   },
   {
     id: ID_B,
@@ -129,6 +129,10 @@ describe("restore routes", () => {
     expect(res.status).toBe(201)
     expect(res.body.skipped).toEqual([])
     expect(res.body.sessions.map((s: { id: string }) => s.id)).toEqual([ID_A, ID_B])
+    // ID_A's agent cwd does not exist: restored, not resumed.
+    expect(res.body.notes).toEqual([
+      { id: ID_A, reason: `agent working directory not found: ${saved[0]!.agent!.cwd}` },
+    ])
 
     const a = listSessions().find((s) => s.id === ID_A)!
     expect(a).toMatchObject({

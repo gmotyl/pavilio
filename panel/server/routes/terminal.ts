@@ -136,7 +136,8 @@ router.get("/restorable", (_req, res) => {
 });
 
 // Recreates the chosen snapshot sessions with their saved ids; each failure
-// is reported in `skipped` and does not stop the others.
+// is reported in `skipped` and does not stop the others. A recreated session
+// whose agent could not be resumed (its cwd is gone) is reported in `notes`.
 router.post("/restore", (req, res) => {
   const body = parseBody(restoreBody, req, res);
   if (body === null) return;

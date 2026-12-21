@@ -123,6 +123,8 @@ afterEach(() => {
 })
 
 const fallbackCwd = tmpdir()
+// An agent cwd that exists on every test host: a missing one is never typed.
+const AGENT_CWD = tmpdir()
 
 describe("session restore", () => {
   it("resumeCommand per agent kind with quoted cwd", () => {
@@ -188,7 +190,7 @@ describe("session restore", () => {
 
   it("restored session keeps its agent binding", () => {
     vi.useFakeTimers()
-    const agent = { kind: "claude" as const, conversationId: "conv-1", cwd: "/srv/repo" }
+    const agent = { kind: "claude" as const, conversationId: "conv-1", cwd: AGENT_CWD }
     writeSnapshot([
       snap({ id: ID_A, agent }),
       snap({ id: ID_B, name: "contoso-2" }),
@@ -214,12 +216,12 @@ describe("session restore", () => {
     // The resume command is still typed exactly once.
     emit(ID_A, "$ ")
     vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs + 1000)
-    expect(typed(ID_A)).toEqual(["cd '/srv/repo' && claude --resume conv-1\r"])
+    expect(typed(ID_A)).toEqual([`cd '${AGENT_CWD}' && claude --resume conv-1\r`])
   })
 
   it("resume command is typed after first output", () => {
     vi.useFakeTimers()
-    const agent = { kind: "codex" as const, conversationId: "conv-9", cwd: "/srv/repo" }
+    const agent = { kind: "codex" as const, conversationId: "conv-9", cwd: AGENT_CWD }
     writeSnapshot([
       snap({ id: ID_A, agent }),
       snap({ id: ID_B, name: "contoso-2", agent }),
@@ -227,7 +229,7 @@ describe("session restore", () => {
       snap({ id: ID_GONE, name: "contoso-4", agent }),
     ])
     restoreSessions([ID_A, ID_B, ID_C, ID_GONE], { fallbackCwd })
-    const command = "cd '/srv/repo' && codex resume --no-daemon conv-9\r"
+    const command = `cd '${AGENT_CWD}' && codex resume --no-daemon conv-9\r`
     const gonePid = getSession(ID_GONE)!.pty.pid
     exitSession(ID_GONE)
 
@@ -254,13 +256,13 @@ describe("session restore", () => {
 
   it("resume waits for output before readiness to go quiet", () => {
     vi.useFakeTimers()
-    const agent = { kind: "claude" as const, conversationId: "c1", cwd: "/srv" }
+    const agent = { kind: "claude" as const, conversationId: "c1", cwd: AGENT_CWD }
     writeSnapshot([
       snap({ id: ID_A, agent, runAsUser: RUN_AS_USER }),
       snap({ id: ID_B, name: "contoso-2", agent }),
     ])
     restoreSessions([ID_A], { fallbackCwd })
-    const command = "cd '/srv' && claude --resume c1\r"
+    const command = `cd '${AGENT_CWD}' && claude --resume c1\r`
 
     // A login banner, then more output (a run-as wrapper, rc files) before the
     // prompt: each chunk restarts the quiet window.
@@ -295,7 +297,7 @@ describe("session restore", () => {
 
   it("resume types nothing after a close during the quiet window", () => {
     vi.useFakeTimers()
-    writeSnapshot([snap({ id: ID_A, agent: { kind: "claude", conversationId: "c1", cwd: "/srv" } })])
+    writeSnapshot([snap({ id: ID_A, agent: { kind: "claude", conversationId: "c1", cwd: AGENT_CWD } })])
     restoreSessions([ID_A], { fallbackCwd })
     const pid = getSession(ID_A)!.pty.pid
     emit(ID_A, "$ ")
@@ -306,7 +308,7 @@ describe("session restore", () => {
 
   it("resume fallback waits its owner / run-as delay", () => {
     vi.useFakeTimers()
-    const agent = { kind: "claude" as const, conversationId: "c1", cwd: "/srv" }
+    const agent = { kind: "claude" as const, conversationId: "c1", cwd: AGENT_CWD }
     writeSnapshot([
       snap({ id: ID_A, agent }),
       snap({ id: ID_C, name: "contoso-3", agent, runAsUser: RUN_AS_USER }),
@@ -374,6 +376,31 @@ describe("session restore", () => {
     } finally {
       __setCloseDeps()
     }
+  })
+
+  it("resume is not typed when the agent cwd is gone, and is noted", () => {
+    vi.useFakeTimers()
+    const gone = join(tempDir, "deleted-repo")
+    const file = join(tempDir, "a-file")
+    writeFileSync(file, "")
+    writeSnapshot([
+      snap({ id: ID_A, agent: { kind: "claude", conversationId: "c1", cwd: gone } }),
+      snap({ id: ID_B, name: "contoso-2", agent: { kind: "codex", conversationId: "c2", cwd: file } }),
+      snap({ id: ID_C, name: "contoso-3", agent: { kind: "claude", conversationId: "c3", cwd: AGENT_CWD } }),
+    ])
+    const { sessions, skipped, notes } = restoreSessions([ID_A, ID_B, ID_C], { fallbackCwd })
+    // The sessions themselves still come back; only the resume is dropped.
+    expect(sessions.map((s) => s.id)).toEqual([ID_A, ID_B, ID_C])
+    expect(skipped).toEqual([])
+    expect(notes).toEqual([
+      { id: ID_A, reason: `agent working directory not found: ${gone}` },
+      { id: ID_B, reason: `agent working directory not found: ${file}` },
+    ])
+    for (const id of [ID_A, ID_B, ID_C]) emit(id, "$ ")
+    vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs + 1000)
+    expect(typed(ID_A)).toEqual([])
+    expect(typed(ID_B)).toEqual([])
+    expect(typed(ID_C)).toEqual([`cd '${AGENT_CWD}' && claude --resume c3\r`])
   })
 
   it("restore falls back to a default cwd when the saved one is gone", () => {
