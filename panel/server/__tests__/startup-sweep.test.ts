@@ -175,13 +175,13 @@ describe("startPanel terminal identity sweep", () => {
 });
 
 describe("startPanel session snapshot port", () => {
-  it("keys the session snapshot by the port the panel actually bound", async () => {
+  it("turns the session snapshot off for an ephemeral configured port", async () => {
     // Port 0 (see the config mock) is what findFreePort resolves here, and the
-    // OS then binds an ephemeral port: the snapshot must follow that one, or
-    // every such instance shares `sessions-0.json`.
+    // OS then binds a different ephemeral port every run: a snapshot keyed by
+    // it would never be found by the next run, so there is none to write.
     await startPanel(() => {});
     expect(setSnapshotPort).toHaveBeenCalledTimes(1);
-    expect(setSnapshotPort).toHaveBeenCalledWith(45123);
+    expect(setSnapshotPort).toHaveBeenCalledWith(null);
   });
 
   it("follows the port findFreePort stepped to when the configured one is taken", async () => {

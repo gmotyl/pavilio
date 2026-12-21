@@ -64,8 +64,11 @@ const DEBOUNCE_MS = 250;
 let source: () => SnapshotSession[] = () => [];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let frozen = false;
-/** The port this panel instance actually listens on, once `startPanel` resolved it. */
-let resolvedPort: number | undefined;
+/**
+ * The port this panel instance actually listens on, once `startPanel` resolved it;
+ * `null` when the snapshot is off (an ephemeral port, see `setSnapshotPort`).
+ */
+let resolvedPort: number | null | undefined;
 
 /** Called once by terminal-manager: how the writer reads the live sessions. */
 export function registerSnapshotSource(fn: () => SnapshotSession[]): void {
@@ -79,15 +82,20 @@ function stateDir(): string {
 /**
  * Called by `startPanel` with the port it bound, once listening and before
  * any connection is handled. A configured (non-`PANEL_PORT`) port may be
- * stepped past to a free one, and port 0 binds an ephemeral one, so only the
- * bound port tells two instances' snapshots apart.
+ * stepped past to a free one, so only the bound port tells two instances'
+ * snapshots apart.
+ *
+ * `null` turns the snapshot off: a panel configured with port 0 binds a
+ * different ephemeral port every run, so a file keyed by it could never be
+ * found by the next run (and each run would leave another one behind). Such a
+ * panel writes no snapshot and offers none.
  */
-export function setSnapshotPort(port: number): void {
+export function setSnapshotPort(port: number | null): void {
   resolvedPort = port;
 }
 
 function port(): number {
-  if (resolvedPort !== undefined) return resolvedPort;
+  if (resolvedPort !== undefined && resolvedPort !== null) return resolvedPort;
   const raw = process.env.PANEL_PORT?.trim();
   const parsed = raw ? Number(raw) : NaN;
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : DEFAULT_PORT;
@@ -126,7 +134,7 @@ export function freezeSnapshot(): void {
 }
 
 function writeNow(): void {
-  if (frozen) return;
+  if (frozen || resolvedPort === null) return;
   const path = snapshotPath();
   try {
     const sessions = source();
@@ -152,6 +160,7 @@ function writeNow(): void {
  * version. Malformed entries are dropped; the rest are returned.
  */
 export function readSnapshot(): SessionSnapshot | null {
+  if (resolvedPort === null) return null;
   let raw: string;
   try {
     raw = readFileSync(snapshotPath(), "utf8");

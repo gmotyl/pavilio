@@ -285,6 +285,20 @@ describe("session snapshot", () => {
     expect(existsSync(join(tempDir, "sessions-3010.json"))).toBe(false)
   })
 
+  it("an ephemeral panel port turns the snapshot off", () => {
+    // Another instance's (or a fixed-port run's) file must not be offered either.
+    writeFileSync(
+      join(tempDir, "sessions-3010.json"),
+      JSON.stringify({ version: 1, savedAt: "x", sessions: [{ id: "s1", name: "n", project: "p", cwd: "/", createdAt: "x" }] }),
+    )
+    setSnapshotPort(null)
+    expect(readSnapshot()).toBeNull()
+    createSession(base)
+    vi.advanceTimersByTime(250)
+    expect(readdirSync(tempDir).filter((f) => f.startsWith("sessions-"))).toEqual(["sessions-3010.json"])
+    expect(readSnapshot()).toBeNull()
+  })
+
   it("readSnapshot returns null for invalid or unknown-version files", () => {
     expect(readSnapshot()).toBeNull()
     writeFileSync(snapshotPath(), "{ not json")

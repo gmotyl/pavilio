@@ -278,11 +278,12 @@ export async function startPanel(
     });
     server.listen(port, "127.0.0.1", () => {
       // The session snapshot is keyed by the port actually bound, so an
-      // instance moved off a taken configured port, or one configured with
-      // port 0 (an ephemeral port), never shares another's file. Set here, in
-      // the `listening` callback: it runs before any connection is handled,
-      // so no session can be created (and snapshotted) before it.
-      setSnapshotPort((server.address() as AddressInfo).port);
+      // instance moved off a taken configured port never shares another's
+      // file. Port 0 binds a different ephemeral port every run, which no next
+      // run could find: the snapshot is off for it (`null`). Set here, in the
+      // `listening` callback: it runs before any connection is handled, so no
+      // session can be created (and snapshotted) before it.
+      setSnapshotPort(port === 0 ? null : (server.address() as AddressInfo).port);
       console.log(`Panel bound to ${protocol}://127.0.0.1:${port} (loopback only)`);
       resolveBound();
     });
