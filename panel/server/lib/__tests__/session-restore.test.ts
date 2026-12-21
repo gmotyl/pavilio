@@ -19,6 +19,15 @@ vi.mock("../os-users", async (importOriginal) => {
 
 vi.mock("../../watcher", () => ({ broadcast: () => {} }))
 
+// `restoreSessions` picks the resume line by the host platform (PowerShell on win32), so the
+// shell-independent cases below pin a POSIX host; a win32 case sets it explicitly.
+const host = vi.hoisted(() => ({ platform: "linux" as NodeJS.Platform }))
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:os")>()
+  const platform = () => host.platform
+  return { ...actual, default: { ...actual, platform }, platform }
+})
+
 // Fake node-pty: a test drives each PTY's output and exit, and reads what was typed.
 const fake = vi.hoisted(() => ({
   nextPid: 900_000,
@@ -110,6 +119,7 @@ beforeEach(() => {
   _resetAssignedNamesForTests()
   __resetSnapshotForTests()
   fake.spawnCwds.length = 0
+  host.platform = "linux"
 })
 
 afterEach(() => {
@@ -217,6 +227,17 @@ describe("session restore", () => {
     emit(ID_A, "$ ")
     vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs + 1000)
     expect(typed(ID_A)).toEqual([`cd '${AGENT_CWD}' && claude --resume conv-1\r`])
+  })
+
+  it("restore on a win32 host types the PowerShell resume line", () => {
+    vi.useFakeTimers()
+    host.platform = "win32"
+    const agent = { kind: "claude" as const, conversationId: "conv-w", cwd: AGENT_CWD }
+    writeSnapshot([snap({ id: ID_A, agent })])
+    restoreSessions([ID_A], { fallbackCwd })
+    emit(ID_A, "PS> ")
+    vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs + 1000)
+    expect(typed(ID_A)).toEqual([`Set-Location -LiteralPath '${AGENT_CWD}'; if ($?) { claude --resume conv-w }\r`])
   })
 
   it("resume command is typed after first output", () => {
