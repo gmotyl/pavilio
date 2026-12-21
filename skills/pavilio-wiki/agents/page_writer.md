@@ -74,6 +74,7 @@ When the knowledge harvest runs you — you are given `claims`, not `sources`, a
 harvest target: `knowledge`, or a group wiki (a `kind: knowledge` project with `group:`) — these
 rules replace the matching ones above. An ordinary ingest into `knowledge` or a group wiki passes
 `sources` from its backlog: the rules above apply unchanged.
+The existing-page rules above (keep `created`, omit the records block) still apply in this mode.
 
 - Inputs: `project` (the target), `slug`, and `claims` — the picked or promoted findings, each
   with its origin as `<project>:wiki/sources/<kind>-<stem>.md` (no `sources` from a backlog, no

@@ -19,7 +19,8 @@ tool's `model`; elsewhere the harness's small-model tier).
 - `high_trust` — optional boolean: `true` when the source kind is `note`, `memo`, `adr`, `file` or
   `snippet` (the orchestrator derives it from the kind). Absent or `false` → the selective rules
   below apply unchanged
-- `emphasis` — optional: what the user asked to emphasise or drop, from `ingest --discuss`
+- `emphasis` — optional: what the user asked to emphasise or drop, from `ingest --discuss`; a
+  "drop" request means shorter and later on the page, never removed
 
 The orchestrator passes these in the prompt; there is no input file to read.
 
@@ -44,7 +45,7 @@ One file, `page`, shaped per `skills/pavilio-wiki/PAGES.md § Source page`; link
   breaks the YAML (lint reports the page as `malformed`).
 - Keep mechanisms, decisions and their reasons, gotchas, what broke and why, people and their roles.
 - Drop status lines: PR and issue numbers, test counts, branch and commit names, "pending
-  restart", "done/in progress", checklists, timings of the session itself.
+  restart", "done/in progress", progress checklists, timings of the session itself.
 - List in `entities:` / `concepts:` (bare names) every entity or concept the page says something
   durable about, not every word that appears. Reuse existing slugs and glossary names.
 - An input with a `## Glossary` section (an archived change's `design.md`): every term it defines
@@ -61,13 +62,16 @@ One file, `page`, shaped per `skills/pavilio-wiki/PAGES.md § Source page`; link
   either `generic` or `group`, never both — true outside the group → `generic`.
 - An input with no durable knowledge → still write a short page (`description` says so) with empty
   lists.
-- `high_trust: true` — the record is ingested in full, replacing the selective `entities:` /
-  `concepts:` rule above:
-  - list in `entities:` / `concepts:` every named person, organisation, service, repository and
-    topic the record states something about — not only the main ones;
+- `high_trust: true` — the record is ingested in full; only the selectivity of the `entities:` /
+  `concepts:` rule above ("not every word") is replaced — reusing existing slugs and glossary names
+  still applies:
+  - list every named person, organisation, service and repository the record states something
+    about in `entities:`, and every topic in `concepts:` — not only the main ones;
   - keep every decision with its reason, every open question, and every action item with its owner;
-  - still drop status lines and transcript noise; do not re-read a `## Transcript` section the
-    note already summarises.
+  - an action item is not a status line: keep it as a sentence with its owner even when the record
+    writes it as a checklist item (`- [ ] Bogdan: …`);
+  - still drop status lines and transcript noise; do not take facts from a `## Transcript` section
+    when the note's own summary sections cover them.
 - Given `emphasis`: weight the page by it (order, depth, `description`), but never drop a fact the
   page would otherwise cite.
 - Rewriting an existing page: omit the generated block from
