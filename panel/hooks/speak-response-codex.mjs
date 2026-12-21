@@ -118,6 +118,18 @@
  * the "run as another user" limitation: `su -` drops `PANEL_TOKEN`, so on a
  * token-protected panel those terminals hit the 401 path.
  *
+ * ## Agent binding
+ *
+ * Every turn also reports which conversation this terminal is running —
+ * `PUT /api/terminal/sessions/:id/agent` with `{ kind: "codex",
+ * conversationId, cwd }` — so the panel can offer to resume it after a
+ * restart. The id is the payload's `session_id`, or, when a build omits it,
+ * the UUID suffix of the rollout filename (`rollout-<timestamp>-<id>.jsonl`);
+ * `cwd` is the payload's, or this process's. It is started before the speech
+ * selection, so a turn with nothing to say still binds, and it goes over the
+ * same `node:http` transport as the POST, alongside it, under its own shorter
+ * timeout: a failed or hung bind never delays or changes the utterance.
+ *
  * Registered by `scripts/install-speech-hook.mjs`, which points a
  * `[[hooks.Stop]]` entry in `~/.codex/config.toml` at this exact path.
  */
@@ -141,6 +153,12 @@ const PANEL_URL = (process.env.PAVILIO_PANEL_URL ?? "http://127.0.0.1:3010").rep
  * turn is waiting on this process, and the panel is on loopback.
  */
 const REQUEST_TIMEOUT_MS = 1000;
+
+/**
+ * The bind's own deadline. Shorter than the POST's because it runs alongside
+ * it, and a turn's speech must never wait on a bookkeeping call.
+ */
+const BIND_TIMEOUT_MS = 500;
 
 /**
  * Mirror of `MAX_UTTERANCE_BYTES` in `server/routes/speech.ts`. The route
@@ -398,8 +416,28 @@ function trimToCap(sessionId, text) {
  * catch-all.
  */
 function post(sessionId, text) {
+  return send("POST", "/api/speech/utterance", { sessionId, text }, REQUEST_TIMEOUT_MS, (status) => {
+    if (status === 401) {
+      // The single diagnostic this hook is allowed. Names the variable, never
+      // its value, and stays one line so it cannot bury the agent's own output.
+      writeSync(
+        2,
+        "speak-response-codex: the panel answered 401, so the response was not spoken. " +
+          "PANEL_TOKEN is missing or wrong in this terminal's environment " +
+          "(terminals started as another user do not inherit it).\n",
+      );
+    }
+  });
+}
+
+/**
+ * One JSON request to the panel over `node:http(s)` — the transport `post`
+ * describes, shared with the bind. `onStatus` sees the answer's status code;
+ * the promise resolves on every outcome, within `timeoutMs`.
+ */
+function send(method, path, payload, timeoutMs, onStatus = () => {}) {
   return new Promise((resolve) => {
-    const body = Buffer.from(JSON.stringify({ sessionId, text }), "utf8");
+    const body = Buffer.from(JSON.stringify(payload), "utf8");
     const headers = {
       "content-type": "application/json",
       // Explicit, because `node:http` would otherwise send this chunked; the
@@ -423,20 +461,10 @@ function post(sessionId, text) {
 
     let req;
     try {
-      const url = new URL(`${PANEL_URL}/api/speech/utterance`);
-      const send = url.protocol === "https:" ? httpsRequest : httpRequest;
-      req = send(url, { method: "POST", headers }, (response) => {
-        if (response.statusCode === 401) {
-          // The single diagnostic this hook is allowed. Names the variable,
-          // never its value, and stays one line so it cannot bury the agent's
-          // own output.
-          writeSync(
-            2,
-            "speak-response-codex: the panel answered 401, so the response was not spoken. " +
-              "PANEL_TOKEN is missing or wrong in this terminal's environment " +
-              "(terminals started as another user do not inherit it).\n",
-          );
-        }
+      const url = new URL(`${PANEL_URL}${path}`);
+      const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+      req = request(url, { method, headers }, (response) => {
+        onStatus(response.statusCode);
         // Drained rather than read: the answer's body is of no interest, and an
         // unread response keeps its socket — and the event loop — alive.
         response.resume();
@@ -454,7 +482,7 @@ function post(sessionId, text) {
     // *inactivity* timer on the socket and so cannot bound a panel that answers
     // slowly but steadily. This is what `AbortSignal.timeout` gave us, on a
     // runtime that does not have it. `destroy()` surfaces as the `error` below.
-    timer = setTimeout(() => req.destroy(), REQUEST_TIMEOUT_MS);
+    timer = setTimeout(() => req.destroy(), timeoutMs);
 
     // Refused, reset, DNS, our own timeout: every one of them is a non-event.
     req.on("error", settle);
@@ -479,6 +507,35 @@ function payloadResponseText(payload) {
   return text === "" ? null : text;
 }
 
+/**
+ * The conversation id this turn belongs to: the payload's `session_id`, or the
+ * UUID a rollout filename ends with (`rollout-<timestamp>-<id>.jsonl`). `null`
+ * when neither is there.
+ */
+function conversationIdOf(payload) {
+  const sessionId = payload?.session_id;
+  if (typeof sessionId === "string" && sessionId !== "") return sessionId;
+  const named = payload?.transcript_path;
+  if (typeof named !== "string") return null;
+  const match = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(
+    named,
+  );
+  return match === null ? null : match[1];
+}
+
+/** Report the conversation this terminal runs. Resolves on every outcome. */
+function bind(cellId, payload) {
+  const conversationId = conversationIdOf(payload);
+  if (conversationId === null) return Promise.resolve();
+  const cwd = typeof payload?.cwd === "string" && payload.cwd !== "" ? payload.cwd : process.cwd();
+  return send(
+    "PUT",
+    `/api/terminal/sessions/${encodeURIComponent(cellId)}/agent`,
+    { kind: "codex", conversationId, cwd },
+    BIND_TIMEOUT_MS,
+  );
+}
+
 /** The rollout the payload names, or the one its session id leads to. */
 function rolloutPath(payload) {
   const named = payload?.transcript_path;
@@ -500,6 +557,17 @@ async function main() {
     return;
   }
 
+  // Started first and awaited last: a silent turn still binds, and the bind
+  // never sits in front of the utterance POST.
+  const bound = bind(sessionId, payload);
+  try {
+    await speak(sessionId, payload);
+  } finally {
+    await bound;
+  }
+}
+
+async function speak(sessionId, payload) {
   // The payload first: it is this turn's answer, it is already in hand, and it
   // is the only source that is guaranteed to exist while this process does.
   // Only when codex sent none do we go digging in the rollout — and then all the

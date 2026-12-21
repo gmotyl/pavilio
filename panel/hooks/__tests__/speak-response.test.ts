@@ -123,30 +123,51 @@ interface CapturedRequest {
 let server: Server | undefined;
 let panelUrl = "";
 let captured: CapturedRequest[] = [];
+/**
+ * Agent-binding PUTs, kept apart from `captured` so every assertion on
+ * `captured` keeps meaning "the utterance posts" — the bind rides along on
+ * every turn and would otherwise shift every count in this suite.
+ */
+let binds: CapturedRequest[] = [];
 let scratch: string;
 /** Statuses the capped stand-in answered with, in order. */
 let answered: number[] = [];
 /** Raw request-body bytes as the parser counted them; null if it never got there. */
 let rawBodyBytes: number | null = null;
 
+/** The bind route's path shape: `PUT /api/terminal/sessions/:id/agent`. */
+const BIND_PATH = /^\/api\/terminal\/sessions\/[^/]+\/agent$/;
+
 /**
  * Stand-in panel. `respond` decides the answer; `hang` accepts the body and
- * then never answers at all, which is what the timeout test needs.
+ * then never answers at all, which is what the timeout test needs. Bind PUTs
+ * land in `binds`, answered by `bind` — or never, with `bindHang`.
  */
 async function listenAsPanel(
   respond: (res: ServerResponse) => void = (res) => res.writeHead(204).end(),
-  { hang = false }: { hang?: boolean } = {},
+  {
+    hang = false,
+    bind = (res) => res.writeHead(204).end(),
+    bindHang = false,
+  }: { hang?: boolean; bind?: (res: ServerResponse) => void; bindHang?: boolean } = {},
 ): Promise<void> {
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      captured.push({
+      const request = {
         method: req.method,
         url: req.url,
         authorization: req.headers.authorization,
         body: Buffer.concat(chunks).toString("utf8"),
-      });
+      };
+      if (BIND_PATH.test(req.url ?? "")) {
+        binds.push(request);
+        if (bindHang) return;
+        bind(res);
+        return;
+      }
+      captured.push(request);
       if (hang) return;
       respond(res);
     });
@@ -177,9 +198,15 @@ async function unusedPanelUrl(): Promise<string> {
  */
 async function listenAsCappedPanel(): Promise<void> {
   const app = express();
-  app.use((_req, res, next) => {
-    res.on("finish", () => answered.push(res.statusCode));
+  app.use((req, res, next) => {
+    // Speech only: the agent bind that rides along is not what this measures.
+    if (req.url.startsWith("/api/speech")) {
+      res.on("finish", () => answered.push(res.statusCode));
+    }
     next();
+  });
+  app.put("/api/terminal/sessions/:id/agent", (_req: Request, res: Response) => {
+    res.status(204).end();
   });
   app.use(
     "/api/speech",
@@ -287,6 +314,7 @@ function stopPayloadWith(transcriptPath: string | null, message: unknown) {
 
 beforeEach(() => {
   captured = [];
+  binds = [];
   answered = [];
   rawBodyBytes = null;
   panelUrl = "";
@@ -393,6 +421,7 @@ describe("speak-response", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe("");
     expect(captured).toHaveLength(0);
+    expect(binds).toHaveLength(0);
   });
 
   it("exits 0 when the panel refuses the connection", async () => {
@@ -856,5 +885,73 @@ describe("speak-response", () => {
     const { text } = JSON.parse(captured[0].body) as { text: string };
     expect(text.length).toBeGreaterThan(1_000);
     expect(hugeText.startsWith(text)).toBe(true);
+  });
+  it("claude hook binds session_id and cwd", async () => {
+    await listenAsPanel();
+
+    const result = await run(stopPayload(FIXTURE), { PANEL_TOKEN: TEST_TOKEN });
+
+    expect(result.status).toBe(0);
+    expect(binds).toHaveLength(1);
+    expect(binds[0].method).toBe("PUT");
+    expect(binds[0].url).toBe(`/api/terminal/sessions/${TERMINAL_ID}/agent`);
+    expect(binds[0].authorization).toBe(`Bearer ${TEST_TOKEN}`);
+    expect(JSON.parse(binds[0].body)).toEqual({
+      kind: "claude",
+      conversationId: "claude-session-abc",
+      cwd: "/root/git/prv/pavilio",
+    });
+    // The bind rides alongside the utterance; it does not replace it.
+    expect(captured).toHaveLength(1);
+  });
+
+  it("bind is sent on a turn without speakable text", async () => {
+    // A turn that only called tools: no prose anywhere, so nothing is spoken —
+    // but the terminal still runs this conversation and must say so.
+    await listenAsPanel();
+    const transcript = writeTranscript("tools-only.jsonl", [
+      userTurn("run the suite"),
+      toolUse("t1"),
+      toolResult("t1"),
+    ]);
+
+    const result = await run(stopPayload(transcript));
+
+    expect(result.status).toBe(0);
+    expect(captured).toHaveLength(0);
+    expect(binds).toHaveLength(1);
+    expect(JSON.parse(binds[0].body)).toMatchObject({
+      kind: "claude",
+      conversationId: "claude-session-abc",
+    });
+  });
+
+  it("a failing bind does not block the utterance post", async () => {
+    for (const failing of [
+      { bind: (res: ServerResponse) => res.writeHead(500).end() },
+      { bindHang: true },
+    ]) {
+      captured = [];
+      binds = [];
+      await listenAsPanel(undefined, failing);
+
+      const startedAt = Date.now();
+      const result = await run(stopPayloadWith(null, PAYLOAD_ANSWER));
+      const elapsed = Date.now() - startedAt;
+
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(binds).toHaveLength(1);
+      expect(captured).toHaveLength(1);
+      expect(JSON.parse(captured[0].body)).toEqual({
+        sessionId: TERMINAL_ID,
+        text: PAYLOAD_ANSWER,
+      });
+      // A hung bind is abandoned at its own short timeout.
+      expect(elapsed).toBeLessThan(3_000);
+
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
   });
 });

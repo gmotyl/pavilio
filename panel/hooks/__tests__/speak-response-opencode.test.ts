@@ -34,21 +34,41 @@ interface CapturedRequest {
 
 let server: Server | undefined;
 let captured: CapturedRequest[] = [];
+/**
+ * Agent-binding PUTs, kept apart from `captured` so every assertion on
+ * `captured` keeps meaning "the utterance posts".
+ */
+let binds: CapturedRequest[] = [];
 let envBackup: NodeJS.ProcessEnv;
 
+/** The bind route's path shape: `PUT /api/terminal/sessions/:id/agent`. */
+const BIND_PATH = /^\/api\/terminal\/sessions\/[^/]+\/agent$/;
+
+/** Bind PUTs land in `binds`, answered by `bind` — or never, with `bindHang`. */
 async function listenAsPanel(
   respond: (res: ServerResponse) => void = (res) => res.writeHead(204).end(),
+  {
+    bind = (res) => res.writeHead(204).end(),
+    bindHang = false,
+  }: { bind?: (res: ServerResponse) => void; bindHang?: boolean } = {},
 ): Promise<void> {
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      captured.push({
+      const request = {
         method: req.method,
         url: req.url,
         authorization: req.headers.authorization,
         body: Buffer.concat(chunks).toString("utf8"),
-      });
+      };
+      if (BIND_PATH.test(req.url ?? "")) {
+        binds.push(request);
+        if (bindHang) return;
+        bind(res);
+        return;
+      }
+      captured.push(request);
       respond(res);
     });
   });
@@ -162,9 +182,12 @@ function fakeClient({
   return { calls, client };
 }
 
+/** The project directory opencode hands the plugin at load time. */
+const DIRECTORY = "/root/git/prv/pavilio";
+
 /** Load the plugin and hand it one event, exactly as opencode would. */
 async function deliver(client: unknown, event: unknown): Promise<void> {
-  const hooks = await PavilioSpeechPlugin({ client } as never);
+  const hooks = await PavilioSpeechPlugin({ client, directory: DIRECTORY } as never);
   await (hooks.event as (input: { event: unknown }) => Promise<void>)({ event });
 }
 
@@ -175,6 +198,7 @@ const idleEvent = (sessionID: string) => ({
 
 beforeEach(() => {
   captured = [];
+  binds = [];
   envBackup = { ...process.env };
   process.env.PAVILIO_TERMINAL_ID = TERMINAL_ID;
   // The suite owns the token: never inherit one from the developer's shell.
@@ -275,6 +299,7 @@ describe("speak-response-opencode", () => {
     await deliver(client, idleEvent(MAIN_SESSION));
 
     expect(captured).toEqual([]);
+    expect(binds).toEqual([]);
     // Nothing to attribute the answer to, so the client is never even asked.
     expect(calls).toEqual([]);
   });
@@ -384,5 +409,80 @@ describe("speak-response-opencode", () => {
     expect(calls).toEqual([`get:${MAIN_SESSION}`]);
     expect(captured).toHaveLength(1);
     expect(JSON.parse(captured[0].body).text).toBe(ANSWER);
+  });
+  it("opencode plugin binds the root session only", async () => {
+    await listenAsPanel();
+    process.env.PANEL_TOKEN = TEST_TOKEN;
+    const { client } = fakeClient({
+      sessions: {
+        [MAIN_SESSION]: { id: MAIN_SESSION },
+        [CHILD_SESSION]: { id: CHILD_SESSION, parentID: MAIN_SESSION },
+      },
+      messages: {
+        [MAIN_SESSION]: [assistantMessage([textPart(ANSWER)])],
+        [CHILD_SESSION]: [assistantMessage([textPart("subagent answer")])],
+      },
+    });
+
+    await deliver(client, idleEvent(CHILD_SESSION));
+    expect(binds).toEqual([]);
+
+    await deliver(client, idleEvent(MAIN_SESSION));
+    expect(binds).toHaveLength(1);
+    expect(binds[0].method).toBe("PUT");
+    expect(binds[0].url).toBe(`/api/terminal/sessions/${TERMINAL_ID}/agent`);
+    expect(binds[0].authorization).toBe(`Bearer ${TEST_TOKEN}`);
+    expect(JSON.parse(binds[0].body)).toEqual({
+      kind: "opencode",
+      conversationId: MAIN_SESSION,
+      cwd: DIRECTORY,
+    });
+    expect(captured).toHaveLength(1);
+  });
+
+  it("bind is sent on a turn without speakable text", async () => {
+    await listenAsPanel();
+    const { client } = fakeClient({
+      sessions: { [MAIN_SESSION]: { id: MAIN_SESSION } },
+      messages: { [MAIN_SESSION]: [userMessage("run it"), assistantMessage([toolPart()])] },
+    });
+
+    await deliver(client, idleEvent(MAIN_SESSION));
+
+    expect(captured).toEqual([]);
+    expect(binds).toHaveLength(1);
+    expect(JSON.parse(binds[0].body)).toMatchObject({
+      kind: "opencode",
+      conversationId: MAIN_SESSION,
+    });
+  });
+
+  it("a failing bind does not block the utterance post", async () => {
+    for (const failing of [
+      { bind: (res: ServerResponse) => res.writeHead(500).end() },
+      { bindHang: true },
+    ]) {
+      captured = [];
+      binds = [];
+      await listenAsPanel(undefined, failing);
+      const { client } = fakeClient({
+        sessions: { [MAIN_SESSION]: { id: MAIN_SESSION } },
+        messages: { [MAIN_SESSION]: [assistantMessage([textPart(ANSWER)])] },
+      });
+
+      const startedAt = Date.now();
+      await expect(deliver(client, idleEvent(MAIN_SESSION))).resolves.toBeUndefined();
+      const elapsed = Date.now() - startedAt;
+
+      expect(binds).toHaveLength(1);
+      expect(captured).toHaveLength(1);
+      expect(JSON.parse(captured[0].body)).toEqual({ sessionId: TERMINAL_ID, text: ANSWER });
+      expect(elapsed).toBeLessThan(3_000);
+
+      // A hung socket would otherwise hold `close` open until the test times out.
+      server!.closeAllConnections();
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
   });
 });
