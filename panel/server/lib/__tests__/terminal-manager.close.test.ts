@@ -271,6 +271,28 @@ describe("closeSession", () => {
     await a
   })
 
+  it("an id whose close is still pending cannot be reused", async () => {
+    const { id, pid } = open()
+    table = new Map([[pid, [900]]])
+    alive.add(900)
+    const p = closeSession(id)
+    // The PTY exits (the id leaves the session list) while a child lingers,
+    // so the close is still running.
+    fake.exits.get(pid)!()
+    expect(getSession(id)).toBeUndefined()
+    expect(() =>
+      createSession({ id, cwd: process.cwd(), cols: 80, rows: 24, project: "t" }),
+    ).toThrow(/still closing/)
+    expect(getSession(id)).toBeUndefined()
+
+    alive.delete(900)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await p).toBe("exited")
+    // Once the close has settled the id is free again.
+    const again = createSession({ id, cwd: process.cwd(), cols: 80, rows: 24, project: "t" })
+    expect(again.id).toBe(id)
+  })
+
   it("closing an unknown session reports not-found", async () => {
     expect(await closeSession("nope")).toBe("not-found")
   })

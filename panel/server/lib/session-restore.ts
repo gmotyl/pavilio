@@ -137,8 +137,8 @@ export function restorableSessions(): SnapshotSession[] {
 /**
  * Recreates each snapshot session named in `ids` through `createSession`, so
  * naming, run-as translation and identity files behave as for a new session.
- * Ids not in the snapshot, already live, or failing to spawn are skipped with
- * a reason; the rest continue. `fallbackCwd` replaces a saved cwd that no
+ * Ids not in the snapshot, already live, still closing, or failing to spawn
+ * are skipped with a reason (createSession's own refusal carries it); the rest continue. `fallbackCwd` replaces a saved cwd that no
  * longer exists on this machine.
  */
 export function restoreSessions(

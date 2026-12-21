@@ -60,7 +60,9 @@ vi.mock("node-pty", () => ({
 }))
 
 import {
+  __setCloseDeps,
   _resetAssignedNamesForTests,
+  closeSession,
   createSession,
   getSession,
   listSessions,
@@ -347,6 +349,31 @@ describe("session restore", () => {
     expect(skipped[2]!.reason).toMatch(/invalid session id/)
     expect(skipped[3]!.reason).toMatch(/no-such-user/)
     expect(listSessions().map((s) => s.id).sort()).toEqual([ID_A, ID_B].sort())
+  })
+
+  it("restore skips an id whose close is still pending", async () => {
+    vi.useFakeTimers()
+    const live = createSession({ id: ID_A, cwd: process.cwd(), cols: 80, rows: 24, project: "contoso" })
+    const lingering = new Set([live.pid + 50_000])
+    __setCloseDeps({
+      kill: () => {},
+      readTable: () => new Map([[live.pid, [live.pid + 50_000]]]),
+      isAlive: (pid) => lingering.has(pid),
+    })
+    try {
+      const closing = closeSession(ID_A)
+      exitSession(ID_A)
+      writeSnapshot([snap({ id: ID_A })])
+      const { sessions, skipped } = restoreSessions([ID_A], { fallbackCwd })
+      expect(sessions).toEqual([])
+      expect(skipped).toEqual([{ id: ID_A, reason: expect.stringMatching(/still closing/) }])
+      expect(getSession(ID_A)).toBeUndefined()
+      lingering.clear()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await closing).toBe("exited")
+    } finally {
+      __setCloseDeps()
+    }
   })
 
   it("restore falls back to a default cwd when the saved one is gone", () => {

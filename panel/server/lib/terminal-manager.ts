@@ -215,6 +215,9 @@ export function createSession(opts: {
   if (opts.id !== undefined) {
     if (!UUID_RE.test(opts.id)) throw new Error(`invalid session id: ${opts.id}`);
     if (sessions.has(opts.id)) throw new Error(`session id already live: ${opts.id}`);
+    // Its PTY exited but the close is still ending survivors: a session reusing
+    // the id now would have its own close join that old, unrelated promise.
+    if (pendingCloses.has(opts.id)) throw new Error(`session id still closing: ${opts.id}`);
   }
   const id = opts.id ?? randomUUID();
   const shell = defaultShell();
