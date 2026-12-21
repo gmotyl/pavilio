@@ -12,7 +12,6 @@ const STUB_CTX: ApiRoutesContext = {
   ttsHolder: {} as ApiRoutesContext["ttsHolder"],
   openaiCatalog: {} as ApiRoutesContext["openaiCatalog"],
   openaiBaseUrl: () => undefined,
-  usageStore: {} as ApiRoutesContext["usageStore"],
   answerCache: {} as ApiRoutesContext["answerCache"],
   workspaceRoot: "/tmp/pavilio-time-routes-test-workspace",
   projectsDir: "/tmp/pavilio-time-routes-test-workspace/projects",

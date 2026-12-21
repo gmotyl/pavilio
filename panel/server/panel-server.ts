@@ -31,7 +31,6 @@ import { createTtsHolder, isHttpUrl } from "./lib/speech/ttsHolder.js";
 import { createOpenaiCatalog } from "./lib/speech/openaiCatalog.js";
 import { resolveKey } from "./lib/speech/secrets.js";
 import { listWorkspaceVoiceInfo } from "./lib/speech/workspaceVoices.js";
-import { createUsageStore } from "./lib/speech/usage-store.js";
 import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
@@ -215,9 +214,6 @@ export async function startPanel(
   // Async: the first build has no OmniVoice voices, so `openai` sits out until
   // this lands and its onChange rebuilds the holder. It never rejects.
   void openaiCatalog.refresh();
-  // One usage store for the whole server: its record chain only serializes callers
-  // that share the instance, so every writer must use this one.
-  const usageStore = createUsageStore();
   // One answer audio disk cache (~/.pavilio/speech-cache/answers) shared by the
   // relay and the clear route. Expired files are swept now, in the background:
   // the sweep never rejects and listen() does not wait for it.
@@ -227,7 +223,7 @@ export async function startPanel(
     "/api/tts",
     mobileAuthMiddleware,
     authMiddleware,
-    createTtsHandler({ holder: ttsHolder, usage: usageStore, answerCache }),
+    createTtsHandler({ holder: ttsHolder, answerCache }),
   );
 
   app.use(express.json());
@@ -246,7 +242,6 @@ export async function startPanel(
     ttsHolder,
     openaiCatalog,
     openaiBaseUrl,
-    usageStore,
     answerCache,
     workspaceRoot,
     projectsDir: getConfig().projectsDir,

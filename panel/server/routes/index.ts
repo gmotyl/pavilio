@@ -1,7 +1,6 @@
 import type { Express } from "express";
 import type { TtsHolder } from "../lib/speech/ttsHolder.js";
 import type { OpenaiCatalog } from "../lib/speech/openaiCatalog.js";
-import type { UsageStore } from "../lib/speech/usage-store.js";
 import type { AnswerAudioCache } from "../lib/speech/answerAudioCache.js";
 import * as auth from "./auth.routes.js";
 import * as mobileAccess from "./mobile-access.routes.js";
@@ -31,7 +30,6 @@ export interface ApiRoutesContext {
   ttsHolder: TtsHolder;
   openaiCatalog: OpenaiCatalog;
   openaiBaseUrl: () => string | undefined;
-  usageStore: UsageStore;
   answerCache: AnswerAudioCache;
   workspaceRoot: string;
   projectsDir: string;

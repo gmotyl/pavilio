@@ -13,7 +13,6 @@ import { authMiddleware } from "../../lib/auth";
 import { mobileAuthMiddleware } from "../../middleware/mobile-auth";
 import { createTtsHandler } from "../tts";
 import { createTtsHolder } from "../../lib/speech/ttsHolder";
-import type { UsageStore } from "../../lib/speech/usage-store";
 
 afterAll(() => {
   if (previousToken === undefined) delete process.env.PANEL_TOKEN;
@@ -50,9 +49,8 @@ describe("/api/tts relay, pocket engine", () => {
       resolveKey: (name) =>
         name === "POCKET_TTS_BASE_URL" ? { value: "http://127.0.0.1:8890", source: "file" } : { source: "none" },
     });
-    const usage: UsageStore = { record: vi.fn(async () => {}), readAll: vi.fn(async () => []) };
     const app = express();
-    app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ holder, usage }));
+    app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ holder }));
 
     const res = await request(app)
       .post("/api/tts")
