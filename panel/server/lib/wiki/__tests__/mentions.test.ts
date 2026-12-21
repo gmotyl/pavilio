@@ -123,12 +123,6 @@ describe("isHighTrust", () => {
       expect(isHighTrust(`wiki/sources/${kind}-x.md`)).toBe(true);
       expect(isHighTrust(`sources/${kind}-2026-10-01-y.md`)).toBe(true);
     }
-  });
-
-  it("isHighTrust reads the kind from a sources/<kind>/ subdirectory", () => {
-    expect(isHighTrust("wiki/sources/note/2026-10-01-x.md")).toBe(true);
-    expect(isHighTrust("sources/memo/y.md")).toBe(true);
-    expect(isHighTrust("wiki/sources/article/z.md")).toBe(false);
     for (const path of [
       "wiki/sources/progress-x.md",
       "wiki/sources/article-x.md",
@@ -140,5 +134,17 @@ describe("isHighTrust", () => {
     ]) {
       expect(isHighTrust(path)).toBe(false);
     }
+  });
+
+  it("isHighTrust reads the kind from a sources/<kind>/ subdirectory", () => {
+    expect(isHighTrust("wiki/sources/note/2026-10-01-x.md")).toBe(true);
+    expect(isHighTrust("sources/memo/y.md")).toBe(true);
+    expect(isHighTrust("wiki/sources/article/z.md")).toBe(false);
+  });
+
+  it("isHighTrust rejects every index.md page", () => {
+    expect(isHighTrust("sources/note/index.md")).toBe(false);
+    expect(isHighTrust("wiki/sources/note/index.md")).toBe(false);
+    expect(isHighTrust("sources/index.md")).toBe(false);
   });
 });

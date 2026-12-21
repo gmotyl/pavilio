@@ -36,9 +36,10 @@ export const HIGH_TRUST_KINDS = ["note", "memo", "adr", "file", "snippet"] as co
  * Whether a source page is high-trust. Kind as the wiki tree buckets it (`sourceKind`): the subdir
  * of `sources/<kind>/…`, else the stem prefix of `sources/<kind>-<stem>.md`; accepts project-root
  * (`wiki/sources/…`) and wiki-relative (`sources/…`) paths. Pages outside `sources/` (repo
- * subtrees, notes, questions) are never high-trust.
+ * subtrees, notes, questions) and generated `index.md` pages are never high-trust.
  */
 export function isHighTrust(sourcePath: string): boolean {
+  if (sourcePath === "index.md" || sourcePath.endsWith("/index.md")) return false;
   const kind = sourceKind(sourcePath.replace(/^wiki\//, ""));
   return kind !== null && (HIGH_TRUST_KINDS as readonly string[]).includes(kind);
 }

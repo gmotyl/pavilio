@@ -24,9 +24,9 @@ import { extractWikiLinks, parseWikiLink, wikiLinkKey, type WikiLink } from "./w
  *   nothing could be an orphan. Links inside a page's generated records block (./records) never
  *   count either: the block is derived, not written by hand. Frontmatter `entities:` /
  *   `concepts:` slugs do not count either — they are the mentions ledger, not navigation.
- *   Exempt: index pages, `overview.md`,
- *   `open-questions.md`, `repos/<repo>/ARCHITECTURE.md` (the repo entry point), and the
- *   interaction layer `questions/**` and `notes/**`, which are reached from the log, not linked.
+ *   Exempt: index pages, `overview.md`, `open-questions.md`, `repos/<repo>/ARCHITECTURE.md` (the
+ *   repo entry point), and the interaction layer `questions/**` and `notes/**`, which are reached
+ *   from the log, not linked.
  * - **malformed** — pages whose frontmatter fence holds YAML that does not parse (typically an
  *   unquoted `: ` in a value); reported with the parser's error, and not again as untyped.
  * - **untyped** — pages without a frontmatter `type`.
