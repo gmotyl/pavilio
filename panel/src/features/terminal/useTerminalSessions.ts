@@ -4,7 +4,8 @@ import { clearPreference, readPreference, writePreference } from "../../preferen
 import { isPreferenceScope } from "../../preferences/types";
 import { destroyTerminal } from "./terminalInstances";
 import { useTerminalOrdering } from "./useTerminalOrdering";
-import { loadSessionList } from "./sessionStore";
+import { queryClient } from "../../lib/query/queryClient";
+import { loadSessionList, subscribeSessions, TERMINAL_SESSIONS_KEY } from "./sessionStore";
 import type { TodoLink } from "../../../shared/api/terminal";
 
 export const TERMINAL_FOCUS_EVENT = "panel-terminal-focus";
@@ -209,6 +210,28 @@ export function useTerminalSessions(project: string) {
   }, [project, syncIds]);
 
   const fetchSessions = useCallback(() => loadSessions(true), [loadSessions]);
+
+  // Follow the shared list after the first answer too: a restore, a frame's
+  // refetch or another surface's refresh updates the tab-wide cache, and this
+  // project's grid must show it without a remount. A publish is the cache's
+  // latest state, so it applies as is; it does not settle a pending focus,
+  // because the GET behind it may predate the pending mark.
+  useEffect(() => {
+    return subscribeSessions((all) => {
+      // Before the first answer the store holds its empty start, not a list:
+      // syncing that would prune the stored order.
+      if (queryClient.getQueryData(TERMINAL_SESSIONS_KEY) === undefined) return;
+      if (listProject.current !== project) return;
+      const filtered = all.filter((s) => s.project === project);
+      // Another project's change: structural sharing keeps this project's
+      // session objects, so nothing here changed and the order is not touched.
+      const prev = sessionsRef.current;
+      if (filtered.length === prev.length && filtered.every((s, i) => s === prev[i])) return;
+      sessionsRef.current = filtered;
+      setSessions(filtered);
+      syncIds(filtered.map((s) => s.id));
+    });
+  }, [project, syncIds]);
 
   useEffect(() => {
     void loadSessions(false);
