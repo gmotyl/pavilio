@@ -173,8 +173,8 @@ machine's file over its own.
 
 **Changing a machine id later.** Setting `machineId` in
 `panel/panel.config.local.ts` on a machine that already has history starts new
-per-machine files under the new id: preferences, `time/<id>.jsonl` and the TTS
-usage file (`.panel/tts-usage/<id>.json`). Totals still sum the old files, but manual time entries recorded under
+per-machine files under the new id: preferences and `time/<id>.jsonl`. Time
+totals still sum the old files, but manual time entries recorded under
 the old id can no longer be edited from that machine.
 
 **Auto-sync merges.** Each tick commits the data paths (`projects/` by default),
