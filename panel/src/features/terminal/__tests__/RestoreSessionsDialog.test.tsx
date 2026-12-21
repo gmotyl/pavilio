@@ -408,6 +408,22 @@ describe("RestoreSessionsDialog", () => {
     expect(calls("/api/terminal/restorable")).toHaveLength(1);
   });
 
+  it("a re-armed offer starts with every row checked", async () => {
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The panel restarts under the same mounted view and offers the same snapshot again.
+    await emitReconnect();
+    await screen.findByRole("dialog");
+    for (const box of screen.getAllByRole("checkbox")) expect(box).toBeChecked();
+    expect(screen.getByRole("button", { name: "Restore" })).toBeEnabled();
+  });
+
   it("a reconnect with live sessions does not offer it", async () => {
     liveSessions = [live("x")];
     await loadSessionList();

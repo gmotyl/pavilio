@@ -68,6 +68,8 @@ interface OfferState {
   dismissed: boolean;
   awaitingFresh: boolean;
   restoring: boolean;
+  /** Which arming this offer belongs to (`offerGeneration` when it was armed); keys the selection. */
+  generation: number;
 }
 
 const INITIAL_OFFER: OfferState = {
@@ -76,6 +78,7 @@ const INITIAL_OFFER: OfferState = {
   dismissed: false,
   awaitingFresh: false,
   restoring: false,
+  generation: 0,
 };
 let offerState: OfferState = INITIAL_OFFER;
 /** Bumped on every re-arm so a `/restorable` answer from before it is dropped. */
@@ -144,7 +147,7 @@ function armOffer(): void {
   const stopRealtime = subscribeRealtime((frame) => {
     if (frame.type !== REALTIME_RECONNECT_FRAME.type) return;
     offerGeneration += 1;
-    setOfferState({ ...INITIAL_OFFER, awaitingFresh: true, restoring: offerState.restoring });
+    setOfferState({ ...INITIAL_OFFER, awaitingFresh: true, restoring: offerState.restoring, generation: offerGeneration });
   });
   const stopCache = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return;
@@ -171,7 +174,7 @@ export function __resetRestoreDialogForTests(): void {
   stopWatching?.();
   stopWatching = null;
   offerGeneration += 1;
-  offerState = INITIAL_OFFER;
+  offerState = { ...INITIAL_OFFER, generation: offerGeneration };
   for (const l of [...offerListeners]) l();
 }
 
@@ -211,9 +214,15 @@ export function RestoreSessionsDialog() {
     dismissed,
     awaitingFresh,
     restoring,
+    generation,
   } = useSyncExternalStore(subscribeOffer, getOfferState, getOfferState);
-  // Rows the user unticked: every row starts checked, here and after a handover.
-  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set());
+  // Rows the user unticked, keyed by the arming they were unticked in: every row starts checked,
+  // here, after a handover, and when a reconnect re-arms a new offer under a mounted view.
+  const [selection, setSelection] = useState<{ generation: number; unchecked: ReadonlySet<string> }>(() => ({
+    generation,
+    unchecked: new Set(),
+  }));
+  const unchecked: ReadonlySet<string> = selection.generation === generation ? selection.unchecked : new Set();
   const bare = isSuccess && live.length === 0;
 
   useEffect(() => {
@@ -250,11 +259,11 @@ export function RestoreSessionsDialog() {
   };
 
   const toggle = (id: string) =>
-    setUnchecked((prev) => {
-      const next = new Set(prev);
+    setSelection((prev) => {
+      const next = new Set(prev.generation === generation ? prev.unchecked : []);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      return next;
+      return { generation, unchecked: next };
     });
 
   return (
