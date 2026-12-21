@@ -9,6 +9,8 @@ import { isRestorePending } from "../restorePending";
 import { __resetSessionStoreForTests, subscribeSessions } from "../sessionStore";
 import { getLayoutPresets } from "../tileLayout";
 import { useTerminalSessions, type SessionMeta } from "../useTerminalSessions";
+import { useAllTerminalSessions } from "../useAllTerminalSessions";
+import { ALL_SCOPE } from "../allScope";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference } from "../../../preferences/store";
 
@@ -251,6 +253,44 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     expect(result.current.tiles).toEqual(tiles);
     expect(result.current.minimisedIds).toEqual(["b"]);
     expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
+  });
+
+  it("the All Terminals page open across the restart gets its order, tiles and minimised set back", async () => {
+    // The list reaches this page through a state update and its sync runs in a later effect,
+    // so the re-sync when the offer ends must not reconcile against the bare list it last synced.
+    liveSessions = [live("a"), live("b"), live("c")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useAllTerminalSessions({ persist: true }));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b", "c"]));
+
+    act(() => result.current.reorder("c", "a"));
+    act(() => result.current.minimise("b"));
+    const presets = getLayoutPresets(2);
+    act(() => result.current.applyPreset(presets[presets.length - 1]!));
+    const order = result.current.sessions.map((s) => s.id);
+    const tiles = result.current.tiles;
+    expect(result.current.minimisedIds).toEqual(["b"]);
+    expect(readPreference(preferences.terminalGrid, ALL_SCOPE)).toEqual(tiles);
+
+    restorable = [live("a"), live("b"), live("c")];
+    afterRestore = [live("a"), live("b"), live("c")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(result.current.sessions).toEqual([]));
+    expect(readPreference(preferences.terminalOrder, ALL_SCOPE)).toEqual(order);
+
+    fireEvent.click(screen.getByTestId("restore-sessions-restore"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(order));
+    await settle();
+
+    expect(result.current.sessions.map((s) => s.id)).toEqual(order);
+    expect(result.current.tiles).toEqual(tiles);
+    expect(result.current.minimisedIds).toEqual(["b"]);
+    expect(readPreference(preferences.terminalOrder, ALL_SCOPE)).toEqual(order);
+    expect(readPreference(preferences.terminalGrid, ALL_SCOPE)).toEqual(tiles);
   });
 
   it("a cancelled offer prunes the sessions it did not bring back", async () => {

@@ -22,30 +22,34 @@ import { ALL_SCOPE } from "./allScope";
 export function useAllTerminalSessions({ persist = false }: { persist?: boolean } = {}) {
   const [sessions, setSessions] = useState<SessionMeta[]>(getSessions);
 
-  // The store republishes the same array reference while nothing moved, so a
-  // quiet poll tick or realtime frame costs this consumer no render at all.
-  useEffect(() => subscribeSessions(setSessions), []);
-
   // Same ordering model as a per-project surface, under the `__all__` scope —
   // so Ctrl+drag merge/join/split and the preset picker commit here too.
   const ordering = useTerminalOrdering(ALL_SCOPE, sessions, { persist });
   const { syncIds } = ordering;
 
-  // The sync used to hang off the hook's own fetch; with the fetch gone it hangs
-  // off the list itself, which is the thing it actually cares about. Reference
-  // stability is what makes that safe: an unchanged republish is the same array,
-  // so this fires once per real change rather than on every tick.
+  // The store republishes the same array reference while nothing moved, so a
+  // quiet poll tick or realtime frame costs this consumer no render at all.
+  //
+  // The sync runs in the publish itself, not in an effect keyed off `sessions`:
+  // the ordering's restore re-sync (see `restorePending`) reconciles against the
+  // ids this scope last synced, and it can fire between a publish and the render
+  // that would run such an effect — pruning against the list before the restore.
   const listSeen = useRef(false);
-  useEffect(() => {
-    // An empty list before the store's first load means "not known yet", not "no
-    // terminals open" — and syncing it would merge the stored order and tiling
-    // down to nothing, discarding the saved grid a moment before the real list
-    // arrives. Once a list has been seen, an empty one is a genuine close-all and
-    // must sync.
-    if (sessions.length === 0 && !listSeen.current) return;
-    listSeen.current = true;
-    syncIds(sessions.map((s) => s.id));
-  }, [sessions, syncIds]);
+  useEffect(
+    () =>
+      subscribeSessions((next) => {
+        setSessions(next);
+        // An empty list before the store's first load means "not known yet", not "no
+        // terminals open" — and syncing it would merge the stored order and tiling
+        // down to nothing, discarding the saved grid a moment before the real list
+        // arrives. Once a list has been seen, an empty one is a genuine close-all and
+        // must sync.
+        if (next.length === 0 && !listSeen.current) return;
+        listSeen.current = true;
+        syncIds(next.map((s) => s.id));
+      }),
+    [syncIds],
+  );
 
   return {
     sessions: ordering.orderedSessions,
