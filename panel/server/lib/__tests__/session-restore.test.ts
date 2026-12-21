@@ -138,6 +138,27 @@ describe("session restore", () => {
     )
   })
 
+  it("resumeCommand on win32 builds a PowerShell line", () => {
+    // defaultShell() is powershell.exe there: no `&&`, and `'` doubles inside '…'.
+    expect(resumeCommand({ kind: "claude", conversationId: "abc-123", cwd: "C:\\work\\repo" }, "win32")).toBe(
+      "Set-Location -LiteralPath 'C:\\work\\repo'; if ($?) { claude --resume abc-123 }",
+    )
+    expect(resumeCommand({ kind: "codex", conversationId: "c9", cwd: "C:/it's here" }, "win32")).toBe(
+      "Set-Location -LiteralPath 'C:/it''s here'; if ($?) { codex resume --no-daemon c9 }",
+    )
+    // PowerShell also ends a '…' string on typographic single quotes.
+    expect(resumeCommand({ kind: "opencode", conversationId: "ses_A", cwd: "C:\\a\u2019b\u2018c" }, "win32")).toBe(
+      "Set-Location -LiteralPath 'C:\\a\u2019\u2019b\u2018\u2018c'; if ($?) { opencode -s ses_A }",
+    )
+    // Any other platform keeps the POSIX line.
+    expect(resumeCommand({ kind: "claude", conversationId: "c1", cwd: "/srv" }, "darwin")).toBe(
+      "cd '/srv' && claude --resume c1",
+    )
+    // The same validation applies on win32.
+    expect(resumeCommand({ kind: "claude", conversationId: "$(id)", cwd: "C:\\x" }, "win32")).toBeNull()
+    expect(resumeCommand({ kind: "claude", conversationId: "ok", cwd: "C:\\a\nb" }, "win32")).toBeNull()
+  })
+
   it("unsafe conversation id restores a plain shell", () => {
     // Re-validated at type time: a snapshot edited on disk must not reach the shell.
     for (const conversationId of ["", "a b", "x;rm -rf /", "$(id)", "a\nb", "'q'", "-x", "--flag", "a".repeat(201)]) {

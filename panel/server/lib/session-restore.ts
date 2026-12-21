@@ -1,4 +1,4 @@
-import { userInfo } from "node:os";
+import { platform, userInfo } from "node:os";
 import {
   agentBindingBody,
   CONVERSATION_ID_MAX,
@@ -36,11 +36,22 @@ function shellQuote(value: string): string {
 }
 
 /**
+ * PowerShell single-quoting: inside '…' a quote is doubled. PowerShell also
+ * treats the typographic single quotes as quote characters, so those double too.
+ */
+function powershellQuote(value: string): string {
+  return `'${value.replace(/['\u2018\u2019\u201a\u201b]/g, (q) => q + q)}'`;
+}
+
+/**
  * The command that resumes an agent conversation, or `null` when the binding
  * is not safe to type. Re-validated here even though the bind route already
  * checked it: the snapshot is a file on disk, read back after a restart.
  */
-export function resumeCommand(agent: AgentBinding): string | null {
+export function resumeCommand(
+  agent: AgentBinding,
+  host: NodeJS.Platform = platform(),
+): string | null {
   const { kind, conversationId, cwd } = agent ?? ({} as AgentBinding);
   if (
     typeof conversationId !== "string" ||
@@ -52,17 +63,27 @@ export function resumeCommand(agent: AgentBinding): string | null {
   if (typeof cwd !== "string" || !ABSOLUTE_PATH_RE.test(cwd) || CONTROL_CHAR_RE.test(cwd)) {
     return null;
   }
-  const cd = `cd ${shellQuote(cwd)} && `;
+  let agentCommand: string;
   switch (kind) {
     case "claude":
-      return `${cd}claude --resume ${conversationId}`;
+      agentCommand = `claude --resume ${conversationId}`;
+      break;
     case "codex":
-      return `${cd}codex resume --no-daemon ${conversationId}`;
+      agentCommand = `codex resume --no-daemon ${conversationId}`;
+      break;
     case "opencode":
-      return `${cd}opencode -s ${conversationId}`;
+      agentCommand = `opencode -s ${conversationId}`;
+      break;
     default:
       return null;
   }
+  // win32 sessions run powershell.exe (terminal-manager's defaultShell):
+  // Windows PowerShell 5.1 has no `&&`, so the agent runs only if `$?` says
+  // the Set-Location succeeded.
+  if (host === "win32") {
+    return `Set-Location -LiteralPath ${powershellQuote(cwd)}; if ($?) { ${agentCommand} }`;
+  }
+  return `cd ${shellQuote(cwd)} && ${agentCommand}`;
 }
 
 /**
