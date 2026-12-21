@@ -5,6 +5,7 @@ import type { SnapshotSession } from "../../../../server/lib/session-snapshot";
 import { queryClient } from "../../../lib/query/queryClient";
 import { startRealtimeBridge } from "../../../lib/query/realtimeBridge";
 import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreSessionsDialog";
+import { isRestorePending } from "../restorePending";
 import { __resetSessionStoreForTests, subscribeSessions } from "../sessionStore";
 import { getLayoutPresets } from "../tileLayout";
 import { useTerminalSessions, type SessionMeta } from "../useTerminalSessions";
@@ -64,15 +65,24 @@ let afterRestore: SessionMeta[] = [];
 let liveSessions: SessionMeta[] = [];
 /** While set, the session list GET answers only once it resolves. */
 let sessionsGate: Promise<void> | null = null;
+/** While set, `/restorable` fails. */
+let restorableFails = false;
+/** While set, the restore POST answers only once it resolves. */
+let restoreGate: Promise<void> | null = null;
 
 const json = (body: unknown) => ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as unknown as Response;
 
 const fetchMock = vi.fn((url: string) => {
   if (url === "/api/terminal/sessions") return (sessionsGate ?? Promise.resolve()).then(() => json(liveSessions));
-  if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: restorable }));
+  if (url === "/api/terminal/restorable") {
+    if (restorableFails) return Promise.reject(new Error("restorable unavailable"));
+    return Promise.resolve(json({ sessions: restorable }));
+  }
   if (url === "/api/terminal/restore") {
-    liveSessions = afterRestore;
-    return Promise.resolve(json({ sessions: afterRestore, skipped: [] }));
+    return (restoreGate ?? Promise.resolve()).then(() => {
+      liveSessions = afterRestore;
+      return json({ sessions: afterRestore, skipped: [] });
+    });
   }
   return Promise.reject(new Error(`unexpected fetch ${url}`));
 });
@@ -99,6 +109,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   liveSessions = [live("x")];
   sessionsGate = null;
+  restorableFails = false;
+  restoreGate = null;
   restorable = snapshot;
   afterRestore = [];
   localStorage.clear();
@@ -256,5 +268,75 @@ describe("RestoreSessionsDialog across a panel restart", () => {
 
     fireEvent.click(screen.getByTestId("restore-sessions-cancel"));
     await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
+  });
+
+  it("a failed restorable request does not hold the layout", async () => {
+    liveSessions = [live("a"), live("b")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b"]));
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a", "b"]));
+    expect(isRestorePending()).toBe(false);
+
+    // The panel restarts bare and cannot say what it had: nothing to offer, nothing to keep.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    restorableFails = true;
+    liveSessions = [];
+    await publishReconnect();
+    await waitFor(() => expect(calls("/api/terminal/restorable")).toHaveLength(1));
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a list frame during the restore keeps the layout until the refresh lands", async () => {
+    liveSessions = [live("a"), live("b"), live("c")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b", "c"]));
+
+    act(() => result.current.reorder("c", "a"));
+    const presets = getLayoutPresets(3);
+    act(() => result.current.applyPreset(presets[presets.length - 1]!));
+    const order = result.current.sessions.map((s) => s.id);
+    const tiles = result.current.tiles;
+    expect(order).not.toEqual(["a", "b", "c"]);
+
+    restorable = [live("a"), live("b"), live("c")];
+    afterRestore = [live("a"), live("b"), live("c")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+
+    // The POST is held; meanwhile the server has respawned one session and pushes the list.
+    let answerRestore!: () => void;
+    restoreGate = new Promise<void>((r) => {
+      answerRestore = r;
+    });
+    fireEvent.click(screen.getByTestId("restore-sessions-restore"));
+    await waitFor(() => expect(calls("/api/terminal/restore")).toHaveLength(1));
+    liveSessions = [live("a")];
+    act(() => {
+      for (const listener of [...realtime.listeners]) listener({ type: "terminal-sessions" });
+    });
+    // The partial list ends the offer, but the restore is still running.
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a"]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await settle();
+    expect(isRestorePending()).toBe(true);
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
+    expect(readPreference(preferences.terminalGrid, "pavilio")).toEqual(tiles);
+
+    await act(async () => answerRestore());
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(order));
+    await settle();
+
+    expect(result.current.sessions.map((s) => s.id)).toEqual(order);
+    expect(result.current.tiles).toEqual(tiles);
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
   });
 });
