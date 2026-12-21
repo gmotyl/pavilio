@@ -366,6 +366,16 @@ describe("harvest", () => {
     expect(read("projects/alpha/wiki/sources/a.md")).toBe(expected);
   });
 
+  it("backlink ignores records markers quoted in a code fence", () => {
+    write("projects/alpha/PROJECT.md", "# p\n");
+    knowledgeWikis();
+    const original = `---\ntype: source\ntitle: "A"\n---\n# A\n\n\`\`\`md\n${RECORDS_START}\n## Cited by\n${RECORDS_END}\n\`\`\`\n`;
+    write("projects/alpha/wiki/sources/a.md", original);
+
+    expect(addBacklink(root, "alpha", "wiki/sources/a.md", "wiki/concepts/new")).toEqual({ added: true });
+    expect(read("projects/alpha/wiki/sources/a.md")).toBe(`${original}\n## Knowledge\n- [[knowledge:wiki/concepts/new]]\n`);
+  });
+
   it("addBacklink keep mode re-appends in an ambiguous workspace", () => {
     write("projects/alpha/PROJECT.md", "# p\n");
     knowledgeWikis();

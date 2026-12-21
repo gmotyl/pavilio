@@ -7,7 +7,7 @@ import { projectKind } from "../projects/kind";
 import { slugifyProjectTitle } from "../../../shared/projects/slug";
 import { readActiveProjects, readArchivedProjects } from "../registry";
 import { lineHash as saltedLineHash, sectionItems, sectionRange, splitDated, withoutLines } from "./open-questions";
-import { RECORDS_START } from "./records";
+import { recordsBlockRange } from "./records";
 import { extractWikiLinks, parseWikiLink } from "./wikilinks";
 
 /**
@@ -280,8 +280,9 @@ export function addBacklink(
   const text = readFileSync(path, "utf8");
   const lines = text.split("\n");
   // The generated records block (`scripts/wiki index`) always closes the page and is rewritten
-  // wholesale, so `## Knowledge` ends at its start marker and a new section goes above it.
-  const blockAt = lines.findIndex((l) => l.trim() === RECORDS_START);
+  // wholesale, so `## Knowledge` ends at its start marker and a new section goes above it. Only
+  // a complete trailing block outside code counts — markers quoted in a fence are page text.
+  const blockAt = recordsBlockRange(lines)?.[0] ?? -1;
   const found = sectionRange(lines, KNOWLEDGE_HEADING);
   const range: [number, number] | null =
     found && (blockAt === -1 || found[0] <= blockAt) ? [found[0], blockAt === -1 ? found[1] : Math.min(found[1], blockAt)] : null;

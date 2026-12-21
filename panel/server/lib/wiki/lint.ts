@@ -4,7 +4,7 @@ import { basename, dirname, join } from "path";
 
 import { parsePage, walkWikiPages } from "./pages";
 import { resolveWikiLink, type LinkContext } from "./links";
-import { stripRecordsBlock } from "./records";
+import { blankRecordsBlock, stripRecordsBlock } from "./records";
 import { extractWikiLinks, parseWikiLink, wikiLinkKey, type WikiLink } from "./wikilinks";
 
 /**
@@ -326,7 +326,9 @@ export function lintWiki(workspaceRoot: string, project: string): LintReport {
 
     if (page.path.startsWith("concepts/") || page.path.startsWith("entities/")) {
       const abs = join(wikiDir, ...page.path.split("/"));
-      codeIdentifiers.push(...scanCodeIdentifiers(path, page.body, bodyFirstLine(abs, page.body)));
+      // The records block is regenerated from source titles on every index, so an edit cannot
+      // fix a finding there; it is blanked (line numbers kept) and only its links are checked.
+      codeIdentifiers.push(...scanCodeIdentifiers(path, blankRecordsBlock(page.body), bodyFirstLine(abs, page.body)));
     }
   }
 

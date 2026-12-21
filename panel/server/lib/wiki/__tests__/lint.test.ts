@@ -235,6 +235,15 @@ describe("lintWiki", () => {
     ]);
   });
 
+  it("records block lines are not scanned for code identifiers", () => {
+    write(`${W}/sources/appshell.md`, page("source", "A record.\n"));
+    const block = `${RECORDS_START}\n## Records\n- 2026-10-01 — [[wiki/sources/appshell|AppShell.tsx behavior]]\n${RECORDS_END}\n`;
+    write(`${W}/concepts/linked.md`, page("concept", `Prose.\n\nThe \`startRelay()\` call.\n\n${block}`));
+    expect(lintWiki(root, "pavilio").codeIdentifiers).toEqual([
+      { page: "wiki/concepts/linked.md", line: 9, rule: "call", match: "startRelay(" },
+    ]);
+  });
+
   it("allows mermaid fences and scans them only for paths", () => {
     const body = [
       "```mermaid", // line 7

@@ -257,6 +257,56 @@ describe("applyRecordsBlocks", () => {
     ]);
   });
 
+  it("markers quoted in a code fence are page text", () => {
+    const quoted = `# How index works\n\n\`\`\`md\n${RECORDS_START}\n## Records\n- example\n${RECORDS_END}\n\`\`\`\n`;
+    const uncited = page({ type: "source", title: '"Uncited"', raw: '"wiki/raw/u.md"' }, quoted);
+    write("sources/uncited.md", uncited);
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    const cited = read("sources/note-a.md") + `\n${quoted}`;
+    write("sources/note-a.md", cited);
+    write("concepts/x.md", page({ type: "concept", title: '"X"', sources: JSON.stringify(["wiki/sources/note-a.md"]) }, "# X\n"));
+
+    const { changed } = applyRecordsBlocks(wikiDir);
+
+    expect(changed).not.toContain("sources/uncited.md");
+    expect(read("sources/uncited.md")).toBe(uncited);
+    const withBlock = read("sources/note-a.md");
+    expect(withBlock.startsWith(cited.trimEnd())).toBe(true);
+    expect(withBlock.endsWith(`${RECORDS_START}\n## Cited by\n- [[wiki/concepts/x|X]]\n${RECORDS_END}\n`)).toBe(true);
+    expect(applyRecordsBlocks(wikiDir).changed).toEqual([]);
+  });
+
+  it("raw and record spellings of one file share one canonical line", () => {
+    write("raw/snippet-2026-10-07-x.md", "snippet\n");
+    write("sources/snippet-a.md", page({ type: "source", title: '"Snippet"', created: "2026-10-07", raw: '"raw/snippet-2026-10-07-x.md"' }));
+    write("sources/snippet-b.md", page({ type: "source", title: '"Snippet"', created: "2026-10-07", raw: '"wiki/raw/snippet-2026-10-07-x.md"' }));
+    writeProject("notes/2026-11-03_kickoff.md", "# Kickoff\n");
+    write("sources/note-a.md", page({ type: "source", title: '"Kickoff"', record: '"notes/2026-11-03_kickoff"' }));
+    write("sources/note-b.md", page({ type: "source", title: '"Kickoff"', record: '"notes/2026-11-03_kickoff.md"' }));
+    const sources = ["snippet-a", "snippet-b", "note-a", "note-b"].map((s) => `wiki/sources/${s}.md`);
+    write("concepts/x.md", page({ type: "concept", sources: JSON.stringify(sources) }, "# X\n"));
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/x.md"))).toEqual([
+      "- 2026-11-03 — [[notes/2026-11-03_kickoff|Kickoff]]",
+      "- 2026-10-07 — [[wiki/raw/snippet-2026-10-07-x|Snippet]]",
+    ]);
+  });
+
+  it("resolution snippet cited directly gets a dated line", () => {
+    const snippet = "raw/snippet-2026-12-20-resolve-utterance-abc123.md";
+    write(snippet, "item, answer, date\n");
+    const sources = [`wiki/${snippet}`, "wiki/raw/snippet-2026-12-21-gone.md"];
+    write("concepts/utterance.md", page({ type: "concept", sources: JSON.stringify(sources) }, "# Utterance\n"));
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/utterance.md"))).toEqual([
+      "- 2026-12-20 — [[wiki/raw/snippet-2026-12-20-resolve-utterance-abc123|Resolution: utterance]]",
+    ]);
+  });
+
   it("titles with pipe or brackets keep the link valid", () => {
     noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff | phase [1]");
     write(
