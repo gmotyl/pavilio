@@ -25,6 +25,9 @@ import {
 /** How long a silent shell gets before the resume command is typed anyway. */
 export const RESUME_FALLBACK_MS = { owner: 2000, runAs: 5000 } as const;
 
+/** How long a shell's output must stay quiet before the resume command is typed. */
+export const RESUME_QUIET_MS = 300;
+
 const ABSOLUTE_PATH_RE = /^(\/|[A-Za-z]:[\\/])/;
 // C0 controls and DEL: a newline or CR would end the typed line early.
 // eslint-disable-next-line no-control-regex
@@ -87,26 +90,37 @@ export function resumeCommand(
 }
 
 /**
- * Types `command` + Enter into a session exactly once: on its first PTY
- * output (the shell is up) or after `fallbackMs`, whichever comes first.
+ * Types `command` + Enter into a session exactly once: when its PTY output,
+ * once started, has been quiet for `RESUME_QUIET_MS` (the shell printed its
+ * banner and prompt and now waits for input), or `fallbackMs` after spawn,
+ * whichever comes first. First output alone is not readiness: a login banner
+ * or a run-as wrapper prints before the interactive shell reads its input.
  * Nothing is typed into a session that closed meanwhile.
  */
 function typeWhenReady(id: string, command: string, fallbackMs: number): void {
   const session = getSession(id);
   if (!session) return;
   let done = false;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
   const fire = () => {
     if (done) return;
     done = true;
-    clearTimeout(timer);
+    clearTimeout(fallback);
+    if (quiet) clearTimeout(quiet);
     subscription.dispose();
     if (getSession(id) !== session) return;
     session.pty.write(`${command}\r`);
   };
-  const subscription = session.pty.onData(fire);
-  const timer = setTimeout(fire, fallbackMs);
+  // Every chunk restarts the quiet window.
+  const subscription = session.pty.onData(() => {
+    if (done) return;
+    if (quiet) clearTimeout(quiet);
+    quiet = setTimeout(fire, RESUME_QUIET_MS);
+    quiet.unref?.();
+  });
+  const fallback = setTimeout(fire, fallbackMs);
   // A pending resume must never keep the process (or a test run) alive.
-  timer.unref?.();
+  fallback.unref?.();
 }
 
 export interface RestoreResult {

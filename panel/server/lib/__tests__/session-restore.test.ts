@@ -67,7 +67,7 @@ import {
 } from "../terminal-manager"
 import { _resetReplayForTests } from "../terminalReplay"
 import { __resetSnapshotForTests, readSnapshot, snapshotPath, type SnapshotSession } from "../session-snapshot"
-import { RESUME_FALLBACK_MS, restoreSessions, resumeCommand } from "../session-restore"
+import { RESUME_FALLBACK_MS, RESUME_QUIET_MS, restoreSessions, resumeCommand } from "../session-restore"
 
 const ID_A = "3f2b8c1e-4d5a-4b6c-8e9f-0a1b2c3d4e5f"
 const ID_B = "7a1c2d3e-4f50-4612-8a3b-9c0d1e2f3a4b"
@@ -229,9 +229,11 @@ describe("session restore", () => {
     const gonePid = getSession(ID_GONE)!.pty.pid
     exitSession(ID_GONE)
 
-    // Nothing before the shell speaks.
+    // Nothing before the shell speaks, nor until its output has gone quiet.
     expect(typed(ID_A)).toEqual([])
     emit(ID_A, "prompt$ ")
+    expect(typed(ID_A)).toEqual([])
+    vi.advanceTimersByTime(RESUME_QUIET_MS)
     expect(typed(ID_A)).toEqual([command])
     // Exactly once: later output and the fallback type nothing more.
     emit(ID_A, "more")
@@ -246,6 +248,58 @@ describe("session restore", () => {
 
     // A session closed before its shell spoke is never typed into.
     expect(fake.writes.get(gonePid)).toEqual([])
+  })
+
+  it("resume waits for output before readiness to go quiet", () => {
+    vi.useFakeTimers()
+    const agent = { kind: "claude" as const, conversationId: "c1", cwd: "/srv" }
+    writeSnapshot([
+      snap({ id: ID_A, agent, runAsUser: RUN_AS_USER }),
+      snap({ id: ID_B, name: "contoso-2", agent }),
+    ])
+    restoreSessions([ID_A], { fallbackCwd })
+    const command = "cd '/srv' && claude --resume c1\r"
+
+    // A login banner, then more output (a run-as wrapper, rc files) before the
+    // prompt: each chunk restarts the quiet window.
+    emit(ID_A, "Last login: Mon Dec 21\r\n")
+    vi.advanceTimersByTime(RESUME_QUIET_MS - 50)
+    emit(ID_A, "motd line\r\n")
+    vi.advanceTimersByTime(RESUME_QUIET_MS - 50)
+    emit(ID_A, "user@host:~$ ")
+    vi.advanceTimersByTime(RESUME_QUIET_MS - 1)
+    expect(typed(ID_A)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(typed(ID_A)).toEqual([command])
+    // Exactly once.
+    emit(ID_A, "more")
+    vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs)
+    expect(typed(ID_A)).toEqual([command])
+
+    // Output that never goes quiet is still capped by the fallback from spawn.
+    // (Re-written: the first restore's debounced write replaced the file.)
+    writeSnapshot([snap({ id: ID_B, name: "contoso-2", agent })])
+    restoreSessions([ID_B], { fallbackCwd })
+    for (let t = 0; t < RESUME_FALLBACK_MS.owner; t += 100) {
+      emit(ID_B, ".")
+      expect(typed(ID_B)).toEqual([])
+      vi.advanceTimersByTime(100)
+    }
+    expect(typed(ID_B)).toEqual([command])
+    // No quiet window or fallback left behind (after the snapshot debounce).
+    vi.advanceTimersByTime(1000)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("resume types nothing after a close during the quiet window", () => {
+    vi.useFakeTimers()
+    writeSnapshot([snap({ id: ID_A, agent: { kind: "claude", conversationId: "c1", cwd: "/srv" } })])
+    restoreSessions([ID_A], { fallbackCwd })
+    const pid = getSession(ID_A)!.pty.pid
+    emit(ID_A, "$ ")
+    exitSession(ID_A)
+    vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs)
+    expect(fake.writes.get(pid)).toEqual([])
   })
 
   it("resume fallback waits its owner / run-as delay", () => {
