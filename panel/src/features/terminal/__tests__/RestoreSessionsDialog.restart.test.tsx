@@ -6,7 +6,7 @@ import { queryClient } from "../../../lib/query/queryClient";
 import { startRealtimeBridge } from "../../../lib/query/realtimeBridge";
 import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreSessionsDialog";
 import { isRestorePending } from "../restorePending";
-import { __resetSessionStoreForTests, subscribeSessions } from "../sessionStore";
+import { __resetSessionStoreForTests, refreshSessions, subscribeSessions } from "../sessionStore";
 import { getLayoutPresets } from "../tileLayout";
 import { useTerminalSessions, type SessionMeta } from "../useTerminalSessions";
 import { useAllTerminalSessions } from "../useAllTerminalSessions";
@@ -69,6 +69,8 @@ let liveSessions: SessionMeta[] = [];
 let sessionsGate: Promise<void> | null = null;
 /** While set, `/restorable` fails. */
 let restorableFails = false;
+/** While set, `/restorable` answers (or fails) only once it resolves. */
+let restorableGate: Promise<void> | null = null;
 /** How many of the next session list GETs fail. */
 let sessionsFailures = 0;
 /** While set, the restore POST answers only once it resolves. */
@@ -87,8 +89,10 @@ const fetchMock = vi.fn((url: string) => {
     });
   }
   if (url === "/api/terminal/restorable") {
-    if (restorableFails) return Promise.reject(new Error("restorable unavailable"));
-    return Promise.resolve(json({ sessions: restorable }));
+    return (restorableGate ?? Promise.resolve()).then(() => {
+      if (restorableFails) return Promise.reject(new Error("restorable unavailable"));
+      return json({ sessions: restorable });
+    });
   }
   if (url === "/api/terminal/restore") {
     return (restoreGate ?? Promise.resolve()).then(() => {
@@ -122,6 +126,7 @@ beforeEach(() => {
   liveSessions = [live("x")];
   sessionsGate = null;
   restorableFails = false;
+  restorableGate = null;
   sessionsFailures = 0;
   restoreGate = null;
   restorable = snapshot;
@@ -368,6 +373,70 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await new Promise((r) => setTimeout(r, 1500));
     expect(calls("/api/terminal/restorable")).toHaveLength(3);
+  });
+
+  it("sessions going live while a restorable retry is pending stop the retries", async () => {
+    liveSessions = [live("a")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a"]));
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    restorableFails = true;
+    liveSessions = [];
+    await publishReconnect();
+    // The first ask failed; its retry (300 ms) is now pending.
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+    expect(isRestorePending()).toBe(true);
+
+    // A session goes live before the retry fires: the offer is over.
+    liveSessions = [live("b")];
+    await act(() => refreshSessions());
+    expect(isRestorePending()).toBe(false);
+
+    // Even with the endpoint healthy again, nothing is asked and nothing is offered.
+    restorableFails = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    warn.mockRestore();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+    expect(isRestorePending()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a restorable request that fails after sessions went live arms no retry", async () => {
+    liveSessions = [live("a")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a"]));
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let release!: () => void;
+    restorableGate = new Promise<void>((r) => {
+      release = r;
+    });
+    restorableFails = true;
+    liveSessions = [];
+    await publishReconnect();
+    await waitFor(() => expect(calls("/api/terminal/restorable")).toHaveLength(1));
+
+    // The request is still in flight when a session goes live and ends the offer.
+    liveSessions = [live("b")];
+    await act(() => refreshSessions());
+    expect(isRestorePending()).toBe(false);
+
+    // Its failure lands after that: the ended offer must not arm a retry timer.
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await act(async () => release());
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    await settle();
+    // The retry delays are 300 ms, then 600 ms (see `RESTORABLE_RETRY_MS`).
+    expect(timers.mock.calls.filter(([, ms]) => ms === 300 || ms === 600)).toHaveLength(0);
+    timers.mockRestore();
+    warn.mockRestore();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+    expect(isRestorePending()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("a restore whose refresh fails keeps the layout until a list holds the restored sessions", async () => {

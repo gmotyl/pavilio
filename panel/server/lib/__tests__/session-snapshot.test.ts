@@ -287,15 +287,23 @@ describe("session snapshot", () => {
 
   it("an ephemeral panel port turns the snapshot off", () => {
     // Another instance's (or a fixed-port run's) file must not be offered either.
-    writeFileSync(
-      join(tempDir, "sessions-3010.json"),
-      JSON.stringify({ version: 1, savedAt: "x", sessions: [{ id: "s1", name: "n", project: "p", cwd: "/", createdAt: "x" }] }),
-    )
+    const otherFile = join(tempDir, "sessions-3010.json")
+    const otherContent = JSON.stringify({
+      version: 1,
+      savedAt: "x",
+      sessions: [{ id: "s1", name: "n", project: "p", cwd: "/", createdAt: "x" }],
+    })
+    writeFileSync(otherFile, otherContent)
     setSnapshotPort(null)
     expect(readSnapshot()).toBeNull()
-    createSession(base)
+    const a = createSession(base)
+    vi.advanceTimersByTime(250)
+    updateSession(a.id, { name: "renamed" })
     vi.advanceTimersByTime(250)
     expect(readdirSync(tempDir).filter((f) => f.startsWith("sessions-"))).toEqual(["sessions-3010.json"])
+    // The path still falls back to 3010, so only the write guard keeps a
+    // port-0 panel from overwriting that instance's snapshot.
+    expect(readFileSync(otherFile, "utf8")).toBe(otherContent)
     expect(readSnapshot()).toBeNull()
   })
 
