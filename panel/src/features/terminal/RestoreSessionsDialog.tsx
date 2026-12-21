@@ -4,6 +4,7 @@ import { matchQuery, useQuery } from "@tanstack/react-query";
 import { Bot, SquareTerminal } from "lucide-react";
 import type { RestoreResult } from "../../../server/lib/session-restore";
 import type { SnapshotSession } from "../../../server/lib/session-snapshot";
+import type { RestoreIssue } from "../../../shared/api/terminal";
 import { apiGet, apiPost, statusMessage } from "../../lib/api/client";
 import { TERMINAL_SESSIONS_KEY } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
@@ -182,13 +183,23 @@ const BTN =
   "px-3 py-1.5 rounded-md border text-[13px] cursor-pointer focus-visible:outline-2 " +
   "focus-visible:outline-(--accent) focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 
-/** One line naming each skipped session (by label when the snapshot still knows it) and why. */
-function skippedLine(skipped: RestoreResult["skipped"], offered: SnapshotSession[]): string {
-  const names = skipped.map(({ id, reason }) => {
-    const saved = offered.find((s) => s.id === id);
-    return `${saved ? sessionLabel(saved) : id} (${reason})`;
-  });
-  return `Not restored: ${names.join(", ")}`;
+/**
+ * One toast line for what did not fully come back: the skipped sessions, then the ones recreated
+ * as a plain shell because their agent could not be resumed. Each is named by its label when the
+ * snapshot still knows it, with why. Null when everything came back.
+ */
+function issuesLine(result: Partial<RestoreResult> | undefined, offered: SnapshotSession[]): string | null {
+  const names = (issues: RestoreIssue[] | undefined) =>
+    (issues ?? []).map(({ id, reason }) => {
+      const saved = offered.find((s) => s.id === id);
+      return `${saved ? sessionLabel(saved) : id} (${reason})`;
+    });
+  const parts: string[] = [];
+  const skipped = names(result?.skipped);
+  if (skipped.length) parts.push(`Not restored: ${skipped.join(", ")}`);
+  const notResumed = names(result?.notes);
+  if (notResumed.length) parts.push(`Restored without resuming: ${notResumed.join(", ")}`);
+  return parts.length ? parts.join("; ") : null;
 }
 
 /**
@@ -247,7 +258,8 @@ export function RestoreSessionsDialog() {
     setOfferState({ restoring: true });
     try {
       const result = await apiPost<RestoreResult>("/api/terminal/restore", { ids });
-      if (result?.skipped?.length) alerts.warning(skippedLine(result.skipped, offer));
+      const issues = issuesLine(result, offer);
+      if (issues) alerts.warning(issues);
       dismissOffer();
       // The terminal-sessions frame brings the new list too; this does not wait for it.
       void refreshSessions();

@@ -58,7 +58,8 @@ const snapshot: SnapshotSession[] = [
 
 let liveSessions: SessionMeta[] = [];
 let restorable: SnapshotSession[] = snapshot;
-let restoreAnswer: { sessions: SessionMeta[]; skipped: { id: string; reason: string }[] } = {
+type Issue = { id: string; reason: string };
+let restoreAnswer: { sessions: SessionMeta[]; skipped: Issue[]; notes?: Issue[] } = {
   sessions: [],
   skipped: [],
 };
@@ -320,6 +321,38 @@ describe("RestoreSessionsDialog", () => {
     expect(toast!.title).toBe(
       "Not restored: Fix the restore dialog (cwd missing), work-2 (run-as user not found: greg-ip)",
     );
+  });
+
+  it("skipped and not-resumed sessions share one toast line", async () => {
+    restoreAnswer = {
+      sessions: [],
+      skipped: [{ id: "b", reason: "run-as user not found: greg-ip" }],
+      notes: [{ id: "a", reason: "agent cwd /srv/git/pavilio is gone" }],
+    };
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(getAlertsSnapshot()).toHaveLength(1));
+    const [toast] = getAlertsSnapshot();
+    expect(toast!.title).toBe(
+      "Not restored: work-2 (run-as user not found: greg-ip); " +
+        "Restored without resuming: Fix the restore dialog (agent cwd /srv/git/pavilio is gone)",
+    );
+  });
+
+  it("not-resumed sessions alone are reported", async () => {
+    restoreAnswer = { sessions: [], skipped: [], notes: [{ id: "b", reason: "agent cwd /srv/git/work is gone" }] };
+    await loadSessionList();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(getAlertsSnapshot()).toHaveLength(1));
+    expect(getAlertsSnapshot()[0]!.title).toBe("Restored without resuming: work-2 (agent cwd /srv/git/work is gone)");
   });
 
   it("restore is disabled while the request is in flight", async () => {
