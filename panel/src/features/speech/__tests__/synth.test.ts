@@ -268,14 +268,14 @@ describe("the anytts seam", () => {
     for (const stale of ["other", ""]) {
       prefs.engine = stale;
       lib.fake.synthesize.mockClear();
+      lib.fake.prefetch.mockClear();
 
       await synth.synthesizeSpeech("hello", { voice: "v" });
       synth.prefetchSpeech("hello", { voice: "v" });
       synth.speechCacheState("hello", { voice: "v" });
 
       expect((lib.fake.synthesize.mock.calls[0]?.[0] as SynthesisRequest).engine).toBe("edge");
-      // A cold Edge warm calls `synthesize` itself, to learn the outcome it reports.
-      expect(lib.fake.synthesize).toHaveBeenLastCalledWith(
+      expect(lib.fake.prefetch).toHaveBeenLastCalledWith(
         expect.objectContaining({ engine: "edge", tier: "preload" }),
       );
       expect(lib.fake.state).toHaveBeenLastCalledWith(expect.objectContaining({ engine: "edge" }));
@@ -289,6 +289,27 @@ describe("the anytts seam", () => {
     expect(req.tier).toBe("run");
     // With no stored preference the engine is the declared default.
     expect(req.engine).toBe("edge");
+  });
+
+  it("an Edge synthesis sends no usage report", async () => {
+    const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // Both routes: auto (direct with relay fallback) and the forced relay.
+      for (const route of [undefined, "relay"]) {
+        prefs.engine = "edge";
+        prefs.route = route;
+        await synth.synthesizeSpeech(`hello ${route ?? "auto"}`, { voice: "v" });
+        synth.prefetchSpeech(`warm ${route ?? "auto"}`, { voice: "v" });
+      }
+      // Let any fire-and-forget chain settle before asserting.
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(fetchMock.mock.calls.filter(([url]) => url === "/api/speech/usage")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("speechCacheState maps pending to warming, ready to ready, everything else to cold", () => {

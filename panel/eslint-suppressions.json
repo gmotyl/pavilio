@@ -424,11 +424,6 @@
       "count": 5
     }
   },
-  "src/features/speech/SpeechUsageCard.tsx": {
-    "no-restricted-syntax": {
-      "count": 5
-    }
-  },
   "src/features/speech/VoiceRow.tsx": {
     "no-restricted-syntax": {
       "count": 5
