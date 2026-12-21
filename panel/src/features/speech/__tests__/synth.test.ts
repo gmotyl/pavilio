@@ -295,7 +295,8 @@ describe("the anytts seam", () => {
     const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      // Both routes: auto (direct with relay fallback) and the forced relay.
+      // Runs synth.ts under both route preferences (auto and "relay") against
+      // a fake anytts instance; neither may POST a usage report.
       for (const route of [undefined, "relay"]) {
         prefs.engine = "edge";
         prefs.route = route;
