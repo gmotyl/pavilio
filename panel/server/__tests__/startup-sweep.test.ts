@@ -95,15 +95,21 @@ vi.mock("../lib/session-snapshot.js", () => ({ setSnapshotPort: vi.fn() }));
 // Partial mocks — express and node internals still need the rest of these.
 vi.mock("http", async (importOriginal) => ({
   ...(await importOriginal<typeof import("http")>()),
-  createServer: vi.fn(() => ({
-    // startPanel registers an `error` listener before listen() so a bind
-    // failure becomes PortUnavailableError instead of an unhandled event; a
-    // double without it is not a server this code can be started against.
-    once: vi.fn(),
-    listen: vi.fn((_port: number, _host: string, cb?: () => void) => {
-      cb?.();
-    }),
-  })),
+  createServer: vi.fn(() => {
+    // What the OS hands a listen on port 0; any other port binds as asked.
+    let bound = 0;
+    return {
+      // startPanel registers an `error` listener before listen() so a bind
+      // failure becomes PortUnavailableError instead of an unhandled event; a
+      // double without it is not a server this code can be started against.
+      once: vi.fn(),
+      listen: vi.fn((port: number, _host: string, cb?: () => void) => {
+        bound = port === 0 ? 45123 : port;
+        cb?.();
+      }),
+      address: vi.fn(() => ({ address: "127.0.0.1", family: "IPv4", port: bound })),
+    };
+  }),
 }));
 vi.mock("https", async (importOriginal) => ({
   ...(await importOriginal<typeof import("https")>()),
@@ -169,12 +175,13 @@ describe("startPanel terminal identity sweep", () => {
 });
 
 describe("startPanel session snapshot port", () => {
-  it("keys the session snapshot by the port the panel resolved to", async () => {
-    // Port 0 (see the config mock) is what findFreePort resolves here; with
-    // no PANEL_PORT the snapshot must follow it, not a fixed default.
+  it("keys the session snapshot by the port the panel actually bound", async () => {
+    // Port 0 (see the config mock) is what findFreePort resolves here, and the
+    // OS then binds an ephemeral port: the snapshot must follow that one, or
+    // every such instance shares `sessions-0.json`.
     await startPanel(() => {});
     expect(setSnapshotPort).toHaveBeenCalledTimes(1);
-    expect(setSnapshotPort).toHaveBeenCalledWith(0);
+    expect(setSnapshotPort).toHaveBeenCalledWith(45123);
   });
 
   it("follows the port findFreePort stepped to when the configured one is taken", async () => {

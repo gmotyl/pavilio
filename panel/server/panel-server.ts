@@ -6,7 +6,7 @@ import express, {
 } from "express";
 import { createServer as createHttpServer, type Server as HttpServer } from "http";
 import { createServer as createHttpsServer } from "https";
-import { createServer as createNetServer } from "net";
+import { createServer as createNetServer, type AddressInfo } from "net";
 import { readFileSync } from "fs";
 import { resolve } from "node:path";
 import { loadConfig, getConfig, isPortExplicit } from "./config.js";
@@ -159,9 +159,6 @@ export async function startPanel(
   // handler, whose router is mounted below and which cannot be reached until
   // `server.listen()` further down — so no PTY can exist without it.
   process.env.PAVILIO_PANEL_URL = `${protocol}://127.0.0.1:${port}`;
-  // Same reason for the session snapshot: keyed by the port actually used, so
-  // an instance moved off a taken configured port never shares another's file.
-  setSnapshotPort(port);
 
   const app = express();
 
@@ -280,6 +277,12 @@ export async function startPanel(
       rejectBound(err.code === "EADDRINUSE" ? new PortUnavailableError(port) : err);
     });
     server.listen(port, "127.0.0.1", () => {
+      // The session snapshot is keyed by the port actually bound, so an
+      // instance moved off a taken configured port, or one configured with
+      // port 0 (an ephemeral port), never shares another's file. Set here, in
+      // the `listening` callback: it runs before any connection is handled,
+      // so no session can be created (and snapshotted) before it.
+      setSnapshotPort((server.address() as AddressInfo).port);
       console.log(`Panel bound to ${protocol}://127.0.0.1:${port} (loopback only)`);
       resolveBound();
     });

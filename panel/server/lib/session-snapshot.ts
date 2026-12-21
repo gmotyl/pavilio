@@ -77,9 +77,10 @@ function stateDir(): string {
 }
 
 /**
- * Called by `startPanel` with the port it resolved, before it listens. A
- * configured (non-`PANEL_PORT`) port may be stepped past to a free one, so
- * only the resolved port tells two instances' snapshots apart.
+ * Called by `startPanel` with the port it bound, once listening and before
+ * any connection is handled. A configured (non-`PANEL_PORT`) port may be
+ * stepped past to a free one, and port 0 binds an ephemeral one, so only the
+ * bound port tells two instances' snapshots apart.
  */
 export function setSnapshotPort(port: number): void {
   resolvedPort = port;
