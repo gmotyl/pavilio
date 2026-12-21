@@ -53,6 +53,7 @@ import {
 } from "../../lib/terminal-manager"
 import { _resetReplayForTests } from "../../lib/terminalReplay"
 import { __resetSnapshotForTests, snapshotPath } from "../../lib/session-snapshot"
+import { RESTORE_IDS_MAX } from "../../../shared/api/terminal"
 
 const ID_A = "3f2b8c1e-4d5a-4b6c-8e9f-0a1b2c3d4e5f"
 const ID_B = "7a1c2d3e-4f50-4612-8a3b-9c0d1e2f3a4b"
@@ -181,6 +182,20 @@ describe("restore routes", () => {
     expect(res.body.skipped).toEqual([])
     expect(res.body.sessions[0]).toMatchObject({ id: ID_B, runAsUser: RUN_AS_USER })
     expect(listSessions().find((s) => s.id === ID_B)).toMatchObject({ runAsUser: RUN_AS_USER })
+  })
+
+  it("restore accepts any realistic id count but keeps a cap", async () => {
+    // The dialog preselects every saved session; 101 of them must not all fail.
+    const many = Array.from({ length: 101 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`)
+    const ok = await request(app()).post("/api/terminal/restore").send({ ids: many })
+    expect(ok.status).toBe(201)
+    expect(ok.body.skipped).toHaveLength(101)
+
+    const tooMany = Array.from({ length: RESTORE_IDS_MAX + 1 }, (_, i) => `id-${i}`)
+    const res = await request(app()).post("/api/terminal/restore").send({ ids: tooMany })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toMatch(/too many ids/)
+    expect(RESTORE_IDS_MAX).toBeGreaterThanOrEqual(1000)
   })
 
   it("restore rejects a malformed body", async () => {

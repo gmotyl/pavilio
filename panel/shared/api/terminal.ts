@@ -62,12 +62,18 @@ export const agentBindingBody = z.object(
 );
 export type AgentBinding = z.infer<typeof agentBindingBody>;
 
+/**
+ * The most ids one POST /restore takes. Far above any realistic session count
+ * (the dialog preselects every saved session), yet still a bound on one request.
+ */
+export const RESTORE_IDS_MAX = 1000;
+
 /** POST /restore — the snapshot session ids to recreate. */
 export const restoreBody = z.object(
   {
     ids: z
       .array(z.string({ error: "ids must be strings" }), { error: "ids must be an array" })
-      .max(100, "too many ids"),
+      .max(RESTORE_IDS_MAX, "too many ids"),
   },
   { error: "request body must be an object" },
 );
