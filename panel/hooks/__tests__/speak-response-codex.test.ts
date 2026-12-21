@@ -427,6 +427,7 @@ describe("speak-response-codex", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe("");
     expect(captured).toHaveLength(0);
+    expect(binds).toHaveLength(0);
   });
 
   it("finds the rollout by session id when the payload carries no transcript_path", async () => {

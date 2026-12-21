@@ -118,6 +118,8 @@ interface CapturedRequest {
   url: string | undefined;
   authorization: string | undefined;
   body: string;
+  /** When the stand-in panel had the whole request, in `Date.now()` ms. */
+  at: number;
 }
 
 let server: Server | undefined;
@@ -129,6 +131,8 @@ let captured: CapturedRequest[] = [];
  * every turn and would otherwise shift every count in this suite.
  */
 let binds: CapturedRequest[] = [];
+/** When each hung bind's connection was dropped by the hook, in `Date.now()` ms. */
+let bindsAbandonedAt: number[] = [];
 let scratch: string;
 /** Statuses the capped stand-in answered with, in order. */
 let answered: number[] = [];
@@ -160,10 +164,15 @@ async function listenAsPanel(
         url: req.url,
         authorization: req.headers.authorization,
         body: Buffer.concat(chunks).toString("utf8"),
+        at: Date.now(),
       };
       if (BIND_PATH.test(req.url ?? "")) {
         binds.push(request);
-        if (bindHang) return;
+        if (bindHang) {
+          // The hook abandoning the hung bind closes its socket.
+          res.on("close", () => bindsAbandonedAt.push(Date.now()));
+          return;
+        }
         bind(res);
         return;
       }
@@ -232,6 +241,7 @@ async function listenAsCappedPanel(): Promise<void> {
       url: req.url,
       authorization: req.headers.authorization,
       body: JSON.stringify(req.body),
+      at: Date.now(),
     });
     res.status(204).end();
   });
@@ -933,6 +943,7 @@ describe("speak-response", () => {
     ]) {
       captured = [];
       binds = [];
+      bindsAbandonedAt = [];
       await listenAsPanel(undefined, failing);
 
       const startedAt = Date.now();
@@ -949,6 +960,15 @@ describe("speak-response", () => {
       });
       // A hung bind is abandoned at its own short timeout.
       expect(elapsed).toBeLessThan(3_000);
+      // The utterance does not wait for the bind: it lands before the hook
+      // gives up on the hung bind at its 500 ms timeout.
+      if ("bindHang" in failing) {
+        for (let i = 0; i < 50 && bindsAbandonedAt.length === 0; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(bindsAbandonedAt).toHaveLength(1);
+        expect(captured[0].at).toBeLessThan(bindsAbandonedAt[0]);
+      }
 
       await new Promise<void>((resolve) => server!.close(() => resolve()));
       server = undefined;
