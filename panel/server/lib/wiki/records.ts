@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 
 import { pageTitle } from "./index-md";
@@ -57,15 +57,26 @@ function sourceRef(entry: string, project: string): { origin: string | null; pat
 
 type RecordLine = { key: string; date: string; line: string };
 
+/** Whether a project-relative `record:` names a file (or, extensionless, a page) in `projectDir`. */
+function recordExists(record: string, projectDir: string): boolean {
+  const abs = join(projectDir, record);
+  return existsSync(abs) || (!/\.md$/.test(record) && existsSync(`${abs}.md`));
+}
+
 /**
- * The Records line of one `sources:` page, or null when it has neither `record:` nor `raw:`. A
- * page outside `sources/` (e.g. a `repos/` page whose `raw:` is a snapshot directory) links
- * itself, since its raw is not a page. A page from another project (`origin`) gets its wikilink
- * and its dedupe key prefixed with `<origin>:`.
+ * The Records line of one `sources:` page, or null when it has no usable `record:`, `raw:` or
+ * `url:`. A `record:` naming no file in the source's own project (`projectDir`, e.g. a bare slug)
+ * counts as absent, so the line falls back to `raw:` / `url:` instead of a broken link. A page
+ * outside `sources/` (e.g. a `repos/` page whose `raw:` is a snapshot directory) links itself,
+ * since its raw is not a page. A page from another project (`origin`) gets its wikilink and its
+ * dedupe key prefixed with `<origin>:`.
  */
-function recordLine(source: WikiPage, origin: string | null): RecordLine | null {
-  const { record, raw, url, created } = source.frontmatter;
-  const target = record?.trim() || raw?.trim();
+function recordLine(source: WikiPage, origin: string | null, projectDir: string): RecordLine | null {
+  const { raw, url, created } = source.frontmatter;
+  const declared = source.frontmatter.record?.trim();
+  const record = declared && recordExists(declared, projectDir) ? declared : undefined;
+  const href = url?.trim();
+  const target = record || raw?.trim() || (isSource(source.path) ? href : undefined);
   if (!target) return null;
   const prefix = /^\d{4}-\d{2}-\d{2}/.exec(basename(target))?.[0];
   const date = prefix ?? created ?? "";
@@ -76,8 +87,8 @@ function recordLine(source: WikiPage, origin: string | null): RecordLine | null 
   if (!isSource(source.path)) {
     key = q + pageKey(source.path);
     link = `[[${key}|${title}]]`;
-  } else if (!record?.trim() && url?.trim()) {
-    link = `[${title}](${url.trim().replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
+  } else if (!record && href) {
+    link = `[${title}](${href.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
   } else {
     link = `[[${q}${target.replace(/\.md$/, "")}|${title}]]`;
   }
@@ -104,21 +115,24 @@ export function applyRecordsBlocks(wikiDir: string): { changed: string[] } {
     .map((p) => ({ ...p, body: stripRecordsBlock(p.body) }));
   const byPath = new Map(pages.map((p) => [p.path, p]));
   const project = basename(dirname(resolve(wikiDir)));
-  const projectsDir = dirname(dirname(resolve(wikiDir)));
+  const ownDir = dirname(resolve(wikiDir));
+  const projectsDir = dirname(ownDir);
 
   // `<origin>:<path>` → that project's source page (archived projects too, as `resolveWikiLink`
   // finds them); null when the project, the page or its frontmatter is missing or broken.
-  const foreign = new Map<string, WikiPage | null>();
-  const foreignSource = (origin: string, path: string): WikiPage | null => {
+  const foreign = new Map<string, { page: WikiPage; projectDir: string } | null>();
+  const foreignSource = (origin: string, path: string): { page: WikiPage; projectDir: string } | null => {
     const id = `${origin}:${path}`;
     if (!foreign.has(id)) {
       const target = pageKey(path);
       const found = resolveWikiLink({ raw: `${origin}:${target}`, project: origin, target, label: "" }, { projectsDir, project });
-      let page: WikiPage | null = null;
+      let page: { page: WikiPage; projectDir: string } | null = null;
       if (found.exists) {
         try {
           const parsed = parsePage(readFileSync(found.absPath, "utf8"));
-          if (!parsed.frontmatterError) page = { path, ...parsed };
+          // `<projectDir>/wiki/<path>` → the origin project's own dir (archived ones included).
+          const projectDir = found.absPath.slice(0, found.absPath.length - join("wiki", path).length - 1);
+          if (!parsed.frontmatterError) page = { page: { path, ...parsed }, projectDir };
         } catch {
           // Unreadable → skipped like a missing page.
         }
@@ -152,7 +166,8 @@ export function applyRecordsBlocks(wikiDir: string): { changed: string[] } {
       const ref = sourceRef(entry, project);
       if (!ref) continue;
       const { origin, path } = ref;
-      const source = origin ? foreignSource(origin, path) : byPath.get(path);
+      const hit = origin ? foreignSource(origin, path) : null;
+      const source = origin ? hit?.page : byPath.get(path);
       const id = origin ? `${origin}:${path}` : path;
       if (!source || cited.has(id)) continue;
       cited.add(id);
@@ -160,7 +175,7 @@ export function applyRecordsBlocks(wikiDir: string): { changed: string[] } {
         if (!citedBy.has(path)) citedBy.set(path, []);
         citedBy.get(path)!.push(page);
       }
-      const line = recordLine(source, origin);
+      const line = recordLine(source, origin, hit?.projectDir ?? ownDir);
       if (line && !records.has(line.key)) records.set(line.key, line);
     }
     const recordLines = [...records.values()]

@@ -6,6 +6,7 @@ import { join, dirname } from "path";
 import { applyRecordsBlocks, RECORDS_END, RECORDS_START } from "../records";
 import { extractWikiLinks } from "../wikilinks";
 
+let tmpRoot = "";
 let wikiDir = "";
 
 function write(rel: string, text: string) {
@@ -31,16 +32,26 @@ function block(rel: string): string | null {
 
 const listLines = (text: string | null) => (text ?? "").split("\n").filter((l) => l.startsWith("- "));
 
+/** Writes a file relative to the project dir (the wiki's parent), e.g. a record. */
+function writeProject(rel: string, text: string) {
+  const abs = join(dirname(wikiDir), rel);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, text);
+}
+
 function noteSource(slug: string, record: string, title: string, extra: Record<string, string> = {}) {
+  writeProject(record, `# ${title}\n`);
   write(`sources/${slug}.md`, page({ type: "source", title: JSON.stringify(title), record: JSON.stringify(record), ...extra }, `# ${title}\n\nFrom [[${record.replace(/\.md$/, "")}]]\n`));
 }
 
 beforeEach(() => {
-  wikiDir = mkdtempSync(join(tmpdir(), "wiki-records-"));
+  tmpRoot = mkdtempSync(join(tmpdir(), "wiki-records-"));
+  wikiDir = join(tmpRoot, "proj", "wiki");
+  mkdirSync(wikiDir, { recursive: true });
 });
 
 afterEach(() => {
-  rmSync(wikiDir, { recursive: true, force: true });
+  rmSync(tmpRoot, { recursive: true, force: true });
 });
 
 describe("applyRecordsBlocks", () => {
@@ -223,6 +234,29 @@ describe("applyRecordsBlocks", () => {
     expect(block("concepts/x.md")).not.toContain("### Related answers");
   });
 
+  it("record pointing at no file falls back to raw, then url", () => {
+    write(
+      "sources/article-x.md",
+      page({ type: "source", title: '"Article X"', created: "2026-10-05", record: '"article-x-123"', raw: '"wiki/raw/article-x.md"' }),
+    );
+    write(
+      "sources/article-y.md",
+      page({ type: "source", title: '"Article Y"', created: "2026-10-04", record: '"notes/gone.md"', url: '"https://example.com/y"' }),
+    );
+    write("sources/article-z.md", page({ type: "source", title: '"Article Z"', created: "2026-10-03", record: '"article-z"' }));
+    write(
+      "concepts/x.md",
+      page({ type: "concept", sources: JSON.stringify(["wiki/sources/article-x.md", "wiki/sources/article-y.md", "wiki/sources/article-z.md"]) }, "# X\n"),
+    );
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/x.md"))).toEqual([
+      "- 2026-10-05 — [[wiki/raw/article-x|Article X]]",
+      "- 2026-10-04 — [Article Y](https://example.com/y)",
+    ]);
+  });
+
   it("titles with pipe or brackets keep the link valid", () => {
     noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff | phase [1]");
     write(
@@ -265,8 +299,12 @@ describe("applyRecordsBlocks across projects", () => {
     const start = text.indexOf(RECORDS_START);
     return start === -1 ? [] : listLines(text.slice(start, text.indexOf(RECORDS_END)));
   };
-  const source = (project: string, slug: string, record: string, title: string) =>
+  const source = (project: string, slug: string, record: string, title: string) => {
+    const abs = join(root, project, record);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, `# ${title}\n`);
     put(project, `sources/${slug}.md`, page({ type: "source", title: JSON.stringify(title), record: JSON.stringify(record) }, `# ${title}\n`));
+  };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "wiki-records-xp-"));
@@ -303,6 +341,22 @@ describe("applyRecordsBlocks across projects", () => {
       "- 2026-11-03 — [[alpha:notes/2026-11-03_kickoff|Kickoff]]",
       "- 2026-11-03 — [[beta:notes/2026-11-03_kickoff|Kickoff]]",
     ]);
+  });
+
+  it("origin record pointing at no file falls back to its raw", () => {
+    put(
+      "alpha",
+      "sources/article-x.md",
+      page({ type: "source", title: '"Article X"', created: "2026-10-05", record: '"article-x-123"', raw: '"wiki/raw/article-x.md"' }),
+    );
+    // The record exists in the harvesting project, not in alpha: still missing for alpha's page.
+    mkdirSync(join(root, "knowledge"), { recursive: true });
+    writeFileSync(join(root, "knowledge", "article-x-123"), "decoy\n");
+    put("knowledge", "concepts/x.md", page({ type: "concept", sources: '["alpha:wiki/sources/article-x.md"]' }, "# X\n"));
+
+    applyRecordsBlocks(wiki("knowledge"));
+
+    expect(records("concepts/x.md")).toEqual(["- 2026-10-05 — [[alpha:wiki/raw/article-x|Article X]]"]);
   });
 
   it("missing project or page is skipped; rerun is byte-stable", () => {

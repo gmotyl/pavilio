@@ -5,6 +5,7 @@ import { join, dirname } from "path";
 
 import { buildIndex } from "../index-md";
 
+let tmpRoot = "";
 let wikiDir = "";
 
 function write(rel: string, text: string) {
@@ -41,11 +42,13 @@ function seed() {
 }
 
 beforeEach(() => {
-  wikiDir = mkdtempSync(join(tmpdir(), "wiki-index-"));
+  tmpRoot = mkdtempSync(join(tmpdir(), "wiki-index-"));
+  wikiDir = join(tmpRoot, "proj", "wiki");
+  mkdirSync(wikiDir, { recursive: true });
 });
 
 afterEach(() => {
-  rmSync(wikiDir, { recursive: true, force: true });
+  rmSync(tmpRoot, { recursive: true, force: true });
 });
 
 describe("buildIndex", () => {
@@ -183,6 +186,7 @@ describe("buildIndex", () => {
 
   it("buildIndex applies records blocks", () => {
     seed();
+    write("../notes/2026-10-19_10-00-00_kickoff.md", "# Kickoff\n"); // the record, in the project dir
     write(
       "sources/notes/2026-10-19-a.md",
       page({ type: "source", title: "Kickoff", description: "First meeting", record: '"notes/2026-10-19_10-00-00_kickoff.md"' }),
