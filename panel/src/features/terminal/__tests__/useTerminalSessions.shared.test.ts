@@ -83,6 +83,42 @@ describe("useTerminalSessions — follows the shared session list", () => {
     await waitFor(() => expect(ids(result.current.sessions)).toEqual(["b", "a", "c"]));
   });
 
+  it("a create whose list frame published first shows the new session once", async () => {
+    body = [session("a")];
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a"]));
+
+    // The POST answer is held; the server's list-change frame goes out before it.
+    let answerPost!: () => void;
+    const getFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method !== "POST") return (getFetch as typeof fetch)(url, init);
+        return new Promise((resolve) => {
+          answerPost = () => resolve({ ok: true, status: 200, json: async () => session("c") });
+        });
+      }),
+    );
+    let created!: Promise<unknown>;
+    act(() => {
+      created = result.current.createSession();
+    });
+
+    // The frame's GET publishes the new session first.
+    body = [session("a"), session("c")];
+    await act(async () => {
+      await refreshSessions();
+    });
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a", "c"]));
+
+    await act(async () => {
+      answerPost();
+      await created;
+    });
+    expect(ids(result.current.sessions)).toEqual(["a", "c"]);
+  });
+
   it("a shared-list publish does not settle a pending focus", async () => {
     body = [session("a"), session("b")];
     const { result } = renderHook(() => useTerminalSessions("pavilio"));

@@ -334,7 +334,10 @@ export function useTerminalSessions(project: string) {
         }
         const created: SessionMeta = await res.json();
         if (created.project === project) {
-          setSessions((prev) => [...prev, created]);
+          // Idempotent by id: the server broadcasts the list change before it
+          // answers the POST, so the shared-list subscriber may have shown the
+          // new session already.
+          setSessions((prev) => (prev.some((s) => s.id === created.id) ? prev : [...prev, created]));
           // Reconcile the tiling the same way fetchSessions does — otherwise a
           // custom layout falls out of sync with the session order and the new
           // session is silently missing from the grid until the next poll.
