@@ -28,7 +28,7 @@ import {
   scheduleSnapshot,
   type SnapshotSession,
 } from "./session-snapshot";
-import { broadcast } from "../watcher";
+import { broadcast } from "../watcher.js";
 
 export interface TerminalSession {
   id: string;
@@ -172,7 +172,6 @@ function panelOwner(): TerminalOwner | undefined {
 /** Set once shutdown starts: no session may be created after the final sweep. */
 let closingForShutdown = false;
 
-/** Thrown by `createSession` while the panel is shutting down. */
 /**
  * Every change to the session list goes through here: the snapshot is
  * rewritten (debounced) and open tabs are told to refetch the list. The
@@ -184,6 +183,7 @@ function sessionsChanged(): void {
   if (!closingForShutdown) broadcast({ type: "terminal-sessions" });
 }
 
+/** Thrown by `createSession` while the panel is shutting down. */
 export class PanelShuttingDownError extends Error {
   readonly code = "PANEL_SHUTTING_DOWN";
   constructor() {
@@ -694,13 +694,19 @@ export function updateSession(
 ): boolean {
   const session = sessions.get(id);
   if (!session) return false;
+  let changed = false;
   // A move reassigns the project only; process, cwd and name stay put.
-  if (updates.project !== undefined) session.project = updates.project;
-  if (updates.name !== undefined) {
+  if (updates.project !== undefined && updates.project !== session.project) {
+    session.project = updates.project;
+    changed = true;
+  }
+  if (updates.name !== undefined && updates.name !== session.name) {
     session.name = updates.name;
     writeName(id, session.name, session.identityHomeDir);
+    changed = true;
   }
-  sessionsChanged();
+  // A no-op PATCH is no list change: no snapshot write, no frame.
+  if (changed) sessionsChanged();
   return true;
 }
 

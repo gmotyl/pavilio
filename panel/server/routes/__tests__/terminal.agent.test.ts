@@ -176,6 +176,19 @@ describe("terminal-sessions frame", () => {
     expect(frames()).toBe(1)
   })
 
+  it("a no-op PATCH broadcasts no frame", async () => {
+    const s = open()
+    realtime.broadcast.mockClear()
+    // Neither field given, then both given unchanged: no list change either way.
+    await request(app()).patch(`/api/terminal/sessions/${s.id}`).send({}).expect(200)
+    await request(app())
+      .patch(`/api/terminal/sessions/${s.id}`)
+      .send({ name: s.name })
+      .expect(200)
+    updateSession(s.id, { name: s.name, project: s.project })
+    expect(frames()).toBe(0)
+  })
+
   it("the shutdown sweep broadcasts no frames", async () => {
     open()
     open()
