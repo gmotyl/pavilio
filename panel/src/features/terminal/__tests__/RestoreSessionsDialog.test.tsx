@@ -234,6 +234,25 @@ describe("RestoreSessionsDialog", () => {
     expect(calls("/api/terminal/restorable")).toHaveLength(1);
   });
 
+  it("a stale offer is dismissed while no terminal view is mounted", async () => {
+    await loadSessionList();
+    const first = render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+
+    // Away from every terminal view: sessions open, then all close again.
+    first.unmount();
+    liveSessions = [live("x")];
+    await act(() => refreshSessions());
+    liveSessions = [];
+    await act(() => refreshSessions());
+
+    // Back on a terminal view, the bare list must not bring the old offer back.
+    render(<RestoreSessionsDialog />);
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
   it("restore posts only checked ids", async () => {
     await loadSessionList();
     render(<RestoreSessionsDialog />);

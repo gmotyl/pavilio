@@ -114,6 +114,12 @@ function checkFirstList(live: readonly unknown[]): void {
 }
 
 /**
+ * Armed by the first dialog owner, then tab-wide for the page's life, owner or not: every
+ * successful fetch of the session list is looked at here, so the offer's lifecycle does not
+ * depend on a terminal view being mounted. A list fetched while no owner is mounted still
+ * settles the first-list check, and a non-empty one still ends a standing offer — a view
+ * mounted later only renders what is left.
+ *
  * The realtime reconnect re-arms the one-time check; the next successful fetch of the session
  * list releases it. Gated on the query cache's `success` event rather than on `dataUpdatedAt`:
  * a timestamp taken at the reconnect can equal the stale list's in the same millisecond.
@@ -124,7 +130,7 @@ function checkFirstList(live: readonly unknown[]): void {
  */
 let stopWatching: (() => void) | null = null;
 
-function watchReconnects(): void {
+function armOffer(): void {
   if (stopWatching) return;
   const stopRealtime = subscribeRealtime((frame) => {
     if (frame.type !== REALTIME_RECONNECT_FRAME.type) return;
@@ -132,10 +138,18 @@ function watchReconnects(): void {
     setOfferState({ ...INITIAL_OFFER, awaitingFresh: true });
   });
   const stopCache = queryClient.getQueryCache().subscribe((event) => {
-    if (!offerState.awaitingFresh || event.type !== "updated" || event.action.type !== "success") return;
-    if (matchQuery({ queryKey: TERMINAL_SESSIONS_KEY, exact: true }, event.query)) {
-      setOfferState({ awaitingFresh: false });
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    if (!matchQuery({ queryKey: TERMINAL_SESSIONS_KEY, exact: true }, event.query)) return;
+    const live = event.query.state.data;
+    if (!Array.isArray(live)) return;
+    if (offerState.awaitingFresh) setOfferState({ awaitingFresh: false });
+    if (!offerState.checked) {
+      checkFirstList(live);
+      return;
     }
+    // Sessions went live after the check: any offer (standing or still being asked for) is
+    // stale, never show it again this page load.
+    if (live.length > 0 && !offerState.dismissed) dismissOffer();
   });
   stopWatching = () => {
     stopRealtime();
@@ -195,17 +209,14 @@ export function RestoreSessionsDialog() {
   const bare = isSuccess && live.length === 0;
 
   useEffect(() => {
-    if (owner) watchReconnects();
+    if (owner) armOffer();
   }, [owner]);
 
+  // The list the first owner finds already cached: no `success` event is coming for it, so the
+  // armed watcher never sees it. Every later list reaches the watcher.
   useEffect(() => {
     if (owner && isSuccess && !listChecked && !awaitingFresh) checkFirstList(live);
   }, [owner, isSuccess, live, listChecked, awaitingFresh]);
-
-  // Sessions went live while the offer stood: it is stale, never show it again.
-  useEffect(() => {
-    if (owner && isSuccess && !bare && offer !== null && !dismissed) dismissOffer();
-  }, [owner, isSuccess, bare, offer, dismissed]);
 
   const open = owner && bare && !dismissed && offer !== null && offer.length > 0;
   if (!open) return null;
