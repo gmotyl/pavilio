@@ -214,8 +214,8 @@ export function useTerminalSessions(project: string) {
   // Follow the shared list after the first answer too: a restore, a frame's
   // refetch or another surface's refresh updates the tab-wide cache, and this
   // project's grid must show it without a remount. A publish is the cache's
-  // latest state, so it applies as is; it does not settle a pending focus,
-  // because the GET behind it may predate the pending mark.
+  // latest state, so it applies as is; it settles a pending focus only when it
+  // delivers that session, because the GET behind it may predate the mark.
   useEffect(() => {
     return subscribeSessions((all) => {
       // Before the first answer the store holds its empty start, not a list:
@@ -230,6 +230,12 @@ export function useTerminalSessions(project: string) {
       sessionsRef.current = filtered;
       setSessions(filtered);
       syncIds(filtered.map((s) => s.id));
+      // A list that CONTAINS the pending session settles it, whenever its GET
+      // was sent: the session is shown, so the adopt effect may move focus off
+      // it once it is gone. One that lacks it says nothing and keeps it pending.
+      setPendingFocusId((pending) =>
+        pending !== null && filtered.some((s) => s.id === pending) ? null : pending,
+      );
     });
   }, [project, syncIds]);
 

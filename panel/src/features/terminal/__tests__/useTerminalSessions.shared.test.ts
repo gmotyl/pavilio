@@ -35,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   __resetSessionStoreForTests();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const ids = (list: SessionMeta[]) => list.map((s) => s.id);
@@ -144,5 +145,36 @@ describe("useTerminalSessions — follows the shared session list", () => {
 
     // Still pending: the adopt effect must not snap focus back to a listed session.
     expect(result.current.focusedId).toBe("c");
+  });
+
+  it("a shared-list publish that delivers the pending session settles it", async () => {
+    body = [session("a"), session("b")];
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a", "b"]));
+    await waitFor(() => expect(result.current.focusedId).toBe("a"));
+
+    // Focus goes to "c", and the refresh it starts fails.
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(TERMINAL_FOCUS_EVENT, { detail: { project: "pavilio", sessionId: "c" } }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(result.current.focusedId).toBe("c");
+
+    // A later shared publish shows "c" ...
+    act(() => {
+      queryClient.setQueryData(TERMINAL_SESSIONS_KEY, [session("a"), session("b"), session("c")]);
+    });
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a", "b", "c"]));
+
+    // ... and another drops it when it exits: focus falls back to a live session.
+    act(() => {
+      queryClient.setQueryData(TERMINAL_SESSIONS_KEY, [session("a"), session("b")]);
+    });
+    await waitFor(() => expect(ids(result.current.sessions)).toEqual(["a", "b"]));
+    await waitFor(() => expect(result.current.focusedId).toBe("a"));
   });
 });
