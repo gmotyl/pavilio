@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll, vi } from "vitest";
 import express, { type Express } from "express";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,8 +34,8 @@ import { authMiddleware } from "../../lib/auth";
 import { mobileAuthMiddleware } from "../../middleware/mobile-auth";
 import { createTtsHandler } from "../tts";
 import { createTtsHolder, type TtsHolder } from "../../lib/speech/ttsHolder";
-import type { UsageStore } from "../../lib/speech/usage-store";
 import { createAnswerAudioCache, type AnswerAudioCache } from "../../lib/speech/answerAudioCache";
+import { getConfig } from "../../config";
 
 afterAll(() => {
   if (previousToken === undefined) delete process.env.PANEL_TOKEN;
@@ -126,14 +126,9 @@ function loadApp(): { app: Express; opened: () => number } {
   const app = express();
   // A keyless holder, so the test never reads the real ~/.panel/secrets.env or env keys.
   const holder = createTtsHolder({ transport, resolveKey: () => ({ source: "none" }) });
-  app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ transport, holder, usage: fakeUsage() }));
+  app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ transport, holder }));
   app.use(express.json());
   return { app, opened };
-}
-
-/** A usage store stand-in, so the relay's counting never writes the real workspace. */
-function fakeUsage(): UsageStore & { record: ReturnType<typeof vi.fn> } {
-  return { record: vi.fn(async () => {}), readAll: vi.fn(async () => []) };
 }
 
 const VOICE = "en-US-AndrewMultilingualNeural";
@@ -240,16 +235,14 @@ function loadHolderApp(
   app: Express;
   holder: TtsHolder;
   opened: () => number;
-  usage: ReturnType<typeof fakeUsage>;
 } {
   const { transport, opened } = fakeTransport();
   const queue = [...instances];
   const holder = createTtsHolder({ createTts: () => queue.shift()!, resolveKey: () => ({ source: "none" }) });
-  const usage = fakeUsage();
   const app = express();
-  app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ transport, holder, usage, answerCache }));
+  app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ transport, holder, answerCache }));
   app.use(express.json());
-  return { app, holder, opened, usage };
+  return { app, holder, opened };
 }
 
 const CASCADE_BODY = { engine: "cascade", text: "Hello.", lang: "en" };
@@ -258,7 +251,7 @@ describe("/api/tts over the Tts holder", () => {
   it("rebuild swaps the instance for the next request", async () => {
     const first = fakeTts("first");
     const second = fakeTts("second");
-    const { app, holder, usage } = loadHolderApp([first, second]);
+    const { app, holder } = loadHolderApp([first, second]);
 
     const before = await request(app).post("/api/tts").set("Cookie", COOKIE).send(CASCADE_BODY);
     expect(before.status).toBe(200);
@@ -272,11 +265,6 @@ describe("/api/tts over the Tts holder", () => {
     expect(first.synthesize).toHaveBeenCalledTimes(1);
     expect(second.synthesize).toHaveBeenCalledTimes(1);
     expect(second.synthesize.mock.calls[0]![0]).toMatchObject({ engine: "cascade", text: "Hello.", lang: "en" });
-    // Each relay counts through its own instance, under the engine that answered.
-    expect(usage.record.mock.calls).toEqual([
-      ["first", 6],
-      ["second", 6],
-    ]);
   });
 
   it("an in-flight request finishes on the old instance", async () => {
@@ -301,7 +289,7 @@ describe("/api/tts over the Tts holder", () => {
 
   it("edge requests are unchanged", async () => {
     const tts = fakeTts("first");
-    const { app, opened, usage } = loadHolderApp([tts]);
+    const { app, opened } = loadHolderApp([tts]);
 
     const res = await request(app)
       .post("/api/tts")
@@ -319,12 +307,42 @@ describe("/api/tts over the Tts holder", () => {
     expect([...(res.body as Buffer)]).toEqual(AUDIO);
     expect(opened()).toBe(1);
     expect(tts.synthesize).not.toHaveBeenCalled();
-    // The browser reports Edge usage; the relay does not count it.
-    expect(usage.record).not.toHaveBeenCalled();
 
     const unauthenticated = await request(app).post("/api/tts").send(CASCADE_BODY);
     expect(unauthenticated.status).toBe(401);
     expect(tts.synthesize).not.toHaveBeenCalled();
+  });
+
+  it("a relayed keyed synthesis writes no tts-usage file", async () => {
+    // Point the workspace at a tmp dir, so the default usage location the
+    // handler would write to is observable and the real workspace untouched.
+    const config = getConfig();
+    const previousProjectsDir = config.projectsDir;
+    const projectsDir = mkdtempSync(join(tmpdir(), "tts-projects-"));
+    config.projectsDir = projectsDir;
+    // Production always mounts the handler with an answer cache, so a cache
+    // miss goes through the disk-cached path; a tmp root keeps ~/.pavilio untouched.
+    const cacheRoot = mkdtempSync(join(tmpdir(), "answer-audio-"));
+    try {
+      const tts = fakeTts("omnivoice");
+      const { app } = loadHolderApp([tts], createAnswerAudioCache({ root: cacheRoot }));
+
+      const res = await request(app)
+        .post("/api/tts")
+        .set("Cookie", COOKIE)
+        .send({ engine: "omnivoice", text: "Hello.", voice: "alloy", lang: "en" });
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toBe("audio/mpeg");
+      expect(tts.synthesize).toHaveBeenCalledTimes(1);
+
+      // Any write would be fire-and-forget after the response: give it time to land.
+      await new Promise((r) => setTimeout(r, 200));
+      expect(existsSync(join(projectsDir, ".panel", "tts-usage"))).toBe(false);
+    } finally {
+      config.projectsDir = previousProjectsDir;
+      rmSync(projectsDir, { recursive: true, force: true });
+      rmSync(cacheRoot, { recursive: true, force: true });
+    }
   });
 
   it("relay POST /api/tts answers a repeated unit from disk", async () => {
@@ -332,7 +350,7 @@ describe("/api/tts over the Tts holder", () => {
     const root = mkdtempSync(join(tmpdir(), "answer-audio-"));
     try {
       const tts = fakeTts("omnivoice");
-      const { app, usage } = loadHolderApp([tts], createAnswerAudioCache({ root }));
+      const { app } = loadHolderApp([tts], createAnswerAudioCache({ root }));
       const body = { engine: "omnivoice", text: "Hello again.", voice: "alloy", lang: "en" };
       const send = () =>
         request(app)
@@ -358,7 +376,6 @@ describe("/api/tts over the Tts holder", () => {
       expect(second.headers["x-anytts-engine"]).toBe("omnivoice");
       expect([...(second.body as Buffer)]).toEqual(AUDIO);
       expect(tts.synthesize).toHaveBeenCalledTimes(1);
-      expect(usage.record.mock.calls).toEqual([["omnivoice", 12]]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

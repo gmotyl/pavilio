@@ -26,8 +26,7 @@ interface Speaker {
 
 /**
  * Wraps the relay's Tts so a unit already in the answer audio cache is
- * answered from disk without reaching the engine (and without passing through
- * the usage counter it wraps); a miss synthesizes through `tts` and stores the
+ * answered from disk without reaching the engine; a miss synthesizes through `tts` and stores the
  * bytes fire-and-forget, so the response never waits on the disk.
  *
  * Key: the requested engine, voice, language and text. A cascade request names
@@ -65,7 +64,7 @@ interface Speaker {
  * no-op, never failing the synthesis, and logged once per kind for the life
  * of the wrapper.
  *
- * Every other `Tts` method delegates to `tts`, as in {@link countingTts}.
+ * Every other `Tts` method delegates to `tts`.
  */
 export function diskCachedTts(tts: Tts, cache: AnswerAudioCache, options: DiskCachedTtsOptions = {}): Tts {
   const warned = new Set<"read" | "write">();

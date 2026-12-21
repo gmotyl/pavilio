@@ -46,8 +46,6 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
-      // The browser's Edge usage report is not a relay call.
-      if (url === "/api/speech/usage") return new Response(null, { status: 204 });
       if (url === "/api/speech/pocket/voices") {
         return Response.json({ voices: [{ id: "piotr", label: "Piotr", version: 1 }], cloning: true });
       }

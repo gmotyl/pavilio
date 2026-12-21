@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import express, { type Express, type RequestHandler } from "express";
+import request from "supertest";
 
 import { mountApiRoutes, type ApiRoutesContext } from "../index.js";
 import authMobileRouter from "../auth-mobile.js";
@@ -26,7 +27,6 @@ import activityLedRouter from "../activityLed.js";
 import speechRouter from "../speech.js";
 import { createSpeechEnginesRouter } from "../speechEngines.js";
 import { createSpeechVoicesRouter } from "../speechVoices.js";
-import { createSpeechUsageRouter } from "../speechUsage.js";
 import { createPageCacheRouter } from "../pageCache.js";
 import { createAnswerCacheRouter } from "../answerCache.js";
 import scriptsRouter from "../scripts.js";
@@ -66,7 +66,6 @@ const EXPECTED_MOUNTS = [
   "/api/speech", // speech
   "/api/speech", // engines
   "/api/speech", // voices
-  "/api/speech", // usage
   "/api/speech/page-cache",
   "/api/speech/answer-cache",
   "/api", // scripts
@@ -118,7 +117,6 @@ const STUB_CTX: ApiRoutesContext = {
   ttsHolder: {} as ApiRoutesContext["ttsHolder"],
   openaiCatalog: {} as ApiRoutesContext["openaiCatalog"],
   openaiBaseUrl: () => undefined,
-  usageStore: {} as ApiRoutesContext["usageStore"],
   answerCache: {} as ApiRoutesContext["answerCache"],
   workspaceRoot: "/tmp/pavilio-routes-test-workspace",
   projectsDir: "/tmp/pavilio-routes-test-workspace/projects",
@@ -147,6 +145,13 @@ describe("mountApiRoutes", () => {
     const app = mountedApp();
     const mounts = layersOf(app).map((layer) => mountPathOf(layer, CANDIDATES));
     expect(mounts).toEqual(EXPECTED_MOUNTS);
+  });
+
+  it("/api/speech/usage is not mounted", async () => {
+    const app = mountedApp();
+
+    expect((await request(app).get("/api/speech/usage")).status).toBe(404);
+    expect((await request(app).post("/api/speech/usage").send({ engine: "edge", chars: 5 })).status).toBe(404);
   });
 
   it("projects prefix mounts mockups, mark, qa before projects", () => {
@@ -206,7 +211,6 @@ describe("mountApiRoutes", () => {
             holder: STUB_CTX.ttsHolder,
           }),
       },
-      { name: "speech usage", factory: () => createSpeechUsageRouter({ store: STUB_CTX.usageStore }) },
       { name: "page-cache", factory: () => createPageCacheRouter() },
       { name: "answer-cache", factory: () => createAnswerCacheRouter({ cache: STUB_CTX.answerCache }) },
       { name: "scripts", router: scriptsRouter },

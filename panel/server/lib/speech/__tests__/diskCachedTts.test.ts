@@ -2,15 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineStatus, SynthesisRequest, SynthesisResult, Tts } from "anytts";
 
 import type { AnswerAudioCache, AnswerKey, AnswerRecordKind } from "../answerAudioCache";
-import { countingTts } from "../countingTts";
 import { diskCachedTts } from "../diskCachedTts";
-import type { UsageStore } from "../usage-store";
 
 /**
  * The relay's disk wrapper: a unit already in the answer audio cache is
  * answered from disk without reaching the engine; a miss synthesizes and
- * stores the bytes without the response waiting on the write. The inner Tts,
- * the store and the usage counter are fakes, so nothing touches the disk.
+ * stores the bytes without the response waiting on the write. The inner Tts
+ * and the store are fakes, so nothing touches the disk.
  */
 
 const SPOKEN = [1, 2, 3];
@@ -64,12 +62,6 @@ function fakeCache(opts: { failRead?: boolean; failWrite?: boolean; holdWrite?: 
     clear: vi.fn(async () => files.clear()),
   };
   return cache as typeof cache & AnswerAudioCache;
-}
-
-function fakeUsage() {
-  return { record: vi.fn(async () => {}), readAll: vi.fn(async () => []) } as unknown as UsageStore & {
-    record: ReturnType<typeof vi.fn>;
-  };
 }
 
 /** Lets fire-and-forget writes settle. */
@@ -156,22 +148,6 @@ describe("diskCachedTts", () => {
     // A different member voice selects different audio.
     await tts.synthesize({ ...cascade, voices: { omnivoice: "echo" } });
     expect(inner.synthesize).toHaveBeenCalledTimes(2);
-  });
-
-  it("a disk hit is not counted as usage", async () => {
-    const inner = fakeTts();
-    const usage = fakeUsage();
-    const cache = fakeCache();
-    const tts = diskCachedTts(countingTts(inner as unknown as Tts, usage), cache);
-
-    await tts.synthesize(REQ);
-    await settle();
-    expect(usage.record).toHaveBeenCalledTimes(1);
-
-    await tts.synthesize(REQ);
-    await settle();
-    expect(inner.synthesize).toHaveBeenCalledTimes(1);
-    expect(usage.record).toHaveBeenCalledTimes(1);
   });
 
   it("a failing store never fails the synthesis", async () => {
