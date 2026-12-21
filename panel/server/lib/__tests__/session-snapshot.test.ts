@@ -35,13 +35,22 @@ vi.mock("node:fs", async (importOriginal) => {
 
 // Fake node-pty: each spawn gets its own fictional pid; a session exits only
 // when the test fires its exit handler (directly or via the fake kill below).
-const fake = vi.hoisted(() => ({ nextPid: 900_000, exits: new Map<number, () => void>() }))
+const fake = vi.hoisted(() => ({
+  nextPid: 900_000,
+  exits: new Map<number, () => void>(),
+  data: new Map<number, Array<(d: string) => void>>(),
+}))
 vi.mock("node-pty", () => ({
   spawn: () => {
     const pid = fake.nextPid++
+    const callbacks: Array<(d: string) => void> = []
+    fake.data.set(pid, callbacks)
     return {
       pid,
-      onData: () => ({ dispose: () => {} }),
+      onData: (cb: (d: string) => void) => {
+        callbacks.push(cb)
+        return { dispose: () => {} }
+      },
       onExit: (cb: () => void) => {
         fake.exits.set(pid, () => {
           fake.exits.delete(pid)
@@ -59,6 +68,11 @@ vi.mock("node-pty", () => ({
 function exitSession(id: string): void {
   const session = getSession(id)
   if (session) fake.exits.get(session.pty.pid)?.()
+}
+
+function emit(id: string, data: string): void {
+  const session = getSession(id)
+  for (const cb of fake.data.get(session!.pty.pid) ?? []) cb(data)
 }
 
 let previousStateDir: string | undefined
@@ -121,16 +135,29 @@ describe("session snapshot", () => {
       todo: { project: "contoso", taskId: "t-1" },
     })
 
-    // Rename, move and bind are each picked up.
-    updateSession(a.id, { name: "renamed", project: "fabrikam" })
+    // Each trigger alone, with the debounce flushed in between, so dropping
+    // any single one leaves the snapshot stale and fails its step.
+    const savedA = () => readSnapshot()?.sessions.find((s) => s.id === a.id)
+
+    updateSession(a.id, { name: "renamed" })
+    vi.advanceTimersByTime(250)
+    expect(savedA()?.name).toBe("renamed")
+
+    updateSession(a.id, { project: "fabrikam" })
+    vi.advanceTimersByTime(250)
+    expect(savedA()?.project).toBe("fabrikam")
+
     setSessionAgent(a.id, { kind: "claude", conversationId: "conv-1", cwd: "/work" })
     vi.advanceTimersByTime(250)
-    const savedA = readSnapshot()?.sessions.find((s) => s.id === a.id)
-    expect(savedA).toMatchObject({
-      name: "renamed",
-      project: "fabrikam",
-      agent: { kind: "claude", conversationId: "conv-1", cwd: "/work" },
-    })
+    expect(savedA()?.agent).toEqual({ kind: "claude", conversationId: "conv-1", cwd: "/work" })
+
+    emit(a.id, "\x1b]0;building\x07")
+    vi.advanceTimersByTime(250)
+    expect(savedA()?.title).toBe("building")
+
+    emit(a.id, "\x1b]0;\x07")
+    vi.advanceTimersByTime(250)
+    expect(savedA()?.title).toBeUndefined()
 
     // A shell exit drops the session from the list.
     exitSession(b.id)
