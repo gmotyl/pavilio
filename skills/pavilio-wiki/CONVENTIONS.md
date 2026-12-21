@@ -193,7 +193,9 @@ It is the budget, not a minimum — stop as soon as the question is answered.
    dropped — they never count as hits. The remaining top hits replace step 3 (no section
    indexes); step 4's ≤3 pages budget and knowledge-before-source order stay. The collection must
    be this workspace's: its `path:` in qmd's `index.yml` (`$QMD_INDEX_YML`, default
-   `~/.config/qmd/index.yml`) must be `<workspace>/projects/<project>`, else skip 2b.
+   `~/.config/qmd/index.yml`) must name the same directory as `<workspace>/projects/<project>`
+   — compared by identity, not as text (`[ "$path" -ef "<workspace>/projects/<project>" ]`, so a
+   symlink or bind-mount spelling still matches) — else skip 2b.
    qmd missing, the ensure script failing, a foreign collection, or no remaining hit → continue
    with step 3 as if 2b did not exist; never an error, never a hard dependency.
 

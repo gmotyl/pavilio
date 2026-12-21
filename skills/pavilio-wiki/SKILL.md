@@ -543,7 +543,7 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      e.g. `utterance`, never `concepts/utterance`; no knowledge page linked → the stem of the
      first linked page of any kind; `<id6>` = the first 6 characters of the item id, so two items
      on the same page and day rarely share a file). Never overwrite: when that file already exists
-     (identical bullets share an id prefix), add `-2`, `-3`, … before `.md` until the name is free;
+     (once the first of two identical bullets is removed, the next one inherits its id), add `-2`, `-3`, … before `.md` until the name is free;
    - copy the item's exact lines (its bullet through its last sub-line) from
      `wiki/open-questions.md` — the restore text if the item has to come back, and its identity
      for the removal below;
@@ -576,9 +576,14 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
    - only now remove the item — after the writers and the index, before § 4 step 11 can append a
      link to it (which changes its id): re-run `scripts/wiki contradictions <p>`, find the item
      whose bullet and `details` equal the copied lines, and `scripts/wiki contradictions <p>
-     --remove <id>` with that listing's id; check `removed: true`. Not found → it is already
-     gone; report it and carry on. From here on, any `scripts/wiki` exit 1 first re-appends the
-     copied lines, unchanged, under `## Contradictions`, then releases the lock and stops;
+     --remove <id>` with that listing's id. `removed: false` (exit 0 — the id no longer matched)
+     → re-list, find the item by the copied lines again and retry `--remove` once with that id;
+     still `removed: false` → release the lock and stop: no commit; report what is left in the
+     working tree (the item is still in place, so nothing is re-appended). Not found in a listing
+     → it is already gone; report it and carry on without re-appending. Only once `--remove`
+     returned `removed: true`, any later `scripts/wiki` exit 1 first re-appends the copied lines,
+     unchanged, under `## Contradictions`, then releases the lock and stops: no commit; report
+     what is left in the working tree;
    - then the ledger: ordinary project → § 4 steps 10–11 (ledger record, the normal `ingest` log
      entry next to the `resolve` one). `kind: knowledge` wiki → record the snippet so a later
      catch-up does not take it again — `scripts/wiki pending <p> --only wiki/raw/<file>` gives its
