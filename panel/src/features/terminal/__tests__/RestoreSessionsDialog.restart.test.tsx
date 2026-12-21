@@ -1,0 +1,161 @@
+import { QueryObserver } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SnapshotSession } from "../../../../server/lib/session-snapshot";
+import { queryClient } from "../../../lib/query/queryClient";
+import { startRealtimeBridge } from "../../../lib/query/realtimeBridge";
+import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreSessionsDialog";
+import { __resetSessionStoreForTests, subscribeSessions } from "../sessionStore";
+import type { SessionMeta } from "../useTerminalSessions";
+
+// A panel restart under an open page, end to end on the real session store, the real realtime
+// bridge and the real query cache; only the channel (no socket) and fetch are stubbed.
+const realtime = vi.hoisted(() => {
+  const listeners = new Set<(frame: { type: string; [key: string]: unknown }) => void>();
+  return {
+    listeners,
+    subscribeRealtime(listener: (frame: { type: string; [key: string]: unknown }) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+});
+
+vi.mock("../../realtime/channel", async () => {
+  const actual = await vi.importActual<typeof import("../../realtime/channel")>("../../realtime/channel");
+  return {
+    REALTIME_RECONNECT_FRAME: actual.REALTIME_RECONNECT_FRAME,
+    subscribeRealtime: realtime.subscribeRealtime,
+  };
+});
+
+/** Exactly what the channel publishes on reopen, in one tick: the neutral frame, then the synthetic file-change. */
+const publishReconnect = () =>
+  act(() => {
+    for (const frame of [{ type: "realtime-reconnect" }, { type: "file-change", path: "" }]) {
+      for (const listener of [...realtime.listeners]) listener(frame);
+    }
+  });
+
+const live = (id: string): SessionMeta => ({
+  id,
+  name: `pavilio-${id}`,
+  project: "pavilio",
+  cwd: "/srv/git/pavilio",
+  pid: 4242,
+  createdAt: "2026-01-01T00:00:00.000Z",
+});
+
+const snapshot: SnapshotSession[] = [
+  { id: "a", name: "pavilio-1", project: "pavilio", cwd: "/srv/git/pavilio", createdAt: "2026-01-01T00:00:00.000Z" },
+];
+
+/** The list the server answers with. Read when the GET answers, so a held GET answers with the list as it is then. */
+let liveSessions: SessionMeta[] = [];
+/** While set, the session list GET answers only once it resolves. */
+let sessionsGate: Promise<void> | null = null;
+
+const json = (body: unknown) => ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as unknown as Response;
+
+const fetchMock = vi.fn((url: string) => {
+  if (url === "/api/terminal/sessions") return (sessionsGate ?? Promise.resolve()).then(() => json(liveSessions));
+  if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: snapshot }));
+  return Promise.reject(new Error(`unexpected fetch ${url}`));
+});
+
+const calls = (url: string) => fetchMock.mock.calls.filter(([u]) => u === url);
+
+/** Lets the bridge's zero-delay flush and any would-be request (or its answer) land. */
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+/** Holds the session list GET until the returned release is called. */
+function holdSessionList(): () => void {
+  let release!: () => void;
+  sessionsGate = new Promise<void>((r) => {
+    release = r;
+  });
+  return release;
+}
+
+let stopBridge: (() => void) | null = null;
+let stopOther: (() => void) | null = null;
+
+beforeEach(() => {
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
+  liveSessions = [live("x")];
+  sessionsGate = null;
+  stopBridge = startRealtimeBridge(queryClient, realtime.subscribeRealtime);
+});
+
+afterEach(() => {
+  stopBridge?.();
+  stopBridge = null;
+  stopOther?.();
+  stopOther = null;
+  queryClient.removeQueries({ queryKey: ["projects"] });
+  __resetSessionStoreForTests();
+  __resetRestoreDialogForTests();
+  realtime.listeners.clear();
+  vi.unstubAllGlobals();
+});
+
+describe("RestoreSessionsDialog across a panel restart", () => {
+  it("dialog on the channel before the store: the held fresh list, not the stale one, is examined", async () => {
+    // The dialog's reconnect listener goes in first, so it re-arms the check before the store
+    // invalidates the list: the list's `invalidated` and `fetch` updates then reach an armed
+    // check, and only the fetch's `success` may release it.
+    render(<RestoreSessionsDialog />);
+    await settle();
+    subscribeSessions(() => {});
+    await waitFor(() => expect(calls("/api/terminal/sessions")).toHaveLength(1));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+
+    const release = holdSessionList();
+    liveSessions = [];
+    await publishReconnect();
+    await settle();
+    await settle();
+
+    expect(calls("/api/terminal/sessions").length).toBeGreaterThan(1);
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await act(async () => release());
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
+  it("another query's success in the reconnect flush does not release the check", async () => {
+    // A projects read the bridge refetches on reconnect, answering while the list GET is held.
+    const other = new QueryObserver(queryClient, {
+      queryKey: ["projects", "list"],
+      queryFn: () => Promise.resolve([]),
+    });
+    stopOther = other.subscribe(() => {});
+    subscribeSessions(() => {});
+    render(<RestoreSessionsDialog />);
+    await waitFor(() => expect(calls("/api/terminal/sessions")).toHaveLength(1));
+    await settle();
+    const otherFetchesBefore = queryClient.getQueryState(["projects", "list"])?.dataUpdateCount ?? 0;
+
+    const release = holdSessionList();
+    liveSessions = [];
+    await publishReconnect();
+    await settle();
+    await settle();
+
+    // The other read did refetch successfully while the list was held.
+    expect(queryClient.getQueryState(["projects", "list"])?.dataUpdateCount).toBeGreaterThan(otherFetchesBefore);
+    expect(calls("/api/terminal/restorable")).toHaveLength(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await act(async () => release());
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+});
