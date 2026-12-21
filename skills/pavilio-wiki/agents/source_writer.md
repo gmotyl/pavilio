@@ -69,7 +69,7 @@ One file, `page`, shaped per `skills/pavilio-wiki/PAGES.md § Source page`; link
     about in `entities:`, and every topic in `concepts:` — not only the main ones;
   - keep every decision with its reason, every open question, and every action item with its owner;
   - an action item is not a status line: keep it as a sentence with its owner even when the record
-    writes it as a checklist item, ticked (`- [x]`) or not (`- [ ] Bogdan: …`); a ticked one is
+    writes it as a checklist item, ticked (`- [x]`) or not (`- [ ] Jane: …`); a ticked one is
     stated as done;
   - still drop status lines and transcript noise; do not take facts from a `## Transcript` section
     when the note's own summary sections cover them.
