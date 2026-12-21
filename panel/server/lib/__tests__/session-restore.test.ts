@@ -66,7 +66,7 @@ import {
   listSessions,
 } from "../terminal-manager"
 import { _resetReplayForTests } from "../terminalReplay"
-import { __resetSnapshotForTests, snapshotPath, type SnapshotSession } from "../session-snapshot"
+import { __resetSnapshotForTests, readSnapshot, snapshotPath, type SnapshotSession } from "../session-snapshot"
 import { RESUME_FALLBACK_MS, restoreSessions, resumeCommand } from "../session-restore"
 
 const ID_A = "3f2b8c1e-4d5a-4b6c-8e9f-0a1b2c3d4e5f"
@@ -161,6 +161,37 @@ describe("session restore", () => {
     vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs + 1000)
     expect(typed(ID_A)).toEqual([])
     expect(typed(ID_B)).toEqual([])
+  })
+
+  it("restored session keeps its agent binding", () => {
+    vi.useFakeTimers()
+    const agent = { kind: "claude" as const, conversationId: "conv-1", cwd: "/srv/repo" }
+    writeSnapshot([
+      snap({ id: ID_A, agent }),
+      snap({ id: ID_B, name: "contoso-2" }),
+      snap({ id: ID_C, name: "contoso-3", agent: { kind: "claude", conversationId: "$(id)", cwd: "/srv" } }),
+    ])
+    const { sessions, skipped } = restoreSessions([ID_A, ID_B, ID_C], { fallbackCwd })
+    expect(skipped).toEqual([])
+    expect(sessions.find((s) => s.id === ID_A)?.agent).toEqual(agent)
+
+    const byId = new Map(listSessions().map((s) => [s.id, s]))
+    expect(byId.get(ID_A)?.agent).toEqual(agent)
+    expect(byId.get(ID_B)?.agent).toBeUndefined()
+    // A binding that fails validation is not carried onto the restored session.
+    expect(byId.get(ID_C)?.agent).toBeUndefined()
+
+    // Flush the debounced snapshot write: the next restart still has the binding.
+    vi.advanceTimersByTime(1000)
+    const saved = new Map((readSnapshot()?.sessions ?? []).map((s) => [s.id, s]))
+    expect(saved.get(ID_A)?.agent).toEqual(agent)
+    expect(saved.get(ID_B)?.agent).toBeUndefined()
+    expect(saved.get(ID_C)?.agent).toBeUndefined()
+
+    // The resume command is still typed exactly once.
+    emit(ID_A, "$ ")
+    vi.advanceTimersByTime(RESUME_FALLBACK_MS.runAs + 1000)
+    expect(typed(ID_A)).toEqual(["cd '/srv/repo' && claude --resume conv-1\r"])
   })
 
   it("resume command is typed after first output", () => {

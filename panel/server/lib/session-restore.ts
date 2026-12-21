@@ -1,5 +1,6 @@
 import { userInfo } from "node:os";
 import {
+  agentBindingBody,
   CONVERSATION_ID_MAX,
   CONVERSATION_ID_RE,
   type AgentBinding,
@@ -11,6 +12,7 @@ import {
   createSession,
   getSession,
   listSessions,
+  setSessionAgent,
   type TerminalSessionMeta,
 } from "./terminal-manager";
 
@@ -152,6 +154,12 @@ export function restoreSessions(
     } catch (err) {
       result.skipped.push({ id, reason: err instanceof Error ? err.message : String(err) });
       continue;
+    }
+    // Carry the binding over, so a restart before the resumed agent's next
+    // Stop hook still finds it in the snapshot.
+    const binding = entry.agent ? agentBindingBody.safeParse(entry.agent) : null;
+    if (binding?.success && setSessionAgent(meta.id, binding.data)) {
+      meta = { ...meta, agent: { ...binding.data } };
     }
     result.sessions.push(meta);
 
