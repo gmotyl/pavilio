@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -133,8 +133,18 @@ afterEach(() => {
 })
 
 const fallbackCwd = tmpdir()
-// An agent cwd that exists on every test host: a missing one is never typed.
-const AGENT_CWD = tmpdir()
+/**
+ * The agent cwd: a fixture dir created for this file, so it exists on every test host (a
+ * missing one is never typed), and created under a base with no quote character in it, so
+ * the expectations below can name it verbatim. Quoting itself is pinned separately, by the
+ * `resumeCommand` cases with quotes in the path.
+ */
+const QUOTE = /['\u2018\u2019\u201a\u201b]/
+const AGENT_CWD = mkdtempSync(
+  join([tmpdir(), process.cwd()].find((base) => !QUOTE.test(base)) ?? tmpdir(), "panel-agent-cwd-"),
+)
+if (QUOTE.test(AGENT_CWD)) throw new Error(`no quote-free base for the agent cwd fixture: ${AGENT_CWD}`)
+afterAll(() => rmSync(AGENT_CWD, { recursive: true, force: true }))
 
 describe("session restore", () => {
   it("resumeCommand per agent kind with quoted cwd", () => {
