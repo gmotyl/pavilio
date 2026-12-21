@@ -22,6 +22,12 @@ import type { AgentBinding, TodoLink } from "../../shared/api/terminal.js";
 
 export type { AgentBinding, AgentKind } from "../../shared/api/terminal.js";
 import { descendants, readProcessTable, type ProcessTable } from "./session-tree";
+import {
+  freezeSnapshot,
+  registerSnapshotSource,
+  scheduleSnapshot,
+  type SnapshotSession,
+} from "./session-snapshot";
 
 export interface TerminalSession {
   id: string;
@@ -128,6 +134,24 @@ function toMeta(session: TerminalSession): TerminalSessionMeta {
   const { pty: _pty, owner: _owner, titleState: _titleState, ...meta } = session;
   return meta;
 }
+
+/** The persistable part of a session, as kept in the session snapshot. */
+function toSnapshotSession(session: TerminalSession): SnapshotSession {
+  const { id, name, project, cwd, createdAt, title, todo, runAsUser, agent } = session;
+  return {
+    id,
+    name,
+    project,
+    cwd,
+    createdAt,
+    ...(title !== undefined ? { title } : {}),
+    ...(todo ? { todo: { project: todo.project, taskId: todo.taskId } } : {}),
+    ...(runAsUser !== undefined ? { runAsUser } : {}),
+    ...(agent ? { agent: { ...agent } } : {}),
+  };
+}
+
+registerSnapshotSource(() => Array.from(sessions.values()).map(toSnapshotSession));
 
 /**
  * The POSIX identity a session's PTY runs as, for server-side use only —
@@ -275,6 +299,7 @@ export function createSession(opts: {
   sessions.set(id, session);
   recordAssignedName(opts.project, session.name);
   writeName(id, session.name, identityHomeDir);
+  scheduleSnapshot();
 
   // Mirror every PTY output chunk into a headless replay buffer so a client
   // reconnecting later can be sent a serialized snapshot instead of a blank
@@ -318,13 +343,16 @@ export function createSession(opts: {
       // `null` means the chunk said nothing about the title; `""` is a clear.
       if (title === null) return;
       if (title === "") {
+        if (session.title === undefined) return;
         delete session.title;
+        scheduleSnapshot();
         return;
       }
       // An unchanged value is not reassigned: an agent's animating prefix
       // republishes the same prose every 960 ms, and it normalises away.
       if (title === session.title) return;
       session.title = title;
+      scheduleSnapshot();
     } catch (err) {
       console.warn("[terminal] title scan threw:", err);
     }
@@ -337,6 +365,8 @@ export function createSession(opts: {
     removeSession(id);
     removeName(id, session.identityHomeDir);
     sessions.delete(id);
+    // Frozen during the shutdown sweep, so a panel stop keeps the snapshot.
+    scheduleSnapshot();
     const waiters = exitWaiters.get(id);
     exitWaiters.delete(id);
     for (const wake of waiters ?? []) wake();
@@ -362,6 +392,7 @@ export function setSessionAgent(id: string, agent: AgentBinding): boolean {
   if (!session) return false;
   // Copied, so a caller mutating its object later cannot change the binding.
   session.agent = { kind: agent.kind, conversationId: agent.conversationId, cwd: agent.cwd };
+  scheduleSnapshot();
   return true;
 }
 
@@ -611,6 +642,8 @@ export function closeSession(
 
 export async function closeAllSessions(schedule: CloseSchedule): Promise<void> {
   closingForShutdown = true;
+  // The sweep's closes must neither rewrite nor delete the snapshot.
+  freezeSnapshot();
   // Sweep until a pass finds nothing new; each id is closed once, and
   // closeSession itself is bounded by `schedule`, so this terminates.
   const handled = new Set<string>();
@@ -655,6 +688,7 @@ export function updateSession(
     session.name = updates.name;
     writeName(id, session.name, session.identityHomeDir);
   }
+  scheduleSnapshot();
   return true;
 }
 

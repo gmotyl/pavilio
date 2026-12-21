@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import {
+  __resetShuttingDownForTests,
+  __setCloseDeps,
+  _resetAssignedNamesForTests,
+  closeAllSessions,
+  createSession,
+  getSession,
+  listSessions,
+  setSessionAgent,
+  updateSession,
+} from "../terminal-manager"
+import { _resetReplayForTests } from "../terminalReplay"
+import {
+  __resetSnapshotForTests,
+  readSnapshot,
+  snapshotPath,
+} from "../session-snapshot"
+
+// Records every rename so the atomic write can be asserted; passes through otherwise.
+const fsCalls = vi.hoisted(() => ({ renames: [] as Array<[string, string]> }))
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>()
+  return {
+    ...actual,
+    renameSync: (from: string, to: string) => {
+      fsCalls.renames.push([from, to])
+      return actual.renameSync(from, to)
+    },
+  }
+})
+
+// Fake node-pty: each spawn gets its own fictional pid; a session exits only
+// when the test fires its exit handler (directly or via the fake kill below).
+const fake = vi.hoisted(() => ({ nextPid: 900_000, exits: new Map<number, () => void>() }))
+vi.mock("node-pty", () => ({
+  spawn: () => {
+    const pid = fake.nextPid++
+    return {
+      pid,
+      onData: () => ({ dispose: () => {} }),
+      onExit: (cb: () => void) => {
+        fake.exits.set(pid, () => {
+          fake.exits.delete(pid)
+          cb()
+        })
+        return { dispose: () => {} }
+      },
+      resize: () => {},
+      kill: () => {},
+      write: () => {},
+    }
+  },
+}))
+
+function exitSession(id: string): void {
+  const session = getSession(id)
+  if (session) fake.exits.get(session.pty.pid)?.()
+}
+
+let previousStateDir: string | undefined
+let previousPort: string | undefined
+let tempDir: string
+
+beforeEach(() => {
+  previousStateDir = process.env.PANEL_AUTH_STATE_DIR
+  previousPort = process.env.PANEL_PORT
+  tempDir = mkdtempSync(join(tmpdir(), "panel-session-snapshot-"))
+  process.env.PANEL_AUTH_STATE_DIR = tempDir
+  delete process.env.PANEL_PORT
+  fsCalls.renames.length = 0
+  _resetAssignedNamesForTests()
+  __resetSnapshotForTests()
+  // Never signal real processes: a "kill" ends the matching fake PTY.
+  __setCloseDeps({
+    kill: (pid) => void setTimeout(() => fake.exits.get(pid)?.(), 0),
+    readTable: () => new Map(),
+    isAlive: (pid) => fake.exits.has(pid),
+  })
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  for (const s of listSessions()) exitSession(s.id)
+  __resetSnapshotForTests()
+  __setCloseDeps()
+  __resetShuttingDownForTests()
+  _resetReplayForTests()
+  vi.restoreAllMocks()
+  if (previousStateDir === undefined) delete process.env.PANEL_AUTH_STATE_DIR
+  else process.env.PANEL_AUTH_STATE_DIR = previousStateDir
+  if (previousPort === undefined) delete process.env.PANEL_PORT
+  else process.env.PANEL_PORT = previousPort
+  rmSync(tempDir, { recursive: true, force: true })
+})
+
+const base = { cwd: process.cwd(), cols: 80, rows: 24, project: "contoso" }
+
+describe("session snapshot", () => {
+  it("snapshot lists live sessions after a debounced write", () => {
+    const a = createSession(base)
+    const b = createSession({ ...base, todo: { project: "contoso", taskId: "t-1" } })
+    // Debounced: nothing on disk before the window elapses.
+    expect(existsSync(snapshotPath())).toBe(false)
+    vi.advanceTimersByTime(250)
+
+    const snap = readSnapshot()
+    expect(snap?.version).toBe(1)
+    expect(snap?.sessions.map((s) => s.id).sort()).toEqual([a.id, b.id].sort())
+    const savedB = snap?.sessions.find((s) => s.id === b.id)
+    expect(savedB).toEqual({
+      id: b.id,
+      name: b.name,
+      project: "contoso",
+      cwd: base.cwd,
+      createdAt: b.createdAt,
+      todo: { project: "contoso", taskId: "t-1" },
+    })
+
+    // Rename, move and bind are each picked up.
+    updateSession(a.id, { name: "renamed", project: "fabrikam" })
+    setSessionAgent(a.id, { kind: "claude", conversationId: "conv-1", cwd: "/work" })
+    vi.advanceTimersByTime(250)
+    const savedA = readSnapshot()?.sessions.find((s) => s.id === a.id)
+    expect(savedA).toMatchObject({
+      name: "renamed",
+      project: "fabrikam",
+      agent: { kind: "claude", conversationId: "conv-1", cwd: "/work" },
+    })
+
+    // A shell exit drops the session from the list.
+    exitSession(b.id)
+    vi.advanceTimersByTime(250)
+    expect(readSnapshot()?.sessions.map((s) => s.id)).toEqual([a.id])
+  })
+
+  it("snapshot is written atomically", () => {
+    createSession(base)
+    vi.advanceTimersByTime(250)
+    const path = snapshotPath()
+    expect(fsCalls.renames).toEqual([[`${path}.tmp`, path]])
+    expect(readdirSync(tempDir).filter((f) => f.endsWith(".tmp"))).toEqual([])
+    if (process.platform !== "win32") {
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+    }
+  })
+
+  it("closing the last session deletes the snapshot", () => {
+    const a = createSession(base)
+    const b = createSession(base)
+    vi.advanceTimersByTime(250)
+    expect(existsSync(snapshotPath())).toBe(true)
+
+    exitSession(a.id)
+    vi.advanceTimersByTime(250)
+    expect(existsSync(snapshotPath())).toBe(true)
+
+    exitSession(b.id)
+    vi.advanceTimersByTime(250)
+    expect(existsSync(snapshotPath())).toBe(false)
+  })
+
+  it("shutdown sweep leaves the snapshot untouched", async () => {
+    vi.useRealTimers()
+    const a = createSession(base)
+    createSession(base)
+    // A change still inside the debounce window when shutdown starts.
+    await new Promise((r) => setTimeout(r, 300))
+    const before = readFileSync(snapshotPath(), "utf8")
+    updateSession(a.id, { name: "late-rename" })
+
+    await closeAllSessions({ hupToTermMs: null, termToKillMs: 10, afterKillMs: 10 })
+    expect(listSessions()).toEqual([])
+    await new Promise((r) => setTimeout(r, 300))
+
+    expect(readFileSync(snapshotPath(), "utf8")).toBe(before)
+  })
+
+  it("write failure is logged and swallowed", () => {
+    // A regular file where the state directory should be: mkdir/write throw.
+    const blocker = join(tempDir, "not-a-dir")
+    writeFileSync(blocker, "")
+    process.env.PANEL_AUTH_STATE_DIR = blocker
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    const meta = createSession(base)
+    expect(meta.id).toBeTruthy()
+    expect(() => vi.advanceTimersByTime(250)).not.toThrow()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("[session-snapshot]"), expect.anything())
+  })
+
+  it("snapshot path includes the panel port", () => {
+    expect(snapshotPath()).toBe(join(tempDir, "sessions-3010.json"))
+    process.env.PANEL_PORT = "3123"
+    expect(snapshotPath()).toBe(join(tempDir, "sessions-3123.json"))
+  })
+
+  it("readSnapshot returns null for invalid or unknown-version files", () => {
+    expect(readSnapshot()).toBeNull()
+    writeFileSync(snapshotPath(), "{ not json")
+    expect(readSnapshot()).toBeNull()
+    writeFileSync(snapshotPath(), JSON.stringify({ version: 2, savedAt: "x", sessions: [] }))
+    expect(readSnapshot()).toBeNull()
+    writeFileSync(snapshotPath(), JSON.stringify({ version: 1, savedAt: "x" }))
+    expect(readSnapshot()).toBeNull()
+    writeFileSync(snapshotPath(), JSON.stringify({ version: 1, savedAt: "x", sessions: [] }))
+    expect(readSnapshot()).toEqual({ version: 1, savedAt: "x", sessions: [] })
+  })
+})

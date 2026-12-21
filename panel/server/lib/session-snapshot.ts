@@ -1,0 +1,127 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { AgentBinding } from "../../shared/api/terminal.js";
+
+/**
+ * Session snapshot: the on-disk copy of the live terminal session list this
+ * panel instance keeps current. Rewritten (debounced) on every session change,
+ * deleted when the user closes the last session, and left untouched by a panel
+ * stop so the next start can offer to restore it.
+ *
+ * The live list comes from a source registered by terminal-manager, so this
+ * module never imports terminal-manager (no import cycle).
+ */
+
+export interface SnapshotSession {
+  id: string;
+  name: string;
+  project: string;
+  cwd: string;
+  createdAt: string;
+  title?: string;
+  todo?: { project: string; taskId: string };
+  runAsUser?: string;
+  agent?: AgentBinding;
+}
+
+export interface SessionSnapshot {
+  version: 1;
+  savedAt: string;
+  sessions: SnapshotSession[];
+}
+
+const DEFAULT_PORT = 3010;
+const DEBOUNCE_MS = 250;
+
+let source: () => SnapshotSession[] = () => [];
+let timer: ReturnType<typeof setTimeout> | undefined;
+let frozen = false;
+
+/** Called once by terminal-manager: how the writer reads the live sessions. */
+export function registerSnapshotSource(fn: () => SnapshotSession[]): void {
+  source = fn;
+}
+
+function stateDir(): string {
+  return process.env.PANEL_AUTH_STATE_DIR ?? join(homedir(), ".panel");
+}
+
+function port(): number {
+  const raw = process.env.PANEL_PORT?.trim();
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : DEFAULT_PORT;
+}
+
+/** Per port, so a second panel instance never offers another's sessions. */
+export function snapshotPath(): string {
+  return join(stateDir(), `sessions-${port()}.json`);
+}
+
+/** Debounced rewrite; a no-op once the shutdown sweep has frozen the snapshot. */
+export function scheduleSnapshot(): void {
+  if (frozen || timer) return;
+  timer = setTimeout(() => {
+    timer = undefined;
+    writeNow();
+  }, DEBOUNCE_MS);
+  // A pending write must never keep the process (or a test run) alive.
+  timer.unref?.();
+}
+
+/**
+ * Stops all further writes and deletes, and drops a pending one. Called by
+ * the shutdown sweep, whose session closes must not empty the snapshot.
+ */
+export function freezeSnapshot(): void {
+  frozen = true;
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+}
+
+function writeNow(): void {
+  if (frozen) return;
+  const path = snapshotPath();
+  try {
+    const sessions = source();
+    if (sessions.length === 0) {
+      rmSync(path, { force: true });
+      return;
+    }
+    const snapshot: SessionSnapshot = { version: 1, savedAt: new Date().toISOString(), sessions };
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    const tmp = `${path}.tmp`;
+    // A leftover tmp would keep its old mode; start from a fresh file.
+    rmSync(tmp, { force: true });
+    // Owner-only: the file holds working directories and conversation ids.
+    writeFileSync(tmp, JSON.stringify(snapshot, null, 2) + "\n", { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    console.warn("[session-snapshot] write failed:", err);
+  }
+}
+
+/** The saved snapshot, or `null` when missing, unparsable or of an unknown version. */
+export function readSnapshot(): SessionSnapshot | null {
+  let raw: string;
+  try {
+    raw = readFileSync(snapshotPath(), "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<SessionSnapshot> | null;
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.sessions)) return null;
+    return parsed as SessionSnapshot;
+  } catch (err) {
+    console.warn("[session-snapshot] unparsable snapshot:", err);
+    return null;
+  }
+}
+
+/** Test-only: unfreeze and drop any pending write. */
+export function __resetSnapshotForTests(): void {
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  frozen = false;
+}
