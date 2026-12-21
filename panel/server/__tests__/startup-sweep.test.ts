@@ -89,6 +89,7 @@ vi.mock("../lib/syncRole.js", async (importOriginal) => ({
 
 vi.mock("../lib/terminal-identity.js", () => ({ sweepNames: vi.fn() }));
 vi.mock("../lib/terminal-manager.js", () => ({ listSessions: vi.fn(() => []) }));
+vi.mock("../lib/session-snapshot.js", () => ({ setSnapshotPort: vi.fn() }));
 
 // No real socket: the fake server swallows listen() so nothing binds a port.
 // Partial mocks — express and node internals still need the rest of these.
@@ -116,6 +117,7 @@ import { startScheduler } from "../lib/autoSyncScheduler.js";
 import { isEnabled } from "../lib/autoSyncState.js";
 import { sweepNames } from "../lib/terminal-identity.js";
 import { listSessions } from "../lib/terminal-manager.js";
+import { setSnapshotPort } from "../lib/session-snapshot.js";
 import { loadPreferences } from "../lib/preferences-store.js";
 import { readMirrorIdSync } from "../lib/syncRole.js";
 import { LEGACY_PREFERENCES, preferencesPathFor } from "../lib/preferencesPath.js";
@@ -161,6 +163,16 @@ describe("startPanel terminal identity sweep", () => {
     expect(listSessions).toHaveBeenCalled();
     expect(sweepNames).toHaveBeenCalledWith([]);
     expect(mountOrder).toEqual(["mount", "sweep"]);
+  });
+});
+
+describe("startPanel session snapshot port", () => {
+  it("keys the session snapshot by the port the panel resolved to", async () => {
+    // Port 0 (see the config mock) is what findFreePort resolves here; with
+    // no PANEL_PORT the snapshot must follow it, not a fixed default.
+    await startPanel(() => {});
+    expect(setSnapshotPort).toHaveBeenCalledTimes(1);
+    expect(setSnapshotPort).toHaveBeenCalledWith(0);
   });
 });
 

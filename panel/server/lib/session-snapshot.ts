@@ -64,6 +64,8 @@ const DEBOUNCE_MS = 250;
 let source: () => SnapshotSession[] = () => [];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let frozen = false;
+/** The port this panel instance actually listens on, once `startPanel` resolved it. */
+let resolvedPort: number | undefined;
 
 /** Called once by terminal-manager: how the writer reads the live sessions. */
 export function registerSnapshotSource(fn: () => SnapshotSession[]): void {
@@ -74,7 +76,17 @@ function stateDir(): string {
   return process.env.PANEL_AUTH_STATE_DIR ?? join(homedir(), ".panel");
 }
 
+/**
+ * Called by `startPanel` with the port it resolved, before it listens. A
+ * configured (non-`PANEL_PORT`) port may be stepped past to a free one, so
+ * only the resolved port tells two instances' snapshots apart.
+ */
+export function setSnapshotPort(port: number): void {
+  resolvedPort = port;
+}
+
 function port(): number {
+  if (resolvedPort !== undefined) return resolvedPort;
   const raw = process.env.PANEL_PORT?.trim();
   const parsed = raw ? Number(raw) : NaN;
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : DEFAULT_PORT;
@@ -153,9 +165,10 @@ export function readSnapshot(): SessionSnapshot | null {
   }
 }
 
-/** Test-only: unfreeze and drop any pending write. */
+/** Test-only: unfreeze, drop any pending write and forget the resolved port. */
 export function __resetSnapshotForTests(): void {
   if (timer) clearTimeout(timer);
   timer = undefined;
   frozen = false;
+  resolvedPort = undefined;
 }

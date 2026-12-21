@@ -17,6 +17,7 @@ import { _resetReplayForTests } from "../terminalReplay"
 import {
   __resetSnapshotForTests,
   readSnapshot,
+  setSnapshotPort,
   snapshotPath,
 } from "../session-snapshot"
 
@@ -224,6 +225,17 @@ describe("session snapshot", () => {
     expect(snapshotPath()).toBe(join(tempDir, "sessions-3010.json"))
     process.env.PANEL_PORT = "3123"
     expect(snapshotPath()).toBe(join(tempDir, "sessions-3123.json"))
+  })
+
+  it("snapshot path follows the port the panel resolved to", () => {
+    // No PANEL_PORT: a configured port the panel stepped past (3010 taken,
+    // listening on 3011) must not share the other instance's file.
+    setSnapshotPort(3011)
+    expect(snapshotPath()).toBe(join(tempDir, "sessions-3011.json"))
+    createSession(base)
+    vi.advanceTimersByTime(250)
+    expect(existsSync(join(tempDir, "sessions-3011.json"))).toBe(true)
+    expect(existsSync(join(tempDir, "sessions-3010.json"))).toBe(false)
   })
 
   it("readSnapshot returns null for invalid or unknown-version files", () => {

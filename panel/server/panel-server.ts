@@ -45,6 +45,7 @@ import { listenIpv6Loopback } from "./lib/ipv6-loopback.js";
 import { sweepNames } from "./lib/terminal-identity.js";
 import { listSessions } from "./lib/terminal-manager.js";
 import { listOsUsers } from "./lib/os-users.js";
+import { setSnapshotPort } from "./lib/session-snapshot.js";
 
 /**
  * Raised when the port the operator named by `PANEL_PORT` is already taken.
@@ -158,6 +159,9 @@ export async function startPanel(
   // handler, whose router is mounted below and which cannot be reached until
   // `server.listen()` further down — so no PTY can exist without it.
   process.env.PAVILIO_PANEL_URL = `${protocol}://127.0.0.1:${port}`;
+  // Same reason for the session snapshot: keyed by the port actually used, so
+  // an instance moved off a taken configured port never shares another's file.
+  setSnapshotPort(port);
 
   const app = express();
 
