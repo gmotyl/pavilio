@@ -549,25 +549,34 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
    - update the named pages (the `entities/` and `concepts/` pages the item links). Ordinary
      project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki pending
      <p> --only wiki/raw/<file>`) under the lock already held, running § 4 steps 1 and 3–7 only:
-     it is high-trust, so its source page qualifies on its own, and `page_writer` runs for every
-     named page, stating what holds now. A `kind: knowledge` wiki (no source pages) → one
+     it is high-trust, so its source page qualifies on its own. Step 6 passes `--touched` the
+     receipt's slugs plus every named page's namespaced slug (`entities/x`, `concepts/x`).
+     `--touched` only narrows the backlog — a named page the snippet's source page does not tag
+     never shows up in `create`/`update` — so step 7 runs `page_writer` for every slug in the
+     backlog and also for each named page not in it, given the snippet's source page; every named
+     page gets a writer, stating what holds now. A `kind: knowledge` wiki (no source pages) → one
      `page_writer` in knowledge-wiki mode per named page, with the answer as one claim whose
      origin is the snippet (`agents/page_writer.md § Knowledge-wiki mode`); a writer that fails or
      edits nothing is re-run once, as § 4 step 7 does;
    - gate: every named page updated — its writer returned with an edit and, ordinary project, its
      slug is gone from § 4 step 7's re-run `backlog`, the retry included? No → failure path:
      re-append the copied lines, unchanged, under `## Contradictions`; no ledger record, no
-     `ingest` or `resolve` log entry, no commit (§ 4 steps 8–11 have not run, so the snippet stays
-     unledgered and the next catch-up ingest retries it); release the lock, report the pages that
-     did not update and what is left in the working tree (the snippet, its source page, any page
-     that did update), stop;
-   - all updated → ordinary project: § 4 steps 8–11 (index, overview, ledger record, the normal
-     `ingest` log entry next to the `resolve` one); an index exit 1 there → the failure path.
-     `kind: knowledge` wiki: record the snippet so a later catch-up does not take it again —
-     `scripts/wiki pending <p> --only wiki/raw/<file>` gives its `hash`, then `scripts/wiki record
-     <p> wiki/raw/<file> <hash>` (project-relative path);
-   - the `resolve` log entry (`PAGES.md § log.md`), `scripts/wiki index <p>` (exit 1 → no commit,
-     report, release, stop), commit `projects/<p>/wiki` as `<p>: wiki resolve <slug>`.
+     `ingest` or `resolve` log entry, no commit (the ledger and log steps below have not run, so
+     the snippet stays unledgered and the next catch-up ingest retries it); release the lock,
+     report the pages that did not update (or the index `error` and `page`) and what is left in
+     the working tree (the snippet, its source page, any page that did update), stop;
+   - all updated → index first, before anything is ledgered or logged: ordinary project → § 4
+     steps 8–9 (index, overview, index again); `kind: knowledge` wiki → `scripts/wiki index <p>`.
+     Any index exit 1 → the failure path above;
+   - then the ledger: ordinary project → § 4 steps 10–11 (ledger record, the normal `ingest` log
+     entry next to the `resolve` one). `kind: knowledge` wiki → record the snippet so a later
+     catch-up does not take it again — `scripts/wiki pending <p> --only wiki/raw/<file>` gives its
+     `hash`, then `scripts/wiki record <p> wiki/raw/<file> <hash>` (project-relative path);
+   - the `resolve` log entry (`PAGES.md § log.md`), then commit `projects/<p>/wiki` as
+     `<p>: wiki resolve <slug>`. No index runs after the ledger record and log entries: `scripts/wiki
+     index` skips `log.md` (which holds the ledger) and only type-checks `open-questions.md`'s
+     frontmatter, which step 11 never touches, so the index above still holds, and an index
+     failure can never strand a written ledger record or log entry uncommitted.
    D) leaves the item and writes nothing for it. Then the next item.
 5. Release the lock at the end, also on every early stop after step 2 — except after a re-check
    answered `held: false`.
