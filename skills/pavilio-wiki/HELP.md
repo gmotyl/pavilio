@@ -24,7 +24,7 @@ https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f
   answers with links to the pages it used, and leaves a question page behind. Never ingests.
 - `/pavilio-wiki [project] ingest [<input>…]` — **ingest** files, URLs, repos or quoted text.
   No input = every record not yet in the wiki.
-- `/pavilio-wiki [project] ingest --discuss <input>` — one input only: you get 3–5 takeaways
+- `/pavilio-wiki [project] ingest --discuss <input>` — one input only, not a repo: you get 3–5 takeaways
   first and say what to emphasise or drop, then the normal ingest runs.
 - `/pavilio-wiki [project] lint` — a health report (broken links, orphans, stale pages, …).
   Writes nothing.

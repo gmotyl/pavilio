@@ -556,8 +556,9 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      never shows up in `create`/`update` — so step 7 runs `page_writer` for every slug in the
      backlog and also for each named page not in it. Every named page's writer is given the
      snippet's source page among its inputs, also when the backlog already lists that page with
-     other sources only; every named page gets a writer, stating what holds now. A `kind: knowledge` wiki (no source pages) → one
-     `page_writer` in knowledge-wiki mode per named page, with the answer as one claim whose
+     other sources only; every named page gets a writer, stating what holds now. A `kind:
+     knowledge` wiki (no source pages) → one `page_writer` in knowledge-wiki mode per named
+     page, with the answer as one claim whose
      origin is the snippet (`agents/page_writer.md § Knowledge-wiki mode`); a writer that fails or
      edits nothing is re-run once, as § 4 step 7 does;
    - gate: every named page updated — its writer returned with an edit and, ordinary project, its
