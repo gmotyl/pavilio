@@ -3,7 +3,7 @@ import { join } from "path";
 import { pageTitle } from "./index-md";
 import { buildBacklinksIn } from "./links";
 import { countMentions } from "./mentions";
-import { ENTITY_KINDS, walkWikiPages, type WikiPage } from "./pages";
+import { ENTITY_KINDS, sourceKind, walkWikiPages, type WikiPage } from "./pages";
 import { parseWikiLink } from "./wikilinks";
 import type { WikiPageInfo, WikiTree } from "../../../shared/wiki/tree-types";
 
@@ -15,15 +15,6 @@ const sortedUnique = (values: Iterable<string>) => [...new Set(values)].sort(byC
 
 const isIndexPage = (page: WikiPage) => page.frontmatter.type === "index";
 const wikiKeyToPath = (key: string) => `${key}.md`; // `wiki/concepts/x` → `wiki/concepts/x.md`
-
-/** Source kind from a subdir `sources/<kind>/…` or a filename `sources/<kind>-<stem>.md`. */
-export function sourceKind(wikiRelPath: string): string {
-  const rest = wikiRelPath.slice("sources/".length);
-  const slash = rest.indexOf("/");
-  if (slash > 0) return rest.slice(0, slash);
-  const dash = rest.indexOf("-");
-  return dash > 0 ? rest.slice(0, dash) : OTHER_KIND;
-}
 
 /**
  * Normalise one frontmatter `sources:` entry to a wiki-relative path with `.md`. Accepts
@@ -124,7 +115,7 @@ export function buildWikiTree(projectsDir: string, project: string): WikiTree {
     }
     else if (p.startsWith("notes/")) tree.interaction.notes.push(item);
     else if (p.startsWith("questions/")) tree.interaction.questions.push(item);
-    else if (p.startsWith("sources/")) push(sourceKinds, sourceKind(p), item);
+    else if (p.startsWith("sources/")) push(sourceKinds, sourceKind(p) ?? OTHER_KIND, item);
     else tree.other.push(item);
   }
 

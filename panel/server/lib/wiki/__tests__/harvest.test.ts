@@ -469,7 +469,7 @@ describe("harvest", () => {
       "projects/knowledge/wiki/log.md",
       "# Log\n\n## [2026-12-01] harvest\n- picked: a\n\n" +
         "## 2026-12-20 10:00 ingest (explicit) | harvest backlog\n- sources: x\n\n" +
-        "## 2026-12-21 08:00 ingest (checkpoint) | Harvest notes +2\n- sources: y\n",
+        "## 2026-12-21 08:00 ingest (checkpoint) | harvest notes +2\n- sources: y\n",
     );
     expect(harvestStatus(root, new Date(2026, 11, 22))).toEqual({ lastRun: "2026-12-01", daysAgo: 21, waiting: 0, waitingGroup: 0 });
   });

@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 
-import { walkWikiPages, type WikiPage } from "./pages";
+import { sourceKind, walkWikiPages, type WikiPage } from "./pages";
 import { extractWikiLinks } from "./wikilinks";
 
 /**
@@ -33,13 +33,14 @@ export const MENTION_THRESHOLD = 2;
 export const HIGH_TRUST_KINDS = ["note", "memo", "adr", "file", "snippet"] as const;
 
 /**
- * Whether a source page is high-trust. Kind = stem prefix of `wiki/sources/<kind>-<stem>.md`;
- * accepts project-root (`wiki/sources/…`) and wiki-relative (`sources/…`) paths. Pages outside
- * `sources/` (repo subtrees, notes, questions) are never high-trust.
+ * Whether a source page is high-trust. Kind as the wiki tree buckets it (`sourceKind`): the subdir
+ * of `sources/<kind>/…`, else the stem prefix of `sources/<kind>-<stem>.md`; accepts project-root
+ * (`wiki/sources/…`) and wiki-relative (`sources/…`) paths. Pages outside `sources/` (repo
+ * subtrees, notes, questions) are never high-trust.
  */
 export function isHighTrust(sourcePath: string): boolean {
-  const match = /^(?:wiki\/)?sources\/([^/-]+)-[^/]+$/.exec(sourcePath);
-  return !!match && (HIGH_TRUST_KINDS as readonly string[]).includes(match[1]);
+  const kind = sourceKind(sourcePath.replace(/^wiki\//, ""));
+  return kind !== null && (HIGH_TRUST_KINDS as readonly string[]).includes(kind);
 }
 
 const NAMESPACES = ["entities", "concepts"] as const;
@@ -101,7 +102,8 @@ const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * Count which source-like pages of `<projectDir>/wiki` name each slug. A slug qualifies at
  * `MENTION_THRESHOLD` distinct pages, or at one when that page is high-trust (`isHighTrust`) or
- * `<projectDir>/CONTEXT.md` lists the slug as a glossary term. `questions/` and `notes/` (and every other non-source page) never count.
+ * `<projectDir>/CONTEXT.md` lists the slug as a glossary term. `questions/` and `notes/` (and every
+ * other non-source page) never count.
  */
 export function countMentions(projectDir: string, options: MentionsOptions = {}): MentionsResult {
   const sets = new Map<string, Set<string>>();

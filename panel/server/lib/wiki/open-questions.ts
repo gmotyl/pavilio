@@ -31,7 +31,7 @@ export function lineHash(line: string, occurrence: number, salt = ""): string {
 }
 
 /** Strip the indent every line shares (tabs count as one column, like spaces). */
-export function dedent(lines: string[]): string[] {
+function dedent(lines: string[]): string[] {
   const indent = Math.min(...lines.map((l) => /^\s*/.exec(l)![0].length));
   return lines.map((l) => l.slice(indent));
 }
