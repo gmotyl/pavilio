@@ -50,3 +50,14 @@ export const agentBindingBody = z.object(
   { error: "request body must be an object" },
 );
 export type AgentBinding = z.infer<typeof agentBindingBody>;
+
+/** POST /restore — the snapshot session ids to recreate. */
+export const restoreBody = z.object(
+  {
+    ids: z
+      .array(z.string({ error: "ids must be strings" }), { error: "ids must be an array" })
+      .max(100, "too many ids"),
+  },
+  { error: "request body must be an object" },
+);
+export type RestoreBody = z.infer<typeof restoreBody>;

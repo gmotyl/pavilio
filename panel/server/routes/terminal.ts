@@ -21,7 +21,8 @@ import { isProjectDir } from "../lib/project-dir.js";
 import { isDirectoryOnThisMachine } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
 import { parseBody } from "../lib/api/parse-body.js";
-import { agentBindingBody, createSessionBody } from "../../shared/api/terminal.js";
+import { agentBindingBody, createSessionBody, restoreBody } from "../../shared/api/terminal.js";
+import { restorableSessions, restoreSessions } from "../lib/session-restore.js";
 
 /**
  * The single expansion used for a requested directory: the presence check, the
@@ -127,6 +128,22 @@ router.put("/sessions/:id/agent", (req, res) => {
     return res.status(404).json({ error: "Session not found" });
   }
   res.status(204).end();
+});
+
+// The saved sessions the restore dialog offers: only while nothing is live.
+router.get("/restorable", (_req, res) => {
+  res.json({ sessions: restorableSessions() });
+});
+
+// Recreates the chosen snapshot sessions with their saved ids; each failure
+// is reported in `skipped` and does not stop the others.
+router.post("/restore", (req, res) => {
+  const body = parseBody(restoreBody, req, res);
+  if (body === null) return;
+  const result = restoreSessions(body.ids, {
+    fallbackCwd: resolve(getConfig().projectsDir, ".."),
+  });
+  res.status(201).json(result);
 });
 
 router.delete("/sessions/:id", async (req, res) => {

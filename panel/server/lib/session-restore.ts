@@ -1,0 +1,156 @@
+import { userInfo } from "node:os";
+import type { AgentBinding } from "../../shared/api/terminal.js";
+import { isDirectoryOnThisMachine } from "./discovery";
+import { listOsUsers } from "./os-users";
+import { readSnapshot, type SnapshotSession } from "./session-snapshot";
+import {
+  createSession,
+  getSession,
+  listSessions,
+  type TerminalSessionMeta,
+} from "./terminal-manager";
+
+/**
+ * Session restore: recreates sessions from the session snapshot with their
+ * saved ids and, for a session with an agent binding, types that agent's
+ * resume command into the new shell once it is up.
+ */
+
+/** How long a silent shell gets before the resume command is typed anyway. */
+export const RESUME_FALLBACK_MS = { owner: 2000, runAs: 5000 } as const;
+
+const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+const ABSOLUTE_PATH_RE = /^(\/|[A-Za-z]:[\\/])/;
+// C0 controls and DEL: a newline or CR would end the typed line early.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+/** POSIX single-quoting: `'` becomes `'\''`. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The command that resumes an agent conversation, or `null` when the binding
+ * is not safe to type. Re-validated here even though the bind route already
+ * checked it: the snapshot is a file on disk, read back after a restart.
+ */
+export function resumeCommand(agent: AgentBinding): string | null {
+  const { kind, conversationId, cwd } = agent ?? ({} as AgentBinding);
+  if (typeof conversationId !== "string" || !CONVERSATION_ID_RE.test(conversationId)) return null;
+  if (typeof cwd !== "string" || !ABSOLUTE_PATH_RE.test(cwd) || CONTROL_CHAR_RE.test(cwd)) {
+    return null;
+  }
+  const cd = `cd ${shellQuote(cwd)} && `;
+  switch (kind) {
+    case "claude":
+      return `${cd}claude --resume ${conversationId}`;
+    case "codex":
+      return `${cd}codex resume --no-daemon ${conversationId}`;
+    case "opencode":
+      return `${cd}opencode -s ${conversationId}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Types `command` + Enter into a session exactly once: on its first PTY
+ * output (the shell is up) or after `fallbackMs`, whichever comes first.
+ * Nothing is typed into a session that closed meanwhile.
+ */
+function typeWhenReady(id: string, command: string, fallbackMs: number): void {
+  const session = getSession(id);
+  if (!session) return;
+  let done = false;
+  const fire = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    subscription.dispose();
+    if (getSession(id) !== session) return;
+    session.pty.write(`${command}\r`);
+  };
+  const subscription = session.pty.onData(fire);
+  const timer = setTimeout(fire, fallbackMs);
+  // A pending resume must never keep the process (or a test run) alive.
+  timer.unref?.();
+}
+
+export interface RestoreResult {
+  sessions: TerminalSessionMeta[];
+  skipped: { id: string; reason: string }[];
+}
+
+/** The saved sessions a restore can offer: none while any session is live. */
+export function restorableSessions(): SnapshotSession[] {
+  if (listSessions().length > 0) return [];
+  return readSnapshot()?.sessions ?? [];
+}
+
+/**
+ * Recreates each snapshot session named in `ids` through `createSession`, so
+ * naming, run-as translation and identity files behave as for a new session.
+ * Ids not in the snapshot, already live, or failing to spawn are skipped with
+ * a reason; the rest continue. `fallbackCwd` replaces a saved cwd that no
+ * longer exists on this machine.
+ */
+export function restoreSessions(
+  ids: string[],
+  opts: { fallbackCwd: string; cols?: number; rows?: number },
+): RestoreResult {
+  const saved = new Map((readSnapshot()?.sessions ?? []).map((s) => [s.id, s]));
+  const result: RestoreResult = { sessions: [], skipped: [] };
+  const live = new Set(listSessions().map((s) => s.id));
+
+  for (const id of ids) {
+    const entry = saved.get(id);
+    if (!entry) {
+      result.skipped.push({ id, reason: "not in the snapshot" });
+      continue;
+    }
+    if (live.has(id) || getSession(id)) {
+      result.skipped.push({ id, reason: "already live" });
+      continue;
+    }
+    // createSession spawns an unknown account as the panel owner; a session
+    // that ran as someone else must not come back with the owner's rights.
+    const runAsUser = entry.runAsUser;
+    if (
+      runAsUser !== undefined &&
+      runAsUser !== userInfo().username &&
+      !listOsUsers().some((u) => u.username === runAsUser)
+    ) {
+      result.skipped.push({ id, reason: `run-as user not found: ${runAsUser}` });
+      continue;
+    }
+    const cwd =
+      typeof entry.cwd === "string" && isDirectoryOnThisMachine(entry.cwd)
+        ? entry.cwd
+        : opts.fallbackCwd;
+    let meta: TerminalSessionMeta;
+    try {
+      meta = createSession({
+        id: entry.id,
+        cwd,
+        cols: opts.cols ?? 80,
+        rows: opts.rows ?? 24,
+        project: entry.project,
+        name: entry.name,
+        ...(runAsUser !== undefined ? { runAsUser } : {}),
+        ...(entry.todo ? { todo: entry.todo } : {}),
+      });
+    } catch (err) {
+      result.skipped.push({ id, reason: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
+    result.sessions.push(meta);
+
+    const command = entry.agent ? resumeCommand(entry.agent) : null;
+    if (command) {
+      const fallbackMs = meta.runAsUser ? RESUME_FALLBACK_MS.runAs : RESUME_FALLBACK_MS.owner;
+      typeWhenReady(meta.id, command, fallbackMs);
+    }
+  }
+  return result;
+}
