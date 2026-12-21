@@ -18,7 +18,9 @@ import { nextSessionName, removeName, writeName } from "./terminal-identity";
 import { createTitleState, scanTitle, type TitleState } from "./terminal-title";
 import { listOsUsers, hasGitBindMount } from "./os-users";
 import { translateCwd, buildRunAsSpawnCommand } from "./terminal-run-as";
-import type { TodoLink } from "../../shared/api/terminal.js";
+import type { AgentBinding, TodoLink } from "../../shared/api/terminal.js";
+
+export type { AgentBinding, AgentKind } from "../../shared/api/terminal.js";
 import { descendants, readProcessTable, type ProcessTable } from "./session-tree";
 
 export interface TerminalSession {
@@ -59,6 +61,17 @@ export interface TerminalSession {
    * changed, gone with the session. Absent (no key at all) for a plain one.
    */
   todo?: TodoLink;
+  /**
+   * The account this session was spawned as when that is not the panel
+   * owner (a wrapped run-as session). Absent (no key) for the owner's own
+   * sessions, including an unknown or self-referencing `runAsUser`.
+   */
+  runAsUser?: string;
+  /**
+   * The agent conversation running in this session, as last reported by its
+   * Stop hook. Replaced on every report; absent until the first one.
+   */
+  agent?: AgentBinding;
   _suppressRecordUntil?: number;
 }
 
@@ -147,7 +160,11 @@ export function __resetShuttingDownForTests(): void {
   closingForShutdown = false;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function createSession(opts: {
+  /** A restored session's saved id; must be a UUID no live session holds. */
+  id?: string;
   cwd: string;
   cols: number;
   rows: number;
@@ -157,7 +174,13 @@ export function createSession(opts: {
   todo?: TodoLink;
 }): TerminalSessionMeta {
   if (closingForShutdown) throw new PanelShuttingDownError();
-  const id = randomUUID();
+  // Validated before anything spawns: the id becomes an env var, a file name
+  // under the identity dir and a map key, so a malformed or live one is fatal.
+  if (opts.id !== undefined) {
+    if (!UUID_RE.test(opts.id)) throw new Error(`invalid session id: ${opts.id}`);
+    if (sessions.has(opts.id)) throw new Error(`session id already live: ${opts.id}`);
+  }
+  const id = opts.id ?? randomUUID();
   const shell = defaultShell();
 
   // A `runAsUser` that doesn't match a discovered account falls back to the
@@ -246,6 +269,7 @@ export function createSession(opts: {
     owner: targetUser ? { uid: targetUser.uid, gid: targetUser.gid } : panelOwner(),
     // Copied, so a caller mutating its object later cannot change the link.
     ...(opts.todo ? { todo: { project: opts.todo.project, taskId: opts.todo.taskId } } : {}),
+    ...(targetUser ? { runAsUser: targetUser.username } : {}),
   };
 
   sessions.set(id, session);
@@ -327,6 +351,18 @@ export function getSession(id: string): TerminalSession | undefined {
 
 export function listSessions(): TerminalSessionMeta[] {
   return Array.from(sessions.values()).map(toMeta);
+}
+
+/**
+ * Binds (or re-binds) the agent conversation running in a session. A later
+ * call replaces the earlier binding. `false` for an unknown session id.
+ */
+export function setSessionAgent(id: string, agent: AgentBinding): boolean {
+  const session = sessions.get(id);
+  if (!session) return false;
+  // Copied, so a caller mutating its object later cannot change the binding.
+  session.agent = { kind: agent.kind, conversationId: agent.conversationId, cwd: agent.cwd };
+  return true;
 }
 
 export type CloseOutcome = "exited" | "not-found" | "still-alive";

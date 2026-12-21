@@ -24,3 +24,29 @@ export const createSessionBody = z
   .object({ todo: todoLink.optional() }, { error: "request body must be an object" })
   .optional();
 export type CreateSessionBody = z.infer<typeof createSessionBody>;
+
+/** The coding agents whose conversation a terminal session can be bound to and resumed. */
+export const agentKind = z.enum(["claude", "codex", "opencode"], {
+  error: "kind must be one of claude, codex, opencode",
+});
+export type AgentKind = z.infer<typeof agentKind>;
+
+/**
+ * PUT /sessions/:id/agent — the agent conversation running in a session, reported by its Stop
+ * hook. `conversationId` is later typed into a shell as part of a resume command, so it is held
+ * to a shell-inert alphabet; `cwd` is where that command must run.
+ */
+export const agentBindingBody = z.object(
+  {
+    kind: agentKind,
+    conversationId: z
+      .string({ error: "conversationId must be a string" })
+      .regex(/^[A-Za-z0-9_-]+$/, "conversationId may only contain letters, digits, '_' and '-'")
+      .max(200, "conversationId is too long"),
+    cwd: z
+      .string({ error: "cwd must be a string" })
+      .regex(/^(\/|[A-Za-z]:[\\/])/, "cwd must be an absolute path"),
+  },
+  { error: "request body must be an object" },
+);
+export type AgentBinding = z.infer<typeof agentBindingBody>;
