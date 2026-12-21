@@ -28,6 +28,7 @@ import {
   scheduleSnapshot,
   type SnapshotSession,
 } from "./session-snapshot";
+import { broadcast } from "../watcher";
 
 export interface TerminalSession {
   id: string;
@@ -172,6 +173,17 @@ function panelOwner(): TerminalOwner | undefined {
 let closingForShutdown = false;
 
 /** Thrown by `createSession` while the panel is shutting down. */
+/**
+ * Every change to the session list goes through here: the snapshot is
+ * rewritten (debounced) and open tabs are told to refetch the list. The
+ * shutdown sweep sends no frames — its closes are not list changes a tab
+ * should react to, and the snapshot is frozen for the same reason.
+ */
+function sessionsChanged(): void {
+  scheduleSnapshot();
+  if (!closingForShutdown) broadcast({ type: "terminal-sessions" });
+}
+
 export class PanelShuttingDownError extends Error {
   readonly code = "PANEL_SHUTTING_DOWN";
   constructor() {
@@ -299,7 +311,7 @@ export function createSession(opts: {
   sessions.set(id, session);
   recordAssignedName(opts.project, session.name);
   writeName(id, session.name, identityHomeDir);
-  scheduleSnapshot();
+  sessionsChanged();
 
   // Mirror every PTY output chunk into a headless replay buffer so a client
   // reconnecting later can be sent a serialized snapshot instead of a blank
@@ -345,14 +357,14 @@ export function createSession(opts: {
       if (title === "") {
         if (session.title === undefined) return;
         delete session.title;
-        scheduleSnapshot();
+        sessionsChanged();
         return;
       }
       // An unchanged value is not reassigned: an agent's animating prefix
       // republishes the same prose every 960 ms, and it normalises away.
       if (title === session.title) return;
       session.title = title;
-      scheduleSnapshot();
+      sessionsChanged();
     } catch (err) {
       console.warn("[terminal] title scan threw:", err);
     }
@@ -366,7 +378,7 @@ export function createSession(opts: {
     removeName(id, session.identityHomeDir);
     sessions.delete(id);
     // Frozen during the shutdown sweep, so a panel stop keeps the snapshot.
-    scheduleSnapshot();
+    sessionsChanged();
     const waiters = exitWaiters.get(id);
     exitWaiters.delete(id);
     for (const wake of waiters ?? []) wake();
@@ -392,7 +404,7 @@ export function setSessionAgent(id: string, agent: AgentBinding): boolean {
   if (!session) return false;
   // Copied, so a caller mutating its object later cannot change the binding.
   session.agent = { kind: agent.kind, conversationId: agent.conversationId, cwd: agent.cwd };
-  scheduleSnapshot();
+  sessionsChanged();
   return true;
 }
 
@@ -688,7 +700,7 @@ export function updateSession(
     session.name = updates.name;
     writeName(id, session.name, session.identityHomeDir);
   }
-  scheduleSnapshot();
+  sessionsChanged();
   return true;
 }
 
