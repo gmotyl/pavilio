@@ -226,8 +226,9 @@ Ungrouped → leave `## Group candidates` out of the skeleton above; the section
   item per contradiction a `page_writer` reported, appended by ingest, and by the harvest to the
   target wiki's section the same way: `- YYYY-MM-DD — [[…]] says A, [[…]] says B. (ingest)`
   (`(harvest)` for the harvest's).
-  `scripts/wiki contradictions <p>` lists them (`{count, items: [{id, date, text}]}`); resolve
-  removes an answered item with `--remove <id>`, a skipped one stays.
+  `scripts/wiki contradictions <p>` lists them (`{count, items: [{id, date, text, details}]}`;
+  `details` = the item's indented sub-lines, dedented, inner blank lines as `""`); resolve
+  removes an answered item with its sub-lines via `--remove <id>`, a skipped one stays.
 
 Append only; create the file with this skeleton when missing. People delete resolved items. A
 candidate's indented sub-lines are part of it: the harvest reads them as its `details` and clears

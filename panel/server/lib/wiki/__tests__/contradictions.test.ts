@@ -39,6 +39,13 @@ describe("contradictions", () => {
     expect(listContradictions(dir).items.map((i) => i.id)).toEqual(items.map((i) => i.id));
   });
 
+  it("items carry their dedented details", () => {
+    openQuestions(["## Contradictions", "- Claims disagree", "  Claim A: old", "", "  Claim B: new", B, ""]);
+    const { items } = listContradictions(dir);
+    expect(items[0]).toMatchObject({ date: null, text: "Claims disagree", details: ["Claim A: old", "", "Claim B: new"] });
+    expect(items[1].details).toEqual([]);
+  });
+
   it("missing section returns zero", () => {
     expect(listContradictions(dir)).toEqual({ count: 0, items: [] });
     openQuestions(["# Open questions", "", "## Gaps", "- 2026-11-01 — gap", ""]);

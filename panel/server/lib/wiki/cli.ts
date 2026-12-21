@@ -96,9 +96,10 @@ const USAGE = `usage: scripts/wiki <command> [args]
   harvest-status                            {lastRun, daysAgo, waiting, waitingGroup}: newest harvest
                                             entry in knowledge/wiki/log.md (null = never),
                                             candidates waiting, of which from ## Group candidates
-  contradictions <p>                        {count, items: [{id, date, text}]}: the bullets under
-                                            ## Contradictions of wiki/open-questions.md (none or
-                                            no file → count 0); id = hash of the bullet line
+  contradictions <p>                        {count, items: [{id, date, text, details}]}: the
+                                            bullets under ## Contradictions of
+                                            wiki/open-questions.md with their dedented sub-lines
+                                            (none or no file → count 0); id = hash of the bullet line
   contradictions <p> --remove <id>          {removed}: drop that bullet with its indented
                                             sub-lines; an unknown id is {removed:false}
   targets                                   {global, groups: {<group>: <project>}}: the harvest

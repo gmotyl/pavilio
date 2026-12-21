@@ -525,7 +525,9 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
    after a few seconds. `held: false` → say another session is writing, stop.
 3. One item per turn (`pavilio-ask`): re-run `scripts/wiki contradictions <p>` first — an earlier
    item's ingest may have changed the list — and take the first item from that fresh list not yet
-   shown in this run (none left → go to step 5). Show both claims with their panel links (`scripts/wiki panel-link`), then
+   shown in this run (none left → go to step 5). Show both claims — the item's `text` and its
+   `details` (the sub-lines often carry the claims themselves) — with their panel links
+   (`scripts/wiki panel-link`), then
    A) the first claim holds, B) the second claim holds, C) both, scoped — tell me how, D) skip.
 4. On an answer (A–C):
    - re-check the lock first — the wait for the answer may have outlasted it: `scripts/wiki lock
@@ -533,11 +535,13 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      timestamp and answers `held: true`; `busy: true` → retry once after a few seconds; `held:
      false` means the wait passed 15 minutes and another session took the stale lock over — say
      so and stop without writing anything (no release: the lock is no longer yours);
-   - write `wiki/raw/snippet-<YYYY-MM-DD>-resolve-<slug>-<id6>.md` verbatim: the item text, the
-     answer and the date (`<slug>` = the bare stem of the first knowledge page linked in the item,
+   - write `wiki/raw/snippet-<YYYY-MM-DD>-resolve-<slug>-<id6>.md` verbatim: the item text, its
+     `details` lines, the answer and the date (`<slug>` = the bare stem of the first knowledge page linked in the item,
      e.g. `utterance`, never `concepts/utterance`; no knowledge page linked → the stem of the
      first linked page of any kind; `<id6>` = the first 6 characters of the item id, so two items
      on the same page and day never share a file);
+   - copy the item's exact lines (its bullet through its last sub-line) from
+     `wiki/open-questions.md` — the restore text if the item has to come back;
    - remove the item now, before any ingest — the nested ingest may append a link to the item,
      which changes its id: `scripts/wiki contradictions <p> --remove <id>` and check `removed:
      true`. `removed: false` → re-run `scripts/wiki contradictions <p>`, find the item by its text
@@ -554,7 +558,7 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      wiki/raw/<file>` gives its `hash`, then `scripts/wiki record <p> wiki/raw/<file> <hash>`
      (project-relative path). If the nested ingest fails after the item was removed, resolve
      stops and releases per § 4's own rules, the snippet stays unledgered for the next catch-up,
-     and the item is restored by re-appending its bullet line under `## Contradictions`;
+     and the item is restored by re-appending its copied lines, unchanged, under `## Contradictions`;
    - the `resolve` log entry (`PAGES.md § log.md`), `scripts/wiki index <p>` (exit 1 → no commit,
      report, release, stop), commit `projects/<p>/wiki` as `<p>: wiki resolve <slug>`.
    D) leaves the item and writes nothing for it. Then the next item.

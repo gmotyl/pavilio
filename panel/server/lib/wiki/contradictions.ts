@@ -18,8 +18,13 @@ export interface Contradiction {
    */
   id: string;
   date: string | null;
-  /** The bullet line after its date; indented sub-lines are not part of it. */
+  /** The bullet line after its date. */
   text: string;
+  /**
+   * The item's indented sub-lines (e.g. the two claims), right-trimmed and dedented by their
+   * common indent; inner blank lines are `""`.
+   */
+  details: string[];
 }
 
 const openQuestionsPath = (projectDir: string) => join(projectDir, "wiki", "open-questions.md");
@@ -28,9 +33,9 @@ function read(projectDir: string): { lines: string[]; found: { indexes: number[]
   const path = openQuestionsPath(projectDir);
   if (!existsSync(path)) return { lines: [], found: [] };
   const lines = readFileSync(path, "utf8").split("\n");
-  const found = sectionItems(lines, HEADING).map(({ line, occurrence, indexes }) => {
+  const found = sectionItems(lines, HEADING).map(({ line, occurrence, indexes, details }) => {
     const { date, rest } = splitDated(line);
-    return { indexes, item: { id: lineHash(line, occurrence), date, text: rest.trim() } };
+    return { indexes, item: { id: lineHash(line, occurrence), date, text: rest.trim(), details } };
   });
   return { lines, found };
 }
