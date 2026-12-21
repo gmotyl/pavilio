@@ -344,6 +344,7 @@ function RestoreDialogFrame({ sessions, checked, restoring, onToggle, onCancel, 
   const { colorFor } = useProjectColors();
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const onCancelRef = useRef(onCancel);
   useEffect(() => {
     onCancelRef.current = onCancel;
@@ -351,7 +352,10 @@ function RestoreDialogFrame({ sessions, checked, restoring, onToggle, onCancel, 
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    restoreRef.current?.focus();
+    // A disabled Restore (mounted while a restore is in flight) cannot take focus, which
+    // would leave it outside the modal: Hide gets it instead.
+    const restoreButton = restoreRef.current;
+    (restoreButton && !restoreButton.disabled ? restoreButton : cancelRef.current)?.focus();
     return () => {
       if (opener?.isConnected) opener.focus();
     };
@@ -446,6 +450,7 @@ function RestoreDialogFrame({ sessions, checked, restoring, onToggle, onCancel, 
         </ul>
         <div className="flex flex-wrap justify-end gap-2">
           <button
+            ref={cancelRef}
             type="button"
             data-testid="restore-sessions-cancel"
             onClick={onCancel}

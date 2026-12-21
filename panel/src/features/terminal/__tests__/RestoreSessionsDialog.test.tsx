@@ -452,6 +452,8 @@ describe("RestoreSessionsDialog", () => {
     // Cancel cannot stop a POST already sent: it only hides the dialog, and says so.
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(screen.getByRole("button", { name: "Hide" })).toBeEnabled();
+    // A disabled Restore cannot take focus: it lands on Hide, inside the modal.
+    expect(screen.getByRole("button", { name: "Hide" })).toHaveFocus();
 
     await act(async () => release());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
