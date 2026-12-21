@@ -11,6 +11,7 @@ import {
   knowledgeTargets,
   listCandidates,
 } from "../harvest";
+import { applyRecordsBlocks, RECORDS_END, RECORDS_START } from "../records";
 
 let root = "";
 
@@ -323,6 +324,58 @@ describe("harvest", () => {
     });
   });
 
+  it("backlink on a page with a records block lands above it and survives index", () => {
+    write("projects/alpha/PROJECT.md", "# p\n");
+    knowledgeWikis();
+    const wikiDir = join(root, "projects/alpha/wiki");
+    write(
+      "projects/alpha/wiki/sources/a.md",
+      '---\ntype: source\ntitle: "A"\nrecord: "notes/2026-11-03_a.md"\n---\n# A\n\nBody.\n\n## Knowledge\n- [[knowledge:wiki/concepts/old]]\n',
+    );
+    write("projects/alpha/wiki/concepts/z.md", '---\ntype: concept\ntitle: "Z"\nsources: ["wiki/sources/a.md"]\n---\n# Z\n');
+    applyRecordsBlocks(wikiDir);
+    expect(read("projects/alpha/wiki/sources/a.md")).toContain(RECORDS_START);
+
+    expect(addBacklink(root, "alpha", "wiki/sources/a.md", "wiki/concepts/new")).toEqual({ added: true });
+    expect(addBacklink(root, "alpha", "wiki/sources/a.md", "old-wiki:wiki/concepts/kept", { keep: true })).toEqual({
+      added: true,
+    });
+    applyRecordsBlocks(wikiDir);
+
+    const text = read("projects/alpha/wiki/sources/a.md");
+    const knowledge = text.slice(text.indexOf("## Knowledge\n"), text.indexOf(RECORDS_START));
+    expect(knowledge).toBe(
+      "## Knowledge\n- [[knowledge:wiki/concepts/old]]\n- [[knowledge:wiki/concepts/new]]\n- [[old-wiki:wiki/concepts/kept]]\n\n",
+    );
+    expect(text.endsWith(`${RECORDS_START}\n## Cited by\n- [[wiki/concepts/z|Z]]\n${RECORDS_END}\n`)).toBe(true);
+  });
+
+  it("backlink creates the Knowledge section above an existing records block", () => {
+    write("projects/alpha/PROJECT.md", "# p\n");
+    knowledgeWikis();
+    const wikiDir = join(root, "projects/alpha/wiki");
+    write("projects/alpha/wiki/sources/a.md", '---\ntype: source\ntitle: "A"\nrecord: "notes/2026-11-03_a.md"\n---\n# A\n\nBody.\n');
+    write("projects/alpha/wiki/concepts/z.md", '---\ntype: concept\ntitle: "Z"\nsources: ["wiki/sources/a.md"]\n---\n# Z\n');
+    applyRecordsBlocks(wikiDir);
+
+    expect(addBacklink(root, "alpha", "wiki/sources/a.md", "wiki/concepts/new")).toEqual({ added: true });
+    const block = `${RECORDS_START}\n## Cited by\n- [[wiki/concepts/z|Z]]\n${RECORDS_END}\n`;
+    const expected = `---\ntype: source\ntitle: "A"\nrecord: "notes/2026-11-03_a.md"\n---\n# A\n\nBody.\n\n## Knowledge\n- [[knowledge:wiki/concepts/new]]\n\n${block}`;
+    expect(read("projects/alpha/wiki/sources/a.md")).toBe(expected);
+    expect(applyRecordsBlocks(wikiDir).changed).toEqual([]);
+    expect(read("projects/alpha/wiki/sources/a.md")).toBe(expected);
+  });
+
+  it("backlink ignores records markers quoted in a code fence", () => {
+    write("projects/alpha/PROJECT.md", "# p\n");
+    knowledgeWikis();
+    const original = `---\ntype: source\ntitle: "A"\n---\n# A\n\n\`\`\`md\n${RECORDS_START}\n## Cited by\n${RECORDS_END}\n\`\`\`\n`;
+    write("projects/alpha/wiki/sources/a.md", original);
+
+    expect(addBacklink(root, "alpha", "wiki/sources/a.md", "wiki/concepts/new")).toEqual({ added: true });
+    expect(read("projects/alpha/wiki/sources/a.md")).toBe(`${original}\n## Knowledge\n- [[knowledge:wiki/concepts/new]]\n`);
+  });
+
   it("addBacklink keep mode re-appends in an ambiguous workspace", () => {
     write("projects/alpha/PROJECT.md", "# p\n");
     knowledgeWikis();
@@ -409,6 +462,26 @@ describe("harvest", () => {
     write("projects/knowledge/PROJECT.md", "---\nkind: knowledge\n---\n");
     write("projects/knowledge/wiki/log.md", "# Log\n\n## [2026-10-25] harvest\n- picked: a\n");
     expect(harvestStatus(root, new Date(2026, 9, 22))).toEqual({ lastRun: "2026-10-25", daysAgo: 0, waiting: 0, waitingGroup: 0 });
+  });
+
+  it("harvest status reads a titled harvest heading", () => {
+    write("projects/knowledge/PROJECT.md", "---\nkind: knowledge\n---\n");
+    write(
+      "projects/knowledge/wiki/log.md",
+      "# Log\n\n## [2026-12-01] harvest\n- picked: a\n\n## 2026-12-20 10:00 harvest (manual) | SSE backpressure\n- picked: b\n",
+    );
+    expect(harvestStatus(root, new Date(2026, 11, 22))).toEqual({ lastRun: "2026-12-20", daysAgo: 2, waiting: 0, waitingGroup: 0 });
+  });
+
+  it("titled ingest heading is not a harvest", () => {
+    write("projects/knowledge/PROJECT.md", "---\nkind: knowledge\n---\n");
+    write(
+      "projects/knowledge/wiki/log.md",
+      "# Log\n\n## [2026-12-01] harvest\n- picked: a\n\n" +
+        "## 2026-12-20 10:00 ingest (explicit) | harvest backlog\n- sources: x\n\n" +
+        "## 2026-12-21 08:00 ingest (checkpoint) | harvest notes +2\n- sources: y\n",
+    );
+    expect(harvestStatus(root, new Date(2026, 11, 22))).toEqual({ lastRun: "2026-12-01", daysAgo: 21, waiting: 0, waitingGroup: 0 });
   });
 
   it("knowledgeTargets maps ungrouped and grouped knowledge projects", () => {

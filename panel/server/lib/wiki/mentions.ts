@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 
-import { walkWikiPages, type WikiPage } from "./pages";
+import { sourceKind, walkWikiPages, type WikiPage } from "./pages";
 import { extractWikiLinks } from "./wikilinks";
 
 /**
@@ -24,6 +24,25 @@ export type MentionsOptions = {
 
 /** Mentions needed before a slug earns a knowledge page, unless it is a glossary term. */
 export const MENTION_THRESHOLD = 2;
+
+/**
+ * Source kinds trusted on a single mention: the user's own records and supplied material. One such
+ * source page qualifies a slug; every other kind (progress, article, youtube, …) still needs
+ * `MENTION_THRESHOLD`.
+ */
+export const HIGH_TRUST_KINDS = ["note", "memo", "adr", "file", "snippet"] as const;
+
+/**
+ * Whether a source page is high-trust. Kind as the wiki tree buckets it (`sourceKind`): the subdir
+ * of `sources/<kind>/…`, else the stem prefix of `sources/<kind>-<stem>.md`; accepts project-root
+ * (`wiki/sources/…`) and wiki-relative (`sources/…`) paths. Pages outside `sources/` (repo
+ * subtrees, notes, questions) and generated `index.md` pages are never high-trust.
+ */
+export function isHighTrust(sourcePath: string): boolean {
+  if (sourcePath === "index.md" || sourcePath.endsWith("/index.md")) return false;
+  const kind = sourceKind(sourcePath.replace(/^wiki\//, ""));
+  return kind !== null && (HIGH_TRUST_KINDS as readonly string[]).includes(kind);
+}
 
 const NAMESPACES = ["entities", "concepts"] as const;
 
@@ -83,8 +102,9 @@ const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Count which source-like pages of `<projectDir>/wiki` name each slug. A slug qualifies at
- * `MENTION_THRESHOLD` distinct pages, or at one when `<projectDir>/CONTEXT.md` lists it as a
- * glossary term. `questions/` and `notes/` (and every other non-source page) never count.
+ * `MENTION_THRESHOLD` distinct pages, or at one when that page is high-trust (`isHighTrust`) or
+ * `<projectDir>/CONTEXT.md` lists the slug as a glossary term. `questions/` and `notes/` (and every
+ * other non-source page) never count.
  */
 export function countMentions(projectDir: string, options: MentionsOptions = {}): MentionsResult {
   const sets = new Map<string, Set<string>>();
@@ -104,7 +124,9 @@ export function countMentions(projectDir: string, options: MentionsOptions = {})
   for (const slug of [...sets.keys()].sort(byCodeUnit)) {
     const pages = [...sets.get(slug)!].sort(byCodeUnit);
     slugs[slug] = pages;
-    const enough = pages.length >= (glossary.has(slug) ? 1 : MENTION_THRESHOLD);
+    const enough =
+      pages.length >= MENTION_THRESHOLD
+      || (pages.length >= 1 && (glossary.has(slug) || pages.some(isHighTrust)));
     if (enough && (!touched || touched.has(slug))) qualifying.push(slug);
   }
   return { slugs, qualifying };

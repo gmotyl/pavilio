@@ -1,6 +1,6 @@
 ---
 name: pavilio-wiki
-description: Query, ingest into, or lint a project's agent-maintained LLM wiki (`projects/<p>/wiki/`). Query is the default — it walks the reading ladder, answers with panel-link citations and leaves a question page; ingest runs only with the explicit `ingest` verb and turns records, files, articles, YouTube transcripts, repos or quoted snippets into source pages and knowledge pages via cheap writer subagents; `ingest knowledge` runs the knowledge harvest into the shared `knowledge` wiki and each group's wiki. Use when the user invokes `/pavilio-wiki`, asks "what does the wiki say about …", says "ingest this into the wiki", or when note / session-start / archive-plan run a checkpoint ingest.
+description: Query, ingest into, or lint a project's agent-maintained LLM wiki (`projects/<p>/wiki/`). Query is the default — it walks the reading ladder, answers with panel-link citations and leaves a question page; ingest runs only with the explicit `ingest` verb and turns records, files, articles, YouTube transcripts, repos or quoted snippets into source pages and knowledge pages via cheap writer subagents; `ingest knowledge` runs the knowledge harvest into the shared `knowledge` wiki and each group's wiki. Use when the user invokes `/pavilio-wiki`, asks "what does the wiki say about …", says "ingest this into the wiki", or when note / session-start / archive-plan run a checkpoint ingest. Also `help` (how the wiki works), `resolve` (settle open contradictions one at a time), `lint --suggest` and `ingest --discuss`.
 ---
 
 # Pavilio Wiki
@@ -28,9 +28,13 @@ a wiki result is told apart from a launcher that never started:
 ```
 /pavilio-wiki [project | <project>:] "<question>"        # query (default)
 /pavilio-wiki [project] ingest [<input>…]                 # ingest; no inputs = all pending records
+/pavilio-wiki [project] ingest --discuss <input>          # one input, emphasis agreed first (§ 4)
 /pavilio-wiki ingest knowledge [-yolo | --min <n>]        # knowledge harvest (§ 5)
 /pavilio-wiki knowledge ingest <input>…                   # ordinary ingest into the knowledge project
 /pavilio-wiki [project] lint                              # report only
+/pavilio-wiki [project] lint --suggest                    # lint, then suggested questions/sources (§ 6)
+/pavilio-wiki [project] resolve                           # settle open contradictions (§ 7)
+/pavilio-wiki [project] help                              # how the wiki works (§ 8)
 ```
 
 `ingest knowledge` (verb first) is the harvest; `knowledge ingest` (project first) is a plain
@@ -43,6 +47,7 @@ Every `scripts/wiki` command runs from the workspace root and prints one JSON ob
 ## 1. Resolve the project
 
 The knowledge harvest (§ 2, first rule) skips this section: its target is always `knowledge`.
+Help (§ 8) needs no project: it skips this section too.
 
 1. An explicit project argument or a `<project>:` prefix wins → `scripts/wiki project --name <p>`.
 2. Else a project set earlier in this conversation → pass it as `--name`.
@@ -58,9 +63,15 @@ is optional, and only its `## Archived Projects` rows are refused.
 - `<p> ingest knowledge …` (a project before the verb) → refuse: `knowledge` as the first word
   after `ingest` is never an ordinary input. Point at `/pavilio-wiki ingest knowledge` for the
   harvest, or `/pavilio-wiki knowledge ingest <input>…` to ingest into the knowledge project.
-- First remaining word is `ingest` → **Ingest**. Only this verb ingests: paths and URLs inside a
-  question are question text.
-- `lint` → **Lint**.
+- The bare verb `help` (alone, or after a project) → **Help** (§ 8). A quoted question containing
+  the word (`"how does the help mode work?"`) is still a query.
+- The bare verb `resolve` (alone, or after a project) → **Resolve** (§ 7). Like `help`, it
+  counts only as the first remaining word with nothing after it; a question that contains it
+  (`"how do we resolve the relay timeout?"`) is a query.
+- First remaining word is `ingest` → **Ingest**; `ingest --discuss <input>` → discussed ingest
+  (§ 4 → Discussed ingest). Only this verb ingests: paths and URLs inside a question are question
+  text.
+- `lint` → **Lint**; `lint --suggest` → lint with suggestions (§ 6).
 - Anything else → **Query**.
 
 ## 3. Query
@@ -68,7 +79,7 @@ is optional, and only its `## Archived Projects` rows are refused.
 1. No `projects/<p>/wiki/` → say the project has no wiki yet, suggest `/pavilio-wiki-migrate <p>`,
    create nothing, stop. Otherwise read `wiki_language` from `projects/<p>/PROJECT.md` (see
    § Writers → Language) before composing the answer and pass it to any writer you spawn.
-2. Walk `CONVENTIONS.md § Reading ladder`. Enter `wiki/repos/<repo>/` only for a code question.
+2. Walk `CONVENTIONS.md § Reading ladder`, including its optional qmd step 2b. Enter `wiki/repos/<repo>/` only for a code question.
    Claims taken from a `kind: research` project are labelled `(research, unverified)` unless this
    project is research too (ladder step 6). A grouped project reads its group wiki (step 6b)
    before the shared `knowledge` wiki (step 7), citing `<group-wiki>:wiki/…`.
@@ -125,6 +136,21 @@ and skip that URL. An Atlassian URL never goes to `fetch-article` (it refuses th
 `warning`). No `wiki/` yet → this ingest creates it; mention
 `/pavilio-wiki-migrate <p>` for the backfill. More than 10 pending on a user-invoked catch-up →
 show the count and confirm first.
+
+### Discussed ingest
+
+`ingest --discuss <input>` takes exactly one input, and it must not be a repo URL (a repo goes to
+`repo_writer`, which takes no `emphasis`). None, more than one, or a repo URL → refuse with the
+reason before taking the lock, cloning or fetching anything. Otherwise the run is the normal sequence below, with
+one stop after step 3 (Route): the main agent reads the raw file or record whole, shows 3–5
+takeaways and asks ONE question (`pavilio-ask`): what to emphasise or drop. The answer goes to
+that `source_writer` as `emphasis` (`agents/source_writer.md`); everything after is unchanged.
+The lock is held while waiting for the answer, so on the answer first re-run `scripts/wiki lock
+take <p> --session <id>` with the same session id: on your own lock it refreshes the timestamp and
+answers `held: true`; `busy: true` → retry once after a few seconds, as § Sequence step 2 does;
+`held: false` means the wait passed 15 minutes and another session took the stale lock over — say
+so and stop without writing anything further; the raw file Route already wrote stays uncommitted
+for the user to keep or delete (no release: the lock is no longer yours).
 
 ### Atlassian fetch
 
@@ -193,6 +219,9 @@ every `projects/*/PROJECT.md` (not `archived/`) whose trimmed `group:` equals it
    per `CONVENTIONS.md § Identity and the ledger`), in parallel, ≤10 at a time; one `repo_writer`
    (architecture mode) per cloned repo, skipped when `action: "refreshed"` left `commit` unchanged.
    Grouped project → pass each `source_writer` `group` and `members`; ungrouped → pass neither.
+   Pass `high_trust: true` when the target's kind is high-trust (`CONVENTIONS.md § Two sources,
+   and the glossary exemption`: `note`, `memo`, `adr`, `file`, `snippet`); other kinds get no
+   `high_trust`.
    For external material, hand the writer its original `url` (`PAGES.md § Common frontmatter`):
    an article/YouTube/Atlassian raw file's `source_url` frontmatter, a clone's `git -C <clonePath>
    remote get-url origin` normalised by its form — a GitHub origin →
@@ -232,20 +261,23 @@ every `projects/*/PROJECT.md` (not `archived/`) whose trimmed `group:` equals it
    `scripts/wiki index <p>` again (same exit-1 rule).
 10. **Record** — `scripts/wiki record <p> <path> <hash>` for each record whose source page landed
     (repo pages carry `commit` instead).
-11. **Log** — append the ingest entry (`PAGES.md § log.md`); append every `generic:` finding under
+11. **Log** — append the ingest entry (`PAGES.md § log.md`), its heading ending in
+    ` | <title>` (the first source page's `title`, ` +<n>` for n more source pages); append every `generic:` finding under
     `## Knowledge candidates` in `wiki/open-questions.md`; grouped project → every `group:` finding
     under `## Group candidates`. Each item is one plain dated bullet,
     `- YYYY-MM-DD — <finding> (from [[wiki/sources/<slug>]])` (`PAGES.md § Open questions`), with
     no `generic:` / `group:` prefix: the harvest reads the date only from the start of the bullet,
     so a prefix loses it and a group candidate never expires (§ 5 step 4). The section is added after
     `## Knowledge candidates` when missing (ungrouped → never write it, ignore `group:` items);
-    every `contradictions` item under `## Gaps`, and every `collisions` item under `## Gaps`
+    every `contradictions` item under `## Contradictions` (created on first use, marked
+    `(ingest)`; `PAGES.md § Open questions`), and every `collisions` item under `## Gaps`
     prefixed `Term collision:` (one word, two meanings — a glossary `_Avoid_` note or a rename
     settles it). Before appending a contradiction, drop it when its own text says it was settled,
     superseded, reconciled or that the page states what holds now (`agents/page_writer.md` reports
     only open ones), and when
-    `## Gaps` already has an item on the same question — append the new page's link to that item
-    instead of adding a second one. `## Gaps` is read by a person; every item must need one.
+    `## Contradictions` already has an item on the same question — append the new page's link to
+    that item instead of adding a second one. Both sections are read by a person; every item must
+    need one.
 12. **Commit** — `git add projects/<p>/wiki` and commit `<p>: wiki ingest <n> records` right away;
     nothing else from the working tree.
 13. **Release** — `scripts/wiki lock release <p> --session <id>`, also on every early stop after
@@ -262,8 +294,10 @@ Knowledge harvest: last run N days ago, M candidates waiting — /pavilio-wiki-i
 Knowledge harvest: last run never, M candidates waiting — /pavilio-wiki-ingest-knowledge
 ```
 
-A checkpoint caller (note, session-start, archive-plan) gets the same report in one line, the
-harvest line included.
+When `scripts/wiki contradictions <p>` counts n > 0, the report ends with one more line after
+it, `Contradictions open: <n> — /pavilio-wiki <p> resolve`. A checkpoint caller (note,
+session-start, archive-plan) gets the same report in one line, the harvest and contradictions
+lines included.
 
 ### Writers
 
@@ -329,7 +363,7 @@ wiki, group findings never to `knowledge`.
    `wiki/sources/…` page or null, `scope`: `generic` | `group`, `group`: for a group item the
    origin project's **current** `group:`, null when it has none any more) from every non-archived
    wiki except `kind: knowledge` ones, research projects included. `date` is the bullet's leading
-   `YYYY-MM-DD` — the day ingest appended it (`PAGES.md § open-questions.md`); null when the bullet
+   `YYYY-MM-DD` — the day ingest appended it (`PAGES.md § Open questions`); null when the bullet
    has none. `text` + `details` together are the finding: pass both to the prefilter and the page
    writers (step 8 clears the sub-lines with the bullet). None → release, report "no
    candidates", stop.
@@ -411,7 +445,8 @@ wiki, group findings never to `knowledge`.
    page of that target or alias first), the picked or promoted claims (each `text` with its
    `details`) and their origins as `<project>:wiki/sources/<page>.md` (a promoted group cluster's
    items without a `source` are left out: nothing to cite). ≤10 in parallel, never two
-   on one page.
+   on one page. Contradictions a writer reports go to that target's `wiki/open-questions.md`
+   `## Contradictions`, marked `(harvest)`, as in § 4 step 11.
 7. **Back-link** — only after that subject's writer returned a valid receipt, for every item of
    it with a `source`: generic → `scripts/wiki backlink <project> <source> wiki/<slug>` (adds
    `- [[knowledge:wiki/<slug>]]`); group → `scripts/wiki backlink <project> <source> <group
@@ -448,7 +483,9 @@ wiki, group findings never to `knowledge`.
 Report: generic clusters picked / skipped (or kept, with `--min`) / dropped; group clusters
 promoted / kept / expired and items dropped per group, group wikis created; pages created/updated per target,
 back-links added, failures — each failed writer's subject, its items left as candidates (steps
-7–8), each group whose lock was not held or whose wiki could not be created.
+7–8), each group whose lock was not held or whose wiki could not be created; then
+`Contradictions open: <n>` for each wiki written whose `scripts/wiki contradictions` count is
+above 0.
 
 Steps 7–8 edit other projects' `open-questions.md` and source pages while holding only the target
 locks, not those projects' ingest locks. An ingest or query running in an origin project at the
@@ -468,8 +505,102 @@ or by re-running that page's writer (`CONVENTIONS.md § Diagrams`; `diagramCheck
 say nothing was checked). Also run `scripts/wiki backlog <p>`: a
 `broken` target listed under `create` gets its page from the next ingest; any other broken target
 is fixed by turning the link into plain text (`CONVENTIONS.md § Links`). A long `update` list means
-page writers fell behind — the next ingest catches up. Lint writes nothing and this skill does not
-fix the findings in the same run.
+page writers fell behind — the next ingest catches up. Plain lint spawns no writer, writes nothing,
+and this skill does not fix the findings in the same run.
+
+**`lint --suggest`** — after the mechanical lint, spawn one `suggest_writer`
+(`agents/suggest_writer.md`, model `wiki.writerModel`, § 4 → Writers) and show its questions and
+sources, then ask once (`pavilio-ask`) whether to add them to `## Gaps`. No → write nothing, stop.
+Yes → `scripts/wiki lock take <p> --session <id>` (`held: false` → say an ingest is running,
+stop), append each as `- YYYY-MM-DD — Suggested question: … (lint)` / `- YYYY-MM-DD — Suggested
+source: … (lint)` under `## Gaps` (`PAGES.md § Open questions`), the `lint --suggest` log entry
+(`PAGES.md § log.md`), commit `projects/<p>/wiki` as `<p>: wiki lint suggestions`, release.
+
+## 7. Resolve
+
+Settles `## Contradictions` items one at a time; the orchestrator decides nothing on its own.
+
+1. `scripts/wiki contradictions <p>` → `{count, items}`. None → say there is nothing to resolve,
+   stop (no lock, no writes).
+2. `scripts/wiki lock take <p> --session <id>` (session id as in § 4). `busy: true` → retry once
+   after a few seconds. `held: false` → say another session is writing, stop.
+3. One item per turn (`pavilio-ask`): re-run `scripts/wiki contradictions <p>` first — an earlier
+   item's ingest may have changed the list — and take the first item from that fresh list not yet
+   shown in this run (none left → go to step 5). Track shown items by their exact lines (bullet
+   plus `details`), never by `id`: an id carries an occurrence index, so after an identical
+   bullet is removed the next one inherits its id. Show both claims — the item's `text` and its
+   `details` (the sub-lines often carry the claims themselves) — with their panel links
+   (`scripts/wiki panel-link`), then
+   A) the first claim holds, B) the second claim holds, C) both, scoped — tell me how, D) skip.
+4. On an answer (A–C):
+   - re-check the lock first — the wait for the answer may have outlasted it: `scripts/wiki lock
+     take <p> --session <id>` with the same session id. On your own lock it refreshes the
+     timestamp and answers `held: true`; `busy: true` → retry once after a few seconds; `held:
+     false` means the wait passed 15 minutes and another session took the stale lock over — say
+     so and stop without writing anything (no release: the lock is no longer yours);
+   - write `wiki/raw/snippet-<YYYY-MM-DD>-resolve-<slug>-<id6>.md` verbatim: the item text, its
+     `details` lines, the answer and the date (`<slug>` = the bare stem of the first knowledge page linked in the item,
+     e.g. `utterance`, never `concepts/utterance`; no knowledge page linked → the stem of the
+     first linked page of any kind; `<id6>` = the first 6 characters of the item id, so two items
+     on the same page and day rarely share a file). Never overwrite: when that file already exists
+     (once the first of two identical bullets is removed, the next one inherits its id), add `-2`, `-3`, … before `.md` until the name is free;
+   - copy the item's exact lines (its bullet through its last sub-line) from
+     `wiki/open-questions.md` — the restore text if the item has to come back, and its identity
+     for the removal below;
+   - update the named pages (the `entities/` and `concepts/` pages the item links). Ordinary
+     project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki pending
+     <p> --only wiki/raw/<file>`) under the lock already held, running § 4 steps 1 and 3–7 only:
+     it is high-trust, so its source page qualifies on its own. Step 6 passes `--touched` the
+     receipt's slugs plus every named page's namespaced slug (`entities/x`, `concepts/x`).
+     `--touched` only narrows the backlog — a named page the snippet's source page does not tag
+     never shows up in `create`/`update` — so step 7 runs `page_writer` for every slug in the
+     backlog and also for each named page not in it. Every named page's writer is given the
+     snippet's source page among its inputs, also when the backlog already lists that page with
+     other sources only; every named page gets a writer, stating what holds now. A `kind:
+     knowledge` wiki (no source pages) → one `page_writer` in knowledge-wiki mode per named
+     page, with the answer as one claim whose
+     origin is the snippet (`agents/page_writer.md § Knowledge-wiki mode`); a writer that fails or
+     edits nothing is re-run once, as § 4 step 7 does;
+   - gate: every named page updated — its writer returned with an edit and, ordinary project, its
+     slug is gone from § 4 step 7's re-run `backlog`, the retry included? No → failure path:
+     the item is still in place (it is removed only below); no ledger record, no
+     `ingest` or `resolve` log entry, no commit (the ledger and log steps below have not run, so
+     the snippet stays unledgered and the next catch-up ingest retries it); release the lock,
+     report the pages that did not update (or the index `error` and `page`) and what is left in
+     the working tree (the snippet, its source page, any page that did update), stop;
+   - all updated → index first, before anything is ledgered or logged: ordinary project → § 4
+     steps 8–9 (index, overview, index again); `kind: knowledge` wiki → `scripts/wiki index <p>`.
+     Any index exit 1 → the failure path above. Any other `scripts/wiki` error up to here (e.g.
+     `pending` or `backlog`) is the global exit-1 rule: the item was not removed yet, so nothing
+     needs restoring;
+   - only now remove the item — after the writers and the index, before § 4 step 11 can append a
+     link to it (which changes its id): re-run `scripts/wiki contradictions <p>`, find the item
+     whose bullet and `details` equal the copied lines, and `scripts/wiki contradictions <p>
+     --remove <id>` with that listing's id. `removed: false` (exit 0 — the id no longer matched)
+     → re-list, find the item by the copied lines again and retry `--remove` once with that id;
+     still `removed: false` → release the lock and stop: no commit; report what is left in the
+     working tree (the item is still in place, so nothing is re-appended). Not found in a listing
+     → it is already gone; report it and carry on without re-appending. Only once `--remove`
+     returned `removed: true`, any later `scripts/wiki` exit 1 first re-appends the copied lines,
+     unchanged, under `## Contradictions`, then releases the lock and stops: no commit; report
+     what is left in the working tree;
+   - then the ledger: ordinary project → § 4 steps 10–11 (ledger record, the normal `ingest` log
+     entry next to the `resolve` one). `kind: knowledge` wiki → record the snippet so a later
+     catch-up does not take it again — `scripts/wiki pending <p> --only wiki/raw/<file>` gives its
+     `hash`, then `scripts/wiki record <p> wiki/raw/<file> <hash>` (project-relative path);
+   - the `resolve` log entry (`PAGES.md § log.md`), then commit `projects/<p>/wiki` as
+     `<p>: wiki resolve <slug>`. No index runs after the ledger record and log entries: `scripts/wiki
+     index` skips `log.md` (which holds the ledger) and only type-checks `open-questions.md`'s
+     frontmatter, which step 11 never touches, so the index above still holds, and an index
+     failure can never strand a written ledger record or log entry uncommitted.
+   D) leaves the item and writes nothing for it. Then the next item.
+5. Release the lock at the end, also on every early stop after step 2 — except after a re-check
+   answered `held: false`.
+
+## 8. Help
+
+Show `skills/pavilio-wiki/HELP.md` in the reply language. No project needed, no lock, no writes,
+no commit.
 
 ## Non-goals
 
@@ -478,4 +609,6 @@ fix the findings in the same run.
 - Does not ingest from a query, or create a wiki from a query.
 - Does not hand-edit `index.md` files — `scripts/wiki index` regenerates them.
 - Does not move knowledge or group candidates on its own — only the user-run harvest (§ 5) does.
+- Resolve never edits pages directly — every answer goes through a resolution snippet and a writer.
+- `lint --suggest` never writes without the user's yes.
 - Does not commit `wiki/.ingest.lock` or `wiki/raw/repos/` clones.

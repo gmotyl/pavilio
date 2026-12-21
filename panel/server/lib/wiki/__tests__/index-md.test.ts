@@ -5,6 +5,7 @@ import { join, dirname } from "path";
 
 import { buildIndex } from "../index-md";
 
+let tmpRoot = "";
 let wikiDir = "";
 
 function write(rel: string, text: string) {
@@ -41,11 +42,13 @@ function seed() {
 }
 
 beforeEach(() => {
-  wikiDir = mkdtempSync(join(tmpdir(), "wiki-index-"));
+  tmpRoot = mkdtempSync(join(tmpdir(), "wiki-index-"));
+  wikiDir = join(tmpRoot, "proj", "wiki");
+  mkdirSync(wikiDir, { recursive: true });
 });
 
 afterEach(() => {
-  rmSync(wikiDir, { recursive: true, force: true });
+  rmSync(tmpRoot, { recursive: true, force: true });
 });
 
 describe("buildIndex", () => {
@@ -179,5 +182,23 @@ describe("buildIndex", () => {
     expect(existsSync(join(wikiDir, "repos/pavilio/index.md"))).toBe(false);
     expect(existsSync(join(wikiDir, "questions/index.md"))).toBe(true);
     expect(read("index.md")).not.toContain("notes/index");
+  });
+
+  it("buildIndex applies records blocks", () => {
+    seed();
+    write("../notes/2026-10-19_10-00-00_kickoff.md", "# Kickoff\n"); // the record, in the project dir
+    write(
+      "sources/notes/2026-10-19-a.md",
+      page({ type: "source", title: "Kickoff", description: "First meeting", record: '"notes/2026-10-19_10-00-00_kickoff.md"' }),
+    );
+    write("concepts/speech.md", page({ type: "concept", title: "Speech", sources: '["wiki/sources/notes/2026-10-19-a.md"]' }, "# Speech\n"));
+
+    expect(buildIndex(wikiDir)).toMatchObject({ ok: true });
+
+    expect(read("concepts/speech.md")).toContain("- 2026-10-19 — [[notes/2026-10-19_10-00-00_kickoff|Kickoff]]");
+    expect(read("sources/notes/2026-10-19-a.md")).toContain("- [[wiki/concepts/speech|Speech]]");
+    const before = ["concepts/speech.md", "sources/notes/2026-10-19-a.md"].map(read);
+    buildIndex(wikiDir);
+    expect(["concepts/speech.md", "sources/notes/2026-10-19-a.md"].map(read)).toEqual(before);
   });
 });

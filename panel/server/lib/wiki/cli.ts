@@ -6,6 +6,7 @@ import { parseAtlassianUrl } from "./atlassian-url";
 import { pageBacklog } from "./backlog";
 import { cloneRepo } from "./clone-repo";
 import { readWikiConfig, type WikiConfig } from "./config";
+import { listContradictions, removeContradiction } from "./contradictions";
 import { preferencesFileFor } from "../../config";
 import { fetchArticle } from "./fetch-article";
 import { fetchYoutube, UvMissingError, type Runner } from "./fetch-youtube";
@@ -18,6 +19,7 @@ import { releaseLock, takeLock } from "./lock";
 import { countMentions } from "./mentions";
 import { projectKind } from "../projects/kind";
 import { panelLink } from "./panel-link";
+import { walkWikiPages } from "./pages";
 import { resolveProject, type FetchLike } from "./project";
 import { oneLine, saveAtlassian } from "./save-atlassian";
 
@@ -45,6 +47,9 @@ const USAGE = `usage: scripts/wiki <command> [args]
                                             /view/…) for a projects-relative path, no host;
                                             a leading projects/ is stripped
   pending <p> [--only <path>]...            {pending: [{path, hash, status}]}; --only repeats
+          [--rewrite]                       --rewrite also returns ledgered unchanged --only
+                                            paths (status changed) to re-ingest them; needs
+                                            --only, else exit 1 {error}
   record <p> <path> <hash>                  {ok: true}
   lock take|release <p> --session <id>      {held, takenOver[, busy]} (release adds released;
                                             busy: guard still busy, nothing decided — retry)
@@ -55,7 +60,9 @@ const USAGE = `usage: scripts/wiki <command> [args]
   lint <p>                                  {broken, orphans, malformed, untyped, stale, codeIdentifiers,
                                             missingUrl, diagrams[, diagramCheck]}: diagrams = mermaid blocks
                                             that fail to parse; diagramCheck = why it was skipped
-  config                                    {sessionStartIngest, writerModel}
+  stats <p>                                 {pages}: .md pages under wiki/ except raw/, log.md and
+                                            every index.md (no wiki/ → 0)
+  config                                    {sessionStartIngest, writerModel, searchMinPages}
   fetch-article <p> <url>                   {raw, title, warning?}
   fetch-youtube <p> <url>                   {raw, title, track}: transcript via uvx yt-dlp into
                                             raw/youtube-<id>.md | exit 2 {ask, reason} without uv
@@ -89,6 +96,12 @@ const USAGE = `usage: scripts/wiki <command> [args]
   harvest-status                            {lastRun, daysAgo, waiting, waitingGroup}: newest harvest
                                             entry in knowledge/wiki/log.md (null = never),
                                             candidates waiting, of which from ## Group candidates
+  contradictions <p>                        {count, items: [{id, date, text, details}]}: the
+                                            bullets under ## Contradictions of
+                                            wiki/open-questions.md with their dedented sub-lines
+                                            (none or no file → count 0); id = hash of the bullet line
+  contradictions <p> --remove <id>          {removed}: drop that bullet with its indented
+                                            sub-lines; an unknown id is {removed:false}
   targets                                   {global, groups: {<group>: <project>}}: the harvest
                                             targets — non-archived kind: knowledge projects, keyed
                                             by group: (none → global) | exit 1 {error} when ambiguous
@@ -136,7 +149,7 @@ class UnknownCommand extends Error {}
 type Parsed = { positional: string[]; flags: Map<string, string[]> };
 
 /** Flags that take no value: present → `"true"`. */
-const SWITCHES = new Set(["keep"]);
+const SWITCHES = new Set(["keep", "rewrite"]);
 
 /**
  * `--flag value` and `--flag=value`; a flag without a value is an error. Repeats are kept in order.
@@ -261,10 +274,12 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
       return ok({ link: panelLink(path.replace(/^projects\//, "")) });
     }
     case "pending": {
-      const [p] = only(parsed, 1, "pending <p> [--only <path>]...", ["only"]);
+      const [p] = only(parsed, 1, "pending <p> [--only <path>]... [--rewrite]", ["only", "rewrite"]);
       const dir = projectDir(workspaceRoot, p);
       const onlyPaths = parsed.flags.get("only");
-      return ok({ pending: pendingRecords(dir, onlyPaths === undefined ? {} : { only: onlyPaths }) });
+      const rewrite = parsed.flags.has("rewrite");
+      if (rewrite && onlyPaths === undefined) throw new CliError("--rewrite needs --only");
+      return ok({ pending: pendingRecords(dir, onlyPaths === undefined ? {} : { only: onlyPaths, rewrite }) });
     }
     case "record": {
       const [p, path, hash] = only(parsed, 3, "record <p> <path> <hash>");
@@ -301,6 +316,12 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
       const [p] = only(parsed, 1, "lint <p>");
       projectDir(workspaceRoot, p);
       return ok({ ...lintWiki(workspaceRoot, p), ...(await lintDiagrams(workspaceRoot, p)) });
+    }
+    case "stats": {
+      const [p] = only(parsed, 1, "stats <p>");
+      const pages = walkWikiPages(join(projectDir(workspaceRoot, p), "wiki"));
+      // Generated indexes are navigation, not content: index.md at any depth is left out.
+      return ok({ pages: pages.filter((page) => !/(^|\/)index\.md$/.test(page.path)).length });
     }
     case "config": {
       only(parsed, 0, "no arguments");
@@ -377,6 +398,12 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
       ]);
       projectDir(workspaceRoot, p);
       return ok({ ...addBacklink(workspaceRoot, p, page, target, { keep: flag("keep") === "true" }) });
+    }
+    case "contradictions": {
+      const [p] = only(parsed, 1, "contradictions <p> [--remove <id>]", ["remove"]);
+      const dir = projectDir(workspaceRoot, p);
+      const id = flag("remove");
+      return ok(id === undefined ? { ...listContradictions(dir) } : { ...removeContradiction(dir, id) });
     }
     case "targets": {
       only(parsed, 0, "no arguments");

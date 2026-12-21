@@ -2,6 +2,7 @@ import { existsSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import { ENTITY_KINDS, walkWikiPages, type WikiPage } from "./pages";
+import { applyRecordsBlocks } from "./records";
 
 /**
  * Deterministic generator for `wiki/index.md` and every section index.
@@ -191,7 +192,8 @@ function renderRepos(pages: WikiPage[], files: Map<string, string>): Group[] {
 
 /**
  * Regenerate every index under `wikiDir`. All-or-nothing: on an untyped page nothing is written.
- * Generated indexes left without pages are removed.
+ * Generated indexes left without pages are removed. Before the indexes are written, the records
+ * pass rewrites the generated Records / Cited by block of every knowledge and source page.
  * Maps onto the CLI contract `scripts/wiki index <p>` → `{written, removed}` | exit 1 `{error, page}`.
  */
 export function buildIndex(wikiDir: string): IndexResult {
@@ -199,6 +201,7 @@ export function buildIndex(wikiDir: string): IndexResult {
   const pages = walkWikiPages(wikiDir);
   const rendered = renderIndexes(pages);
   if (!rendered.ok) return rendered;
+  applyRecordsBlocks(wikiDir);
   const written = [...rendered.files.keys()].sort(byString);
   const removed = pages
     .filter((p) => isIndexFile(p.path) && p.frontmatter.type === "index" && !rendered.files.has(p.path))

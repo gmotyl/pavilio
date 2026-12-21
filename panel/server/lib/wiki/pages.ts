@@ -102,6 +102,19 @@ function isExcluded(relPath: string): boolean {
 }
 
 /**
+ * Source kind of a wiki-relative `sources/` page: the subdir of `sources/<kind>/…`, else the stem
+ * prefix of `sources/<kind>-<stem>.md`; null when there is neither (or the path is not a source).
+ */
+export function sourceKind(wikiRelPath: string): string | null {
+  if (!wikiRelPath.startsWith("sources/")) return null;
+  const rest = wikiRelPath.slice("sources/".length);
+  const slash = rest.indexOf("/");
+  if (slash > 0) return rest.slice(0, slash);
+  const dash = rest.indexOf("-");
+  return dash > 0 ? rest.slice(0, dash) : null;
+}
+
+/**
  * Every `.md` page under `wikiDir` except `raw/` and `log.md`, sorted by path.
  * A missing wiki dir yields an empty list.
  */

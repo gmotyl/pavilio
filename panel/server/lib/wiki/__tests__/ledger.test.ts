@@ -154,6 +154,29 @@ describe("ledger", () => {
     expect(pendingRecords(projectDir, { today: TODAY, only: "CONTEXT.md" })).toEqual([]);
   });
 
+  it("rewrite returns a ledgered record as pending", () => {
+    const hash = hashRecord("# kickoff\n");
+    write("wiki/log.md", `- ingested: notes/2026-10-01_1000_kickoff.md #${hash}\n`);
+    expect(
+      pendingRecords(projectDir, { today: TODAY, only: "notes/2026-10-01_1000_kickoff.md", rewrite: true }),
+    ).toEqual([{ path: "notes/2026-10-01_1000_kickoff.md", hash, status: "changed" }]);
+  });
+
+  it("without rewrite a ledgered record is not pending", () => {
+    write("wiki/log.md", `- ingested: notes/2026-10-01_1000_kickoff.md #${hashRecord("# kickoff\n")}\n`);
+    expect(pendingRecords(projectDir, { today: TODAY, only: "notes/2026-10-01_1000_kickoff.md" })).toEqual([]);
+    expect(
+      pendingRecords(projectDir, { today: TODAY, only: "notes/2026-10-01_1000_kickoff.md", rewrite: false }),
+    ).toEqual([]);
+  });
+
+  it("rewrite still refuses non-records", () => {
+    // Same refusal as plain --only: a missing file or a path outside the project yields nothing.
+    expect(pendingRecords(projectDir, { today: TODAY, only: "notes/missing.md", rewrite: true })).toEqual([]);
+    expect(pendingRecords(projectDir, { today: TODAY, only: "../outside.md", rewrite: true })).toEqual([]);
+    expect(pendingRecords(projectDir, { today: TODAY, only: "notes", rewrite: true })).toEqual([]);
+  });
+
   it("record appends a ledger line", () => {
     recordIngested(projectDir, "adr/0001-first.md", "abcdef012345");
     expect(read("wiki/log.md")).toBe("- ingested: adr/0001-first.md #abcdef012345\n");

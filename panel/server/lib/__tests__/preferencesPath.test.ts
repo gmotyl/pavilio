@@ -57,7 +57,7 @@ describe("preferencesPathFor", () => {
       workspaceRoot: dir,
     });
     expect(code).toBe(0);
-    expect(JSON.parse(out)).toEqual({ sessionStartIngest: false, writerModel: "sonnet" });
+    expect(JSON.parse(out)).toEqual({ sessionStartIngest: false, writerModel: "sonnet", searchMinPages: 300 });
   });
 
   it("a local preferencesPath override still wins", () => {

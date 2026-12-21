@@ -64,6 +64,7 @@
   "time.form.resetAutoOnSave@golden-project": false,
   "time.report@golden-project": {"period":"this-week","format":"text","detail":"detailed"},
   "todo.view": "list",
+  "wiki.searchMinPages": 300,
   "wiki.sessionStartIngest": true,
   "wiki.writerModel": "haiku"
 }

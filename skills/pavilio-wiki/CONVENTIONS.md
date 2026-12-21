@@ -65,9 +65,20 @@ Never edit one by hand; regenerate it.
 
 ## Two sources, and the glossary exemption
 
-A knowledge page (`entities/`, `concepts/`) is written only when ≥2 distinct source-like pages
-name its slug. Source-like = `sources/**` and `repos/<repo>/**`; `questions/` and `notes/` never
-count. A term `CONTEXT.md` links as `See [[wiki/concepts/<slug>]]` qualifies with one source.
+A knowledge page (`entities/`, `concepts/`) is written only when enough source-like pages name its
+slug. Source-like = `sources/**` and `repos/<repo>/**`. The threshold has two trust tiers, read
+from the source page's kind (the stem prefix of `sources/<kind>-<stem>.md`, or the subdirectory
+of `sources/<kind>/…`):
+
+- **High-trust** — kinds `note`, `memo`, `adr`, `file` and `snippet` (meeting notes, memos, ADRs,
+  user-supplied files and quoted snippets, resolution snippets included): **one** such source page
+  qualifies the slug. A generated `index.md` is never high-trust.
+- **Ordinary** — everything else (`progress`, `proposal`, `design`, `context`, `article`,
+  `youtube`, `confluence`, `jira`, and `repos/<repo>/**` pages): ≥2 distinct source-like pages.
+
+`questions/` and `notes/` never count in either tier: they are synthesised from wiki pages, so
+counting them would let the wiki confirm itself. A term `CONTEXT.md` links as
+`See [[wiki/concepts/<slug>]]` qualifies with one source of any tier.
 The `knowledge` project is the exception: it has no source pages, its pages are written only by
 the knowledge harvest, and the user's pick is the promotion (`SKILL.md § 5. Knowledge harvest`).
 `scripts/wiki mentions` counts; never create a knowledge page `scripts/wiki backlog` does not list
@@ -84,15 +95,18 @@ next run picks them up; a page with an empty backlog is up to date.
 | Path | Writer | Regime |
 |---|---|---|
 | `raw/` | ingest, `fetch-article`, `fetch-youtube`, `save-atlassian`, `clone-repo` | written once; clones refreshed; Atlassian snapshots overwritten on re-fetch |
-| `sources/` | `source_writer` | one per record; rewritten when its hash changes |
+| `sources/` | `source_writer` | one per record; rewritten when its hash changes, or on request (`scripts/wiki pending <p> --only <record> --rewrite`) |
 | `entities/`, `concepts/` | `page_writer` | incremental rewrite from the existing page + new source pages only |
 | `repos/<repo>/` | `repo_writer` | `ARCHITECTURE.md` rewritten on clone refresh; notes added |
 | `overview.md` | `overview_writer` | rewritten when knowledge pages change |
 | `index.md` files | `scripts/wiki index` | generated |
 | `questions/` | query | one new page per explicit query; never edited after |
 | `notes/` | query | new, or enriched in place |
-| `open-questions.md` | query, ingest, harvest | append items; people resolve and delete them |
-| `log.md` | query, ingest, harvest, `scripts/wiki record` | append-only |
+| `open-questions.md` | query, ingest, harvest, resolve, `lint --suggest` | append items (`lint --suggest`: `## Gaps`); people resolve and delete them; resolve removes `## Contradictions` items |
+| `open-questions.md` `## Contradictions` | ingest, harvest (`page_writer` reports) | append items; resolve removes the answered one (`scripts/wiki contradictions <p> --remove <id>`) |
+| `raw/snippet-<date>-resolve-<slug>-<id6>[-<n>].md` | resolve | resolution snippet (item + answer + date); written once, never overwritten (a taken name gets `-2`, `-3`, …), then ingested with `--only` (a `kind: knowledge` wiki: cited by `page_writer`, then ledgered with `scripts/wiki record`) |
+| records block (`<!-- records:start … -->` … `<!-- records:end -->`) | `scripts/wiki index` | generated at the end of every knowledge and source page; writers drop it when they rewrite a page |
+| `log.md` | query, ingest, harvest, resolve, `lint --suggest`, `scripts/wiki record` | append-only |
 | `sources/` `## Knowledge` | `scripts/wiki backlink` | harvest; ingest re-adds after a rewrite (`--keep`) |
 | `knowledge/wiki/` `entities/`, `concepts/` | `page_writer`, knowledge-wiki mode | harvest only |
 | `CONTEXT.md` | archive-plan, migrate | never this skill |
@@ -169,6 +183,22 @@ It is the budget, not a minimum — stop as soon as the question is answered.
 
 1. `CONTEXT.md` — the glossary, always, whole.
 2. `wiki/index.md` — sections only.
+
+2b. qmd search — only when **both** hold: `qmd` is on PATH and the wiki is large
+   (`scripts/wiki stats <p>` → `pages` greater than `scripts/wiki config` → `searchMinPages`,
+   default 300). Run `bash skills/pavilio-search/qmd-ensure.sh`, then
+   `qmd query "<question>" -c <project>` and keep only hits on readable pages: `wiki/entities/`,
+   `wiki/concepts/`, `wiki/sources/`, `wiki/questions/`, `wiki/notes/`, and `wiki/repos/` only
+   for a code question. Hits on `wiki/raw/`, `log.md`, `open-questions.md` or any `index.md` are
+   dropped — they never count as hits. The remaining top hits replace step 3 (no section
+   indexes); step 4's ≤3 pages budget and knowledge-before-source order stay. The collection must
+   be this workspace's: its `path:` in qmd's `index.yml` (`$QMD_INDEX_YML`, default
+   `~/.config/qmd/index.yml`) must name the same directory as `<workspace>/projects/<project>`
+   — compared by identity, not as text (`[ "$path" -ef "<workspace>/projects/<project>" ]`, so a
+   symlink or bind-mount spelling still matches) — else skip 2b.
+   qmd missing, the ensure script failing, a foreign collection, or no remaining hit → continue
+   with step 3 as if 2b did not exist; never an error, never a hard dependency.
+
 3. ≤2 section indexes, chosen by their one-line descriptions.
 4. ≤3 pages, chosen by their index descriptions: knowledge pages before source pages. Open a
    record only when a source page points at it and the pages did not answer.

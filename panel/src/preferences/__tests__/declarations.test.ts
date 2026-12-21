@@ -68,6 +68,7 @@ const PORTABLE = [
   "time.form.resetAutoOnSave",
   "time.report",
   "todo.view",
+  "wiki.searchMinPages",
   "wiki.sessionStartIngest",
   "wiki.writerModel",
 ];
@@ -284,6 +285,7 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
   // On unless the user opts out: design.md's Cost section names `false` as the escape hatch.
   ["wiki.sessionStartIngest", true, "global"],
   ["wiki.writerModel", "haiku", "global"],
+  ["wiki.searchMinPages", 300, "global"],
 ];
 
 function keyOf(key: string) {

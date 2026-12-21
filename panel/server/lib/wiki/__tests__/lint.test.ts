@@ -6,6 +6,7 @@ import { join, dirname } from "path";
 
 import { lintWiki } from "../lint";
 import { lintDiagrams } from "../diagrams";
+import { RECORDS_END, RECORDS_START } from "../records";
 
 let root = "";
 
@@ -111,6 +112,42 @@ describe("lintWiki", () => {
     expect(lintWiki(root, "pavilio").orphans).toEqual(["wiki/concepts/lonely.md", "wiki/sources/uncited.md"]);
   });
 
+  const recordsBlock = (...lines: string[]) =>
+    `${RECORDS_START}\n## Records\n${lines.join("\n")}\n${RECORDS_END}\n`;
+
+  it("links inside records block do not rescue orphans", () => {
+    write(`${W}/sources/only-in-block.md`, page("source", "A record.\n"));
+    write(
+      `${W}/concepts/linked.md`,
+      page("concept", `Prose.\n\n${recordsBlock("- 2026-10-01 — [[wiki/sources/only-in-block|Only]]")}`),
+    );
+    expect(lintWiki(root, "pavilio").orphans).toEqual([
+      "wiki/concepts/lonely.md",
+      "wiki/sources/only-in-block.md",
+    ]);
+  });
+
+  it("broken record link in records block is reported", () => {
+    write(
+      `${W}/concepts/linked.md`,
+      page("concept", `Prose.\n\n${recordsBlock("- 2026-10-01 — [[notes/2026-10-01-gone|Gone]]")}`),
+    );
+    expect(lintWiki(root, "pavilio").broken).toEqual([
+      { page: "wiki/concepts/linked.md", target: "notes/2026-10-01-gone" },
+    ]);
+  });
+
+  it("existing record link in records block is no finding", () => {
+    write("projects/pavilio/notes/2026-10-01-kept.md", "# Kept\n");
+    write(
+      `${W}/concepts/linked.md`,
+      page("concept", `Prose.\n\n${recordsBlock("- 2026-10-01 — [[notes/2026-10-01-kept|Kept]]")}`),
+    );
+    const report = lintWiki(root, "pavilio");
+    expect(report.broken).toEqual([]);
+    expect(report.orphans).toEqual(["wiki/concepts/lonely.md"]);
+  });
+
   it("reports malformed frontmatter once, not as untyped", () => {
     write(`${W}/concepts/broken-yaml.md`, "---\ntype: concept\ndescription: foo: bar\n---\n[[wiki/concepts/linked]]\n");
     const report = lintWiki(root, "pavilio");
@@ -195,6 +232,15 @@ describe("lintWiki", () => {
       { page: "wiki/concepts/linked.md", line: 11, rule: "fence", match: "```ts" },
       { page: "wiki/concepts/linked.md", line: 12, rule: "call", match: "doThing(" },
       { page: "wiki/entities/svc.md", line: 7, rule: "path", match: "deploy.ts" },
+    ]);
+  });
+
+  it("records block lines are not scanned for code identifiers", () => {
+    write(`${W}/sources/appshell.md`, page("source", "A record.\n"));
+    const block = `${RECORDS_START}\n## Records\n- 2026-10-01 — [[wiki/sources/appshell|AppShell.tsx behavior]]\n${RECORDS_END}\n`;
+    write(`${W}/concepts/linked.md`, page("concept", `Prose.\n\nThe \`startRelay()\` call.\n\n${block}`));
+    expect(lintWiki(root, "pavilio").codeIdentifiers).toEqual([
+      { page: "wiki/concepts/linked.md", line: 9, rule: "call", match: "startRelay(" },
     ]);
   });
 

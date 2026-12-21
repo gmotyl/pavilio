@@ -4,6 +4,7 @@ import { basename, dirname, join } from "path";
 
 import { parsePage, walkWikiPages } from "./pages";
 import { resolveWikiLink, type LinkContext } from "./links";
+import { blankRecordsBlock, stripRecordsBlock } from "./records";
 import { extractWikiLinks, parseWikiLink, wikiLinkKey, type WikiLink } from "./wikilinks";
 
 /**
@@ -15,14 +16,17 @@ import { extractWikiLinks, parseWikiLink, wikiLinkKey, type WikiLink } from "./w
  *
  * - **broken** — a body wikilink or a frontmatter `sources:` entry whose `.md` does not exist.
  *   Cross-project links resolve against the workspace root. All walked pages are checked,
- *   generated indexes included (a dangling index line means the index is stale).
+ *   generated indexes included (a dangling index line means the index is stale), and so are the
+ *   links inside a page's generated records block.
  * - **orphans** — pages nothing links to. Inbound links are body wikilinks from non-index wiki
  *   pages, frontmatter `sources:` citations, and body wikilinks in the project's `CONTEXT.md`.
  *   Links from generated `index.md` pages never count: every page is listed in one, so otherwise
- *   nothing could be an orphan. Frontmatter `entities:` / `concepts:` slugs do not count either —
- *   they are the mentions ledger, not navigation. Exempt: index pages, `overview.md`,
- *   `open-questions.md`, `repos/<repo>/ARCHITECTURE.md` (the repo entry point), and the
- *   interaction layer `questions/**` and `notes/**`, which are reached from the log, not linked.
+ *   nothing could be an orphan. Links inside a page's generated records block (./records) never
+ *   count either: the block is derived, not written by hand. Frontmatter `entities:` /
+ *   `concepts:` slugs do not count either — they are the mentions ledger, not navigation.
+ *   Exempt: index pages, `overview.md`, `open-questions.md`, `repos/<repo>/ARCHITECTURE.md` (the
+ *   repo entry point), and the interaction layer `questions/**` and `notes/**`, which are reached
+ *   from the log, not linked.
  * - **malformed** — pages whose frontmatter fence holds YAML that does not parse (typically an
  *   unquoted `: ` in a value); reported with the parser's error, and not again as untyped.
  * - **untyped** — pages without a frontmatter `type`.
@@ -278,8 +282,9 @@ export function lintWiki(workspaceRoot: string, project: string): LintReport {
     const brokenTargets = new Set<string>();
     for (const link of extractWikiLinks(page.body)) {
       if (!resolveWikiLink(link, ctx).exists) brokenTargets.add(linkText(link));
-      if (!fromIndex) addInbound(link, from);
     }
+    // The records block is generated from `sources:`, so its links are checked but never navigation.
+    if (!fromIndex) for (const link of extractWikiLinks(stripRecordsBlock(page.body))) addInbound(link, from);
 
     const sourceFiles: { source: string; absPath: string; isPage: boolean }[] = [];
     for (const entry of page.frontmatter.sources ?? []) {
@@ -321,7 +326,9 @@ export function lintWiki(workspaceRoot: string, project: string): LintReport {
 
     if (page.path.startsWith("concepts/") || page.path.startsWith("entities/")) {
       const abs = join(wikiDir, ...page.path.split("/"));
-      codeIdentifiers.push(...scanCodeIdentifiers(path, page.body, bodyFirstLine(abs, page.body)));
+      // The records block is regenerated from source titles on every index, so an edit cannot
+      // fix a finding there; it is blanked (line numbers kept) and only its links are checked.
+      codeIdentifiers.push(...scanCodeIdentifiers(path, blankRecordsBlock(page.body), bodyFirstLine(abs, page.body)));
     }
   }
 

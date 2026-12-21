@@ -129,7 +129,7 @@ describe("wiki cli", () => {
     const config = await cli(["config"]);
     expect(config.code).toBe(0);
     // A foreign workspace root reads its own preferences document.
-    expect(config.json).toEqual({ sessionStartIngest: false, writerModel: "sonnet" });
+    expect(config.json).toEqual({ sessionStartIngest: false, writerModel: "sonnet", searchMinPages: 300 });
 
     const words = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
     const html = `<html><head><title>An Article</title></head><body><article><h1>An Article</h1><p>${words}</p></article></body></html>`;
@@ -284,6 +284,26 @@ describe("wiki cli", () => {
     expect(status).toMatchObject({ code: 0, json: { lastRun: null, daysAgo: null, waiting: 1, waitingGroup: 0 } });
   });
 
+  it("cli contradictions prints count json", async () => {
+    expect(await cli(["contradictions", "demo"])).toMatchObject({ code: 0, json: { count: 0, items: [] } });
+    write(
+      "wiki/open-questions.md",
+      "## Gaps\n- g\n\n## Contradictions\n- 2026-12-01 — [[wiki/concepts/x]] says A, [[wiki/sources/y]] says B. (ingest)\n  - detail\n- 2026-12-02 — two\n",
+    );
+    const listed = await cli(["contradictions", "demo"]);
+    expect(listed).toMatchObject({ code: 0, json: { count: 2 } });
+    expect(listed.json.items[1]).toMatchObject({ date: "2026-12-02", text: "two" });
+
+    const removed = await cli(["contradictions", "demo", "--remove", listed.json.items[0].id]);
+    expect(removed).toMatchObject({ code: 0, json: { removed: true } });
+    expect(readFileSync(join(project, "wiki/open-questions.md"), "utf8")).toBe(
+      "## Gaps\n- g\n\n## Contradictions\n- 2026-12-02 — two\n",
+    );
+    expect(await cli(["contradictions", "demo", "--remove", "nope"])).toMatchObject({ code: 0, json: { removed: false } });
+    expect((await cli(["contradictions"])).code).toBe(1);
+    expect((await cli(["contradictions", "missing"])).code).toBe(1);
+  });
+
   it("pending takes --only more than once", async () => {
     write("notes/2026-10-02_1000_retro.md", "# retro\n");
     const res = await cli([
@@ -296,6 +316,21 @@ describe("wiki cli", () => {
       "notes/2026-10-01_1000_kickoff.md",
       "notes/2026-10-02_1000_retro.md",
     ]);
+  });
+
+  it("rewrite requires only", async () => {
+    const note = "notes/2026-10-01_1000_kickoff.md";
+    const hash = (await cli(["pending", "demo", "--only", note])).json.pending[0].hash;
+    expect((await cli(["record", "demo", note, hash])).code).toBe(0);
+    expect((await cli(["pending", "demo", "--only", note])).json).toEqual({ pending: [] });
+    expect(await cli(["pending", "demo", "--only", note, "--rewrite"])).toMatchObject({
+      code: 0,
+      json: { pending: [{ path: note, hash, status: "changed" }] },
+    });
+
+    const res = await cli(["pending", "demo", "--rewrite"]);
+    expect(res.code).toBe(1);
+    expect(res.json).toEqual({ error: "--rewrite needs --only" });
   });
 
   it("rejects a repeated single-value flag instead of keeping the last", async () => {
@@ -453,5 +488,23 @@ describe("wiki cli", () => {
       expect(res.json.error).toMatch(/save-atlassian <p> <url> --title <t>/);
       expect(res.stderr).toMatch(/usage:/);
     });
+  });
+});
+
+describe("wiki cli stats", () => {
+  it("stats counts pages without indexes and raw", async () => {
+    // beforeEach seeded sources/a.md, sources/b.md and concepts/speech.md: the 3 pages.
+    write("wiki/index.md", "# Index\n");
+    write("wiki/sources/index.md", "# Sources\n");
+    write("wiki/raw/article.md", "# raw\n");
+    // The ingest ledger is not a page either (walkWikiPages skips it).
+    write("wiki/log.md", "# Log\n");
+    write("wiki/sources/notes.txt", "not markdown\n");
+    expect(await cli(["stats", "demo"])).toMatchObject({ code: 0, json: { pages: 3 } });
+  });
+
+  it("stats of a project without wiki is zero", async () => {
+    rmSync(join(project, "wiki"), { recursive: true, force: true });
+    expect(await cli(["stats", "demo"])).toMatchObject({ code: 0, json: { pages: 0 } });
   });
 });

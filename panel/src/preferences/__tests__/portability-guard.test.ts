@@ -193,6 +193,7 @@ const FIXTURES: Record<string, Fixture> = {
   // ── Wiki ─────────────────────────────────────────────────────────────────
   "wiki.sessionStartIngest": { value: false },
   "wiki.writerModel": { value: "sonnet" },
+  "wiki.searchMinPages": { value: 500 },
 
   // ── Research ─────────────────────────────────────────────────────────────
   "research.spikesRoot": { value: "~/code/spikes" },
@@ -283,8 +284,8 @@ describe("the registry this guard is driven from", () => {
 
     // A loop over an empty registry asserts nothing, and neither does one over
     // a registry that has become all one tier.
-    expect(ALL_PREFERENCES.length).toBe(72);
-    expect(portable.length).toBe(58);
+    expect(ALL_PREFERENCES.length).toBe(73);
+    expect(portable.length).toBe(59);
     expect(machineLocal.length).toBe(14);
     expect(sessionTier.length).toBe(4);
     // The portable arm of the union forbids `browserStore`; this says the
