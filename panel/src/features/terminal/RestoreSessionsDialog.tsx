@@ -55,7 +55,9 @@ function useIsDialogOwner(): boolean {
  * most once and only if that list was empty; `offer` — its answer; `dismissed` — Cancel, a
  * successful Restore, or sessions going live ended the offer for this page load;
  * `awaitingFresh` — a reconnect re-armed the check and the cached list predates it, so the
- * check waits for the next fetched list.
+ * check waits for the next fetched list; `restoring` — a restore POST is in flight. That one is
+ * tab-wide too, so a view mounted before it settles (navigated away and back) cannot send a second
+ * one; a re-arm keeps it, because the POST it tracks is still running.
  *
  * A panel restart does not reload an open page, only its socket reconnects, so a reconnect
  * counts as a new "page load" for the offer: it starts over on the list fetched after it.
@@ -65,9 +67,16 @@ interface OfferState {
   offer: SnapshotSession[] | null;
   dismissed: boolean;
   awaitingFresh: boolean;
+  restoring: boolean;
 }
 
-const INITIAL_OFFER: OfferState = { checked: false, offer: null, dismissed: false, awaitingFresh: false };
+const INITIAL_OFFER: OfferState = {
+  checked: false,
+  offer: null,
+  dismissed: false,
+  awaitingFresh: false,
+  restoring: false,
+};
 let offerState: OfferState = INITIAL_OFFER;
 /** Bumped on every re-arm so a `/restorable` answer from before it is dropped. */
 let offerGeneration = 0;
@@ -135,7 +144,7 @@ function armOffer(): void {
   const stopRealtime = subscribeRealtime((frame) => {
     if (frame.type !== REALTIME_RECONNECT_FRAME.type) return;
     offerGeneration += 1;
-    setOfferState({ ...INITIAL_OFFER, awaitingFresh: true });
+    setOfferState({ ...INITIAL_OFFER, awaitingFresh: true, restoring: offerState.restoring });
   });
   const stopCache = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return;
@@ -201,11 +210,10 @@ export function RestoreSessionsDialog() {
     offer,
     dismissed,
     awaitingFresh,
+    restoring,
   } = useSyncExternalStore(subscribeOffer, getOfferState, getOfferState);
   // Rows the user unticked: every row starts checked, here and after a handover.
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set());
-  const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
   const bare = isSuccess && live.length === 0;
 
   useEffect(() => {
@@ -225,9 +233,9 @@ export function RestoreSessionsDialog() {
 
   const restore = async () => {
     const ids = offer.filter((s) => checked.has(s.id)).map((s) => s.id);
-    if (ids.length === 0 || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
+    // Read from the module, not the render: two clicks in one tick see the first one's mark.
+    if (ids.length === 0 || offerState.restoring) return;
+    setOfferState({ restoring: true });
     try {
       const result = await apiPost<RestoreResult>("/api/terminal/restore", { ids });
       if (result?.skipped?.length) alerts.warning(skippedLine(result.skipped, offer));
@@ -237,8 +245,7 @@ export function RestoreSessionsDialog() {
     } catch (err) {
       alerts.error("Restoring sessions failed", { detail: statusMessage(err) });
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      setOfferState({ restoring: false });
     }
   };
 
@@ -254,7 +261,7 @@ export function RestoreSessionsDialog() {
     <RestoreDialogFrame
       sessions={offer}
       checked={checked}
-      busy={busy}
+      restoring={restoring}
       onToggle={toggle}
       onCancel={dismissOffer}
       onRestore={() => void restore()}
@@ -265,13 +272,14 @@ export function RestoreSessionsDialog() {
 interface FrameProps {
   sessions: SnapshotSession[];
   checked: ReadonlySet<string>;
-  busy: boolean;
+  /** A restore POST is in flight: Restore is disabled, and Cancel (which cannot stop it) reads Hide. */
+  restoring: boolean;
   onToggle: (id: string) => void;
   onCancel: () => void;
   onRestore: () => void;
 }
 
-function RestoreDialogFrame({ sessions, checked, busy, onToggle, onCancel, onRestore }: FrameProps) {
+function RestoreDialogFrame({ sessions, checked, restoring, onToggle, onCancel, onRestore }: FrameProps) {
   const { colorFor } = useProjectColors();
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLButtonElement>(null);
@@ -382,13 +390,13 @@ function RestoreDialogFrame({ sessions, checked, busy, onToggle, onCancel, onRes
             onClick={onCancel}
             className={`${BTN} border-(--border-default) bg-transparent text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)`}
           >
-            Cancel
+            {restoring ? "Hide" : "Cancel"}
           </button>
           <button
             ref={restoreRef}
             type="button"
             data-testid="restore-sessions-restore"
-            disabled={none || busy}
+            disabled={none || restoring}
             onClick={onRestore}
             className={`${BTN} font-semibold border-(--accent) bg-(--accent-dim) text-(--accent)`}
           >

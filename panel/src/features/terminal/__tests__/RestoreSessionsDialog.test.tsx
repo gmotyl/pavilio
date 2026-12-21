@@ -343,6 +343,33 @@ describe("RestoreSessionsDialog", () => {
     expect(posts()).toHaveLength(1);
   });
 
+  it("a view mounted while the restore is in flight cannot send another", async () => {
+    let release!: () => void;
+    restoreGate = new Promise<void>((r) => {
+      release = r;
+    });
+    await loadSessionList();
+    const first = render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+
+    // Navigate away and back before the POST settles.
+    first.unmount();
+    render(<RestoreSessionsDialog />);
+    await screen.findByRole("dialog");
+    const restore = screen.getByRole("button", { name: "Restore" });
+    expect(restore).toBeDisabled();
+    fireEvent.click(restore);
+    // Cancel cannot stop a POST already sent: it only hides the dialog, and says so.
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Hide" })).toBeEnabled();
+
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toHaveLength(1);
+  });
+
   it("shows one dialog when several terminal views mount it", async () => {
     await loadSessionList();
     const first = render(<RestoreSessionsDialog />);
