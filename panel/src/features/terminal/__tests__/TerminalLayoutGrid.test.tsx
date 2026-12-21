@@ -1842,3 +1842,42 @@ describe("TerminalLayoutGrid — projectless session", () => {
     expect(screen.getAllByTestId("project-mark").length).toBeGreaterThan(0);
   });
 });
+
+describe("TerminalLayoutGrid — a tiling that names sessions not live yet", () => {
+  // During a restore the tiling keeps the rectangles of sessions the list does not hold yet.
+  // Those blank places are held for the sessions coming back, not offered to a gesture.
+  const live = [makeSession({ id: "a", name: "a" }), makeSession({ id: "b", name: "b" })];
+  const tiles: TileLayout = [
+    { sessionId: "a", x: 0, y: 0, w: 24, h: 48 },
+    { sessionId: "b", x: 24, y: 0, w: 24, h: 24 },
+    { sessionId: "c", x: 24, y: 24, w: 24, h: 24 },
+  ];
+
+  it("offers no seam handles", () => {
+    measureGrid();
+    const { container } = renderGrid({ sessions: live, tiles });
+    expect(seamHandles(container)).toHaveLength(0);
+  });
+
+  it("a placement drag commits nothing", () => {
+    const onPlace = vi.fn();
+    renderGrid({ sessions: live, tiles, onPlace });
+    fireEvent.dragStart(screen.getAllByTitle("Drag to place this terminal")[0]);
+    const overlay = screen.getByTestId("terminal-placement-overlay");
+    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 480,
+      height: 480,
+      right: 480,
+      bottom: 480,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const wrapper = screen.getByTestId("terminal-grid").parentElement as HTMLElement;
+    dragOverAt(wrapper, 395, 395);
+    fireEvent(wrapper, new MouseEvent("drop", { bubbles: true, cancelable: true }));
+    expect(onPlace).not.toHaveBeenCalled();
+  });
+});
