@@ -70,10 +70,11 @@ One file, `wiki/<slug>.md`, shaped per `skills/pavilio-wiki/PAGES.md § Entity p
 
 ## Knowledge-wiki mode
 
-When the knowledge harvest (or resolve on a `kind: knowledge` wiki, see the last rule) runs you — you are given `claims`, not `sources`, and `project` is a
-harvest target: `knowledge`, or a group wiki (a `kind: knowledge` project with `group:`) — these
-rules replace the matching ones above. An ordinary ingest into `knowledge` or a group wiki passes
-`sources` from its backlog: the rules above apply unchanged.
+When the knowledge harvest (or resolve on a `kind: knowledge` wiki, see the last rule) runs
+you — you are given `claims`, not `sources`, and `project` is a harvest target: `knowledge`, or a
+group wiki (a `kind: knowledge` project with `group:`) — these rules replace the matching ones
+above. An ordinary ingest into `knowledge` or a group wiki passes `sources` from its backlog: the
+rules above apply unchanged.
 The existing-page rules above still apply in this mode (keep `created`, aliases and still-true
 claims, bump `updated`, omit the records block); only the `sources:` path form changes, as below.
 
@@ -81,18 +82,19 @@ claims, bump `updated`, omit the records block); only the `sources:` path form c
   with its origin as `<project>:wiki/sources/<kind>-<stem>.md` (no `sources` from a backlog, no
   `glossary`).
 - Read limits: `wiki/<slug>.md` in the target if it exists, the origin source pages the claims
-  name (only to get a claim right), and the target's `wiki/entities/index.md` and
-  `wiki/concepts/index.md`; in a group wiki also `knowledge`'s two section indexes, only to check
-  which pages exist before linking.
+  name (only to get a claim right), the resolution snippet a resolve claim names as its origin,
+  and the target's `wiki/entities/index.md` and `wiki/concepts/index.md`; in a group wiki also
+  `knowledge`'s two section indexes, only to check which pages exist before linking.
 - Cite every claim with its origin: `([[<project>:wiki/sources/<kind>-<stem>]])`; append each
   origin to `sources:` as `"<project>:wiki/sources/<kind>-<stem>.md"`.
 - No ≥2-source rule: one claim is enough for a page. The user's pick (generic) or two member
   projects (group) is the promotion.
 - Resolve on a `kind: knowledge` wiki (`SKILL.md § 7`) runs you in this mode too, with one claim:
   the user's answer to a contradiction, whose origin is a resolution snippet in the same wiki,
-  `wiki/raw/snippet-<date>-resolve-<slug>.md`. Cite it in its project-root form,
-  `([[wiki/raw/snippet-<date>-resolve-<slug>]])`, append `"wiki/raw/snippet-<date>-resolve-<slug>.md"`
-  to `sources:`, and state on the page what holds now.
+  `wiki/raw/snippet-<date>-resolve-<slug>-<id6>.md`. Cite it in its project-root form,
+  `([[wiki/raw/snippet-<date>-resolve-<slug>-<id6>]])`, append
+  `"wiki/raw/snippet-<date>-resolve-<slug>-<id6>.md"` to `sources:`, and state on the page what
+  holds now.
 - `knowledge`: write only what holds outside any one project — the tool, library, platform or
   technique, never a client, a deal or a project's own plans. Name the project only in the
   citation.

@@ -104,7 +104,7 @@ next run picks them up; a page with an empty backlog is up to date.
 | `notes/` | query | new, or enriched in place |
 | `open-questions.md` | query, ingest, harvest, resolve, `lint --suggest` | append items (`lint --suggest`: `## Gaps`); people resolve and delete them; resolve removes `## Contradictions` items |
 | `open-questions.md` `## Contradictions` | ingest, harvest (`page_writer` reports) | append items; resolve removes the answered one (`scripts/wiki contradictions <p> --remove <id>`) |
-| `raw/snippet-<date>-resolve-<slug>.md` | resolve | resolution snippet (item + answer + date); written once, then ingested with `--only` (a `kind: knowledge` wiki: cited by `page_writer`, then ledgered with `scripts/wiki record`) |
+| `raw/snippet-<date>-resolve-<slug>-<id6>.md` | resolve | resolution snippet (item + answer + date); written once, then ingested with `--only` (a `kind: knowledge` wiki: cited by `page_writer`, then ledgered with `scripts/wiki record`) |
 | records block (`<!-- records:start … -->` … `<!-- records:end -->`) | `scripts/wiki index` | generated at the end of every knowledge and source page; writers drop it when they rewrite a page |
 | `log.md` | query, ingest, harvest, resolve, `lint --suggest`, `scripts/wiki record` | append-only |
 | `sources/` `## Knowledge` | `scripts/wiki backlink` | harvest; ingest re-adds after a rewrite (`--keep`) |

@@ -65,9 +65,9 @@ is optional, and only its `## Archived Projects` rows are refused.
   harvest, or `/pavilio-wiki knowledge ingest <input>…` to ingest into the knowledge project.
 - The bare verb `help` (alone, or after a project) → **Help** (§ 8). A quoted question containing
   the word (`"how does the help mode work?"`) is still a query.
-- The bare verb `resolve` (alone, or after a project) → **Resolve** (§ 7). Like `help` and
-  `ingest`, it counts only as the first remaining word with nothing after it; a question that
-  contains it (`"how do we resolve the relay timeout?"`) is a query.
+- The bare verb `resolve` (alone, or after a project) → **Resolve** (§ 7). Like `help`, it
+  counts only as the first remaining word with nothing after it; a question that contains it
+  (`"how do we resolve the relay timeout?"`) is a query.
 - First remaining word is `ingest` → **Ingest**; `ingest --discuss <input>` → discussed ingest
   (§ 4 → Discussed ingest). Only this verb ingests: paths and URLs inside a question are question
   text.
@@ -146,8 +146,10 @@ takeaways and asks ONE question (`pavilio-ask`): what to emphasise or drop. The 
 that `source_writer` as `emphasis` (`agents/source_writer.md`); everything after is unchanged.
 The lock is held while waiting for the answer, so on the answer first re-run `scripts/wiki lock
 take <p> --session <id>` with the same session id: on your own lock it refreshes the timestamp and
-answers `held: true`; `held: false` means the wait passed 15 minutes and another session took the
-stale lock over — say so and stop without writing (no release: the lock is no longer yours).
+answers `held: true`; `busy: true` → retry once after a few seconds, as § Sequence step 2 does;
+`held: false` means the wait passed 15 minutes and another session took the stale lock over — say
+so and stop without writing anything further; the raw file Route already wrote stays uncommitted
+for the user to keep or delete (no release: the lock is no longer yours).
 
 ### Atlassian fetch
 
@@ -519,23 +521,27 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
 
 1. `scripts/wiki contradictions <p>` → `{count, items}`. None → say there is nothing to resolve,
    stop (no lock, no writes).
-2. `scripts/wiki lock take <p> --session <id>` (session id as in § 4). `held: false` → say another
-   session is writing, stop.
-3. One item per turn (`pavilio-ask`): show both claims with their panel links
-   (`scripts/wiki panel-link`), then
+2. `scripts/wiki lock take <p> --session <id>` (session id as in § 4). `busy: true` → retry once
+   after a few seconds. `held: false` → say another session is writing, stop.
+3. One item per turn (`pavilio-ask`): re-run `scripts/wiki contradictions <p>` first — an earlier
+   item's ingest may have changed the list — and take the first item from that fresh list not yet
+   shown in this run (none left → go to step 5). Show both claims with their panel links (`scripts/wiki panel-link`), then
    A) the first claim holds, B) the second claim holds, C) both, scoped — tell me how, D) skip.
 4. On an answer (A–C):
    - re-check the lock first — the wait for the answer may have outlasted it: `scripts/wiki lock
      take <p> --session <id>` with the same session id. On your own lock it refreshes the
-     timestamp and answers `held: true`; `held: false` means the wait passed 15 minutes and
-     another session took the stale lock over — say so and stop without writing anything (no
-     release: the lock is no longer yours);
-   - write `wiki/raw/snippet-<YYYY-MM-DD>-resolve-<slug>.md` verbatim: the item text, the answer
-     and the date (`<slug>` = the slug of the first knowledge page linked in the item);
+     timestamp and answers `held: true`; `busy: true` → retry once after a few seconds; `held:
+     false` means the wait passed 15 minutes and another session took the stale lock over — say
+     so and stop without writing anything (no release: the lock is no longer yours);
+   - write `wiki/raw/snippet-<YYYY-MM-DD>-resolve-<slug>-<id6>.md` verbatim: the item text, the
+     answer and the date (`<slug>` = the bare stem of the first knowledge page linked in the item,
+     e.g. `utterance`, never `concepts/utterance`; no knowledge page linked → the stem of the
+     first linked page of any kind; `<id6>` = the first 6 characters of the item id, so two items
+     on the same page and day never share a file);
    - remove the item now, before any ingest — the nested ingest may append a link to the item,
      which changes its id: `scripts/wiki contradictions <p> --remove <id>` and check `removed:
      true`. `removed: false` → re-run `scripts/wiki contradictions <p>`, find the item by its text
-     and remove that id; not found → report it, keep the snippet, release, stop;
+     and remove that id; not found → report it, keep the snippet and go on with the next item;
    - ordinary project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki
      pending <p> --only wiki/raw/<file>`), under the lock already held (skip § 4 steps 2, 12 and
      13 — the commit is below): it is high-trust, so its source page qualifies on its own, and
@@ -546,7 +552,9 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      (`agents/page_writer.md § Knowledge-wiki mode`); then record the snippet in the ledger so a
      later catch-up ingest does not take it again: `scripts/wiki pending <p> --only
      wiki/raw/<file>` gives its `hash`, then `scripts/wiki record <p> wiki/raw/<file> <hash>`
-     (project-relative path);
+     (project-relative path). If the nested ingest fails after the item was removed, resolve
+     stops and releases per § 4's own rules, the snippet stays unledgered for the next catch-up,
+     and the item is restored by re-appending its bullet line under `## Contradictions`;
    - the `resolve` log entry (`PAGES.md § log.md`), `scripts/wiki index <p>` (exit 1 → no commit,
      report, release, stop), commit `projects/<p>/wiki` as `<p>: wiki resolve <slug>`.
    D) leaves the item and writes nothing for it. Then the next item.

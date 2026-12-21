@@ -257,7 +257,7 @@ run after them:
 
 ## 2026-10-21 09:30 resolve
 - item: [[wiki/concepts/utterance]] says X, [[wiki/sources/progress-…]] says Y.
-- answer: [[wiki/raw/snippet-2026-10-21-resolve-utterance]]
+- answer: [[wiki/raw/snippet-2026-10-21-resolve-utterance-3f9a1c]]
 - pages: concepts/utterance (updated)
 
 ## 2026-10-21 10:15 lint --suggest
