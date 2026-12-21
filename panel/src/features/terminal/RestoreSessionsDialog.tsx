@@ -10,6 +10,7 @@ import { TERMINAL_SESSIONS_KEY } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
 import { alerts } from "../alerts/store";
 import { REALTIME_RECONNECT_FRAME, subscribeRealtime } from "../realtime/channel";
+import { setRestorePending } from "./restorePending";
 import { refreshSessions, terminalSessionsQuery } from "./sessionStore";
 import { useProjectColors } from "./useProjectColors";
 import { sessionLabel } from "./useTerminalSessions";
@@ -88,7 +89,21 @@ const offerListeners = new Set<() => void>();
 
 function setOfferState(patch: Partial<OfferState>): void {
   offerState = { ...offerState, ...patch };
+  publishPending();
   for (const l of [...offerListeners]) l();
+}
+
+/**
+ * Whether the offer may still bring sessions back: armed, and a restore is running or the
+ * offer is neither ended nor known to be empty. Until then the terminal grids keep the ids
+ * a bare list lacks (see `restorePending`), so a restore lands in the arrangement it left.
+ */
+function publishPending(): void {
+  const { checked, offer, dismissed, awaitingFresh, restoring } = offerState;
+  setRestorePending(
+    stopWatching !== null &&
+      (restoring || (!dismissed && (!checked || awaitingFresh || offer === null || offer.length > 0))),
+  );
 }
 
 function subscribeOffer(l: () => void): () => void {
@@ -122,7 +137,10 @@ function checkFirstList(live: readonly unknown[]): void {
       setOfferState({ offer: sessions });
     })
     .catch((err: unknown) => {
-      if (generation === offerGeneration) console.warn("[terminal] restorable sessions fetch failed:", err);
+      if (generation !== offerGeneration) return;
+      console.warn("[terminal] restorable sessions fetch failed:", err);
+      // Nothing to offer: settles the pending restore so the grids prune again.
+      setOfferState({ offer: [] });
     });
 }
 
@@ -168,6 +186,7 @@ function armOffer(): void {
     stopRealtime();
     stopCache();
   };
+  publishPending();
 }
 
 /** Test-only: what a page reload does — forget the check, the offer and the dismissal. */
@@ -176,6 +195,7 @@ export function __resetRestoreDialogForTests(): void {
   stopWatching = null;
   offerGeneration += 1;
   offerState = { ...INITIAL_OFFER, generation: offerGeneration };
+  publishPending();
   for (const l of [...offerListeners]) l();
 }
 
@@ -260,9 +280,10 @@ export function RestoreSessionsDialog() {
       const result = await apiPost<RestoreResult>("/api/terminal/restore", { ids });
       const issues = issuesLine(result, offer);
       if (issues) alerts.warning(issues);
+      // The list first, then the dismissal: ending the offer lets the grids prune against the
+      // latest list, which must already hold the restored sessions or their places are lost.
+      await refreshSessions();
       dismissOffer();
-      // The terminal-sessions frame brings the new list too; this does not wait for it.
-      void refreshSessions();
     } catch (err) {
       alerts.error("Restoring sessions failed", { detail: statusMessage(err) });
     } finally {

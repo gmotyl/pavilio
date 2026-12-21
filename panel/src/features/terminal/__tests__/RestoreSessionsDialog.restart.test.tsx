@@ -1,12 +1,15 @@
 import { QueryObserver } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SnapshotSession } from "../../../../server/lib/session-snapshot";
 import { queryClient } from "../../../lib/query/queryClient";
 import { startRealtimeBridge } from "../../../lib/query/realtimeBridge";
 import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreSessionsDialog";
 import { __resetSessionStoreForTests, subscribeSessions } from "../sessionStore";
-import type { SessionMeta } from "../useTerminalSessions";
+import { getLayoutPresets } from "../tileLayout";
+import { useTerminalSessions, type SessionMeta } from "../useTerminalSessions";
+import { preferences } from "../../../preferences/declarations";
+import { readPreference } from "../../../preferences/store";
 
 // A panel restart under an open page, end to end on the real session store, the real realtime
 // bridge and the real query cache; only the channel (no socket) and fetch are stubbed.
@@ -52,6 +55,11 @@ const snapshot: SnapshotSession[] = [
   { id: "a", name: "pavilio-1", project: "pavilio", cwd: "/srv/git/pavilio", createdAt: "2026-01-01T00:00:00.000Z" },
 ];
 
+/** What `/restorable` answers. */
+let restorable: SnapshotSession[] = snapshot;
+/** The live list a restore POST leaves behind. */
+let afterRestore: SessionMeta[] = [];
+
 /** The list the server answers with. Read when the GET answers, so a held GET answers with the list as it is then. */
 let liveSessions: SessionMeta[] = [];
 /** While set, the session list GET answers only once it resolves. */
@@ -61,7 +69,11 @@ const json = (body: unknown) => ({ ok: true, status: 200, json: () => Promise.re
 
 const fetchMock = vi.fn((url: string) => {
   if (url === "/api/terminal/sessions") return (sessionsGate ?? Promise.resolve()).then(() => json(liveSessions));
-  if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: snapshot }));
+  if (url === "/api/terminal/restorable") return Promise.resolve(json({ sessions: restorable }));
+  if (url === "/api/terminal/restore") {
+    liveSessions = afterRestore;
+    return Promise.resolve(json({ sessions: afterRestore, skipped: [] }));
+  }
   return Promise.reject(new Error(`unexpected fetch ${url}`));
 });
 
@@ -87,6 +99,9 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   liveSessions = [live("x")];
   sessionsGate = null;
+  restorable = snapshot;
+  afterRestore = [];
+  localStorage.clear();
   stopBridge = startRealtimeBridge(queryClient, realtime.subscribeRealtime);
 });
 
@@ -157,5 +172,62 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     await act(async () => release());
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(calls("/api/terminal/restorable")).toHaveLength(1);
+  });
+
+  it("a project grid open across the restart gets its order, tiles and minimised set back", async () => {
+    liveSessions = [live("a"), live("b"), live("c")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b", "c"]));
+
+    // The user's arrangement: a custom order, a non-default tiling, one minimised.
+    act(() => result.current.reorder("c", "a"));
+    act(() => result.current.minimise("b"));
+    const presets = getLayoutPresets(2);
+    act(() => result.current.applyPreset(presets[presets.length - 1]!));
+    const order = result.current.sessions.map((s) => s.id);
+    const tiles = result.current.tiles;
+    expect(result.current.minimisedIds).toEqual(["b"]);
+    expect(readPreference(preferences.terminalGrid, "pavilio")).toEqual(tiles);
+
+    // The panel restarts: the first list after the reconnect is bare.
+    restorable = [live("a"), live("b"), live("c")];
+    afterRestore = [live("a"), live("b"), live("c")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(result.current.sessions).toEqual([]));
+
+    // Nothing stored was pruned while the offer stands.
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
+    expect(readPreference(preferences.terminalGrid, "pavilio")).toEqual(tiles);
+    expect(readPreference(preferences.terminalMinimised, "pavilio")).toEqual(["b"]);
+
+    fireEvent.click(screen.getByTestId("restore-sessions-restore"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(order));
+    await settle();
+
+    expect(result.current.sessions.map((s) => s.id)).toEqual(order);
+    expect(result.current.tiles).toEqual(tiles);
+    expect(result.current.minimisedIds).toEqual(["b"]);
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
+  });
+
+  it("a cancelled offer prunes the sessions it did not bring back", async () => {
+    liveSessions = [live("a"), live("b")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b"]));
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a", "b"]));
+
+    restorable = [live("a"), live("b")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+    expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(["a", "b"]);
+
+    fireEvent.click(screen.getByTestId("restore-sessions-cancel"));
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual([]));
   });
 });

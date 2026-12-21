@@ -1,4 +1,4 @@
-import { useState, useReducer, useEffect, useCallback, useMemo } from "react";
+import { useState, useReducer, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   expandPreset,
   getLayoutPresets,
@@ -17,6 +17,7 @@ import { preferences } from "../../preferences/declarations";
 import { clearPreference, readPreference, writePreference } from "../../preferences/store";
 import { isPreferenceScope } from "../../preferences/types";
 import type { SessionMeta } from "./useTerminalSessions";
+import { isRestorePending, subscribeRestorePending } from "./restorePending";
 
 export interface TerminalOrdering {
   sessionOrder: string[];
@@ -234,9 +235,26 @@ export function useTerminalOrdering(
     return preset ? expandPreset(ids, preset) : [];
   }, [storedTiles, orderedSessions, minimised]);
 
-  const syncIds = useCallback((ids: string[]) => {
-    dispatch({ type: "sync", ids });
-  }, []);
+  // While the restore offer may still bring sessions back, a sync adds ids but prunes none
+  // (see `restorePending`); once it settles, the latest list this scope synced prunes the rest.
+  const lastSync = useRef<{ scope: string; ids: string[] } | null>(null);
+  const syncIds = useCallback(
+    (ids: string[]) => {
+      lastSync.current = { scope: scopeKey, ids };
+      dispatch({ type: "sync", ids, keep: isRestorePending() });
+    },
+    [scopeKey],
+  );
+
+  useEffect(
+    () =>
+      subscribeRestorePending(() => {
+        const last = lastSync.current;
+        if (isRestorePending() || last?.scope !== scopeKey) return;
+        dispatch({ type: "sync", ids: last.ids });
+      }),
+    [scopeKey],
+  );
 
   const appendId = useCallback((id: string) => {
     dispatch({ type: "append", id });
