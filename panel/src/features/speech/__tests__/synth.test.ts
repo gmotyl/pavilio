@@ -295,9 +295,9 @@ describe("the anytts seam", () => {
     const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      // Runs synth.ts under both route preferences (auto and "relay") against
+      // Runs synth.ts under both route preferences (auto and "server") against
       // a fake anytts instance; neither may POST a usage report.
-      for (const route of [undefined, "relay"]) {
+      for (const route of [undefined, "server"]) {
         prefs.engine = "edge";
         prefs.route = route;
         await synth.synthesizeSpeech(`hello ${route ?? "auto"}`, { voice: "v" });
@@ -307,6 +307,13 @@ describe("the anytts seam", () => {
       for (let i = 0; i < 5; i += 1) await Promise.resolve();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
+      // Both legs really ran: the "server" leg re-created the instance with the
+      // edge engine in relay mode, and each leg synthesized once.
+      const modes = lib.createTts.mock.calls.map(
+        ([config]) => (config as TtsConfig).engines.edge?.mode,
+      );
+      expect(modes).toEqual(["auto", "relay"]);
+      expect(lib.fake.synthesize).toHaveBeenCalledTimes(2);
       expect(fetchMock.mock.calls.filter(([url]) => url === "/api/speech/usage")).toEqual([]);
     } finally {
       vi.unstubAllGlobals();

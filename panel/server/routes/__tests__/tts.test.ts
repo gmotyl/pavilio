@@ -320,13 +320,12 @@ describe("/api/tts over the Tts holder", () => {
     const previousProjectsDir = config.projectsDir;
     const projectsDir = mkdtempSync(join(tmpdir(), "tts-projects-"));
     config.projectsDir = projectsDir;
+    // Production always mounts the handler with an answer cache, so a cache
+    // miss goes through the disk-cached path; a tmp root keeps ~/.pavilio untouched.
+    const cacheRoot = mkdtempSync(join(tmpdir(), "answer-audio-"));
     try {
-      const { transport } = fakeTransport();
       const tts = fakeTts("omnivoice");
-      const holder = createTtsHolder({ createTts: () => tts, resolveKey: () => ({ source: "none" }) });
-      const app = express();
-      app.all("/api/tts", mobileAuthMiddleware, authMiddleware, createTtsHandler({ transport, holder }));
-      app.use(express.json());
+      const { app } = loadHolderApp([tts], createAnswerAudioCache({ root: cacheRoot }));
 
       const res = await request(app)
         .post("/api/tts")
@@ -342,6 +341,7 @@ describe("/api/tts over the Tts holder", () => {
     } finally {
       config.projectsDir = previousProjectsDir;
       rmSync(projectsDir, { recursive: true, force: true });
+      rmSync(cacheRoot, { recursive: true, force: true });
     }
   });
 
