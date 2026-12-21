@@ -61,7 +61,7 @@ One file, `page`, shaped per `skills/pavilio-wiki/PAGES.md § Source page`; link
   also returned as a `group` item. A fact about this project alone is neither. One finding is
   either `generic` or `group`, never both — true outside the group → `generic`.
 - An input with no durable knowledge → still write a short page (`description` says so) with empty
-  lists.
+  lists (never when `high_trust: true`: people and action items are durable).
 - `high_trust: true` — the record is ingested in full; only the selectivity of the `entities:` /
   `concepts:` rule above ("not every word") is replaced — reusing existing slugs and glossary names
   still applies:
@@ -69,7 +69,8 @@ One file, `page`, shaped per `skills/pavilio-wiki/PAGES.md § Source page`; link
     about in `entities:`, and every topic in `concepts:` — not only the main ones;
   - keep every decision with its reason, every open question, and every action item with its owner;
   - an action item is not a status line: keep it as a sentence with its owner even when the record
-    writes it as a checklist item (`- [ ] Bogdan: …`);
+    writes it as a checklist item, ticked (`- [x]`) or not (`- [ ] Bogdan: …`); a ticked one is
+    stated as done;
   - still drop status lines and transcript noise; do not take facts from a `## Transcript` section
     when the note's own summary sections cover them.
 - Given `emphasis`: weight the page by it (order, depth, `description`), but never drop a fact the

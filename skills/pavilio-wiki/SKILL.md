@@ -354,7 +354,7 @@ wiki, group findings never to `knowledge`.
    `wiki/sources/…` page or null, `scope`: `generic` | `group`, `group`: for a group item the
    origin project's **current** `group:`, null when it has none any more) from every non-archived
    wiki except `kind: knowledge` ones, research projects included. `date` is the bullet's leading
-   `YYYY-MM-DD` — the day ingest appended it (`PAGES.md § open-questions.md`); null when the bullet
+   `YYYY-MM-DD` — the day ingest appended it (`PAGES.md § Open questions`); null when the bullet
    has none. `text` + `details` together are the finding: pass both to the prefilter and the page
    writers (step 8 clears the sub-lines with the bullet). None → release, report "no
    candidates", stop.

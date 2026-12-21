@@ -67,13 +67,14 @@ Never edit one by hand; regenerate it.
 
 A knowledge page (`entities/`, `concepts/`) is written only when enough source-like pages name its
 slug. Source-like = `sources/**` and `repos/<repo>/**`. The threshold has two trust tiers, read
-from the source page's kind (the stem prefix of `sources/<kind>-<stem>.md`):
+from the source page's kind (the stem prefix of `sources/<kind>-<stem>.md`, or the subdirectory
+of `sources/<kind>/…`):
 
 - **High-trust** — kinds `note`, `memo`, `adr`, `file` and `snippet` (meeting notes, memos, ADRs,
   user-supplied files and quoted snippets, resolution snippets included): **one** such source page
   qualifies the slug. A generated `index.md` is never high-trust.
-- **Ordinary** — everything else (`progress`, archived changes, `article`, `youtube`,
-  `confluence`, `jira`, and `repos/<repo>/**` pages): ≥2 distinct source-like pages.
+- **Ordinary** — everything else (`progress`, `proposal`, `design`, `context`, `article`,
+  `youtube`, `confluence`, `jira`, and `repos/<repo>/**` pages): ≥2 distinct source-like pages.
 
 `questions/` and `notes/` never count in either tier: they are synthesised from wiki pages, so
 counting them would let the wiki confirm itself. A term `CONTEXT.md` links as
