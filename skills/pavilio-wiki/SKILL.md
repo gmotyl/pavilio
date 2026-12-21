@@ -546,19 +546,26 @@ Settles `## Contradictions` items one at a time; the orchestrator decides nothin
      which changes its id: `scripts/wiki contradictions <p> --remove <id>` and check `removed:
      true`. `removed: false` → re-run `scripts/wiki contradictions <p>`, find the item by its text
      and remove that id; not found → report it, keep the snippet and go on with the next item;
-   - ordinary project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki
-     pending <p> --only wiki/raw/<file>`), under the lock already held (skip § 4 steps 2, 12 and
-     13 — the commit is below): it is high-trust, so its source page qualifies on its own, and
-     `page_writer` runs for the pages the item names, stating what holds now. This nested ingest
-     also writes its normal `ingest` log entry and ledger record — intended, next to the `resolve`
-     entry below. A `kind: knowledge` wiki (no source pages) → one `page_writer` in knowledge-wiki
-     mode per page the item names, with the answer as one claim whose origin is the snippet
-     (`agents/page_writer.md § Knowledge-wiki mode`); then record the snippet in the ledger so a
-     later catch-up ingest does not take it again: `scripts/wiki pending <p> --only
-     wiki/raw/<file>` gives its `hash`, then `scripts/wiki record <p> wiki/raw/<file> <hash>`
-     (project-relative path). If the nested ingest fails after the item was removed, resolve
-     stops and releases per § 4's own rules, the snippet stays unledgered for the next catch-up,
-     and the item is restored by re-appending its copied lines, unchanged, under `## Contradictions`;
+   - update the named pages (the `entities/` and `concepts/` pages the item links). Ordinary
+     project → ingest the snippet as § 4 does for an in-project raw file (`scripts/wiki pending
+     <p> --only wiki/raw/<file>`) under the lock already held, running § 4 steps 1 and 3–7 only:
+     it is high-trust, so its source page qualifies on its own, and `page_writer` runs for every
+     named page, stating what holds now. A `kind: knowledge` wiki (no source pages) → one
+     `page_writer` in knowledge-wiki mode per named page, with the answer as one claim whose
+     origin is the snippet (`agents/page_writer.md § Knowledge-wiki mode`); a writer that fails or
+     edits nothing is re-run once, as § 4 step 7 does;
+   - gate: every named page updated — its writer returned with an edit and, ordinary project, its
+     slug is gone from § 4 step 7's re-run `backlog`, the retry included? No → failure path:
+     re-append the copied lines, unchanged, under `## Contradictions`; no ledger record, no
+     `ingest` or `resolve` log entry, no commit (§ 4 steps 8–11 have not run, so the snippet stays
+     unledgered and the next catch-up ingest retries it); release the lock, report the pages that
+     did not update and what is left in the working tree (the snippet, its source page, any page
+     that did update), stop;
+   - all updated → ordinary project: § 4 steps 8–11 (index, overview, ledger record, the normal
+     `ingest` log entry next to the `resolve` one); an index exit 1 there → the failure path.
+     `kind: knowledge` wiki: record the snippet so a later catch-up does not take it again —
+     `scripts/wiki pending <p> --only wiki/raw/<file>` gives its `hash`, then `scripts/wiki record
+     <p> wiki/raw/<file> <hash>` (project-relative path);
    - the `resolve` log entry (`PAGES.md § log.md`), `scripts/wiki index <p>` (exit 1 → no commit,
      report, release, stop), commit `projects/<p>/wiki` as `<p>: wiki resolve <slug>`.
    D) leaves the item and writes nothing for it. Then the next item.
