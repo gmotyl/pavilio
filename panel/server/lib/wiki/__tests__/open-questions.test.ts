@@ -32,6 +32,13 @@ describe("sectionItems", () => {
     expect(items[1].details).toEqual([]);
   });
 
+  it("headings and bullets inside a code fence are ignored", () => {
+    const lines = ["# Open", "```md", H, "- example", "```", "", H, "- real", "  ```", "  - quoted detail", "  ```", "```", "## Next", "- fenced", "```", "- b"];
+    const items = sectionItems(lines, H);
+    expect(items.map((i) => i.line)).toEqual(["- real", "- b"]);
+    expect(items[0].indexes).toEqual([7, 8, 9, 10]);
+  });
+
   it("trailing blank lines before the section end are not consumed", () => {
     const lines = [H, "- a", "", "", "## Next", "  - not ours"];
     expect(sectionItems(lines, H)[0].indexes).toEqual([1]);

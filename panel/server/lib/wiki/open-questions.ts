@@ -1,9 +1,12 @@
 import { createHash } from "crypto";
 
+import { fencedLines } from "./fences";
+
 /**
  * Line-level helpers for the bullet sections of a wiki's `open-questions.md` (`## Knowledge
  * candidates`, `## Group candidates`, `## Contradictions`): find a section, list its top-level
  * bullets with their indented sub-lines, hash a bullet into a stable id, drop bullets by line.
+ * Headings and bullets inside fenced code are examples, never section boundaries or items.
  */
 
 /** A heading of level 1 or 2 ends a `##` section. */
@@ -15,10 +18,11 @@ const isBlank = (line: string) => line.trim() === "";
 
 /** `[start, end)` line range of the body under `heading`, or null when the heading is absent. */
 export function sectionRange(lines: string[], heading: string): [number, number] | null {
-  const at = lines.findIndex((l) => l.trimEnd() === heading);
+  const fenced = fencedLines(lines);
+  const at = lines.findIndex((l, i) => !fenced[i] && l.trimEnd() === heading);
   if (at === -1) return null;
   let end = at + 1;
-  while (end < lines.length && !isSectionEnd(lines[end])) end++;
+  while (end < lines.length && (fenced[end] || !isSectionEnd(lines[end]))) end++;
   return [at + 1, end];
 }
 
@@ -55,10 +59,11 @@ export type SectionItem = {
 export function sectionItems(lines: string[], heading: string): SectionItem[] {
   const range = sectionRange(lines, heading);
   if (!range) return [];
+  const fenced = fencedLines(lines);
   const items: SectionItem[] = [];
   const seen = new Map<string, number>();
   for (let i = range[0]; i < range[1]; i++) {
-    if (!isItem(lines[i])) continue;
+    if (fenced[i] || !isItem(lines[i])) continue;
     const line = lines[i].replace(/\r$/, "");
     const occurrence = seen.get(line) ?? 0;
     seen.set(line, occurrence + 1);
