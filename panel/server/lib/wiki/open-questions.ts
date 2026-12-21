@@ -11,6 +11,7 @@ const isSectionEnd = (line: string) => /^#{1,2}\s/.test(line);
 /** Only a top-level bullet is an item; indented lines belong to the bullet above them. */
 const isItem = (line: string) => /^[-*]\s/.test(line);
 const isContinuation = (line: string) => /^\s+\S/.test(line);
+const isBlank = (line: string) => line.trim() === "";
 
 /** `[start, end)` line range of the body under `heading`, or null when the heading is absent. */
 export function sectionRange(lines: string[], heading: string): [number, number] | null {
@@ -30,9 +31,9 @@ export function lineHash(line: string, occurrence: number, salt = ""): string {
   return createHash("sha256").update(input).digest("hex").slice(0, 12);
 }
 
-/** Strip the indent every line shares (tabs count as one column, like spaces). */
+/** Strip the indent every non-blank line shares (tabs count as one column, like spaces). */
 function dedent(lines: string[]): string[] {
-  const indent = Math.min(...lines.map((l) => /^\s*/.exec(l)![0].length));
+  const indent = Math.min(...lines.filter((l) => !isBlank(l)).map((l) => /^\s*/.exec(l)![0].length));
   return lines.map((l) => l.slice(indent));
 }
 
@@ -41,9 +42,12 @@ export type SectionItem = {
   line: string;
   /** How many identical bullet lines came before it in the same section. */
   occurrence: number;
-  /** Line indexes of the bullet and its indented sub-lines. */
+  /**
+   * Line indexes of the bullet and its indented sub-lines, blank lines between them included
+   * (Markdown continuation); blank lines after the last sub-line are not part of the item.
+   */
   indexes: number[];
-  /** The sub-lines, right-trimmed and dedented by their common indent. */
+  /** The sub-lines, right-trimmed and dedented by their common indent; inner blank lines are `""`. */
   details: string[];
 };
 
@@ -59,7 +63,12 @@ export function sectionItems(lines: string[], heading: string): SectionItem[] {
     const occurrence = seen.get(line) ?? 0;
     seen.set(line, occurrence + 1);
     const indexes = [i];
-    while (i + 1 < range[1] && isContinuation(lines[i + 1])) indexes.push(++i);
+    for (let next = i + 1; next < range[1]; next++) {
+      if (isBlank(lines[next])) continue;
+      if (!isContinuation(lines[next])) break;
+      // An indented line after blank lines continues the item, and so do those blank lines.
+      while (i < next) indexes.push(++i);
+    }
     const details = dedent(indexes.slice(1).map((at) => lines[at].replace(/\r$/, "").trimEnd()));
     items.push({ line, occurrence, indexes, details });
   }
