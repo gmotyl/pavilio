@@ -129,8 +129,37 @@ function start(): void {
     // Only a list change, or a reconnect (which may have swallowed one), can
     // change the list; every other frame would be a wasted GET.
     if (frame.type !== TERMINAL_SESSIONS_FRAME && frame.type !== REALTIME_RECONNECT_FRAME.type) return;
+    queueFollowUpForFirstLoad();
     void queryClient.invalidateQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
   });
+}
+
+/** The first load a follow-up refetch is already queued behind, so a burst of frames queues one. */
+let followUpFor: Promise<unknown> | null = null;
+
+/**
+ * TanStack does not restart a first fetch on invalidation: with no data yet the
+ * invalidation joins the in-flight GET, whose success then clears the
+ * invalidation. If that GET was answered before the change the frame announces,
+ * the list would stay stale until the safety refetch. So a frame arriving during
+ * the first load queues one refetch once it settles. A load with data is
+ * cancelled and replaced by the invalidation itself (`cancelRefetch`), so it
+ * needs none — the realtime bridge does the same for every other query.
+ */
+function queueFollowUpForFirstLoad(): void {
+  const query = queryClient.getQueryCache().find({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
+  if (!query || query.state.fetchStatus === "idle" || query.state.data !== undefined) return;
+  const inFlight = query.promise;
+  if (!inFlight || inFlight === followUpFor) return;
+  followUpFor = inFlight;
+  void inFlight
+    .catch(() => undefined)
+    .then(() => {
+      if (followUpFor === inFlight) followUpFor = null;
+      // Not after a reset, nor once the query has left the cache.
+      if (!observer || queryClient.getQueryCache().get(query.queryHash) !== query) return;
+      void queryClient.invalidateQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
+    });
 }
 
 /**
@@ -207,6 +236,7 @@ export function __resetSessionStoreForTests(): void {
   observer = null;
   stopRealtime?.();
   stopRealtime = null;
+  followUpFor = null;
   // Removing the query cancels a GET still in flight, so its answer cannot land
   // in the next test's cache.
   queryClient.removeQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });

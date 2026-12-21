@@ -100,6 +100,41 @@ describe("terminal session list over TanStack Query", () => {
       expect(listGets()).toBe(3);
     });
 
+    it("a frame during the held first load refetches once after it settles", async () => {
+      // The first GET captured its (stale) answer before the change; the frame
+      // arrives while that answer is still on its way.
+      let release!: () => void;
+      const stale = [session("a")];
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = () =>
+              resolve({
+                ok: true,
+                status: 200,
+                json: () => Promise.resolve(stale.map((s) => ({ ...s }))),
+              } as unknown as Response);
+          }),
+      );
+      subscribeSessions(vi.fn());
+      await flush();
+      expect(listGets()).toBe(1);
+
+      body = [session("a"), session("b")];
+      emit({ type: "terminal-sessions" });
+      emit({ type: "terminal-sessions" });
+      await flush();
+      // Still the one held request: TanStack joins a first load rather than restarting it.
+      expect(listGets()).toBe(1);
+
+      release();
+      await flush();
+      await flush();
+      // Exactly one follow-up, however many frames arrived while it was held.
+      expect(listGets()).toBe(2);
+      expect(getSessions().map((s) => s.id)).toEqual(["a", "b"]);
+    });
+
     it("ignores unrelated realtime frames", async () => {
       subscribeSessions(vi.fn());
       await flush();
