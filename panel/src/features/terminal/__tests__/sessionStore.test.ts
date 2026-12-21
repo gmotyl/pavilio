@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REALTIME_RECONNECT_FRAME } from "../../realtime/channel";
 import type { SessionMeta } from "../useTerminalSessions";
+import { TERMINAL_SESSIONS_KEY } from "../../../lib/query/keys";
+import { queryClient } from "../../../lib/query/queryClient";
 import {
   __resetSessionStoreForTests,
   getSessions,
@@ -78,7 +80,7 @@ function respond(next: SessionMeta[]): void {
   failure = null;
 }
 
-const fetchMock = vi.fn(() => {
+const fetchMock = vi.fn((_url?: string, _init?: RequestInit): Promise<Response> => {
   if (failure) return Promise.reject(failure);
   return Promise.resolve({
     ok: status >= 200 && status < 300,
@@ -86,6 +88,27 @@ const fetchMock = vi.fn(() => {
     json: () => Promise.resolve(body),
   } as unknown as Response);
 });
+
+/**
+ * The next GET hangs until its signal aborts, then rejects with an AbortError as
+ * a real fetch does. Returns a reader for the signal it was handed.
+ */
+function hangingGet(): { signal: () => AbortSignal } {
+  let handed: AbortSignal | undefined;
+  fetchMock.mockImplementationOnce(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        handed = init?.signal ?? undefined;
+        handed?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+      }),
+  );
+  return {
+    signal: () => {
+      if (!handed) throw new Error("the hanging GET was never issued, or got no signal");
+      return handed;
+    },
+  };
+}
 
 /** Let the in-flight fetch settle without moving the clock. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -115,10 +138,53 @@ describe("terminal session store", () => {
     await flush();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions", expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions", { signal: expect.any(AbortSignal) });
 
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands fetch the query's signal, which aborts when the GET is cancelled", async () => {
+    const hung = hangingGet();
+    subscribeSessions(vi.fn());
+    await flush();
+
+    const signal = hung.signal();
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(false);
+
+    await queryClient.cancelQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("a frame that supersedes a hanging GET aborts it quietly and keeps the last good list", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    respond([session("a"), session("b")]);
+    const listener = vi.fn();
+    subscribeSessions(listener);
+    await flush();
+    const loaded = getSessions();
+    expect(loaded).toHaveLength(2);
+
+    // The first frame's GET never answers on its own.
+    const hung = hangingGet();
+    emitFrame();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(hung.signal().aborted).toBe(false);
+
+    // The next frame's refetch cancels it: the cancelled GET rejects with an
+    // AbortError, as a real fetch does, and that is no failure to report.
+    respond([session("a"), session("b")]);
+    emitFrame();
+    await flush();
+    expect(hung.signal().aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(warn).not.toHaveBeenCalled();
+    expect(getSessions()).toBe(loaded);
+    expect(listener).toHaveBeenCalledTimes(2); // the empty start, then the list
+
+    warn.mockRestore();
   });
 
   it("a later subscriber gets the current list without a second fetch", async () => {
