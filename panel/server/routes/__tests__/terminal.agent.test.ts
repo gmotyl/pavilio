@@ -189,6 +189,25 @@ describe("terminal-sessions frame", () => {
     expect(frames()).toBe(0)
   })
 
+  it("an unchanged bind is no list change", async () => {
+    const s = open()
+    await request(app()).put(`/api/terminal/sessions/${s.id}/agent`).send(binding).expect(204)
+    realtime.broadcast.mockClear()
+    // Every agent turn re-reports the same binding: still 204, but no frame.
+    await request(app()).put(`/api/terminal/sessions/${s.id}/agent`).send({ ...binding }).expect(204)
+    expect(frames()).toBe(0)
+    // Any one field changing is a change.
+    for (const next of [
+      { ...binding, kind: "codex" },
+      { ...binding, kind: "codex", conversationId: "conv-2" },
+      { ...binding, kind: "codex", conversationId: "conv-2", cwd: "/other" },
+    ]) {
+      realtime.broadcast.mockClear()
+      await request(app()).put(`/api/terminal/sessions/${s.id}/agent`).send(next).expect(204)
+      expect(frames()).toBe(1)
+    }
+  })
+
   it("the shutdown sweep broadcasts no frames", async () => {
     open()
     open()

@@ -166,6 +166,20 @@ describe("session snapshot", () => {
     expect(readSnapshot()?.sessions.map((s) => s.id)).toEqual([a.id])
   })
 
+  it("an unchanged agent binding does not rewrite the snapshot", () => {
+    const a = createSession(base)
+    const agent = { kind: "claude" as const, conversationId: "conv-1", cwd: "/work" }
+    setSessionAgent(a.id, agent)
+    vi.advanceTimersByTime(250)
+    const writes = fsCalls.renames.length
+    expect(setSessionAgent(a.id, { ...agent })).toBe(true)
+    vi.advanceTimersByTime(250)
+    expect(fsCalls.renames.length).toBe(writes)
+    setSessionAgent(a.id, { ...agent, conversationId: "conv-2" })
+    vi.advanceTimersByTime(250)
+    expect(fsCalls.renames.length).toBe(writes + 1)
+  })
+
   it("snapshot is written atomically", () => {
     createSession(base)
     vi.advanceTimersByTime(250)

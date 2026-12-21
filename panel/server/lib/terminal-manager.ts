@@ -401,10 +401,21 @@ export function listSessions(): TerminalSessionMeta[] {
 /**
  * Binds (or re-binds) the agent conversation running in a session. A later
  * call replaces the earlier binding. `false` for an unknown session id.
+ * Every agent turn re-reports its binding; an unchanged one is no list
+ * change (no snapshot rewrite, no frame).
  */
 export function setSessionAgent(id: string, agent: AgentBinding): boolean {
   const session = sessions.get(id);
   if (!session) return false;
+  const current = session.agent;
+  if (
+    current &&
+    current.kind === agent.kind &&
+    current.conversationId === agent.conversationId &&
+    current.cwd === agent.cwd
+  ) {
+    return true;
+  }
   // Copied, so a caller mutating its object later cannot change the binding.
   session.agent = { kind: agent.kind, conversationId: agent.conversationId, cwd: agent.cwd };
   sessionsChanged();
