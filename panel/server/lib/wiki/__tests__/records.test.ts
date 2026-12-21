@@ -333,6 +333,48 @@ describe("applyRecordsBlocks", () => {
       expect(line.endsWith(`${links[0].label}]]`)).toBe(true);
     }
   });
+
+  it("non-markdown record or raw links as a page-relative markdown link, never a wikilink", () => {
+    writeProject("notes/log/2026-11-05_transcript.txt", "transcript\n");
+    write("sources/note-t.md", page({ type: "source", title: '"Transcript"', record: '"notes/log/2026-11-05_transcript.txt"' }));
+    write("raw/data (v2).csv", "a,b\n");
+    write("sources/data.md", page({ type: "source", title: '"Data"', created: "2026-10-01", raw: '"raw/data (v2).csv"' }));
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    const sources = ["wiki/sources/note-t.md", "wiki/sources/data.md", "wiki/sources/note-a.md"];
+    write("concepts/x.md", page({ type: "concept", sources: JSON.stringify(sources) }, "# X\n"));
+    write("entities/team/y.md", page({ type: "entity", sources: '["wiki/sources/note-t.md"]' }, "# Y\n"));
+
+    applyRecordsBlocks(wikiDir);
+
+    expect(listLines(block("concepts/x.md"))).toEqual([
+      "- 2026-11-05 — [Transcript](../../notes/log/2026-11-05_transcript.txt)",
+      "- 2026-11-03 — [[notes/2026-11-03_kickoff|Kickoff]]",
+      "- 2026-10-01 — [Data](../raw/data%20%28v2%29.csv)",
+    ]);
+    expect(listLines(block("entities/team/y.md"))).toEqual(["- 2026-11-05 — [Transcript](../../../notes/log/2026-11-05_transcript.txt)"]);
+    expect(extractWikiLinks(block("entities/team/y.md")!)).toEqual([]);
+  });
+
+  it("a complete block no longer at the end is healed: removed and appended fresh", () => {
+    noteSource("note-a", "notes/2026-11-03_kickoff.md", "Kickoff");
+    write("concepts/x.md", page({ type: "concept", title: '"X"', sources: '["wiki/sources/note-a.md"]' }, "# X\n"));
+    applyRecordsBlocks(wikiDir);
+    const fenced = `\`\`\`md\n${RECORDS_START}\n- example\n${RECORDS_END}\n\`\`\``;
+    const displaced = `${read("concepts/x.md")}\n## Later\n\nAppended after the block.\n\n${fenced}\n\nStray ${"marker"} below:\n\n${RECORDS_START}\n`;
+    write("concepts/x.md", displaced);
+
+    applyRecordsBlocks(wikiDir);
+
+    const healed = read("concepts/x.md");
+    const unfenced = healed.replace(fenced, "");
+    expect(unfenced.split(RECORDS_END)).toHaveLength(2);
+    expect(healed).toContain(fenced);
+    expect(healed).toContain(`Stray marker below:\n\n${RECORDS_START}\n`);
+    expect(healed.indexOf("## Later")).toBeLessThan(healed.lastIndexOf(RECORDS_END));
+    expect(healed.endsWith(`${RECORDS_START}\n## Records\n- 2026-11-03 — [[notes/2026-11-03_kickoff|Kickoff]]\n${RECORDS_END}\n`)).toBe(true);
+    expect(healed).not.toMatch(/\n\n\n/);
+    expect(applyRecordsBlocks(wikiDir).changed).toEqual([]);
+  });
 });
 
 describe("applyRecordsBlocks across projects", () => {
