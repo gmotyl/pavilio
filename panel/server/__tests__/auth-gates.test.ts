@@ -59,6 +59,7 @@ interface Answer {
   cookie: string;
 }
 
+const outbound = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network in this suite"));
 let server: Server;
 /** The headers of a paired device that also holds the panel token. */
 let authorized: Record<string, string>;
@@ -169,6 +170,12 @@ describe("API paths behind the auth gates", () => {
     for (const target of ["/API/auth/mobile-login", "/api/auth/Mobile-Login", "/api/auth/mobile-login/"]) {
       expect((await send("POST", target, bearer, wrong)).body, target).toContain("mobile pairing required");
     }
+  });
+
+  // Startup asks the speech server for its voices when an address is set, and the shell that runs
+  // the tests may have one.
+  it("calls no server outside", () => {
+    expect(outbound).not.toHaveBeenCalled();
   });
 
   it("keeps its state in the temporary home", () => {

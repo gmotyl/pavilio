@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { KeyVar } from "./speech/secrets.js";
 
 /**
  * The rule the shared test setup applies so every run sees one environment,
@@ -7,8 +8,26 @@ import { join } from "node:path";
  */
 export const STRIPPED_PREFIXES: readonly string[] = ["PAVILIO_", "PANEL_"];
 
-/** Read by the codex hook and setup scripts; not prefixed, so named. */
-export const STRIPPED_NAMES: readonly string[] = ["CODEX_HOME"];
+/**
+ * The speech engines' keys and server addresses. With one inherited, a suite that starts the panel
+ * would call that server. A record, so the type check asks for every new variable.
+ */
+const SPEECH_VARS: Record<KeyVar, true> = {
+  ELEVENLABS_API_KEY: true,
+  CARTESIA_API_KEY: true,
+  SPEECHIFY_API_KEY: true,
+  AZURE_SPEECH_KEY: true,
+  AZURE_SPEECH_REGION: true,
+  OPENAI_TTS_BASE_URL: true,
+  KOKORO_TTS_BASE_URL: true,
+  POCKET_TTS_BASE_URL: true,
+  POCKET_PL_TTS_BASE_URL: true,
+  POCKET_VOICE_FILES_URL: true,
+  POCKET_TTS_CLONING: true,
+};
+
+/** Not prefixed, so named. CODEX_HOME is read by the codex hook and setup scripts. */
+export const STRIPPED_NAMES: readonly string[] = ["CODEX_HOME", ...Object.keys(SPEECH_VARS)];
 
 export interface HermeticEnvPlan {
   unset: string[];
