@@ -23,7 +23,7 @@ The host is whatever machine runs the panel — a Mac, a Linux box, or a WSL2 di
 Two layers of authentication:
 
 1. **Network layer** — Tailnet membership. Only devices signed into your Tailscale account can reach `https://<your-host>.<tailnet>.ts.net`.
-2. **Application layer** — a 256-bit pairing token carried in a signed session cookie. The token rotates every time you click **Enable**. Clicking **Disable** invalidates every paired phone in one shot.
+2. **Application layer** — a 256-bit pairing token carried in a signed session cookie. The first **Enable** creates it, and it stays the same until you click **Rotate pairing token**, which invalidates every paired phone in one shot.
 
 Both layers are required. Tailnet membership alone isn't enough — a stolen phone or a compromised tailnet device would otherwise inherit panel access (and the panel exposes a shell surface: terminal sessions, file read/write, git).
 
@@ -218,7 +218,7 @@ Sign in with the **same Tailscale account** as the host. Allow the VPN profile w
 
 1. In the panel, click the **Mobile access** toggle in the left sidebar (bottom), or open the Dashboard and click the **Mobile access** button in the header.
 2. The modal opens. Flip the toggle switch to on.
-3. The panel runs `tailscale serve --bg --https=443 http://127.0.0.1:<panel-port>` and generates a fresh 256-bit pairing token.
+3. The panel runs `tailscale serve --bg --https=443 http://127.0.0.1:<panel-port>` and generates a 256-bit pairing token if there is none yet.
 4. A QR code appears containing `https://<your-host>.<tailnet>.ts.net/#mt=<token>`.
 5. Scan the QR with your phone's camera. It opens in Safari/Chrome, authenticates via the token fragment, and sets a signed `mobile_session` cookie scoped to the tailnet host. The panel loads. Paired.
 
@@ -226,7 +226,7 @@ The full URL is shown under the QR if you prefer to copy-paste instead of scan.
 
 ## Unpairing / rotating
 
-- **Disable** — Click the toggle off in the modal. This runs `tailscale serve reset` **and** rotates the pairing-token generation, which invalidates all existing phone sessions at once. Re-enabling requires a fresh QR scan on every previously-paired phone.
+- **Disable** — Click the toggle off in the modal. This runs `tailscale serve --https=<port> off` for the port that proxies to the panel, so anything else you serve with `tailscale serve` keeps working. If that port also serves other paths, only the panel's path is removed. Paired phones stay paired: after re-enabling they work again without a new scan.
 - **Rotate pairing token** (button inside the modal when on) — generates a new token and a new QR without touching `tailscale serve`. Previously-paired phones get a "Scan a fresh QR" screen on their next request.
 
 ## Troubleshooting
@@ -281,15 +281,15 @@ Another process or a previous run already registered something with `tailscale s
 
 ```bash
 tailscale serve status
-# If it's yours to reset:
-tailscale serve reset
+# If the conflicting entry is yours to remove (clears everything on port 443):
+tailscale serve --https=443 off
 ```
 
 Then click Enable again.
 
 ### Phone shows "Scan a fresh QR"
 
-The pairing token on the server has rotated since your phone last connected (you clicked Enable, Disable, or Rotate on the Mac). Open the modal on the Mac, click Enable, rescan on the phone.
+The pairing token on the server has rotated since your phone last connected (you clicked Rotate on the Mac). Open the modal on the Mac and rescan the QR on the phone.
 
 ### Can reach the host URL but the panel never loads
 
@@ -355,13 +355,16 @@ Vite's anti-DNS-rebind allowlist rejected the request — which means you are on
 
 ## Manual teardown
 
-If you want the tailnet-side proxy gone but don't care about invalidating phone sessions:
+If you want the tailnet-side proxy gone without the panel:
 
 ```bash
-tailscale serve reset
+tailscale serve status            # find the port that proxies to the panel
+tailscale serve --https=443 off   # the panel uses 443 when you enable it from the modal
 ```
 
-This only removes the HTTPS proxy. Phone sessions paired to the current generation still have valid cookies. To invalidate sessions, click **Disable** in the modal (or delete `~/.panel/mobile-auth.json` and restart the panel).
+`tailscale serve reset` also works, but it removes every address this host serves, not only the panel's.
+
+This only removes the HTTPS proxy. Phone sessions paired to the current generation still have valid cookies. To invalidate sessions, click **Rotate pairing token** in the modal (or delete `~/.panel/mobile-auth.json` and restart the panel).
 
 ## Files and state
 

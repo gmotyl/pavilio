@@ -106,10 +106,10 @@ export async function detectTailscale(
   return state;
 }
 
-async function probeTailscale(port: number): Promise<TailscaleState> {
-  const bin = await resolveBinary();
-  if (!bin) return { state: "not_installed" };
-
+/** This host's tailnet name, or the state that explains why there is none. */
+async function readSelfHost(
+  bin: string,
+): Promise<{ selfHost: string } | { failure: TailscaleState }> {
   let statusJson: any;
   try {
     const { stdout } = await run(bin, ["status", "--json"]);
@@ -138,45 +138,88 @@ async function probeTailscale(port: number): Promise<TailscaleState> {
       // are what let anyone tell the two apart afterwards.
       const detail = stderr.trim() || msg;
       return {
-        state: "error",
-        error: `tailscaled is not running on this host. Start it, then try again. (${detail})`,
-        hint: "daemon_down",
+        failure: {
+          state: "error",
+          error: `tailscaled is not running on this host. Start it, then try again. (${detail})`,
+          hint: "daemon_down",
+        },
       };
     }
-    return { state: "error", error: `tailscale status failed: ${msg}` };
+    return { failure: { state: "error", error: `tailscale status failed: ${msg}` } };
   }
 
   if (statusJson?.BackendState === "NeedsLogin" || statusJson?.BackendState === "Stopped") {
-    return { state: "not_logged_in" };
+    return { failure: { state: "not_logged_in" } };
   }
   if (statusJson?.BackendState !== "Running") {
-    return { state: "error", error: `unexpected backend state: ${statusJson?.BackendState}` };
+    return { failure: { state: "error", error: `unexpected backend state: ${statusJson?.BackendState}` } };
   }
 
   const selfHost = stripTrailingDot(statusJson?.Self?.DNSName ?? "");
   if (!selfHost) {
-    return { state: "error", error: "tailscale status missing Self.DNSName" };
+    return { failure: { state: "error", error: "tailscale status missing Self.DNSName" } };
   }
+  return { selfHost };
+}
+
+async function readServeConfig(bin: string): Promise<any> {
+  const { stdout } = await run(bin, ["serve", "status", "--json"]);
+  return stdout.trim() ? JSON.parse(stdout) : {};
+}
+
+interface PanelHandler {
+  scheme: "http" | "https";
+  servePort: string;
+  path: string;
+  /** The same served port also has handlers on other paths. */
+  sharesPort: boolean;
+}
+
+/**
+ * Every served address that proxies to this panel. Only entries under the
+ * host's current name count: `serve … off` acts on that name alone, so an entry
+ * left from before a rename could never be turned off.
+ */
+function findPanelHandlers(serveJson: any, selfHost: string, port: number): PanelHandler[] {
+  const ourProxy = `http://127.0.0.1:${port}`;
+  const found: PanelHandler[] = [];
+  for (const [hostPort, server] of Object.entries<any>(serveJson?.Web ?? {})) {
+    const colon = hostPort.lastIndexOf(":");
+    if (hostPort.slice(0, colon) !== selfHost) continue;
+    const servePort = hostPort.slice(colon + 1);
+    const handlers = server?.Handlers ?? {};
+    const paths = Object.keys(handlers);
+    for (const path of paths) {
+      if (handlers[path]?.Proxy !== ourProxy) continue;
+      found.push({
+        scheme: serveJson?.TCP?.[servePort]?.HTTP ? "http" : "https",
+        servePort,
+        path,
+        sharesPort: paths.length > 1,
+      });
+    }
+  }
+  return found;
+}
+
+async function probeTailscale(port: number): Promise<TailscaleState> {
+  const bin = await resolveBinary();
+  if (!bin) return { state: "not_installed" };
+
+  const host = await readSelfHost(bin);
+  if ("failure" in host) return host.failure;
+  const { selfHost } = host;
 
   let serveJson: any;
   try {
-    const { stdout } = await run(bin, ["serve", "status", "--json"]);
-    serveJson = stdout.trim() ? JSON.parse(stdout) : {};
+    serveJson = await readServeConfig(bin);
   } catch {
     serveJson = {};
   }
 
-  const ourProxy = `http://127.0.0.1:${port}`;
-  const web = serveJson?.Web ?? {};
-  for (const host of Object.keys(web)) {
-    const handlers = web[host]?.Handlers ?? {};
-    for (const path of Object.keys(handlers)) {
-      if (handlers[path]?.Proxy === ourProxy) {
-        return { state: "on", selfHost, url: `https://${selfHost}` };
-      }
-    }
+  if (findPanelHandlers(serveJson, selfHost, port).length > 0) {
+    return { state: "on", selfHost, url: `https://${selfHost}` };
   }
-
   return { state: "off", selfHost };
 }
 
@@ -210,13 +253,35 @@ export async function enableServe(port: number): Promise<TailscaleState> {
   return detectTailscale(port);
 }
 
+/**
+ * Stops serving this panel and nothing else: the host may serve other
+ * addresses, so `serve reset`, which drops them all, is not an option.
+ */
 export async function disableServe(port: number): Promise<TailscaleState> {
   const bin = await resolveBinary();
   if (!bin) return { state: "not_installed" };
+
+  const host = await readSelfHost(bin);
+  if ("failure" in host) return host.failure;
+
   try {
-    await run(bin, ["serve", "reset"]);
-  } catch (e) {
-    return { state: "error", error: (e as Error).message };
+    // Unlike the probe, an unreadable config is an error here: reporting `off`
+    // could leave the panel served after the user asked for it to stop.
+    const serveJson = await readServeConfig(bin);
+    for (const h of findPanelHandlers(serveJson, host.selfHost, port)) {
+      const args = ["serve", `--${h.scheme}=${h.servePort}`];
+      // Without a path, `off` clears the whole port, and with several paths on
+      // it the CLI first waits for a confirmation nobody can give here.
+      if (h.sharesPort) args.push(`--set-path=${h.path}`);
+      await run(bin, [...args, "off"]);
+    }
+  } catch (e: any) {
+    const stderr = e?.stderr ?? "";
+    const msg = (e as Error).message ?? "";
+    console.error("[tailscale] disable failed", { msg, stderr });
+    // An earlier address may already be off, so the snapshot is stale here too.
+    invalidateTailscaleCache();
+    return { state: "error", error: stderr.trim() || msg };
   }
   invalidateTailscaleCache();
   return detectTailscale(port);
