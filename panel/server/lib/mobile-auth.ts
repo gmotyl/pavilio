@@ -12,7 +12,8 @@ interface AuthState {
 
 let state: AuthState | null = null;
 
-function stateDir(): string {
+/** Directory of the mobile auth state, shared with the push state. */
+export function stateDir(): string {
   return process.env.PANEL_AUTH_STATE_DIR ?? join(homedir(), ".panel");
 }
 function stateFile(): string {

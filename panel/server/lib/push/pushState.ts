@@ -1,0 +1,112 @@
+/// <reference path="./web-push.d.ts" />
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { generateVAPIDKeys } from "web-push";
+import { z } from "zod";
+import { pushSubscriptionBody, type PushSubscriptionBody } from "../../../shared/api/push.js";
+import { getCurrentGeneration, stateDir } from "../mobile-auth.js";
+
+/**
+ * Push state: the VAPID key pair and the push subscriptions, in `push-state.json` beside the
+ * mobile auth state. Each subscription carries the pairing generation it was stored under and
+ * is dropped once that generation is over, so revoking a pairing also revokes its push.
+ *
+ * Read from disk on every call: calls are rare, and panels sharing the directory then see each
+ * other's changes. A failed write throws. Log lines never carry an endpoint or a key.
+ */
+
+const MAX_SUBSCRIPTIONS = 20;
+
+const storedSubscription = pushSubscriptionBody.extend({ generation: z.number().int() });
+type StoredSubscription = z.infer<typeof storedSubscription>;
+
+const stateSchema = z.object({
+  // Unpadded base64url of a 65-byte P-256 point and a 32-byte scalar.
+  vapid: z
+    .object({
+      publicKey: z.string().regex(/^[\w-]{87}$/),
+      privateKey: z.string().regex(/^[\w-]{43}$/),
+    })
+    .optional(),
+  subscriptions: z.array(z.unknown()),
+});
+
+interface PushState {
+  vapid?: { publicKey: string; privateKey: string };
+  subscriptions: StoredSubscription[]; // oldest first
+}
+
+function stateFile(): string {
+  return join(stateDir(), "push-state.json");
+}
+
+function readState(): PushState {
+  const file = stateFile();
+  let parsed: z.infer<typeof stateSchema>;
+  try {
+    // The mode given at creation does not cover a file restored or edited by hand.
+    if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
+    parsed = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { subscriptions: [] };
+    // The error itself stays out of the log: a JSON syntax error quotes the file, keys included.
+    console.warn(`[push] state file at ${file} is unreadable, starting fresh`);
+    const fresh: PushState = { subscriptions: [] };
+    writeState(fresh);
+    return fresh;
+  }
+
+  const subscriptions = parsed.subscriptions.flatMap((entry) => {
+    const result = storedSubscription.safeParse(entry);
+    return result.success ? [result.data] : [];
+  });
+  const state: PushState = { vapid: parsed.vapid, subscriptions };
+  const malformed = parsed.subscriptions.length - subscriptions.length;
+  if (malformed > 0) {
+    console.warn(`[push] dropped ${malformed} malformed subscription(s) from ${file}`);
+    writeState(state);
+  }
+  return state;
+}
+
+function writeState(state: PushState): void {
+  const file = stateFile();
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp`;
+  // A leftover tmp would keep its old mode; start from a fresh file.
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+/** The panel's VAPID key pair, generated and saved on the first call. */
+export function vapidKeys(): { publicKey: string; privateKey: string } {
+  const state = readState();
+  if (state.vapid) return state.vapid;
+  const vapid = generateVAPIDKeys();
+  writeState({ ...state, vapid });
+  return vapid;
+}
+
+/** Store under the current pairing generation, as the newest entry, replacing the same endpoint. */
+export function storeSubscription({ endpoint, keys }: PushSubscriptionBody): void {
+  const state = readState();
+  const others = state.subscriptions.filter((s) => s.endpoint !== endpoint);
+  const subscriptions = [...others, { endpoint, keys, generation: getCurrentGeneration() }].slice(-MAX_SUBSCRIPTIONS);
+  writeState({ ...state, subscriptions });
+}
+
+export function removeSubscription(endpoint: string): void {
+  const state = readState();
+  const subscriptions = state.subscriptions.filter((s) => s.endpoint !== endpoint);
+  if (subscriptions.length !== state.subscriptions.length) writeState({ ...state, subscriptions });
+}
+
+/** Subscriptions of the current pairing generation; the others are removed from disk. */
+export function activeSubscriptions(): PushSubscriptionBody[] {
+  const state = readState();
+  const generation = getCurrentGeneration();
+  const subscriptions = state.subscriptions.filter((s) => s.generation === generation);
+  if (subscriptions.length !== state.subscriptions.length) writeState({ ...state, subscriptions });
+  return subscriptions.map(({ endpoint, keys }) => ({ endpoint, keys }));
+}
