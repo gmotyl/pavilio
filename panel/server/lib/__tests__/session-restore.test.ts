@@ -140,10 +140,13 @@ const fallbackCwd = tmpdir()
  * `resumeCommand` cases with quotes in the path.
  */
 const QUOTE = /['\u2018\u2019\u201a\u201b]/
-const AGENT_CWD = mkdtempSync(
-  join([tmpdir(), process.cwd()].find((base) => !QUOTE.test(base)) ?? tmpdir(), "panel-agent-cwd-"),
-)
-if (QUOTE.test(AGENT_CWD)) throw new Error(`no quote-free base for the agent cwd fixture: ${AGENT_CWD}`)
+// Picked (and refused) before anything is created, so a refusal leaves no directory behind
+// without its cleanup; mkdtemp's suffix adds no quote.
+const AGENT_CWD_BASE = [tmpdir(), process.cwd()].find((base) => !QUOTE.test(base))
+if (AGENT_CWD_BASE === undefined) {
+  throw new Error(`no quote-free base for the agent cwd fixture: ${tmpdir()}, ${process.cwd()}`)
+}
+const AGENT_CWD = mkdtempSync(join(AGENT_CWD_BASE, "panel-agent-cwd-"))
 afterAll(() => rmSync(AGENT_CWD, { recursive: true, force: true }))
 
 describe("session restore", () => {
