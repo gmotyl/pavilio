@@ -99,7 +99,7 @@ For each task, in order:
 
 **Batch small neighbours.** Two or three consecutive small tasks in the same area (a store, its payload, its sender) go to **one implementer and one reviewer**: still one commit per task, and the reviewer gives a separate verdict per task. Each dispatch costs a fresh read of the plan and the code, so a round per tiny task is mostly overhead. Keep a task on its own when it is large, security-relevant, or other tasks wait for it.
 
-**Mixed verdicts in a batch:** a fix to one task changes the tree the later tasks were approved on. Keep every later task of the batch open until the fix lands, then have the reviewer check the fix and re-check those tasks against the corrected tree. Mark a task complete only on a verdict given for the current tree.
+**Mixed verdicts in a batch:** a fix to one task changes the tree the other tasks were approved on, earlier ones included. Mark no task of the batch complete until every task in it has a clean verdict. After a fix, have the reviewer check the fix and re-check every other task in the batch whose acceptance criteria it can affect, whatever its position.
 
 **Run both sides of a contract together early.** When separate tasks build the two ends of an interface (client and routes, producer and consumer), integrate their branches as soon as both exist and run one real end-to-end check then. Don't leave the first joint run to the final review.
 
