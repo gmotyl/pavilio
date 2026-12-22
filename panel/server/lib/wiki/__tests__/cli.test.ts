@@ -157,13 +157,25 @@ describe("wiki cli", () => {
       code: 0,
       json: { link: "/project/demo/wiki?file=demo%2Fwiki%2Fsources%2Fa.md" },
     });
-    expect(await cli(["panel-link", "demo/notes/2026-10-01_1000_kickoff.md"])).toMatchObject({
+    expect(await cli(["panel-link", "demo/PROJECT.md"])).toMatchObject({
       code: 0,
-      json: { link: "/view/demo/notes/2026-10-01_1000_kickoff.md" },
+      json: { link: "/view/demo/PROJECT.md" },
     });
     const missing = await cli(["panel-link"]);
     expect(missing.code).toBe(1);
-    expect(missing.stderr).toMatch(/panel-link/);
+    expect(missing.json).toEqual({ error: "expected panel-link <projects-relative path>" });
+    // The usage names every route kind the command can print.
+    const usage = missing.stderr.slice(missing.stderr.indexOf("  panel-link <path>"), missing.stderr.indexOf("  pending <p>"));
+    expect(usage).toContain("/project/<p>/<section>?file=…");
+    expect(usage).toContain("/project/<p>/wiki?file=…");
+    expect(usage).toContain("/view/…");
+  });
+
+  it("cli panel-link sends a note to its Notes tab", async () => {
+    expect(await cli(["panel-link", "demo/notes/2026-10-01_1000_kickoff.md"])).toMatchObject({
+      code: 0,
+      json: { link: "/project/demo/notes?file=demo%2Fnotes%2F2026-10-01_1000_kickoff.md" },
+    });
   });
 
   it("panel-link strips a leading projects/ for a wiki page", async () => {
@@ -173,17 +185,24 @@ describe("wiki cli", () => {
     });
   });
 
-  it("panel-link strips a leading projects/ for a non-wiki file", async () => {
+  it("panel-link strips a leading projects/ for a section file", async () => {
     expect(await cli(["panel-link", "projects/pavilio/progress/x.md"])).toMatchObject({
       code: 0,
-      json: { link: "/view/pavilio/progress/x.md" },
+      json: { link: "/project/pavilio/progress?file=pavilio%2Fprogress%2Fx.md" },
+    });
+  });
+
+  it("panel-link links an archived project file to the project tab", async () => {
+    expect(await cli(["panel-link", "projects/archived/my-app/notes/x.md"])).toMatchObject({
+      code: 0,
+      json: { link: "/project/my-app/notes?file=archived%2Fmy-app%2Fnotes%2Fx.md" },
     });
   });
 
   it("panel-link leaves projects/ mid-path untouched", async () => {
     expect(await cli(["panel-link", "pavilio/notes/projects/x.md"])).toMatchObject({
       code: 0,
-      json: { link: "/view/pavilio/notes/projects/x.md" },
+      json: { link: "/project/pavilio/notes?file=pavilio%2Fnotes%2Fprojects%2Fx.md" },
     });
   });
 
@@ -194,7 +213,7 @@ describe("wiki cli", () => {
     });
     expect(await cli(["panel-link", "pavilio/progress/x.md"])).toMatchObject({
       code: 0,
-      json: { link: "/view/pavilio/progress/x.md" },
+      json: { link: "/project/pavilio/progress?file=pavilio%2Fprogress%2Fx.md" },
     });
   });
 

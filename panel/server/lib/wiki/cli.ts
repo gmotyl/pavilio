@@ -18,7 +18,7 @@ import { lintWiki } from "./lint";
 import { releaseLock, takeLock } from "./lock";
 import { countMentions } from "./mentions";
 import { projectKind } from "../projects/kind";
-import { panelLink } from "./panel-link";
+import { projectFileLink } from "./panel-link";
 import { walkWikiPages } from "./pages";
 import { resolveProject, type FetchLike } from "./project";
 import { oneLine, saveAtlassian } from "./save-atlassian";
@@ -43,9 +43,10 @@ const USAGE = `usage: scripts/wiki <command> [args]
 
   project [--name <p>] [--cwd <dir>]        {project, via, kind} | exit 2 {ask, reason}
                                             kind: project | research | knowledge
-  panel-link <path>                         {link}: panel route (/project/<p>/wiki?file=… or
-                                            /view/…) for a projects-relative path, no host;
-                                            a leading projects/ is stripped
+  panel-link <path>                         {link}: panel route for a projects-relative path, no host:
+                                            /project/<p>/<section>?file=… (notes, memo, progress,
+                                            qa, mockups; archived/<p>/ too), /project/<p>/wiki?file=…
+                                            or /view/… for the rest; a leading projects/ is stripped
   pending <p> [--only <path>]...            {pending: [{path, hash, status}]}; --only repeats
           [--rewrite]                       --rewrite also returns ledgered unchanged --only
                                             paths (status changed) to re-ingest them; needs
@@ -270,8 +271,8 @@ async function dispatch(command: string, args: string[], deps: CliDeps, workspac
     case "panel-link": {
       const [path] = only(parsed, 1, "panel-link <projects-relative path>");
       // Agents often hold workspace-relative paths (`projects/<p>/…`); strip that prefix here
-      // only — the shared panelLink also serves the renderer's wikilinks and stays as is.
-      return ok({ link: panelLink(path.replace(/^projects\//, "")) });
+      // only — the link builders take projectsDir-relative paths.
+      return ok({ link: projectFileLink(path.replace(/^projects\//, "")) });
     }
     case "pending": {
       const [p] = only(parsed, 1, "pending <p> [--only <path>]... [--rewrite]", ["only", "rewrite"]);
