@@ -35,9 +35,9 @@ You need PhoneBox running on your computer, with the phone already connected to 
 2. In PhoneBox, open **Webhooks** and press **Copy key**. In the panel, open
    **Settings → PhoneBox**, paste it into **Webhook key** and press **Save**.
 3. Leave **Address** empty to use the detected one, shown in grey, or enter the
-   address of the computer that runs PhoneBox. Press **Test**: a test banner
-   appears on the phone. The first test also makes the panel trust PhoneBox's
-   certificate.
+   address of the computer that runs PhoneBox. Before the first test, check that the
+   grey address is that computer: the test trusts the certificate it finds there and
+   sends the key. Press **Test**: a test banner appears on the phone.
 4. Press **Copy widget code**. In PhoneBox, add a **Custom HTML** widget to a
    page, paste the code into it and save.
 5. Tick **Send session states and banners**. The tiles appear on the phone.

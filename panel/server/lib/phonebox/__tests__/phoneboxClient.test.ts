@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createTcpServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ vi.mock("../../lan", async (importOriginal) => {
 
 import { selfSigned } from "../../__tests__/selfSigned";
 import { resetWslGatewayCache } from "../../lan";
-import { PhoneBoxError, postToPhoneBox, trustPresentedCertificate } from "../phoneboxClient";
+import { PhoneBoxError, postToPhoneBox, readPresentedPin } from "../phoneboxClient";
 import { readPhoneBoxState, writePhoneBoxKey, writePhoneBoxPin } from "../phoneboxState";
 
 const KEY = "webhook-key-1";
@@ -250,23 +250,20 @@ describe("sending to PhoneBox", () => {
   });
 });
 
-describe("trusting a certificate", () => {
-  it("stores the presented one without sending anything, and keeps the key", async () => {
+describe("reading the presented certificate", () => {
+  it("returns its pin without sending or storing anything", async () => {
     store(other.pin);
     const { target, seen, closed } = await phoneBox();
 
-    await trustPresentedCertificate(target);
+    expect(await readPresentedPin(target)).toBe(certificate.pin);
 
     await closed();
     expect(seen).toEqual({ bytes: "", connections: 1 });
-    expect(readPhoneBoxState()).toEqual({ key: KEY, pin: certificate.pin });
+    expect(readPhoneBoxState()).toEqual({ key: KEY, pin: other.pin });
   });
 
-  it("keeps the old pin when nobody answers", async () => {
-    store();
-    const before = readFileSync(join(dir, "phonebox.json"), "utf8");
+  it("is unreachable when nobody answers", async () => {
     const plain = await listen(createTcpServer((socket) => socket.destroy()));
-    expect((await failure(trustPresentedCertificate(plain))).code).toBe("unreachable");
-    expect(readFileSync(join(dir, "phonebox.json"), "utf8")).toBe(before);
+    expect((await failure(readPresentedPin(plain))).code).toBe("unreachable");
   });
 });

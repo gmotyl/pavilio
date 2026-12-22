@@ -224,8 +224,79 @@ describe("PhoneBoxSection", () => {
   it("keeps offering it after an action that does not touch the certificate", async () => {
     await open({ lastError: { code: "untrusted-certificate", message: "not trusted" } });
     fireEvent.click(button("Copy widget code"));
-    await waitFor(() => expect(statusLine()).toBe("Widget code copied"));
+    await waitFor(() => expect(statusLine()).toMatch(/^Widget code copied.*new certificate/));
     expect(button("Trust the new certificate")).toBeTruthy();
+  });
+
+  const error = (code: PhoneBoxFailureCode) => ({ lastError: { code, message: code } });
+  const never = () => new Promise<Response>(() => {});
+
+  it("shows an error that a saved key does not answer beside the confirmation", async () => {
+    const user = userEvent.setup();
+    await open(error("unreachable"));
+    await user.type(field("Webhook key"), `${KEY}{Enter}`);
+    await waitFor(() => expect(statusLine()).toMatch(/^Key saved.*Start PhoneBox/));
+  });
+
+  it.each([
+    ["Test", "unreachable", "Test notification sent"],
+    ["Test", "bad-response", "Test notification sent"],
+    ["Trust the new certificate", "untrusted-certificate", "The new certificate is trusted"],
+    ["Save key", "refused", "Key saved"],
+  ] as const)("%s shows no outdated %s beside its success, before the new status is there", async (name, code, text) => {
+    const user = userEvent.setup();
+    const server = await open(error(code));
+    server.on["/api/phonebox/status"] = never;
+    await user.type(field("Webhook key"), KEY);
+    await user.click(button(name));
+    await waitFor(() => expect(statusLine()).toBe(text));
+  });
+
+  it("shows an error about the key beside a trusted certificate", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = await open(error("untrusted-certificate"));
+    server.on["/api/phonebox/trust"] = () => {
+      server.status = { ...server.status, ...error("refused") };
+      return ok();
+    };
+    fireEvent.click(button("Trust the new certificate"));
+    await waitFor(() => expect(statusLine()).toMatch(/^The new certificate is trusted.*refused the key/));
+  });
+
+  it("goes on when the status is not answered after an action", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = await open({ hasKey: true });
+    let late: (res: Response) => void = () => {};
+    server.on["/api/phonebox/status"] = () => new Promise((resolve) => (late = resolve));
+    fireEvent.click(button("Test"));
+    await waitFor(() => expect(statusLine()).toBe("Test notification sent"));
+    expect(button("Test").disabled).toBe(false);
+
+    // The next poll brings what the test itself changed, which is no reason to drop its outcome.
+    delete server.on["/api/phonebox/status"];
+    const before = server.status;
+    server.status = { ...before, lastSuccessAt: Date.now() };
+    await act(() => vi.advanceTimersByTimeAsync(STATUS_POLL_MS));
+    await waitFor(() => expect(screen.getByText(/^Last sent/)).toBeTruthy());
+    expect(statusLine()).toBe("Test notification sent");
+
+    await act(async () => late(Response.json(before)));
+    expect(screen.getByText(/^Last sent/)).toBeTruthy();
+
+    server.status = { ...server.status, ...error("unreachable") };
+    await act(() => vi.advanceTimersByTimeAsync(STATUS_POLL_MS));
+    await waitFor(() => expect(statusLine()).toMatch(/^PhoneBox cannot be reached/));
+  });
+
+  it("keeps a key typed while the one before it is saved", async () => {
+    const user = userEvent.setup();
+    let answer: (res: Response) => void = () => {};
+    await open({}, { "/api/phonebox/key": () => new Promise((resolve) => (answer = resolve)) });
+    await user.type(field("Webhook key"), `${KEY}{Enter}`);
+    await user.type(field("Webhook key"), "2");
+    await act(async () => answer(ok()));
+    await waitFor(() => expect(statusLine()).toBe("Key saved"));
+    expect(field("Webhook key").value).toBe(`${KEY}2`);
   });
 
   it("ignores a status answer older than the one shown", async () => {

@@ -36,7 +36,10 @@ export interface PhoneBoxStatus {
 
 export interface PhoneBoxBridge {
   settingsChanged(): void;
-  /** Send the current feed and a test banner, also while off. Rejects with the send error. */
+  /**
+   * Send the current feed and a test banner, also while off. Rejects with the send error, or when
+   * the settings changed between the two.
+   */
   test(): Promise<void>;
   status(): PhoneBoxStatus;
   stop(): void;
@@ -58,7 +61,8 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
   let sending = false;
   let pause: NodeJS.Timeout | null = null; // no feed before it ends
   let heartbeat: NodeJS.Timeout | null = null;
-  let tests: { resolve(): void; reject(err: unknown): void }[] = []; // wait for the next feed
+  // Wait for the next feed, and get the settings version it was sent with.
+  let tests: { resolve(version: number): void; reject(err: unknown): void }[] = [];
 
   /** `version` is the settings version that the failed work began with. */
   const fail = (what: string, err: unknown, version = settingsVersion) => {
@@ -116,6 +120,7 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
     due = false;
     const waiting = tests;
     tests = [];
+    const version = settingsVersion;
     let feed;
     try {
       feed = buildFeed({
@@ -127,7 +132,7 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
     } catch (err) {
       fail("reading the sessions", err);
       // A test asks about PhoneBox, and its banner can still answer that.
-      for (const test of waiting) test.resolve();
+      for (const test of waiting) test.resolve(version);
       return;
     }
     const content = JSON.stringify({ ...feed, sentAt: 0 });
@@ -138,7 +143,7 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
     if (settings.enabled) startHeartbeat();
     send(FEED_PATH, feed)
       .then(
-        () => waiting.forEach((test) => test.resolve()),
+        () => waiting.forEach((test) => test.resolve(version)),
         (err: unknown) => {
           lastFeed = null;
           waiting.forEach((test) => test.reject(err));
@@ -221,11 +226,13 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
         if (stopped) throw new Error("The PhoneBox bridge has stopped");
       };
       assertRunning();
-      await new Promise<void>((resolve, reject) => {
+      const version = await new Promise<number>((resolve, reject) => {
         tests.push({ resolve, reject });
         requestFeed(true);
       });
       assertRunning();
+      // The banner would go to a PhoneBox that did not get this feed.
+      if (version !== settingsVersion) throw new Error("The settings changed during the test. Try again.");
       await send(NOTIFY_PATH, { title: "Pavilio", text: "Test notification", level: "ok" });
     },
     status: () => ({ lastSuccessAt, lastError }),

@@ -21,12 +21,12 @@ vi.mock("../../lib/phonebox/windowsHost.js", () => ({
 }));
 // Only the network is replaced: what is presented, and what a POST answers.
 const phone = vi.hoisted(() => ({
-  trust: vi.fn<(target: { host: string }) => Promise<void>>(),
+  pin: vi.fn<(target: { host: string }) => Promise<string>>(),
   post: vi.fn<(target: { host: string }, path: string, body: unknown) => Promise<void>>(),
 }));
 vi.mock("../../lib/phonebox/phoneboxClient.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/phonebox/phoneboxClient")>()),
-  trustPresentedCertificate: phone.trust,
+  readPresentedPin: phone.pin,
   postToPhoneBox: phone.post,
 }));
 
@@ -56,7 +56,7 @@ beforeEach(() => {
   for (const level of ["log", "info", "warn", "error", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args) => void logged.push(args.map(String).join(" ")));
   }
-  phone.trust.mockReset().mockImplementation(async () => writePhoneBoxPin(NEW_PIN));
+  phone.pin.mockReset().mockImplementation(async () => NEW_PIN);
   // As the real client: nothing is sent without a key and a pin.
   phone.post.mockReset().mockImplementation(async () => {
     const { key, pin } = readPhoneBoxState();
@@ -151,9 +151,9 @@ describe("/api/phonebox", () => {
     writePhoneBoxKey(KEY);
 
     expect((await post("test")).status).toBe(204);
-    expect(phone.trust.mock.calls).toEqual([[{ host: "192.0.2.7" }]]);
+    expect(phone.pin.mock.calls).toEqual([[{ host: "192.0.2.7" }]]);
     expect(readPhoneBoxState().pin).toBe(NEW_PIN);
-    expect(phone.trust.mock.invocationCallOrder[0]).toBeLessThan(phone.post.mock.invocationCallOrder[0]);
+    expect(phone.pin.mock.invocationCallOrder[0]).toBeLessThan(phone.post.mock.invocationCallOrder[0]);
     expect(sentPaths()).toEqual(["/api/push/pavilio", "/api/notify"]);
     expect(await status()).toMatchObject({ hasPin: true, lastSuccessAt: expect.any(Number), lastError: null });
   });
@@ -162,7 +162,7 @@ describe("/api/phonebox", () => {
     writePhoneBoxKey(KEY);
     writePhoneBoxPin(PIN);
     expect((await post("test")).status).toBe(204);
-    expect(phone.trust).not.toHaveBeenCalled();
+    expect(phone.pin).not.toHaveBeenCalled();
     expect(readPhoneBoxState().pin).toBe(PIN);
   });
 
@@ -170,12 +170,12 @@ describe("/api/phonebox", () => {
     const res = await post("test");
     expect(res.status).toBe(502);
     expect(res.body).toEqual({ code: "no-key", error: "No usable PhoneBox key is stored" });
-    expect(phone.trust).not.toHaveBeenCalled();
+    expect(phone.pin).not.toHaveBeenCalled();
   });
 
   it("test reports the reason on failure", async () => {
     writePhoneBoxKey(KEY);
-    phone.trust.mockRejectedValueOnce(new PhoneBoxError("unreachable", "PhoneBox cannot be reached (ECONNREFUSED)"));
+    phone.pin.mockRejectedValueOnce(new PhoneBoxError("unreachable", "PhoneBox cannot be reached (ECONNREFUSED)"));
     let res = await post("test");
     expect(res.status).toBe(502);
     expect(res.body).toEqual({ code: "unreachable", error: "PhoneBox cannot be reached (ECONNREFUSED)" });
@@ -190,7 +190,7 @@ describe("/api/phonebox", () => {
 
   it("gives a failure of the panel a code of its own", async () => {
     writePhoneBoxKey(KEY);
-    phone.trust.mockRejectedValueOnce(Object.assign(new Error("EACCES: open '/private/file'"), { code: "EACCES" }));
+    phone.pin.mockRejectedValueOnce(Object.assign(new Error("EACCES: open '/private/file'"), { code: "EACCES" }));
     let res = await post("test");
     expect(res.status).toBe(502);
     expect(res.body).toEqual({ code: "internal", error: expect.stringContaining("EACCES") });
@@ -248,6 +248,36 @@ describe("/api/phonebox", () => {
     expect((await post("test")).status).toBe(204);
   });
 
+  it("a first test keeps a certificate that was trusted while it read its own", async () => {
+    writePhoneBoxKey(KEY);
+    phone.pin.mockImplementationOnce(async () => {
+      expect((await post("trust")).status).toBe(204);
+      return PIN;
+    });
+    expect((await post("test")).status).toBe(204);
+    expect(readPhoneBoxState().pin).toBe(NEW_PIN);
+  });
+
+  it.each([
+    ["test", undefined],
+    ["trust", PIN],
+  ])("%s stores no certificate when the address changed meanwhile", async (path, stored) => {
+    writePhoneBoxKey(KEY);
+    if (stored) writePhoneBoxPin(stored);
+    phone.pin.mockImplementationOnce(async () => {
+      patchPreferences({ phonebox: { enabled: false, host: "192.0.2.8" } });
+      return NEW_PIN;
+    });
+    const res = await post(path);
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({
+      code: "internal",
+      error: "The address changed while the certificate was read. Try again.",
+    });
+    expect(readPhoneBoxState().pin).toBe(stored);
+    expect(phone.post).not.toHaveBeenCalled();
+  });
+
   it("trust keeps an error about the key", async () => {
     writePhoneBoxKey(KEY);
     writePhoneBoxPin(PIN);
@@ -271,14 +301,14 @@ describe("/api/phonebox", () => {
       expect(res.body).toEqual({ error: expect.any(String) });
       expect(res.headers).not.toHaveProperty("access-control-allow-origin");
     }
-    expect(phone.trust).not.toHaveBeenCalled();
+    expect(phone.pin).not.toHaveBeenCalled();
     expect(phone.post).not.toHaveBeenCalled();
     expect(readPhoneBoxState().pin).toBeUndefined();
   });
 
   it("trust keeps the pin when no certificate can be read", async () => {
     writePhoneBoxPin(PIN);
-    phone.trust.mockRejectedValueOnce(new PhoneBoxError("unreachable", "PhoneBox cannot be reached (ECONNREFUSED)"));
+    phone.pin.mockRejectedValueOnce(new PhoneBoxError("unreachable", "PhoneBox cannot be reached (ECONNREFUSED)"));
     const res = await post("trust");
     expect(res.status).toBe(502);
     expect(res.body.code).toBe("unreachable");

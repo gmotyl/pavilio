@@ -534,6 +534,49 @@ describe("PhoneBox bridge: test", () => {
     expect(bridge!.status().lastError).toBeNull();
   });
 
+  it.each([
+    ["off", false],
+    ["on", true],
+  ])("rejects without a banner when the settings change during its feed (bridge %s)", async (_, enabled) => {
+    const h = harness({ enabled });
+    h.start();
+    await pass(2_000);
+    const before = h.sent.length;
+    const slow = held();
+    h.answer.mockReturnValueOnce(slow.promise);
+    const done = expect(bridge!.test()).rejects.toThrow("The settings changed during the test. Try again.");
+    await pass(0);
+    expect(h.sent).toHaveLength(before + 1);
+    h.set({ host: "192.0.2.2" });
+    slow.resolve();
+    await done;
+    await pass(2_000);
+    expect(h.banners()).toEqual([]);
+    expect(bridge!.status().lastError).toBeNull();
+    // The next one uses the new address for both.
+    const again = bridge!.test();
+    await pass(1_000);
+    await again;
+    expect(h.sent.slice(-2).map((s) => [s.path, s.host])).toEqual([
+      [FEED, "192.0.2.2"],
+      [NOTIFY, "192.0.2.2"],
+    ]);
+  });
+
+  it("passes when the settings change before its feed is sent", async () => {
+    const h = harness({ enabled: false });
+    h.start();
+    h.set({});
+    const done = bridge!.test();
+    h.set({ host: "192.0.2.2" });
+    await pass(0);
+    await done;
+    expect(h.sent.map((s) => [s.path, s.host])).toEqual([
+      [FEED, "192.0.2.2"],
+      [NOTIFY, "192.0.2.2"],
+    ]);
+  });
+
   it("waits for a feed on its way, then sends its own", async () => {
     const h = harness();
     const slow = held();

@@ -31,6 +31,14 @@ const RUNNING: Record<Action, string> = {
   copy: "Copying…",
 };
 
+/** The bridge's errors that a success of the action answers, as the server sees it too. */
+const ANSWERS: Record<Action, (code: PhoneBoxFailureCode) => boolean> = {
+  key: (code) => code === "no-key" || code === "refused",
+  test: () => true,
+  trust: (code) => code === "no-pin" || code === "untrusted-certificate" || code === "unreachable",
+  copy: () => false,
+};
+
 interface Problem {
   code?: PhoneBoxFailureCode;
   text: string;
@@ -75,7 +83,9 @@ export function PhoneBoxSection() {
   const busy = useRef(false);
   const lastAsked = useRef(0);
   const lastReport = useRef("");
-  const refresh = useCallback(async (afterAction = false) => {
+  /** The next status is the first since an action ended, so what is new in it may be the action's own doing. */
+  const afterAction = useRef(false);
+  const refresh = useCallback(async () => {
     const asked = ++lastAsked.current;
     let next: PhoneBoxStatusResponse;
     try {
@@ -86,7 +96,8 @@ export function PhoneBoxSection() {
     }
     if (asked !== lastAsked.current) return;
     const report = JSON.stringify([next.lastSuccessAt, next.lastError]);
-    if (!afterAction && report !== lastReport.current) setOutcome(null);
+    if (!afterAction.current && report !== lastReport.current) setOutcome(null);
+    afterAction.current = false;
     lastReport.current = report;
     setStatus(next);
     setUnavailable(false);
@@ -114,12 +125,15 @@ export function PhoneBoxSection() {
     try {
       const done = await action();
       setOutcome({ done });
+      // Now, not with the next status, which may take a while.
+      setStatus((prev) => (prev?.lastError && ANSWERS[name](prev.lastError.code) ? { ...prev, lastError: null } : prev));
     } catch (err) {
       setOutcome({ problem: problemFrom(err) });
     }
-    await refresh(true);
     busy.current = false;
     setRunning(null);
+    afterAction.current = true;
+    void refresh();
   };
 
   /** The server reads the address from the preference, which may still be on its way there. */
@@ -131,7 +145,7 @@ export function PhoneBoxSection() {
   const saveKey = () =>
     run("key", async () => {
       await phoneboxApi.saveKey(key);
-      setKey("");
+      setKey((draft) => (draft === key ? "" : draft)); // another one may have been typed meanwhile
       return "Key saved";
     });
   const removeKey = () =>
@@ -158,9 +172,9 @@ export function PhoneBoxSection() {
     });
 
   let problem: Problem | null = null;
-  if (outcome) problem = "problem" in outcome ? outcome.problem : null;
+  if (outcome && "problem" in outcome) problem = outcome.problem;
   else if (status?.lastError) problem = problemOf(status.lastError.code, status.lastError.message);
-  else if (unavailable && !status) problem = { text: "The panel did not report the PhoneBox status." };
+  else if (!outcome && unavailable && !status) problem = { text: "The panel did not report the PhoneBox status." };
   const untrusted =
     problem?.code === "untrusted-certificate" || status?.lastError?.code === "untrusted-certificate";
 
@@ -267,17 +281,22 @@ export function PhoneBoxSection() {
         <div role="status" data-testid="phonebox-status" className="text-xs">
           {running ? (
             <p className="mt-2 text-(--text-muted)">{RUNNING[running]}</p>
-          ) : problem ? (
-            <p className="flex items-start gap-1 mt-2 text-(--red)">
-              <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0" />
-              <span>{problem.text}</span>
-            </p>
-          ) : outcome && "done" in outcome ? (
-            <p className="flex items-center gap-1 mt-2 text-(--text-muted)">
-              <Check size={12} aria-hidden />
-              <span>{outcome.done}</span>
-            </p>
-          ) : null}
+          ) : (
+            <>
+              {outcome && "done" in outcome && (
+                <p className="flex items-center gap-1 mt-2 text-(--text-muted)">
+                  <Check size={12} aria-hidden />
+                  <span>{outcome.done}</span>
+                </p>
+              )}
+              {problem && (
+                <p className="flex items-start gap-1 mt-2 text-(--red)">
+                  <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0" />
+                  <span>{problem.text}</span>
+                </p>
+              )}
+            </>
+          )}
         </div>
         {untrusted && (
           <button

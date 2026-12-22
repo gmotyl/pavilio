@@ -11,8 +11,8 @@ import {
 } from "../../shared/api/phonebox.js";
 import { parseBody } from "../lib/api/parse-body.js";
 import { getPhoneBoxBridge } from "../lib/phonebox/instance.js";
-import { PhoneBoxError, trustPresentedCertificate } from "../lib/phonebox/phoneboxClient.js";
-import { phoneBoxKeySchema, readPhoneBoxState, writePhoneBoxKey } from "../lib/phonebox/phoneboxState.js";
+import { PhoneBoxError, readPresentedPin } from "../lib/phonebox/phoneboxClient.js";
+import { phoneBoxKeySchema, readPhoneBoxState, writePhoneBoxKey, writePhoneBoxPin } from "../lib/phonebox/phoneboxState.js";
 import { detectedHost } from "../lib/phonebox/windowsHost.js";
 import { getPreferences } from "../lib/preferences-store.js";
 
@@ -70,7 +70,19 @@ const requireJson: RequestHandler = (req, res, next) => {
   res.status(415).json({ error: "content type must be application/json" });
 };
 
-const trust = () => trustPresentedCertificate({ host: normalisePhoneBox(getPreferences().phonebox).host });
+const configuredHost = () => normalisePhoneBox(getPreferences().phonebox).host;
+
+/**
+ * Trust the certificate PhoneBox presents now. Reading it takes a while, so what may have changed
+ * meanwhile is checked right before the write. `firstUse` keeps a certificate trusted by then.
+ */
+async function trust({ firstUse = false } = {}): Promise<void> {
+  const host = configuredHost();
+  const pin = await readPresentedPin({ host });
+  if (configuredHost() !== host) throw new Error("The address changed while the certificate was read. Try again.");
+  if (firstUse && readPhoneBoxState().pin !== undefined) return;
+  writePhoneBoxPin(pin);
+}
 
 router.get("/status", (_req, res: Res<PhoneBoxStatusResponse>) => {
   const { key, pin } = readPhoneBoxState();
@@ -108,7 +120,7 @@ router.post("/test", requireJson, async (_req, res: Res<PhoneBoxFailure>) => {
     if (!bridge) throw new Error("The PhoneBox bridge is not running");
     const { key, pin } = readPhoneBoxState();
     // Without a key there is nothing to test yet, and the bridge says so.
-    if (key !== undefined && pin === undefined) await trust();
+    if (key !== undefined && pin === undefined) await trust({ firstUse: true });
     await bridge.test();
     res.status(204).end();
   } catch (err) {

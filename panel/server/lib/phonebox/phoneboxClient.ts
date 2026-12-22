@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { connect, type TLSSocket } from "node:tls";
 import type { PhoneBoxFailureCode } from "../../../shared/api/phonebox.js";
-import { readPhoneBoxState, writePhoneBoxPin } from "./phoneboxState.js";
+import { readPhoneBoxState } from "./phoneboxState.js";
 import { detectedHost, forgetDetectedHost } from "./windowsHost.js";
 
 const PORT = 8766;
@@ -142,9 +142,9 @@ export async function postToPhoneBox(target: PhoneBoxTarget, path: string, body:
   }
 }
 
-/** Store the certificate now presented as the trusted one. Sends nothing. */
-export async function trustPresentedCertificate(target: PhoneBoxTarget): Promise<void> {
+/** The pin of the certificate now presented, for the caller to trust. Sends and stores nothing. */
+export async function readPresentedPin(target: PhoneBoxTarget): Promise<string> {
   const pin = await withConnection(addressOf(target), presentedPin);
   if (pin === undefined) throw new PhoneBoxError("bad-response", "PhoneBox presented no certificate");
-  writePhoneBoxPin(pin);
+  return pin;
 }

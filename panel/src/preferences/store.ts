@@ -65,6 +65,9 @@ export const PREFERENCE_PATCH_DEBOUNCE_MS = 200;
 /** How long `preferenceSaved` waits for the server's answers. */
 export const PREFERENCE_SAVED_TIMEOUT_MS = 10_000;
 
+/** How long one PATCH may take. After that it counts as failed, like one the network lost. */
+const PATCH_TIMEOUT_MS = 10_000;
+
 const PATCH_URL = "/api/preferences";
 const SCRIPT_URL = "/api/preferences.js";
 
@@ -115,8 +118,13 @@ const inFlightKeys = new Set<string>();
 let ackClock = 0;
 const ackedAt = new Map<string, number>();
 let patchTimer: ReturnType<typeof setTimeout> | null = null;
-/** Resolves once every PATCH sent so far has been answered or has failed. */
-let patchesAnswered: Promise<void> = Promise.resolve();
+/** The PATCHes on their way. Each resolves once it has been answered or has failed. */
+const patchesOnTheWay = new Set<Promise<void>>();
+/**
+ * Keys last sent while another PATCH was on its way. The server may have applied the two in either
+ * order, so an ack does not tell which value it holds. Only `preferenceSaved` asks.
+ */
+const overlappedKeys = new Set<string>();
 let channelUnsubscribe: (() => void) | null = null;
 
 /**
@@ -477,7 +485,11 @@ function flushPatch(): void {
 
   const keys = [...pendingKeys];
   pendingKeys.clear();
-  for (const key of keys) inFlightKeys.add(key);
+  for (const key of keys) {
+    inFlightKeys.add(key);
+    if (patchesOnTheWay.size > 0) overlappedKeys.add(key);
+    else overlappedKeys.delete(key);
+  }
 
   // The body is read off the document NOW rather than accumulated as the writes
   // came in. That is what makes the retry below safe: a key re-sent after a
@@ -487,10 +499,16 @@ function flushPatch(): void {
   const body: Record<string, unknown> = {};
   for (const key of keys) body[key] = key in doc ? doc[key] : null;
 
+  const limit = new AbortController();
+  const limitTimer = setTimeout(
+    () => limit.abort(new Error(`no answer in ${PATCH_TIMEOUT_MS / 1000} s`)),
+    PATCH_TIMEOUT_MS,
+  );
   const answered = fetch(PATCH_URL, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: limit.signal,
   })
     .then(async (res) => {
       // A refusal that names its keys is partial: the server applied the rest.
@@ -521,28 +539,48 @@ function flushPatch(): void {
         pendingKeys.add(key);
       }
       console.warn("[preferences] patch failed; keeping the local value:", err);
+    })
+    .finally(() => {
+      clearTimeout(limitTimer);
+      patchesOnTheWay.delete(answered);
     });
-  patchesAnswered = patchesAnswered.then(() => answered);
+  patchesOnTheWay.add(answered);
 }
 
 /**
- * Send what is waiting now, and tell once the server has answered whether it holds `def`'s value.
- * For a request that makes the server act on a preference written just before it. `false` also when
- * an answer takes too long, and when this page has no document, so that its writes are dropped.
+ * Send what is waiting, and tell once the server has answered whether it holds `def`'s value. For
+ * a request that makes the server act on a preference written just before it. `false` also when an
+ * answer takes too long, and when this page has no document, so that its writes are dropped.
+ *
+ * It sends only when no other PATCH is on its way, so that an older value cannot be applied last.
  */
 export async function preferenceSaved<T>(def: PreferenceDef<T>, scopeArg?: string): Promise<boolean> {
   if (!portableDoc()) return false;
-  if (patchTimer) clearTimeout(patchTimer);
-  flushPatch();
+  const key = storageKey(def, scopeArg);
+  let expired = false;
   let limit: ReturnType<typeof setTimeout> | undefined;
-  const answered = await Promise.race([
-    patchesAnswered.then(() => true),
+
+  const sendAlone = async (): Promise<boolean> => {
+    // A loop: ordinary writes do not wait, so more may leave meanwhile.
+    while (patchesOnTheWay.size > 0) await Promise.all(patchesOnTheWay);
+    if (expired) return false;
+    if (overlappedKeys.has(key)) pendingKeys.add(key);
+    if (patchTimer) clearTimeout(patchTimer);
+    flushPatch();
+    await Promise.all(patchesOnTheWay);
+    return !pendingKeys.has(key) && !overlappedKeys.has(key);
+  };
+  const saved = await Promise.race([
+    sendAlone(),
     new Promise<false>((resolve) => {
-      limit = setTimeout(() => resolve(false), PREFERENCE_SAVED_TIMEOUT_MS);
+      limit = setTimeout(() => {
+        expired = true;
+        resolve(false);
+      }, PREFERENCE_SAVED_TIMEOUT_MS);
     }),
   ]);
   clearTimeout(limit);
-  return answered && !pendingKeys.has(storageKey(def, scopeArg));
+  return saved;
 }
 
 /**
@@ -657,7 +695,8 @@ export function __resetPreferenceStoreForTests(): void {
   refreshGeneration += 1;
   if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
-  patchesAnswered = Promise.resolve();
+  patchesOnTheWay.clear();
+  overlappedKeys.clear();
   channelUnsubscribe?.();
   channelUnsubscribe = null;
 }

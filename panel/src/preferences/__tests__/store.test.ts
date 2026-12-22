@@ -623,22 +623,149 @@ describe("preferenceSaved", () => {
     expect(await preferenceSaved(portableWidth)).toBe(false);
   });
 
+  /** A server that applies and answers each PATCH when told to, in any order. */
+  function heldServer() {
+    const doc: Record<string, unknown> = {};
+    const sent: { body: Record<string, unknown>; answer: () => Promise<void> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            sent.push({
+              body,
+              answer: async () => {
+                Object.assign(doc, body);
+                resolve(new Response("{}"));
+                await new Promise((done) => setTimeout(done, 0));
+              },
+            });
+          }),
+      ),
+    );
+    return { doc, sent };
+  }
+  const afterDebounce = () => new Promise((resolve) => setTimeout(resolve, PREFERENCE_PATCH_DEBOUNCE_MS + 60));
+
   it("waits for every write on its way, not only the newest", async () => {
-    const answers: ((res: Response) => void)[] = [];
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve))));
+    const { sent } = heldServer();
     writePreference(portableWidth, 300);
-    void preferenceSaved(portableWidth);
+    await afterDebounce();
     writePreference(portableFlag, false);
+    await afterDebounce();
+    expect(sent).toHaveLength(2);
     const settled = vi.fn();
     const saved = preferenceSaved(portableWidth).then(settled);
-    expect(answers).toHaveLength(2);
 
-    answers[1](new Response("{}"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await sent[1].answer();
     expect(settled).not.toHaveBeenCalled();
-    answers[0](new Response("{}"));
+    await sent[0].answer();
     await saved;
     expect(settled).toHaveBeenCalledWith(true);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("sends its own write only after the ones already sent were answered", async () => {
+    const { doc, sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await afterDebounce();
+    writePreference(portableWidth, 400);
+    const saved = preferenceSaved(portableWidth);
+    expect(sent).toHaveLength(1);
+    await sent[0].answer();
+    expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.width": 400 }]);
+    await sent[1].answer();
+    expect(await saved).toBe(true);
+    expect(doc).toEqual({ "test.width": 400 });
+  });
+
+  it.each([
+    ["before it was asked", true],
+    ["while it waits", false],
+  ])("sends the value again when two ordinary writes of it overlapped %s", async (_, overlapFirst) => {
+    const { doc, sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await afterDebounce();
+    writePreference(portableWidth, 400);
+    if (overlapFirst) await afterDebounce();
+    const saved = preferenceSaved(portableWidth);
+    if (!overlapFirst) await afterDebounce();
+    expect(sent).toHaveLength(2); // ordinary writes do not wait for each other
+
+    await sent[1].answer();
+    await sent[0].answer();
+    expect(doc).toEqual({ "test.width": 300 });
+    expect(sent).toHaveLength(3);
+    await sent[2].answer();
+    expect(await saved).toBe(true);
+    expect(doc).toEqual({ "test.width": 400 });
+  });
+
+  it("recovers from a write that is never answered", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { doc, sent } = heldServer();
+      writePreference(portableWidth, 300);
+      const first = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS);
+      expect(await first).toBe(false);
+
+      const second = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.width": 300 }]);
+      void sent[1].answer();
+      expect(await second).toBe(true);
+      expect(doc).toEqual({ "test.width": 300 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up on a refusal whose body never ends", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => ({
+          ok: false,
+          status: 503,
+          json: () => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason))),
+        })),
+      );
+      writePreference(portableWidth, 300);
+      const first = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS);
+      expect(await first).toBe(false);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+      expect(await preferenceSaved(portableWidth)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends nothing once it has given up", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { sent } = heldServer();
+      writePreference(portableWidth, 300);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_PATCH_DEBOUNCE_MS);
+      const saved = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS / 2);
+      writePreference(portableFlag, false); // on its way beyond the limit
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS * 3);
+      expect(await saved).toBe(false);
+      // The lost writes wait for the next one, as ever.
+      expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.flag": false }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says no when a write is never answered", async () => {
