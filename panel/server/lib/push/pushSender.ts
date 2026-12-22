@@ -1,6 +1,6 @@
 /// <reference path="./web-push.d.ts" />
 import { createHash } from "node:crypto";
-import { Agent } from "node:https";
+import https, { Agent } from "node:https";
 import { WebPushError, sendNotification } from "web-push";
 import type { PushPayload } from "../../../shared/api/push.js";
 import { activeSubscriptions, removeSubscription, vapidKeys } from "./pushState.js";
@@ -45,9 +45,33 @@ function logFailure(action: string, err: unknown): void {
   console.warn(message);
 }
 
+/**
+ * The agent of one send. It replaces Node's global agent, so it takes over the proxy Node was told
+ * to use (NODE_USE_ENV_PROXY=1 or --use-env-proxy): undefined without that setting or on an older
+ * Node. An agent does not list a connection whose proxy tunnel is not up yet, so its own
+ * `destroy()` would leave that one open.
+ */
+class SendAgent extends Agent {
+  private connection: ReturnType<Agent["createConnection"]>;
+
+  constructor() {
+    super({ proxyEnv: https.globalAgent.options.proxyEnv });
+  }
+
+  override createConnection(...args: Parameters<Agent["createConnection"]>) {
+    this.connection = super.createConnection(...args);
+    return this.connection;
+  }
+
+  override destroy() {
+    super.destroy();
+    this.connection?.destroy();
+  }
+}
+
 /** One send on a connection of its own, which is closed when the send ends or the time is up. */
 async function withDeadline(send: (agent: Agent) => Promise<unknown>): Promise<void> {
-  const agent = new Agent();
+  const agent = new SendAgent();
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new DeadlineError()), DEADLINE_MS);
