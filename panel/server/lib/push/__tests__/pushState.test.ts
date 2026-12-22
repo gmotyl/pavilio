@@ -3,10 +3,33 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// An I/O error to raise from one fs call on the push state file. Root ignores file modes, so
+// permissions cannot provoke one.
+const io = vi.hoisted(() => ({ fail: null as null | { call: "read" | "chmod"; code: string } }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const failIfAsked = (call: "read" | "chmod", path: unknown) => {
+    if (io.fail?.call !== call || !String(path).endsWith("push-state.json")) return;
+    throw Object.assign(new Error(`${io.fail.code}: ${call} failed`), { code: io.fail.code });
+  };
+  return {
+    ...actual,
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      failIfAsked("read", args[0]);
+      return actual.readFileSync(...args);
+    },
+    chmodSync: (...args: Parameters<typeof actual.chmodSync>) => {
+      failIfAsked("chmod", args[0]);
+      actual.chmodSync(...args);
+    },
+  };
+});
+
 let dir: string;
 let file: string;
 
 beforeEach(() => {
+  io.fail = null;
   dir = mkdtempSync(join(tmpdir(), "panel-push-"));
   file = join(dir, "push-state.json");
   vi.stubEnv("PANEL_AUTH_STATE_DIR", dir);
@@ -74,7 +97,70 @@ describe("push state", () => {
     await auth.rotateToken();
     push.storeSubscription(sub("new"));
     expect(push.activeSubscriptions()).toEqual([sub("new")]);
-    expect(onDisk().subscriptions).toEqual([{ ...sub("new"), generation: auth.getCurrentGeneration() }]);
+    expect(onDisk().subscriptions).toEqual([
+      { ...sub("new"), pairing: auth.getPairingId(), generation: auth.getCurrentGeneration() },
+    ]);
+  });
+
+  it.each([
+    ["deleted", (authFile: string) => rmSync(authFile)],
+    ["emptied", (authFile: string) => writeFileSync(authFile, "")],
+    ["zeroed", (authFile: string) => writeFileSync(authFile, Buffer.alloc(64))],
+  ])("drops subscriptions when the auth file was %s, even at the same generation", async (_label, damage) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const before = await load();
+    await before.auth.ensureToken();
+    before.push.storeSubscription(sub(1));
+
+    damage(join(dir, "mobile-auth-state.json"));
+    const { auth, push } = await load();
+    await auth.ensureToken();
+    expect(auth.getCurrentGeneration()).toBe(onDisk().subscriptions[0].generation);
+    expect(push.activeSubscriptions()).toEqual([]);
+    expect(onDisk().subscriptions).toEqual([]);
+  });
+
+  it.each([-1, 1])("treats a generation off by %i as stale", async (offset) => {
+    const { auth, push } = await load();
+    await auth.ensureToken();
+    push.storeSubscription(sub(1));
+    const state = onDisk();
+    state.subscriptions[0].generation += offset;
+    writeFileSync(file, JSON.stringify(state));
+    expect(push.activeSubscriptions()).toEqual([]);
+  });
+
+  it("keeps the signing key out of the state file", async () => {
+    const { push } = await load();
+    push.storeSubscription(sub(1));
+    const { signingKey } = JSON.parse(readFileSync(join(dir, "mobile-auth-state.json"), "utf8"));
+    expect(readFileSync(file, "utf8")).not.toContain(signingKey);
+  });
+
+  it.each(["EIO", "EACCES", "EMFILE"])("throws on a read error and leaves the file alone (%s)", async (code) => {
+    const { push } = await load();
+    push.vapidKeys();
+    push.storeSubscription(sub(1));
+    const before = readFileSync(file, "utf8");
+
+    io.fail = { call: "read", code };
+    expect(() => push.vapidKeys()).toThrow(code);
+    expect(() => push.activeSubscriptions()).toThrow(code);
+    expect(() => push.storeSubscription(sub(2))).toThrow(code);
+    expect(() => push.removeSubscription(sub(1).endpoint)).toThrow(code);
+    io.fail = null;
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("still reads a file whose mode it may not change", async () => {
+    const { push } = await load();
+    const keys = push.vapidKeys();
+    push.storeSubscription(sub(1));
+    chmodSync(file, 0o644);
+
+    io.fail = { call: "chmod", code: "EPERM" };
+    expect(push.vapidKeys()).toEqual(keys);
+    expect(push.activeSubscriptions()).toEqual([sub(1)]);
   });
 
   it("replaces a subscription with the same endpoint", async () => {
@@ -116,7 +202,8 @@ describe("push state", () => {
   });
 
   it.each([
-    ["broken JSON", '{ "vapid": { "privateKey": "secret-key" '],
+    // Unquoted, so that the parse error quotes the text around it.
+    ["broken JSON", '{ "vapid": { "privateKey": secret-key'],
     ["null", "null"],
     ["an array", "[]"],
     ["subscriptions that are not a list", '{ "subscriptions": {} }'],
@@ -142,7 +229,7 @@ describe("push state", () => {
     const keys = push.vapidKeys();
     push.storeSubscription(sub(1));
     const good = onDisk();
-    const plainHttp = { ...sub("plain"), endpoint: "http://push.example.com/plain", generation: 0 };
+    const plainHttp = { ...sub("plain"), endpoint: "http://push.example.com/plain", generation: 0, pairing: "p" };
     writeFileSync(
       file,
       JSON.stringify({ ...good, subscriptions: [null, 7, { endpoint: 1 }, plainHttp, sub("no-generation"), ...good.subscriptions] }),

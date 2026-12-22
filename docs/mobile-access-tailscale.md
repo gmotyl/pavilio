@@ -364,13 +364,13 @@ tailscale serve --https=443 off   # the panel uses 443 when you enable it from t
 
 `tailscale serve reset` also works, but it removes every address this host serves, not only the panel's.
 
-This only removes the HTTPS proxy. Phone sessions paired to the current generation still have valid cookies. To invalidate sessions, click **Rotate pairing token** in the modal (or delete `~/.panel/mobile-auth.json` and restart the panel).
+This only removes the HTTPS proxy. Phone sessions paired to the current generation still have valid cookies. To invalidate sessions, click **Rotate pairing token** in the modal (or delete `~/.panel/mobile-auth-state.json` and restart the panel).
 
 ## Files and state
 
 | Path | What |
 |---|---|
-| `~/.panel/mobile-auth.json` | Persistent state: signing secret, current pairing token, generation counter. Delete to fully reset mobile auth. |
+| `~/.panel/mobile-auth-state.json` | Persistent state: signing secret, current pairing token, generation counter. Delete to fully reset mobile auth. |
 | `tailscale serve` config | Stored by the Tailscale daemon (`/Library/Tailscale/serve.json` on macOS; inside `/var/lib/tailscale/tailscaled.state` on Linux and WSL). Managed via `tailscale serve` commands. |
 | `/etc/wsl.conf` | WSL only, and yours to maintain: the `[boot] command` slot that starts `tailscaled` after a `wsl --shutdown`. The panel never reads or writes this. |
 | Panel code | `panel/server/lib/tailscale.ts` (CLI wrapper), `panel/server/lib/mobile-auth.ts` (token / cookie), `panel/server/routes/mobile-access.ts` (HTTP API). |

@@ -4,20 +4,23 @@ import { join } from "node:path";
 import { generateVAPIDKeys } from "web-push";
 import { z } from "zod";
 import { pushSubscriptionBody, type PushSubscriptionBody } from "../../../shared/api/push.js";
-import { getCurrentGeneration, stateDir } from "../mobile-auth.js";
+import { getCurrentGeneration, getPairingId, stateDir } from "../mobile-auth.js";
 
 /**
  * Push state: the VAPID key pair and the push subscriptions, in `push-state.json` beside the
- * mobile auth state. Each subscription carries the pairing generation it was stored under and
- * is dropped once that generation is over, so revoking a pairing also revokes its push.
+ * mobile auth state. Each subscription carries the pairing id and generation it was stored under
+ * and is dropped once either has changed, so revoking a pairing also revokes its push.
  *
  * Read from disk on every call: calls are rare, and panels sharing the directory then see each
- * other's changes. A failed write throws. Log lines never carry an endpoint or a key.
+ * other's changes. A failed read or write throws; only a file with unusable content is replaced. Log lines never carry an endpoint or a key.
  */
 
 const MAX_SUBSCRIPTIONS = 20;
 
-const storedSubscription = pushSubscriptionBody.extend({ generation: z.number().int() });
+const storedSubscription = pushSubscriptionBody.extend({
+  pairing: z.string(),
+  generation: z.number().int(),
+});
 type StoredSubscription = z.infer<typeof storedSubscription>;
 
 const stateSchema = z.object({
@@ -42,15 +45,27 @@ function stateFile(): string {
 
 function readState(): PushState {
   const file = stateFile();
-  let parsed: z.infer<typeof stateSchema>;
   try {
     // The mode given at creation does not cover a file restored or edited by hand.
     if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
-    parsed = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    // Best effort: the read below decides whether the file is usable.
+  }
+
+  let content: string;
+  try {
+    content = readFileSync(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { subscriptions: [] };
+    throw err; // the content may be fine, so it must not be replaced
+  }
+
+  let parsed: z.infer<typeof stateSchema>;
+  try {
+    parsed = stateSchema.parse(JSON.parse(content));
+  } catch {
     // The error itself stays out of the log: a JSON syntax error quotes the file, keys included.
-    console.warn(`[push] state file at ${file} is unreadable, starting fresh`);
+    console.warn(`[push] state file at ${file} is corrupt, starting fresh`);
     const fresh: PushState = { subscriptions: [] };
     writeState(fresh);
     return fresh;
@@ -88,11 +103,12 @@ export function vapidKeys(): { publicKey: string; privateKey: string } {
   return vapid;
 }
 
-/** Store under the current pairing generation, as the newest entry, replacing the same endpoint. */
+/** Store under the current pairing, as the newest entry, replacing the same endpoint. */
 export function storeSubscription({ endpoint, keys }: PushSubscriptionBody): void {
   const state = readState();
   const others = state.subscriptions.filter((s) => s.endpoint !== endpoint);
-  const subscriptions = [...others, { endpoint, keys, generation: getCurrentGeneration() }].slice(-MAX_SUBSCRIPTIONS);
+  const stored = { endpoint, keys, pairing: getPairingId(), generation: getCurrentGeneration() };
+  const subscriptions = [...others, stored].slice(-MAX_SUBSCRIPTIONS);
   writeState({ ...state, subscriptions });
 }
 
@@ -102,11 +118,12 @@ export function removeSubscription(endpoint: string): void {
   if (subscriptions.length !== state.subscriptions.length) writeState({ ...state, subscriptions });
 }
 
-/** Subscriptions of the current pairing generation; the others are removed from disk. */
+/** Subscriptions of the current pairing; the others are removed from disk. */
 export function activeSubscriptions(): PushSubscriptionBody[] {
   const state = readState();
+  const pairing = getPairingId();
   const generation = getCurrentGeneration();
-  const subscriptions = state.subscriptions.filter((s) => s.generation === generation);
+  const subscriptions = state.subscriptions.filter((s) => s.pairing === pairing && s.generation === generation);
   if (subscriptions.length !== state.subscriptions.length) writeState({ ...state, subscriptions });
   return subscriptions.map(({ endpoint, keys }) => ({ endpoint, keys }));
 }
