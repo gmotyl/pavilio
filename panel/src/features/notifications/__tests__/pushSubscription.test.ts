@@ -317,7 +317,7 @@ describe("when the page is shown again", () => {
     page.recheckPushSubscription();
     page.recheckPushSubscription();
     await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS * 5);
-    expect(checks() - before).toBe(2);
+    expect(checks() - before, "checks for two returns without an answer").toBe(2);
     expect(seen).toEqual([]);
   });
 

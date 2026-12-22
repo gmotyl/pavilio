@@ -9,6 +9,12 @@ import { vi } from "vitest";
 export const SERVER_KEY = "AQID-_8";
 export const SERVER_KEY_BYTES = [1, 2, 3, 0xfb, 0xff];
 
+/**
+ * Far more requests than any test needs. Checks that repeat without end never
+ * yield to a timer, so without a limit they would hang the test, not fail it.
+ */
+const MAX_REQUESTS = 100;
+
 export interface FakeSubscription {
   endpoint: string;
   options: { applicationServerKey: ArrayBuffer | null };
@@ -73,7 +79,14 @@ export function fakePushBrowser({ hostname = "panel.example.ts.net" } = {}) {
   });
   vi.stubGlobal("PushManager", class {});
   vi.stubGlobal("Notification", { permission: "granted" });
-  vi.stubGlobal("fetch", request);
+  // Around `request`, so the limit holds for the answers a test puts in its place.
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (request.mock.calls.length >= MAX_REQUESTS) {
+      // Not a TypeError, which would read as "no answer" and start another check.
+      throw new Error(`more than ${MAX_REQUESTS} requests: the checks repeat without end`);
+    }
+    return request(url, init);
+  });
 
   return {
     pushManager,
