@@ -1,11 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { createECDH, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createECDH, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import https, { createServer, type Server } from "node:https";
 import { connect, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { generateVAPIDKeys } from "web-push";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,29 +22,47 @@ vi.mock("../pushState", () => {
 
 import { sendPush } from "../pushSender";
 
+/**
+ * A self-signed certificate made in memory: no `openssl` to install and no key on disk. Node can
+ * sign but not issue one, so this writes the few DER fields itself. It names nobody, which is
+ * enough here because the tests turn verification off.
+ */
+function selfSigned() {
+  const der = (tag: number, ...parts: Buffer[]) => {
+    const body = Buffer.concat(parts);
+    // Long form from 128 bytes on; nothing here reaches 256.
+    return Buffer.concat([Buffer.from(body.length < 128 ? [tag, body.length] : [tag, 0x81, body.length]), body]);
+  };
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const algorithm = der(0x30, der(0x06, Buffer.from([0x2b, 0x65, 0x70]))); // Ed25519, 1.3.101.112
+  const nobody = der(0x30);
+  const validity = der(0x30, ...["200101000000Z", "491231235959Z"].map((time) => der(0x17, Buffer.from(time))));
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  const unsigned = der(0x30, der(0x02, Buffer.from([1])), algorithm, nobody, validity, nobody, spki);
+  const signature = der(0x03, Buffer.from([0]), sign(null, unsigned, privateKey));
+  const cert = der(0x30, unsigned, algorithm, signature).toString("base64");
+  return {
+    key: privateKey.export({ type: "pkcs8", format: "pem" }),
+    cert: `-----BEGIN CERTIFICATE-----\n${cert}\n-----END CERTIFICATE-----\n`,
+  };
+}
+
 /** A push service on this machine, reached over real TLS with the real library. */
-let server: Server;
-let dir: string;
+let server: Server | undefined;
 let answer: Parameters<typeof createServer>[1];
 let sockets: TLSSocket[];
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), "panel-push-tls-"));
-  const [key, cert] = [join(dir, "key.pem"), join(dir, "cert.pem")];
-  execFileSync(
-    "openssl",
-    ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", key, "-out", cert],
-    { stdio: "ignore" },
-  );
-  server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => answer!(req, res));
-  server.on("secureConnection", (socket) => sockets.push(socket));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  endpoint.url = `https://127.0.0.1:${(server.address() as AddressInfo).port}/send/1`;
+  const started = createServer(selfSigned(), (req, res) => answer!(req, res));
+  server = started;
+  started.on("secureConnection", (socket) => sockets.push(socket));
+  await new Promise<void>((resolve) => started.listen(0, "127.0.0.1", resolve));
+  endpoint.url = `https://127.0.0.1:${(started.address() as AddressInfo).port}/send/1`;
 });
 afterAll(async () => {
+  if (!server) return; // the setup failed first, and its error is the one to show
   server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
-  rmSync(dir, { recursive: true, force: true });
+  await new Promise((resolve) => server!.close(resolve));
 });
 
 let warn: ReturnType<typeof vi.spyOn>;
@@ -108,8 +123,7 @@ describe.skipIf(!nodeHasProxySupport)("the connection of a send through Node's o
   let asked: string[];
   let onConnect: (socket: Socket) => void;
   const tunnel = (socket: Socket) => {
-    const { port } = server.address() as AddressInfo;
-    const upstream = connect(port, "127.0.0.1", () => socket.write("HTTP/1.1 200 Connection established\r\n\r\n"));
+    const upstream = connect(Number(new URL(endpoint.url).port), "127.0.0.1", () => socket.write("HTTP/1.1 200 Connection established\r\n\r\n"));
     for (const [one, other] of [[socket, upstream], [upstream, socket]]) {
       one.on("error", () => {});
       one.on("close", () => other.destroy());
