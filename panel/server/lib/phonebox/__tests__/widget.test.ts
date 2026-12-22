@@ -95,6 +95,15 @@ function open({ width = 720, height = 340 } = {}) {
   };
 }
 
+/** Whether nothing hides the element, or anything it sits in. */
+function displayed(window: DomWindow, el: HTMLElement) {
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
 /** Every style rule with the media query it sits in. */
 function rules(window: DomWindow) {
   const found: { media: string; selector: string; css: string }[] = [];
@@ -142,13 +151,20 @@ describe("PhoneBox tiles widget", () => {
 
     const animated = rules(w.window).filter((rule) => rule.css.includes("animation"));
     expect(animated).toEqual([
-      { media: "", selector: ".dot.attention", css: expect.stringMatching(/pulse.*infinite/) },
+      { media: "", selector: ".dot.attention::after", css: expect.stringMatching(/pulse.*infinite/) },
       {
         media: "(prefers-reduced-motion: reduce)",
-        selector: ".dot.attention",
+        selector: ".dot.attention::after",
         css: expect.stringContaining("none"),
       },
     ]);
+
+    // Anything else would repaint on every frame of a phone that is always on.
+    const pulse = [...w.document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules] as CSSKeyframesRule[])
+      .find((rule) => rule.name === "pulse")!;
+    const moved = ([...pulse.cssRules] as CSSKeyframeRule[]).flatMap((frame) => [...frame.style]);
+    expect([...new Set(moved)].sort()).toEqual(["opacity", "transform"]);
   });
 
   it("a waiting tile names the longest-waiting session and counts the rest", () => {
@@ -166,6 +182,30 @@ describe("PhoneBox tiles widget", () => {
     expect(waiting.borderTopColor).toBe("rgb(74, 222, 128)");
     expect(calm.borderTopColor).not.toBe(waiting.borderTopColor);
     expect(calm.backgroundColor).not.toBe(waiting.backgroundColor);
+  });
+
+  it("counts waiting sessions whose start is unknown", () => {
+    const w = open();
+    const unknown = (name: string) => ({ name, state: "attention" }) as Session;
+    w.push(
+      feed([
+        project("alpha", unknown("one"), unknown("two"), unknown("three")),
+        project("beta", unknown("one"), session("attention", "timed", 4)),
+      ]),
+    );
+    expect(w.text(".state")).toEqual(["one +2", "timed · 4 min +1"]);
+    expect(w.errors).toEqual([]);
+  });
+
+  it("portrait shows the name, the time and the count of a waiting tile", () => {
+    const w = open({ width: 300, height: 548 });
+    w.push(feed([project("alpha", session("attention", "one", 4), session("attention", "two", 1))]));
+    expect(w.grid().className).toBe("narrow");
+    for (const [selector, text] of [[".name", "alpha"], [".who", "one"], [".time", "4 min +1"]]) {
+      const [el] = w.all(selector);
+      expect(el.textContent).toBe(text);
+      expect(displayed(w.window, el), selector).toBe(true);
+    }
   });
 
   it("waiting times advance every 15 s without a new feed", () => {
@@ -228,6 +268,33 @@ describe("PhoneBox tiles widget", () => {
     expect(layout(w)).toEqual(["2", "3"]);
   });
 
+  // Heights: 340 or 548, less 20 of padding, less 32 for the offline bar, split over the rows.
+  it.each([
+    { size: [720, 340], count: 9, offline: false, k: "0.877", low: false, dot: "17.5px" },
+    { size: [720, 340], count: 9, offline: true, k: "1.000", low: true, dot: "20px" },
+    { size: [720, 340], count: 15, offline: false, k: "0.925", low: true, dot: "18.5px" },
+    { size: [720, 340], count: 15, offline: true, k: "0.825", low: true, dot: "16.5px" },
+    { size: [300, 548], count: 9, offline: false, k: "0.892", low: false, dot: "17.8px" },
+    { size: [300, 548], count: 9, offline: true, k: "0.835", low: false, dot: "16.7px" },
+    { size: [300, 548], count: 15, offline: false, k: "0.723", low: true, dot: "14.4px" },
+    { size: [300, 548], count: 15, offline: true, k: "0.676", low: true, dot: "13.5px" },
+  ])("fits $count tiles in $size, offline $offline", ({ size: [width, height], count, offline, k, low, dot }) => {
+    const w = open({ width, height });
+    w.push(feed(many(count), offline ? NOW - 10 * MIN : NOW));
+    expect(w.offline() !== null).toBe(offline);
+    expect(w.grid().style.getPropertyValue("--k")).toBe(k);
+    expect(w.grid().classList.contains("low")).toBe(low);
+    expect(w.window.getComputedStyle(w.all(".tile")[0]).display).toBe(low ? "grid" : "flex");
+    for (const dots of w.all(".dots")) expect(dots.style.getPropertyValue("--dot")).toBe(dot);
+  });
+
+  it("dots shrink when a project has too many for one line", () => {
+    const w = open({ width: 300, height: 548 });
+    w.push(feed([project("alpha", session("idle")), project("beta", ...Array.from({ length: 9 }, () => session("idle")))]));
+    // 135 px of tile, less 30 of padding and border, over nine dots with eight gaps of 0.45 dot.
+    expect(w.all(".dots").map((dots) => dots.style.getPropertyValue("--dot"))).toEqual(["20px", "8.3px"]);
+  });
+
   it("shows and clears the offline bar", () => {
     const w = open();
     w.push(feed([project("alpha", session("idle"))]));
@@ -236,6 +303,9 @@ describe("PhoneBox tiles widget", () => {
     w.advance(15_000);
     expect(w.offline()).toBe("Panel offline since 14:02");
     expect(w.text(".tile .name")).toEqual(["alpha"]);
+    const widget = w.document.querySelector<HTMLElement>("#widget")!;
+    expect(widget.lastElementChild!.id).toBe("offline");
+    expect(w.window.getComputedStyle(widget).flexDirection).toBe("column");
 
     w.push(feed([project("alpha", session("idle"))], NOW + 165_000));
     expect(w.offline()).toBeNull();
@@ -273,9 +343,10 @@ describe("PhoneBox tiles widget", () => {
   it("survives a malformed feed", () => {
     const w = open();
     w.push(feed([project("alpha", session("idle"))]));
-    for (const bad of [null, "text", 7, [], feed(null), feed("x"), feed([], "soon")]) {
+    for (const bad of [null, "text", 7, [], feed(null), feed("x"), feed([], "soon"), feed([], -1e300)]) {
       expect(() => w.push(bad)).not.toThrow();
       expect(w.text(".tile .name")).toEqual(["alpha"]);
+      expect(w.offline()).toBeNull();
     }
     for (const value of [null, undefined, "text"]) expect(() => w.pushRaw(value)).not.toThrow();
 
