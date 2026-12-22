@@ -1,0 +1,107 @@
+/// <reference path="./web-push.d.ts" />
+import { createHash } from "node:crypto";
+import { WebPushError, sendNotification } from "web-push";
+import type { PushPayload } from "../../../shared/api/push.js";
+import { activeSubscriptions, removeSubscription, vapidKeys } from "./pushState.js";
+
+/** Contact for the push service: the public repository, not a personal address. */
+const VAPID_SUBJECT = "https://github.com/gmotyl/pavilio";
+const TTL_SECONDS = 3600;
+const IDLE_TIMEOUT_MS = 10_000;
+/**
+ * A limit on the whole send. The library's timeout restarts with every byte, and its promise
+ * never settles when the connection breaks off in the middle of an answer.
+ */
+const DEADLINE_MS = 15_000;
+const LOG_INTERVAL_MS = 60_000;
+
+class DeadlineError extends Error {}
+
+/**
+ * What went wrong, in words that cannot name the device. Error messages are not used: one may
+ * quote the endpoint or a key, as a WebPushError does in its fields.
+ */
+function describeFailure(err: unknown): string {
+  if (err instanceof WebPushError) return `the push service answered ${err.statusCode}`;
+  if (err instanceof DeadlineError) return "timed out";
+  if (err instanceof Error) {
+    if (err.message === "Socket timeout") return "timed out"; // the library's idle timeout
+    const { code } = err as NodeJS.ErrnoException;
+    if (typeof code === "string" && /^E[A-Z0-9_]{1,60}$/.test(code)) return code;
+  }
+  return "unexpected error";
+}
+
+const lastLogged = new Map<string, number>();
+
+function logFailure(action: string, err: unknown): void {
+  const message = `[push] ${action} failed: ${describeFailure(err)}`;
+  const now = Date.now();
+  // Only the last minute matters, which also keeps the map small.
+  for (const [key, at] of lastLogged) if (now - at >= LOG_INTERVAL_MS) lastLogged.delete(key);
+  if (lastLogged.has(message)) return;
+  lastLogged.set(message, now);
+  console.warn(message);
+}
+
+async function withDeadline(sending: Promise<unknown>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DeadlineError()), DEADLINE_MS);
+  });
+  try {
+    await Promise.race([sending, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The push service keeps only the newest undelivered message per topic. Hashed to fit its limits. */
+function topicFor(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("base64url").slice(0, 32);
+}
+
+/**
+ * Send to every subscribed device, once. Never rejects: a failure is logged, and a subscription
+ * the push service reports gone is removed.
+ */
+export async function sendPush(payload: PushPayload): Promise<void> {
+  let subscriptions: ReturnType<typeof activeSubscriptions>;
+  let vapid: ReturnType<typeof vapidKeys>;
+  try {
+    subscriptions = activeSubscriptions();
+    if (subscriptions.length === 0) return;
+    vapid = vapidKeys();
+  } catch (err) {
+    logFailure("reading the push state", err);
+    return;
+  }
+
+  const body = JSON.stringify(payload);
+  const options = {
+    vapidDetails: { subject: VAPID_SUBJECT, ...vapid },
+    urgency: "high" as const,
+    TTL: TTL_SECONDS,
+    topic: topicFor(payload.data.sessionId),
+    timeout: IDLE_TIMEOUT_MS,
+  };
+
+  await Promise.all(
+    subscriptions.map(async (subscription) => {
+      try {
+        await withDeadline(sendNotification(subscription, body, options));
+      } catch (err) {
+        if (!(err instanceof WebPushError && (err.statusCode === 404 || err.statusCode === 410))) {
+          logFailure("send", err);
+          return;
+        }
+        try {
+          // By endpoint, even if its keys were replaced meanwhile: "gone" is about the endpoint.
+          removeSubscription(subscription.endpoint);
+        } catch (removeErr) {
+          logFailure("removing a subscription", removeErr);
+        }
+      }
+    }),
+  );
+}
