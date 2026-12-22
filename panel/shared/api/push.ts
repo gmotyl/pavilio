@@ -25,3 +25,20 @@ export type PushSubscriptionBody = z.infer<typeof pushSubscriptionBody>;
 export interface PushKeyResponse {
   publicKey: string;
 }
+
+/**
+ * A notification's icon. The service worker draws an emoji itself, on `color` (a hex value, since
+ * it goes straight to a canvas); any other mark is fetched from `url`, which is origin-relative.
+ */
+export type PushIcon = { emoji: string; color: string } | { url: string };
+
+/** The decrypted body of one push, as `public/sw.js` reads it. */
+export interface PushPayload {
+  title: string;
+  body: string;
+  /** The session id, so a newer notification replaces the session's older one. */
+  tag: string;
+  data: { sessionId: string; project: string };
+  /** Absent for a project without a mark. */
+  icon?: PushIcon;
+}

@@ -194,6 +194,17 @@ describe("POST /api/speech/utterance", () => {
     expect(utterances[0].id).toBe(frames()[1].id);
   });
 
+  it("hands server code the latest text of a session", async () => {
+    vi.resetModules();
+    const mod = await import("../speech");
+    const app = express().use(express.json()).use("/api/speech", mod.default);
+    for (const text of ["first", "**second**"]) {
+      await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text });
+    }
+    expect(mod.latestUtteranceText("cell-1")).toBe("**second**");
+    expect(mod.latestUtteranceText("cell-2")).toBeUndefined();
+  });
+
   it("returns the latest utterance per session", async () => {
     const { app } = await loadApp();
 

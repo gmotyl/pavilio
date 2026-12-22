@@ -43,6 +43,11 @@ export const MAX_UTTERANCE_BYTES = 100 * 1024;
 /** sessionId → its latest utterance. In memory only, by design. */
 const latestBySession = new Map<string, Utterance>();
 
+/** The raw markdown of a session's latest utterance, if it has spoken since the panel started. */
+export function latestUtteranceText(sessionId: string): string | undefined {
+  return latestBySession.get(sessionId)?.text;
+}
+
 const speechRouter = Router();
 
 speechRouter.post("/utterance", (req, res) => {

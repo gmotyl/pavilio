@@ -6,6 +6,8 @@
  * the registry) back.
  */
 
+import type { ProjectKind } from "../../../shared/projects/kind";
+
 /**
  * The colours a project can wear. The first six are the ones the old
  * per-session palette used, in their original order, so today's assignments do
@@ -38,6 +40,12 @@ export const PROJECT_MARK_ICONS: readonly string[] = [
   "shield", "cloud", "heart", "code", "db", "mail", "map", "music",
   "leaf", "flame", "cube", "key", "term", "bug", "cam",
 ];
+
+/** Kinds that draw a fixed icon instead of the project's own mark. */
+export const PROJECT_KIND_MARKS: Partial<Record<ProjectKind, string>> = {
+  research: "lucide:flask",
+  knowledge: "lucide:book",
+};
 
 /**
  * The curated emoji the Appearance editor offers as a tappable grid, by
