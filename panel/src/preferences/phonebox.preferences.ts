@@ -13,7 +13,7 @@ export interface PhoneBoxSettings {
   host: string;
 }
 
-export const PHONEBOX_DEFAULTS: PhoneBoxSettings = { enabled: false, host: "" };
+const PHONEBOX_DEFAULTS: PhoneBoxSettings = { enabled: false, host: "" };
 
 /** Bad fields fall back. The server reads the stored value through this as well. */
 export function normalisePhoneBox(raw: unknown): PhoneBoxSettings {

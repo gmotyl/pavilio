@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { connect, type TLSSocket } from "node:tls";
+import type { PhoneBoxFailureCode } from "../../../shared/api/phonebox.js";
 import { readPhoneBoxState, writePhoneBoxPin } from "./phoneboxState.js";
 import { detectedHost, forgetDetectedHost } from "./windowsHost.js";
 
@@ -8,13 +9,7 @@ const PORT = 8766;
 /** For the whole exchange, from connecting to the status line. */
 const DEADLINE_MS = 10_000;
 
-export type PhoneBoxErrorCode =
-  | "no-key"
-  | "no-pin"
-  | "untrusted-certificate"
-  | "refused"
-  | "unreachable"
-  | "bad-response";
+export type PhoneBoxErrorCode = Exclude<PhoneBoxFailureCode, "internal">;
 
 /**
  * What this module rejects with when the exchange with PhoneBox fails. Its message is safe to log

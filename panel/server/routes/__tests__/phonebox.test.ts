@@ -32,6 +32,7 @@ vi.mock("../../lib/phonebox/phoneboxClient.js", async (importOriginal) => ({
 
 import {
   _setPhoneBoxBridgeForTests,
+  getPhoneBoxBridge,
   startPanelPhoneBoxBridge,
   stopPanelPhoneBoxBridge,
 } from "../../lib/phonebox/instance";
@@ -222,6 +223,29 @@ describe("/api/phonebox", () => {
     expect((await status()).lastError.code).toBe(code);
     expect((await post("trust")).status).toBe(204);
     expect((await status()).lastError).toBeNull();
+  });
+
+  it("a test after switching off still offers the new certificate, and trust answers it", async () => {
+    writePhoneBoxKey(KEY);
+    writePhoneBoxPin(PIN);
+    const untrusted = new PhoneBoxError("untrusted-certificate", "not trusted");
+    phone.post.mockImplementation(async () => {
+      if (readPhoneBoxState().pin !== NEW_PIN) throw untrusted;
+    });
+    const enable = (enabled: boolean) => {
+      patchPreferences({ phonebox: { enabled, host: "" } });
+      getPhoneBoxBridge()!.settingsChanged();
+    };
+    enable(true);
+    await vi.waitFor(async () => expect((await status()).lastError?.code).toBe("untrusted-certificate"));
+    enable(false);
+    expect((await status()).lastError).toBeNull();
+
+    expect((await post("test")).body.code).toBe("untrusted-certificate");
+    expect((await status()).lastError.code).toBe("untrusted-certificate");
+    expect((await post("trust")).status).toBe(204);
+    expect((await status()).lastError).toBeNull();
+    expect((await post("test")).status).toBe(204);
   });
 
   it("trust keeps an error about the key", async () => {

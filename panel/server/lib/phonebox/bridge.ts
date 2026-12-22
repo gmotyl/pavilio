@@ -9,7 +9,7 @@ const FEED_PATH = "/api/push/pavilio";
 const NOTIFY_PATH = "/api/notify";
 /** At most one feed in this time. */
 const FEED_INTERVAL_MS = 1_000;
-export const HEARTBEAT_MS = 60_000;
+const HEARTBEAT_MS = 60_000;
 const ERROR_LOG_INTERVAL_MS = 60_000;
 
 export interface PhoneBoxBridgeDeps {
@@ -30,7 +30,7 @@ export interface PhoneBoxBridgeDeps {
 
 export interface PhoneBoxStatus {
   lastSuccessAt: number | null;
-  /** Null once something was sent after it. `internal` is a failure on this side. */
+  /** Null once something was sent after it, or the bridge was switched off. `internal` is a failure on this side. */
   lastError: { code: PhoneBoxErrorCode | "internal"; message: string } | null;
 }
 
@@ -44,6 +44,7 @@ export interface PhoneBoxBridge {
 
 export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
   let settings = deps.getSettings();
+  let settingsVersion = 0; // also counts a new key or certificate, which `settings` does not hold
   let stopped = false;
   let lastSuccessAt: number | null = null;
   let lastError: PhoneBoxStatus["lastError"] = null;
@@ -59,9 +60,12 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
   let heartbeat: NodeJS.Timeout | null = null;
   let tests: { resolve(): void; reject(err: unknown): void }[] = []; // wait for the next feed
 
-  const fail = (what: string, err: unknown) => {
+  /** `version` is the settings version that the failed work began with. */
+  const fail = (what: string, err: unknown, version = settingsVersion) => {
     const message = err instanceof Error ? err.message : String(err);
-    lastError = { code: err instanceof PhoneBoxError ? err.code : "internal", message };
+    if (version === settingsVersion) {
+      lastError = { code: err instanceof PhoneBoxError ? err.code : "internal", message };
+    }
     const line = `${what} failed: ${message}`;
     const now = Date.now();
     for (const [old, at] of loggedAt) {
@@ -72,14 +76,19 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
     deps.log(line);
   };
 
-  /** Rejects after logging, so background callers can ignore it. */
+  /**
+   * Rejects after logging, so background callers can ignore it. The status says how the current
+   * settings work, so a send that began before they changed does not touch it.
+   */
   const send = async (path: string, body: unknown): Promise<void> => {
+    const version = settingsVersion;
     try {
       await deps.send(settings.host, path, body);
+      if (version !== settingsVersion) return;
       lastSuccessAt = Date.now();
       lastError = null;
     } catch (err) {
-      fail("sending", err);
+      fail("sending", err, version);
       throw err;
     }
   };
@@ -191,7 +200,11 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
       if (stopped) return;
       const wasEnabled = settings.enabled;
       settings = deps.getSettings();
+      settingsVersion++;
       if (!settings.enabled) {
+        // Only when switched off just now: a test while off reports here too, and a new
+        // certificate does not answer its error about the key.
+        if (wasEnabled) lastError = null;
         if (heartbeat) clearTimeout(heartbeat);
         due = tests.length > 0;
         return;

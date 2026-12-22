@@ -1,11 +1,11 @@
 import type { ActivityEvent, ActivityState } from "./terminalActivity";
 
 // Matches the favicon's BUSY_FAVICON_DEBOUNCE_MS so every consumer and the tab agree.
-export const BUSY_DEBOUNCE_MS = 2_000;
+const BUSY_DEBOUNCE_MS = 2_000;
 // terminalActivity turns a long busy run into attention after 1 s of output silence, so an
 // agent that pauses to think flips busy → attention → busy. Settling attention only after it
 // holds keeps those pauses busy instead of announcing an answer that is not there.
-export const ATTENTION_DEBOUNCE_MS = 5_000;
+const ATTENTION_DEBOUNCE_MS = 5_000;
 
 export interface SettledSession {
   sessionId: string;

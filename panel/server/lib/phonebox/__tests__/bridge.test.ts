@@ -340,6 +340,66 @@ describe("PhoneBox bridge: switch and failures", () => {
     expect(h.sent.map((s) => s.host)).toEqual(["192.0.2.1", "192.0.2.2"]);
   });
 
+  it.each([
+    ["address", { host: "192.0.2.2" }],
+    ["key or certificate", {}], // stored elsewhere: the bridge only hears that something changed
+  ])("a send from before a change of the %s leaves the status alone", async (_what, change) => {
+    const h = harness();
+    h.start();
+    await pass(1_000);
+    const banner = held();
+    h.answer.mockImplementation(() => (h.sent.at(-1)!.path === NOTIFY ? banner.promise : Promise.resolve()));
+    h.emit("s1", "attention");
+    await pass(6_000);
+    expect(h.banners()).toHaveLength(1);
+    const before = h.feeds().length;
+    h.set(change);
+    await pass(1_000);
+    expect(h.feeds()).toHaveLength(before + 1);
+    const current = bridge!.status();
+    expect(current.lastError).toBeNull();
+    await pass(500);
+    banner.reject(new PhoneBoxError("unreachable", "PhoneBox did not answer in 10 s"));
+    await pass(0);
+    expect(bridge!.status()).toEqual(current);
+    expect(h.deps.log).toHaveBeenCalledWith("sending failed: PhoneBox did not answer in 10 s");
+  });
+
+  it("a late success from before a change does not hide a newer error", async () => {
+    const h = harness();
+    h.start();
+    await pass(1_000);
+    const banner = held();
+    h.answer.mockImplementation(() => (h.sent.at(-1)!.path === NOTIFY ? banner.promise : unreachable()));
+    h.emit("s1", "attention");
+    await pass(6_000);
+    h.set({ host: "192.0.2.2" });
+    await pass(1_000);
+    expect(h.sent.at(-1)!.host).toBe("192.0.2.2");
+    const current = bridge!.status();
+    expect(current.lastError?.code).toBe("unreachable");
+    banner.resolve();
+    await pass(0);
+    expect(bridge!.status()).toEqual(current);
+  });
+
+  it("switching off clears the last error, also one still on its way", async () => {
+    const h = harness();
+    h.answer.mockImplementation(unreachable);
+    h.start();
+    await pass(1_000);
+    expect(bridge!.status().lastError?.code).toBe("unreachable");
+    const slow = held();
+    h.answer.mockReturnValueOnce(slow.promise);
+    h.listChanged();
+    await pass(0);
+    h.set({ enabled: false });
+    expect(bridge!.status().lastError).toBeNull();
+    slow.reject(new PhoneBoxError("unreachable", "PhoneBox did not answer in 10 s"));
+    await pass(0);
+    expect(bridge!.status().lastError).toBeNull();
+  });
+
   it("logs a repeated failure once a minute and recovers with the full state", async () => {
     const h = harness({ sessions: ["s1", "s2"] });
     h.answer.mockImplementation(unreachable);
@@ -459,6 +519,19 @@ describe("PhoneBox bridge: test", () => {
     await done;
     expect(h.banners()).toEqual([]);
     expect(bridge!.status().lastError).toEqual({ code: "refused", message: "PhoneBox refused the key (403)" });
+  });
+
+  it("reports its own failure to the caller when the settings change meanwhile", async () => {
+    const h = harness({ enabled: false });
+    const slow = held();
+    h.answer.mockReturnValueOnce(slow.promise);
+    h.start();
+    const done = expect(bridge!.test()).rejects.toMatchObject({ code: "refused" });
+    await pass(0);
+    h.set({ host: "192.0.2.2" });
+    slow.reject(new PhoneBoxError("refused", "PhoneBox refused the key (403)"));
+    await done;
+    expect(bridge!.status().lastError).toBeNull();
   });
 
   it("waits for a feed on its way, then sends its own", async () => {
