@@ -239,6 +239,8 @@ On the phone, open the panel at its tailnet address, go to **Settings → Speech
 
 The box applies to that device only. Unticking it ends the push there.
 
+On an iPhone or iPad (iOS/iPadOS 16.4 or later), Apple allows web push only for a web app on the Home Screen, not in a browser tab. In the browser, choose **Share → Add to Home Screen**, open the panel from its new icon, pair it there if it asks, and tick the box there. We have not tested this.
+
 ### When a push is sent
 
 - A push is sent after a session has wanted you for 30 seconds without a break. Opening the session on any device within that time cancels it, and so does the agent resuming work.
@@ -251,6 +253,7 @@ The box applies to that device only. Unticking it ends the push there.
 
 - **Mobile access off** mutes it: nothing is sent, and nothing is caught up later. Switch it on again and the next push arrives without a new scan. A `tailscale serve` entry you made by hand counts as on only if it points at exactly `http://127.0.0.1:<panel-port>`; with any other target, such as `http://localhost:<panel-port>`, Mobile access is off for the panel and nothing is sent.
 - **Rotate pairing token** ends it for every phone, until the phone pairs again and loads the panel.
+- Neither of these recalls a push that was already sent. One that is still waiting for a phone that is offline can appear up to an hour later.
 - **Force stop** on the browser in Android's app settings blocks it until you open the browser again. Swiping the browser away does not.
 - The host needs outbound HTTPS to the push service.
 
@@ -392,14 +395,26 @@ Vite's anti-DNS-rebind allowlist rejected the request — which means you are on
 
 If you want the tailnet-side proxy gone without the panel:
 
-```bash
-tailscale serve status            # find the port that proxies to the panel
-tailscale serve --https=443 off   # the panel uses 443 when you enable it from the modal
-```
+1. This only removes the HTTPS proxy: the cookies of paired phones stay valid. To revoke them too, click **Rotate pairing token** in the modal first, because the button is there only while Mobile access is on. Without the panel, you can delete `~/.panel/mobile-auth-state.json` and restart the panel instead.
+
+2. Find the address and the path that proxy to the panel:
+
+   ```bash
+   tailscale serve status
+   # https://<your-host>.<tailnet>.ts.net (tailnet only)
+   # |-- /      proxy http://127.0.0.1:<panel-port>   <- the panel
+   # |-- /files proxy http://127.0.0.1:8000           <- something else on the same port
+   ```
+
+3. Turn off that path alone. An address without a port number is on 443, which is what the panel uses when you enable it from the modal:
+
+   ```bash
+   tailscale serve --https=443 --set-path=/ off
+   ```
+
+   Use the port and the path from step 2, and `--http=<port>` if the address starts with `http://`. Without `--set-path`, `off` removes every path on that port.
 
 `tailscale serve reset` also works, but it removes every address this host serves, not only the panel's.
-
-This only removes the HTTPS proxy. Phone sessions paired to the current generation still have valid cookies. To invalidate sessions, click **Rotate pairing token** in the modal (or delete `~/.panel/mobile-auth-state.json` and restart the panel).
 
 ## Files and state
 
