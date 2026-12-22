@@ -270,8 +270,9 @@ export async function disableServe(port: number): Promise<TailscaleState> {
     const serveJson = await readServeConfig(bin);
     for (const h of findPanelHandlers(serveJson, host.selfHost, port)) {
       const args = ["serve", `--${h.scheme}=${h.servePort}`];
-      // Without a path, `off` clears the whole port, and with several paths on
-      // it the CLI first waits for a confirmation nobody can give here.
+      // Without a path, `off` clears the whole port. Run without a terminal,
+      // current CLIs do that unasked, taking the other paths with it, and
+      // some older ones prompt on stdin instead.
       if (h.sharesPort) args.push(`--set-path=${h.path}`);
       await run(bin, [...args, "off"]);
     }

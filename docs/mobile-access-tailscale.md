@@ -383,7 +383,7 @@ This only removes the HTTPS proxy. Phone sessions paired to the current generati
 
 **Attack surface:** anyone on the tailnet can reach the HTTPS endpoint. Without a valid `mobile_session` cookie (i.e., without having scanned a recent QR), every request — HTTP and WebSocket — is rejected with 401 / WS close code 4003 before any handler attaches. Loopback origin is exempt (that's the Mac itself).
 
-**Rotation:** every **Enable** click generates a fresh 256-bit token and bumps a generation counter. Cookies are HMAC-signed with a per-install secret and bound to the generation; a cookie from a previous generation fails verification even if it hadn't expired.
+**Rotation:** **Rotate pairing token** generates a fresh 256-bit token and bumps a generation counter. **Enable** only creates a token when there is none yet, so turning access off and on again keeps phones paired. Cookies are HMAC-signed with a per-install secret and bound to the generation; a cookie from a previous generation fails verification even if it hadn't expired.
 
 ## Windows hosts
 

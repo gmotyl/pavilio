@@ -94,12 +94,14 @@ describe("disableServe", () => {
   /**
    * Stands in for the CLI by the command it is asked to run, not by call order.
    * `serve … off` commands succeed and switch the reported config to `after`,
-   * unless `offError` makes them fail. Returns the commands that change serve.
+   * unless `offError` makes them fail (all of them, or only the one naming its
+   * `flag`). Returns the commands that change serve.
    */
   function mockCli(opts: {
     before: object;
     after?: object;
-    offError?: { message: string; stderr: string };
+    offError?: { message: string; stderr: string; flag?: string };
+    statusError?: { message: string; stderr: string };
     serveStatusError?: { message: string; stderr: string };
   }) {
     const changes: string[][] = [];
@@ -107,14 +109,16 @@ describe("disableServe", () => {
     execMock.mockImplementation(((_cmd: string, args: string[], cb: Function) => {
       const line = args.join(" ");
       if (line === "status --json") {
-        cb(null, JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }), "");
+        if (opts.statusError) {
+          cb(new Error(opts.statusError.message), "", opts.statusError.stderr);
+        } else cb(null, JSON.stringify({ BackendState: "Running", Self: { DNSName: `${HOST}.` } }), "");
       } else if (line === "serve status --json") {
         if (opts.serveStatusError) {
           cb(new Error(opts.serveStatusError.message), "", opts.serveStatusError.stderr);
         } else cb(null, JSON.stringify(config), "");
       } else {
         changes.push(args);
-        if (opts.offError) {
+        if (opts.offError && (!opts.offError.flag || args.includes(opts.offError.flag))) {
           cb(new Error(opts.offError.message), "", opts.offError.stderr);
         } else {
           config = opts.after ?? {};
@@ -175,6 +179,38 @@ describe("disableServe", () => {
     mockCli({ before: served });
     expect((await disableServe(3010)).state).toBe("off");
     expect((await detectTailscale(3010)).state).toBe("off");
+  });
+
+  it("does not answer from the old snapshot after a disable that failed part-way", async () => {
+    // The second address is already gone by the time its turn comes, so the
+    // disable fails although nothing serves the panel any more.
+    const changes = mockCli({
+      before: {
+        TCP: { "443": { HTTPS: true }, "80": { HTTP: true } },
+        Web: {
+          [`${HOST}:443`]: { Handlers: { "/": PANEL } },
+          [`${HOST}:80`]: { Handlers: { "/": PANEL } },
+        },
+      },
+      after: {},
+      offError: { message: "exit 1", stderr: "handler does not exist", flag: "--http=80" },
+    });
+    expect((await detectTailscale(3010)).state).toBe("on");
+    expect(await disableServe(3010)).toEqual({ state: "error", error: "handler does not exist" });
+    expect(changes).toHaveLength(2);
+    expect((await detectTailscale(3010)).state).toBe("off");
+  });
+
+  it("reports an error instead of off when tailscale status fails", async () => {
+    const changes = mockCli({
+      before: { Web: { [`${HOST}:443`]: { Handlers: { "/": PANEL } } } },
+      statusError: { message: "exit 1", stderr: "boom" },
+    });
+    expect(await disableServe(3010)).toEqual({
+      state: "error",
+      error: "tailscale status failed: exit 1",
+    });
+    expect(changes).toEqual([]);
   });
 
   it("turns off every port that proxies to this panel, each with its own scheme", async () => {
