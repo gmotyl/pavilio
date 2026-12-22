@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { execFile } from "node:child_process";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import { configMock, withProjectsDir } from "../../../test-kit";
 
@@ -66,6 +68,20 @@ describe("renderMarkIcon", () => {
     }
     expect(drawn.size).toBe(PROJECT_MARK_ICONS.length);
   });
+
+  // Vitest and `tsx`, which runs the panel, load the icon package differently.
+  it("draws a registered mark in the panel's own runtime", async () => {
+    const script = `
+      const { renderMarkIcon } = await import(${JSON.stringify(new URL("../markIcon.ts", import.meta.url).href)});
+      const icon = await renderMarkIcon({ mark: "lucide:term", color: "#0000ff" }, ".", 20_000);
+      console.log("icon bytes:", icon?.length ?? 0);
+      process.exit(0);`;
+    const env = { ...process.env };
+    delete env.PAVILIO_CANONICAL_ROOT;
+    const args = ["--import", "tsx", "--input-type=module", "-e", script];
+    const { stdout } = await promisify(execFile)(process.execPath, args, { env });
+    expect(stdout).toMatch(/icon bytes: [1-9]/);
+  }, 30_000);
 
   it("shows the project colour through a transparent image", async () => {
     const dir = folder({ "mark.svg": svg('viewBox="0 0 10 10"', '<rect x="4" y="4" width="2" height="2" fill="#f00"/>') });

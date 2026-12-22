@@ -1,4 +1,7 @@
 import { createReadStream } from "node:fs";
+import dynamicIconImports from "lucide-react/dynamicIconImports.mjs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import sharp from "sharp";
 import { PROJECT_MARK_LUCIDE_NAMES } from "../../../src/features/projects/projectIdentity";
 import { MARK_MAX_BYTES, findMarkFile } from "../projects/markFile";
@@ -12,8 +15,6 @@ const MAX_INPUT_PIXELS = 8192 * 8192;
 /** The service worker stops waiting for the icon after 2 s. */
 const TIME_LIMIT_MS = 2000;
 
-type IconNode = [tag: string, attrs: Record<string, string>][];
-
 /** Black or white, whichever has the higher WCAG contrast with `hex` (`#rgb` or `#rrggbb`). */
 function glyphColor(hex: string): string {
   const digits = hex.length === 4 ? [...hex.slice(1)].map((d) => d + d) : hex.slice(1).match(/../g)!;
@@ -24,20 +25,21 @@ function glyphColor(hex: string): string {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000" : "#fff";
 }
 
+// `tsx`, which runs the panel, wraps the default export once more for some versions of the package.
+const glyphImports =
+  (dynamicIconImports as { default?: unknown }).default === undefined
+    ? dynamicIconImports
+    : (dynamicIconImports as unknown as { default: typeof dynamicIconImports }).default;
+
 async function glyphSvg(name: string, color: string): Promise<Buffer> {
-  // One icon's own file, loaded on first use: the package's main entry holds every icon.
-  const file = `lucide-react/dist/esm/icons/${PROJECT_MARK_LUCIDE_NAMES[name]}.js`;
-  const { __iconNode } = (await import(file)) as { __iconNode: IconNode };
-  const shapes = __iconNode.map(([tag, { key: _key, ...attrs }]) => {
-    const list = Object.entries(attrs).map(([attr, value]) => `${attr}="${value}"`);
-    return `<${tag} ${list.join(" ")}/>`;
-  });
-  const scale = (SIZE * GLYPH_SHARE) / 24;
-  const offset = (SIZE * (1 - GLYPH_SHARE)) / 2;
+  // Loads one icon, by the package's public entry: its own files are laid out differently per version.
+  const load = glyphImports[PROJECT_MARK_LUCIDE_NAMES[name] as keyof typeof glyphImports];
+  const { default: Glyph } = await load();
+  const size = SIZE * GLYPH_SHARE;
+  const offset = (SIZE - size) / 2;
+  const glyph = createElement(Glyph, { size, x: offset, y: offset, color: glyphColor(color) });
   return Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}">` +
-      `<g transform="translate(${offset} ${offset}) scale(${scale})" fill="none" stroke="${glyphColor(color)}" ` +
-      `stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shapes.join("")}</g></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}">${renderToStaticMarkup(glyph)}</svg>`,
   );
 }
 
