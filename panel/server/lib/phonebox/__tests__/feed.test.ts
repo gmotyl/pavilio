@@ -53,12 +53,14 @@ describe("PhoneBox feed", () => {
       sessions: [
         session("1", "alpha", { name: "n".repeat(100) }),
         session("2", "alpha", { title: "🚀".repeat(100) }),
+        session("3", "🚀".repeat(100)),
       ],
       settled: [],
       order: asGiven,
       sentAt: 0,
     });
     expect(projects[0].sessions.map((s) => s.name)).toEqual(["n".repeat(80), "🚀".repeat(80)]);
+    expect(projects[1].name).toBe("🚀".repeat(80));
   });
 
   it("drops idle sessions first when the feed is too large", () => {

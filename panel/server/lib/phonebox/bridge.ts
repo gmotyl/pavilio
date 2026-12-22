@@ -2,7 +2,7 @@ import { notificationText } from "../../../src/features/notifications/notificati
 import type { PhoneBoxSettings } from "../../../src/preferences/phonebox.preferences";
 import { trackSettledActivity, type SettledTransition } from "../settledActivity";
 import type { ActivityEvent } from "../terminalActivity";
-import { buildFeed, cutName, type FeedSession } from "./feed";
+import { buildFeed, type FeedSession } from "./feed";
 import { PhoneBoxError, type PhoneBoxErrorCode } from "./phoneboxClient";
 
 const FEED_PATH = "/api/push/pavilio";
@@ -157,10 +157,7 @@ export function startPhoneBoxBridge(deps: PhoneBoxBridgeDeps): PhoneBoxBridge {
     } catch (err) {
       fail("reading an answer", err);
     }
-    const { title, body } = notificationText({
-      session: { ...session, name: cutName(session.name) },
-      latestUtterance,
-    });
+    const { title, body } = notificationText({ session, latestUtterance });
     send(NOTIFY_PATH, { title, text: body, level: "ok" }).catch(() => {});
   };
 

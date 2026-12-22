@@ -23,6 +23,8 @@ vi.mock("../../terminal-manager.js", () => ({
   SHUTDOWN_SCHEDULE: {},
   closeAllSessions: () => Promise.resolve(),
 }));
+const latestUtteranceText = vi.hoisted(() => vi.fn<(id: string) => string | undefined>());
+vi.mock("../../../routes/speech.js", () => ({ latestUtteranceText }));
 const post = vi.hoisted(() => vi.fn<(target: unknown, path: string, body: unknown) => Promise<void>>());
 vi.mock("../phoneboxClient.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../phoneboxClient")>()),
@@ -32,7 +34,7 @@ vi.mock("../phoneboxClient.js", async (importOriginal) => ({
 import preferencesRouter from "../../../routes/preferences";
 import { _resetPreferencesForTests, loadPreferences, patchPreferences } from "../../preferences-store";
 import { installPreferenceFlush } from "../../shutdown";
-import { _resetForTests } from "../../terminalActivity";
+import { _resetForTests, BUSY_THRESHOLD_MS, recordOutput } from "../../terminalActivity";
 import type { Feed } from "../feed";
 import { _setPhoneBoxBridgeForTests, startPanelPhoneBoxBridge, stopPanelPhoneBoxBridge } from "../instance";
 
@@ -48,6 +50,7 @@ beforeEach(() => {
   loadPreferences(join(env.dir, "here.json"));
   terminals.list = [open("alpha")];
   post.mockReset().mockResolvedValue();
+  latestUtteranceText.mockReset();
 });
 afterEach(() => {
   stopPanelPhoneBoxBridge();
@@ -85,6 +88,22 @@ describe("panel PhoneBox bridge", () => {
     const [target, path, body] = post.mock.calls[0];
     expect([target, path]).toEqual([{ host: "192.0.2.9" }, "/api/push/pavilio"]);
     expect((body as Feed).projects.map((p) => p.name)).toEqual(["gamma", "beta", "alpha", "lost", "study"]);
+  });
+
+  it("puts the session's latest answer on the banner", async () => {
+    vi.useFakeTimers();
+    latestUtteranceText.mockImplementation((id) => (id === "alpha" ? "All tests pass." : undefined));
+    patchPreferences({ phonebox: { enabled: true } });
+    startPanelPhoneBoxBridge();
+    // Output for longer than the busy threshold, then silence: the session wants you.
+    for (let ms = 0; ms <= BUSY_THRESHOLD_MS; ms += 500) {
+      recordOutput("alpha");
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(post.mock.calls.filter(([, path]) => path === "/api/notify").map(([, , body]) => body)).toEqual([
+      { title: "alpha", text: "alpha\nAll tests pass.", level: "ok" },
+    ]);
   });
 
   it("survives a sidebar order that is not one", async () => {

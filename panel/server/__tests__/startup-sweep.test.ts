@@ -131,6 +131,7 @@ import { sweepNames } from "../lib/terminal-identity.js";
 import { listSessions } from "../lib/terminal-manager.js";
 import { setSnapshotPort } from "../lib/session-snapshot.js";
 import { setPushStatePort } from "../lib/push/pushState.js";
+import { startPanelPhoneBoxBridge } from "../lib/phonebox/instance.js";
 import { startPanelPushScheduler } from "../lib/push/instance.js";
 import { loadPreferences } from "../lib/preferences-store.js";
 import { readMirrorIdSync } from "../lib/syncRole.js";
@@ -232,6 +233,13 @@ describe("startPanel push scheduler", () => {
 
     // 45123 is what the http mock binds for port 0.
     expect(vi.mocked(startPanelPushScheduler).mock.calls).toEqual([[45123]]);
+  });
+});
+
+describe("startPanel PhoneBox bridge", () => {
+  it("starts it", async () => {
+    await startPanel(() => {});
+    expect(startPanelPhoneBoxBridge).toHaveBeenCalledTimes(1);
   });
 });
 

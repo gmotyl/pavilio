@@ -238,6 +238,15 @@ describe("PhoneBox bridge: banner", () => {
     expect(h.banners()).toEqual([banner, banner]);
   });
 
+  it("names an untitled session in full, like every other notification", async () => {
+    const h = harness();
+    h.sessions.get("s1")!.name = "n".repeat(100);
+    h.start();
+    h.emit("s1", "attention");
+    await pass(5_000);
+    expect(h.banners()).toEqual([{ title: "alpha", text: "n".repeat(100), level: "ok" }]);
+  });
+
   it("arriving within 5 s sends no banner", async () => {
     const h = harness();
     h.start();
@@ -393,6 +402,20 @@ describe("PhoneBox bridge: switch and failures", () => {
     await pass(200_000);
     expect(h.sent).toHaveLength(1);
   });
+
+  it("drops a change that waits for a slow send when stopped", async () => {
+    const h = harness();
+    const slow = held();
+    h.answer.mockReturnValueOnce(slow.promise);
+    const b = h.start();
+    await pass(2_000); // only the send holds the next feed back now
+    h.sessions.get("s1")!.title = "other";
+    h.listChanged();
+    b.stop();
+    slow.resolve();
+    await pass(200_000);
+    expect(h.sent).toHaveLength(1);
+  });
 });
 
 describe("PhoneBox bridge: test", () => {
@@ -410,6 +433,21 @@ describe("PhoneBox bridge: test", () => {
     expect(bridge!.status()).toEqual({ lastSuccessAt: Date.now(), lastError: null });
     await pass(200_000);
     expect(h.sent).toHaveLength(2);
+  });
+
+  it("still runs when the bridge is switched off while it waits", async () => {
+    const h = harness();
+    h.start();
+    await pass(100);
+    const done = bridge!.test();
+    h.set({ enabled: false });
+    await pass(200_000);
+    expect(h.sent.map((s) => [s.path, s.at])).toEqual([
+      [FEED, 0],
+      [FEED, 1_000],
+      [NOTIFY, 1_000],
+    ]);
+    await done;
   });
 
   it("rejects with the reason and sends no banner when the feed fails", async () => {

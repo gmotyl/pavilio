@@ -25,7 +25,7 @@ export interface Feed {
 }
 
 /** By code point, so that an emoji at the cut is not halved. */
-export function cutName(name: string): string {
+function cutName(name: string): string {
   return name.length <= MAX_NAME_CHARS ? name : [...name].slice(0, MAX_NAME_CHARS).join("");
 }
 
