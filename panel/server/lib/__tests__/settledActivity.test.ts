@@ -27,6 +27,7 @@ function track(found: Omit<ActivityEvent, "at">[] = []) {
       records.set(sessionId, record);
       listeners.forEach((fn) => fn({ ...record, at: Date.now() }));
     },
+    // Also replaces an existing record, as remove followed by a re-create does.
     addSilently: (sessionId: string) => records.set(sessionId, { sessionId, state: "idle" }),
     remove: (sessionId: string) => records.delete(sessionId),
   };
@@ -184,6 +185,84 @@ describe("settled activity", () => {
     vi.advanceTimersByTime(10_000);
     expect(h.changes).toEqual([]);
     expect(h.tracker.snapshot()).toEqual([]);
+  });
+
+  it("idle within the attention window publishes only idle", () => {
+    const h = track();
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(2_000);
+    h.changes.length = 0;
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(3_000);
+    h.emit("a", "idle");
+    vi.advanceTimersByTime(20_000);
+    expect(h.changes).toEqual([
+      { sessionId: "a", state: "idle", since: START + 5_000, initial: false },
+    ]);
+  });
+
+  it("attention after a cancelled one has to hold for its own 5 s", () => {
+    const h = track();
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(2_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(3_000);
+    h.emit("a", "idle");
+    h.changes.length = 0;
+    vi.advanceTimersByTime(1_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(4_999);
+    expect(h.changes).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(h.changes).toEqual([
+      { sessionId: "a", state: "attention", since: START + 6_000, initial: false },
+    ]);
+  });
+
+  it("a short busy between two stays in attention is never published", () => {
+    const h = track([{ sessionId: "a", state: "attention", attentionSinceAt: START }]);
+    h.changes.length = 0;
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(1_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(20_000);
+    expect(h.changes).toEqual([
+      { sessionId: "a", state: "idle", since: START, initial: false },
+      { sessionId: "a", state: "attention", since: START + 1_000, initial: false },
+    ]);
+  });
+
+  it("busy after a cancelled one has to hold for its own 2 s", () => {
+    const h = track([{ sessionId: "a", state: "attention", attentionSinceAt: START }]);
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(1_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(500);
+    h.changes.length = 0;
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(1_999);
+    expect(h.changes).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(h.changes).toEqual([
+      { sessionId: "a", state: "busy", since: START + 1_500, initial: false },
+    ]);
+  });
+
+  it("a session recreated as idle without an event does not settle into the pending state", () => {
+    const h = track();
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(2_000);
+    h.changes.length = 0;
+    h.emit("a", "attention");
+    h.emit("b", "busy");
+    vi.advanceTimersByTime(1_000);
+    h.addSilently("a");
+    h.addSilently("b");
+    vi.advanceTimersByTime(20_000);
+    // "a" was settled as busy, so it follows the source to idle; "b" never left idle.
+    expect(h.changes).toEqual([
+      { sessionId: "a", state: "idle", since: START + 7_000, initial: false },
+    ]);
   });
 
   it("stop ends the subscription and the timers", () => {

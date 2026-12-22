@@ -98,9 +98,12 @@ export function trackSettledActivity(deps: SettledActivityDeps): SettledActivity
     clearPending(s);
     const timer = setTimeout(
       () => {
-        // The session may have vanished without an event while the timer ran.
-        reconcile();
-        if (sessions.get(ev.sessionId) === s) settle(s, state, since, initial);
+        // The session may have vanished, or come back in another state, without an event
+        // while the timer ran.
+        const now = reconcile().find((e) => e.sessionId === ev.sessionId);
+        if (!now || sessions.get(ev.sessionId) !== s) return;
+        if (now.state === state) settle(s, state, since, initial);
+        else apply(now);
       },
       state === "busy" ? BUSY_DEBOUNCE_MS : ATTENTION_DEBOUNCE_MS,
     );
