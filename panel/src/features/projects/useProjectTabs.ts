@@ -2,6 +2,7 @@ import {
   readLastReposQuery,
   readLastSectionFile,
 } from "../shell/lastPath";
+import { PROJECT_SECTIONS } from "./sections";
 
 export interface ProjectTab {
   label: string;
@@ -38,18 +39,6 @@ export const REPOS_LABEL = "Code";
 /** The todo tab reads "Todo"; its route segment stays `todo`. */
 export const TODO_LABEL = "Todo";
 
-const SECTIONS = [
-  "iterm",
-  "plans",
-  "todo",
-  "context",
-  "notes",
-  "memo",
-  "progress",
-  "mockups",
-  "qa",
-];
-
 export function useProjectTabs({
   projectName,
   section,
@@ -59,7 +48,7 @@ export function useProjectTabs({
   listed = true,
   todoCount,
 }: Options): { tabs: ProjectTab[]; activeTab: ProjectTab } {
-  const sections = archived || !listed ? SECTIONS.filter((s) => s !== "todo") : [...SECTIONS];
+  const sections = archived || !listed ? PROJECT_SECTIONS.filter((s) => s !== "todo") : [...PROJECT_SECTIONS];
   if (hasWiki) sections.splice(sections.indexOf("context") + 1, 0, "wiki");
   // Code (the repos route) sits just before QA, which is always the last tab.
   if (hasRepos && !archived) sections.splice(sections.indexOf("qa"), 0, "repos");

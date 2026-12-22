@@ -21,7 +21,7 @@ Search project notes, understand project context, and answer questions based on 
 2. **Load context**: Read the relevant `_index.json`, `PROJECT.md` (stable card) and `STATUS.md` (current focus, open questions, active team) files. For *why* and *how* questions (a decision's reasons, how a concept works, what broke), walk the wiki reading ladder too (`skills/pavilio-wiki/CONVENTIONS.md § Reading ladder`): the project's `wiki/` first — it has already synthesised the notes with citations — then the shared `knowledge` wiki for tools and techniques. Read-only: no question page, no log entry; that is `/pavilio-wiki`'s query.
 3. **Search**: Use the index to find relevant notes
 4. **Deep dive**: Read specific notes if needed for detailed answers
-5. **Respond**: Provide answers with references to source notes, and wiki pages used as panel links (`scripts/wiki panel-link <p>/wiki/<page>.md`)
+5. **Respond**: Provide answers with references to source notes and the wiki pages used, each as a panel link per [[pavilio-panel-links]] (`scripts/wiki panel-link <path>` is section-aware: notes / memo / progress / qa / mockups open in their project tab, live wiki pages in the Wiki tab, other files in `/view/…`)
 
 ---
 

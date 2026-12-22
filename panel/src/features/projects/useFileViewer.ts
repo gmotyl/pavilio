@@ -57,6 +57,15 @@ export function useFileViewer({ project, section }: Options) {
     [setSearchParams, setActiveFile],
   );
 
+  // The selection also changes through the URL alone (a link, a restored tab, another tab with
+  // nothing open), without `setSelectedFile`, and the Explorer would keep highlighting the previous
+  // file. So a section that owns `?file=` syncs its selection, none included; one that does not
+  // leaves the active file alone. `setSelectedFile` still sets it directly, so the highlight does
+  // not wait for the router, which applies the new URL in a transition.
+  useEffect(() => {
+    if (ownsFileParam) setActiveFile(selectedFile);
+  }, [ownsFileParam, selectedFile, setActiveFile]);
+
   // A file the server does not serve (gone, or outside the workspace) drops the selection. A
   // rejected request or an unparsable body does not: there is no answer to act on. Only a settled
   // read counts: reselecting a file whose last read failed retries it, and the old error must not

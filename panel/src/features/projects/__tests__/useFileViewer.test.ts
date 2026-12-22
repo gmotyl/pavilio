@@ -1,9 +1,10 @@
 import { act, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startRealtimeBridge, type RealtimeListener } from "../../../lib/query/realtimeBridge";
 import { renderHookWithQuery } from "../../../test-support/queryWrapper";
+import { ActiveFileProvider, useActiveFile } from "../../explorer/useActiveFile";
 import { MOCKUP_MAX_SOURCE_BYTES } from "../mockupFiles";
 import { useFileViewer } from "../useFileViewer";
 
@@ -112,5 +113,70 @@ describe("useFileViewer", () => {
     expect(result.current.loading).toBe(false);
     expect(result.current.content).toBe("");
     expect(result.current.absolutePath).toBe("");
+  });
+});
+
+describe("useFileViewer active file", () => {
+  /** The viewer beside the shared active file (what the Explorer highlights) and a navigator. */
+  function renderWithActiveFile(section: string, entry: string) {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        MemoryRouter,
+        { initialEntries: [entry] },
+        createElement(ActiveFileProvider, null, children),
+      );
+    return renderHookWithQuery(
+      ({ section }: { section: string }) => ({
+        viewer: useFileViewer({ project: "p", section }),
+        active: useActiveFile(),
+        navigate: useNavigate(),
+      }),
+      { wrapper, initialProps: { section } },
+    );
+  }
+
+  it("follows a link to another file", async () => {
+    files = { "p/notes/a.md": "# A", "p/notes/b.md": "# B" };
+    const { result } = renderWithActiveFile("notes", "/project/p/notes");
+    act(() => result.current.viewer.setSelectedFile("p/notes/a.md"));
+    expect(result.current.active.activeFile).toBe("p/notes/a.md");
+
+    act(() => void result.current.navigate("/project/p/notes?file=p%2Fnotes%2Fb.md"));
+    await waitFor(() => expect(result.current.viewer.content).toBe("# B"));
+    expect(result.current.active.activeFile).toBe("p/notes/b.md");
+  });
+
+  it("clears with the selection", async () => {
+    files = { "p/notes/a.md": "# A" };
+    const { result } = renderWithActiveFile("notes", "/project/p/notes?file=p%2Fnotes%2Fa.md");
+    await waitFor(() => expect(result.current.active.activeFile).toBe("p/notes/a.md"));
+
+    act(() => result.current.viewer.setSelectedFile(null));
+    expect(result.current.viewer.selectedFile).toBeNull();
+    expect(result.current.active.activeFile).toBeNull();
+  });
+
+  it("clears on navigating to a section with nothing open", async () => {
+    files = { "p/notes/a.md": "# A" };
+    const { result, rerender } = renderWithActiveFile("notes", "/project/p/notes?file=p%2Fnotes%2Fa.md");
+    await waitFor(() => expect(result.current.active.activeFile).toBe("p/notes/a.md"));
+
+    // The navigation and the section change happen in one act.
+    act(() => {
+      result.current.navigate("/project/p/mockups");
+      rerender({ section: "mockups" });
+    });
+    expect(result.current.viewer.selectedFile).toBeNull();
+    expect(result.current.active.activeFile).toBeNull();
+  });
+
+  it("is left alone by a section that does not own ?file=", () => {
+    files = { "p/notes/a.md": "# A" };
+    const { result, rerender } = renderWithActiveFile("notes", "/project/p/notes");
+    act(() => result.current.viewer.setSelectedFile("p/notes/a.md"));
+
+    rerender({ section: "repos" });
+    act(() => void result.current.navigate("/project/p/repos?file=src%2Fx.ts"));
+    expect(result.current.active.activeFile).toBe("p/notes/a.md");
   });
 });

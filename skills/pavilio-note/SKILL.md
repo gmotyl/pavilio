@@ -55,6 +55,13 @@ The user will provide the transcript. Your process is:
     **Pre-write assertion:** before writing files 1–2, both target paths MUST match `projects/<projectname>/notes/**` (the `.md` directly in `notes/`, the `.txt` in `notes/log/`) and `projects/<projectname>/` MUST already exist. If either check fails, stop and report the offending path — do not create a new directory to make it fit.
     **Post-write check:** after step 10 confirm that the note `.md`, the `log/*.txt`, `STATUS.md`, `_index.json` and (when applicable) the registry entry's `note_ref` all exist on disk and point at `projects/<projectname>/notes/...`, **and** that `STATUS.md` respects the **caps** (see Update Rules — count the rows/bullets, do not eyeball). In `-yolo`/batch mode a failed check is a `status: error` result, not a silent success.
     **Wiki checkpoint:** after the post-write check, run `scripts/wiki pending <projectname> --only notes/<file>.md` (the `--only` path is project-relative). If `projects/<projectname>/wiki/` exists and the note is pending, ingest just that record per [[pavilio-wiki]] § Ingest — `/pavilio-wiki <projectname> ingest projects/<projectname>/notes/<file>.md`, inline or in a background subagent (it locks, writes and commits only `wiki/`); report its one-line result. No `wiki/` → ingest nothing, one hint line: `/pavilio-wiki-migrate <projectname>` builds the wiki. Batch mode skips this step — the [[pavilio-note-batch]] parent ingests each project's notes after its commit.
+    **Return the note:** give the user the saved note `.md` as a panel link per [[pavilio-panel-links]], whatever the transcript source — in the same message as, and above, the step 11 question ([[pavilio-ask]] rule 6: only the turn's last message reaches the answer pane), and again in the closing message after step 15. Example for `projects/my-app/notes/2026-10-30_00-00-00_team_slack.md`:
+
+    ```markdown
+    [Team Slack note](/project/my-app/notes?file=my-app%2Fnotes%2F2026-10-30_00-00-00_team_slack.md) (Pavilio panel)
+    ```
+
+    Batch mode skips this too — the parent links each note from its `note_ref`.
 11. Display numbered list of tasks for Greg, ask which numbers user wants to add to Todoist. Format per [[pavilio-ask]] (pick-several shape: blank line, one markdown list item per task, the question restated in the turn's final message).
 12. Wait for user input with task numbers.
 13. Add selected tasks per [[pavilio-todo]] (Todoist project `Pavilio`, todo section, project prefix): title `[project] Short title`, plus a bit longer description. They should be for today.
@@ -70,7 +77,7 @@ The user will provide the transcript. Your process is:
 1. Ask user: "Please paste the transcript below (you can paste raw text or formatted meeting notes):"
 2. Accept multiline input until user signals end (empty line or special marker)
 3. Validate that transcript has content (not empty)
-4. Return transcript text
+4. Return transcript text to the core steps — the saved note is returned as a panel link like any other (step 10, **Return the note**)
 
 **Accepted Formats:**
 
@@ -130,7 +137,7 @@ Wispr Flow already summarizes the meeting. Do **not** analyze the transcript a s
 
 ### Batch Mode output
 
-With batch inputs, the final message is ONLY this JSON (no prose). Do not touch the registry or git — the parent does.
+With batch inputs, the final message is ONLY this JSON (no prose). Do not touch the registry or git, and add no panel link — the parent does all three.
 
 ```json
 {

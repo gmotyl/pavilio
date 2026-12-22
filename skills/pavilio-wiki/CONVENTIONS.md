@@ -132,10 +132,11 @@ Never relative paths (`../`), never markdown links to workspace files, never a b
 archiving.
 
 These are the links *inside* wiki pages. An answer given to the user (a query, a research
-answer) cites pages as panel links instead — `scripts/wiki panel-link <projects-relative path>`
-returns `/project/<p>/wiki?file=…` for a wiki page and `/view/…` for any other file, the same
-route the panel's wikilink renderer builds. Origin-relative: never a host or port, never a bare
-path, never a hand-encoded URL.
+answer) cites pages as panel links instead — `scripts/wiki panel-link <projects-relative path>`,
+per [[pavilio-panel-links]]. It is section-aware: `/project/<p>/wiki?file=…` for a live wiki page,
+the file's project tab for notes / memo / progress / qa / mockups, `/view/…` for any other file.
+For wiki pages this is the same route the panel's wikilink renderer builds; a rendered wikilink
+to a file in one of those five folders still opens the standalone viewer. Never cite a bare path.
 
 Body wikilinks point only at pages that exist — the ones `wiki/entities/index.md` and
 `wiki/concepts/index.md` list, the source pages being cited, and records. A name with no page yet

@@ -74,6 +74,7 @@ on the machine — see [docs/agents.md](./docs/agents.md).
 |---|---|
 | `/pavilio-archive-plan` | Archive a shipped change: fold its specs, glossary and wiki, retire its branch |
 | `/pavilio-ask` | Shared reference: how every Pavilio skill asks the user a question |
+| `/pavilio-panel-links` | Shared reference: how every Pavilio skill links a workspace file in the panel |
 | `/pavilio-audit` | Evidence-based repo audit → health grade + prioritized improvement plan |
 | `/pavilio-code-review` | Two-axis review (standards + spec) of a branch, PR or work in progress |
 | `/pavilio-compact` | Package the session's remaining work into a handoff for `/pavilio-resume` |

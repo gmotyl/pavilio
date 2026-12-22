@@ -51,7 +51,7 @@ A proposal that lacks the Change summary (or a change with only `design.md`) is 
 
 Each artifact scope selects one of two backends independently; both use the identical tree above and differ only in the storage root:
 
-- **native** — the tree lives inside the repository's own `<repo>/openspec/`. Used only when that repository has adopted OpenSpec. Artifacts written in a linked git worktree of the repo (e.g. a `<repo>-<slug>` feature worktree) show up in the Plans tab as `<repo> @ <branch>` — only the changes that differ from the main checkout. A grill / writing-plans report links such an artifact as `/project/<p>/plans?file=<absolute worktree path>`.
+- **native** — the tree lives inside the repository's own `<repo>/openspec/`. Used only when that repository has adopted OpenSpec. Artifacts written in a linked git worktree of the repo (e.g. a `<repo>-<slug>` feature worktree) show up in the Plans tab as `<repo> @ <branch>` — only the changes that differ from the main checkout. A grill / writing-plans report links such an artifact as `/project/<p>/plans?file=<encoded absolute worktree path>`, the path percent-encoded once as the query value (`encodeURIComponent`).
 - **store** — an identically shaped tree under the project workspace: `projects/<project>/plans/<repo>/openspec/` for an unadopted linked repository, or `projects/<project>/plans/openspec/` for a project-wide change not tied to a single repository.
 
 A store is just a directory tree — there is **no registered store id** and **no CLI**. Pavilio never initializes OpenSpec in, or writes planning files into, an unadopted repository.
