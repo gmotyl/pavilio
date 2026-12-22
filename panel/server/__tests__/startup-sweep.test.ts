@@ -89,6 +89,7 @@ vi.mock("../lib/syncRole.js", async (importOriginal) => ({
 
 vi.mock("../lib/terminal-identity.js", () => ({ sweepNames: vi.fn() }));
 vi.mock("../lib/terminal-manager.js", () => ({ listSessions: vi.fn(() => []) }));
+vi.mock("../lib/phonebox/instance.js", () => ({ startPanelPhoneBoxBridge: vi.fn() }));
 vi.mock("../lib/session-snapshot.js", () => ({ setSnapshotPort: vi.fn() }));
 vi.mock("../lib/push/pushState.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/push/pushState.js")>()),

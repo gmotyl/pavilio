@@ -84,6 +84,7 @@ vi.mock("../lib/panel-listener.js", () => ({ registerPanelServer: vi.fn() }));
 vi.mock("../lib/os-users.js", () => ({ listOsUsers: vi.fn(() => []) }));
 vi.mock("../lib/terminal-identity.js", () => ({ sweepNames: vi.fn() }));
 vi.mock("../lib/terminal-manager.js", () => ({ listSessions: vi.fn(() => []) }));
+vi.mock("../lib/phonebox/instance.js", () => ({ startPanelPhoneBoxBridge: vi.fn() }));
 
 import { startPanel } from "../panel-server.js";
 import { registerPanelServer } from "../lib/panel-listener.js";

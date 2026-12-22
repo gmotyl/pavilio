@@ -49,6 +49,7 @@ import { timePreferences } from "./time.preferences";
 import { wikiPreferences } from "./wiki.preferences";
 import { researchPreferences } from "./research.preferences";
 import { activityLedPreferences } from "./activityLed.preferences";
+import { phoneboxPreferences } from "./phonebox.preferences";
 import { todoPreferences } from "./todo.preferences";
 import type { PreferenceDef } from "./types";
 
@@ -74,6 +75,7 @@ export * from "./time.preferences";
 export * from "./wiki.preferences";
 export * from "./research.preferences";
 export * from "./activityLed.preferences";
+export * from "./phonebox.preferences";
 export * from "./todo.preferences";
 
 /**
@@ -137,6 +139,7 @@ export const preferences = {
   ...wikiPreferences,
   ...researchPreferences,
   ...activityLedPreferences,
+  ...phoneboxPreferences,
   ...todoPreferences,
 };
 
@@ -166,6 +169,7 @@ export const PREFERENCE_SLICES: Readonly<
   wiki: wikiPreferences,
   research: researchPreferences,
   activityLed: activityLedPreferences,
+  phonebox: phoneboxPreferences,
   todo: todoPreferences,
 };
 

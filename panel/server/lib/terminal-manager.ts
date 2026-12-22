@@ -172,6 +172,8 @@ function panelOwner(): TerminalOwner | undefined {
 /** Set once shutdown starts: no session may be created after the final sweep. */
 let closingForShutdown = false;
 
+const listListeners = new Set<() => void>();
+
 /**
  * Every change to the session list goes through here: the snapshot is
  * rewritten (debounced) and open tabs are told to refetch the list. The
@@ -180,7 +182,23 @@ let closingForShutdown = false;
  */
 function sessionsChanged(): void {
   scheduleSnapshot();
-  if (!closingForShutdown) broadcast({ type: "terminal-sessions" });
+  if (closingForShutdown) return;
+  broadcast({ type: "terminal-sessions" });
+  for (const fn of listListeners) {
+    try {
+      fn();
+    } catch (err) {
+      console.error("[terminal] session list listener error", err);
+    }
+  }
+}
+
+/** `fn` runs whenever open tabs are told to refetch the session list. Returns the unsubscribe. */
+export function onSessionsChanged(fn: () => void): () => void {
+  listListeners.add(fn);
+  return () => {
+    listListeners.delete(fn);
+  };
 }
 
 /** Thrown by `createSession` while the panel is shutting down. */

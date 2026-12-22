@@ -24,6 +24,7 @@ const PORTABLE = [
   "home.actions",
   "home.groupFilter",
   "layout.focus",
+  "phonebox",
   "plans.runBanner.expanded",
   "plans.runBanner.launcher",
   "plans.taskPrompt",
@@ -187,6 +188,8 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
     { enabled: false, host: "192.168.10.156", port: 4210, colourAttention: "#00FF00", colourBusy: "#FF0000", brightness: 20, blinkMs: 150, pauseMs: 2000 },
     "global",
   ],
+  // Off, and no address: the bridge then looks for the Windows host.
+  ["phonebox", { enabled: false, host: "" }, "global"],
   // Expanded until the Research header's chevron is pressed.
   ["shell.research.collapsed", false, "global"],
   ["shell.rightSidebar.expanded", true, "global"],
