@@ -27,7 +27,8 @@
  * browser holds the subscription confirmed before. A phone often wakes before
  * its network does, and a page that cannot reach the server hears of no session
  * wanting attention either. The state stays `subscribed`, unconfirmed, and the
- * next return checks again.
+ * next return checks again. A return during a check that then gets no answer
+ * counts as that next return: the check runs once more.
  *
  * ## One run at a time
  *
@@ -91,6 +92,10 @@ function supported(): boolean {
 }
 
 let running = false;
+/** The page was shown again during the current run. */
+let shownMeanwhile = false;
+/** The current run got no answer from the server. */
+let unanswered = false;
 /** Aborted when the current run is superseded. */
 let superseded = new AbortController();
 /** What the server last confirmed, and when. */
@@ -107,20 +112,24 @@ export function syncPushSubscription(): void {
 }
 
 /**
- * For a page that is shown again. Leaves a run in progress alone, and a
- * subscription confirmed within {@link RECHECK_INTERVAL_MS}; anything else is
- * synced at once.
+ * For a page that is shown again. Leaves a subscription confirmed within
+ * {@link RECHECK_INTERVAL_MS} alone, and a run in progress unless that ends
+ * without an answer; anything else is synced at once.
  */
 export function recheckPushSubscription(): void {
-  if (isLocalOrigin()) return;
   if (!wanted()) {
     // Revoked, or switched off in another tab. Forgetting the confirmation makes
     // the first return after it is wanted again sync without waiting.
     setState("off");
     return;
   }
-  if (running) return;
-  if (state === "subscribed" && Date.now() - confirmed.at < RECHECK_INTERVAL_MS) return;
+  if (running) {
+    shownMeanwhile = true;
+    return;
+  }
+  // Negative when the clock was set back, which says nothing about the real age.
+  const age = Date.now() - confirmed.at;
+  if (state === "subscribed" && age >= 0 && age < RECHECK_INTERVAL_MS) return;
   syncPushSubscription();
 }
 
@@ -138,12 +147,16 @@ async function run(): Promise<void> {
   do {
     superseded = new AbortController();
     stop = superseded.signal;
+    shownMeanwhile = false;
+    unanswered = false;
     goal = wanted();
     setWorking(goal);
     outcome = goal ? await subscribeDevice(stop) : await unsubscribeDevice(stop);
   } while (stop.aborted || goal !== wanted());
   running = false;
   setState(outcome);
+  // Each return is used up by one extra run, so this cannot repeat by itself.
+  if (unanswered && shownMeanwhile) restart();
 }
 
 async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
@@ -170,7 +183,8 @@ async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
     confirmed = { endpoint: subscription.endpoint, at: Date.now() };
     return "subscribed";
   } catch (err) {
-    if (err instanceof NoAnswer && state === "subscribed" && (await holdsConfirmed(stop))) {
+    unanswered = err instanceof NoAnswer;
+    if (unanswered && state === "subscribed" && (await holdsConfirmed(stop))) {
       return "subscribed";
     }
     if (!stop.aborted) {

@@ -12,7 +12,8 @@ import { getCurrentGeneration, getPairingId, stateDir } from "../mobile-auth.js"
  * and is dropped once either has changed, so revoking a pairing also revokes its push.
  *
  * Read from disk on every call: calls are rare, and panels sharing the directory then see each
- * other's changes. A failed read or write throws; only a file with unusable content is replaced. Log lines never carry an endpoint or a key.
+ * other's changes. A failed read or write throws; only a file with unusable content is replaced.
+ * Log lines never carry an endpoint or a key.
  */
 
 const MAX_SUBSCRIPTIONS = 20;

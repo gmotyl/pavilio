@@ -4,7 +4,7 @@
  * page load.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deferred, fakePushBrowser, SERVER_KEY_BYTES } from "./fakePushBrowser";
+import { deferred, fakePushBrowser, SERVER_KEY, SERVER_KEY_BYTES } from "./fakePushBrowser";
 
 type Browser = ReturnType<typeof fakePushBrowser>;
 let browser: Browser;
@@ -101,9 +101,11 @@ describe("subscribing", () => {
     browser = fakePushBrowser({ hostname });
     const page = await loadPage();
     page.syncPushSubscription();
+    page.recheckPushSubscription();
     await settle();
     page.setNotificationsEnabled(false);
     page.syncPushSubscription();
+    page.recheckPushSubscription();
     await settle();
 
     expect(page.getPushState()).toBe("local");
@@ -264,6 +266,77 @@ describe("when the page is shown again", () => {
       expect(warn).not.toHaveBeenCalled();
     },
   );
+
+  /** Counts key requests: every check starts with one. */
+  const checks = () => browser.request.mock.calls.filter(([url]) => url === "/api/push/key").length;
+
+  it("checks once more after no answer when the page was shown again meanwhile", async () => {
+    const { page, seen } = await confirmedPage();
+    browser.stored.clear();
+    intercept("GET", hangs);
+    const before = checks();
+    page.recheckPushSubscription();
+    await settle();
+    page.recheckPushSubscription();
+    page.recheckPushSubscription();
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS);
+    expect(checks() - before).toBe(2);
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+    expect(seen).toEqual([]);
+  });
+
+  it("does not keep checking while there is still no answer", async () => {
+    const { page, seen } = await confirmedPage();
+    browser.request.mockImplementation(unreachable);
+    const before = checks();
+    page.recheckPushSubscription();
+    page.recheckPushSubscription();
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS * 5);
+    expect(checks() - before).toBe(2);
+    expect(seen).toEqual([]);
+  });
+
+  it("checks once more when the first check of a load got no answer", async () => {
+    const page = await loadPage();
+    intercept("GET", unreachable);
+    page.syncPushSubscription();
+    page.recheckPushSubscription();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+  });
+
+  it.each([
+    ["confirmed", async () => Response.json({ publicKey: SERVER_KEY })],
+    ["refused", async () => new Response(null, { status: 502 })],
+  ] as const)("does not check once more after an answer: %s", async (_, respond) => {
+    const { page } = await confirmedPage();
+    intercept("GET", respond);
+    const before = checks();
+    page.recheckPushSubscription();
+    page.recheckPushSubscription();
+    await settle();
+    expect(checks() - before).toBe(1);
+  });
+
+  it("lets the page notify during the extra check when the subscription is gone", async () => {
+    const { page, seen } = await confirmedPage();
+    await browser.held()!.unsubscribe();
+    const real = browser.request.getMockImplementation()!;
+    browser.request.mockImplementationOnce(unreachable).mockImplementationOnce(hangs);
+    page.recheckPushSubscription();
+    page.recheckPushSubscription();
+    await settle();
+    expect(seen).toEqual(["failed", "pending"]);
+    browser.request.mockImplementation(real);
+  });
+
+  it("checks again when the clock was set back", async () => {
+    const { page } = await confirmedPage();
+    vi.setSystemTime(Date.now() - 24 * 3_600_000);
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.sent("POST")).toHaveLength(2);
+  });
 
   it.each([
     ["the key request is refused", "GET", async () => new Response(null, { status: 502 })],

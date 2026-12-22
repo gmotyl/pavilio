@@ -16,6 +16,8 @@ vi.mock("../../../routes/speech.js", () => ({
 }));
 const sendPush = vi.fn<(payload: unknown) => Promise<void>>(async () => {});
 vi.mock("../pushSender.js", () => ({ sendPush: (payload: unknown) => sendPush(payload) }));
+const activeSubscriptions = vi.fn<() => unknown[]>();
+vi.mock("../pushState.js", () => ({ activeSubscriptions: () => activeSubscriptions() }));
 vi.mock("../projectMark", () => ({ resolveProjectMark: () => null }));
 vi.mock("../../preferences-store.js", () => ({ flushPreferences: () => Promise.resolve() }));
 vi.mock("../../activityLed/instance.js", () => ({ stopPanelActivityLed: () => {} }));
@@ -38,6 +40,7 @@ describe("panel push scheduler", () => {
     vi.useFakeTimers();
     listSessions.mockReturnValue([{ id: "s1", name: "shell", project: "demo" }]);
     detectTailscale.mockReset().mockResolvedValue({ state: "on" });
+    activeSubscriptions.mockReset().mockReturnValue([{ endpoint: "https://push.example/1" }]);
     latestUtteranceText.mockReset();
     sendPush.mockClear();
   });
@@ -74,6 +77,24 @@ describe("panel push scheduler", () => {
       expect(sendPush).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["no device is subscribed", () => []],
+    [
+      "the subscriptions cannot be read",
+      () => {
+        throw new Error("EACCES");
+      },
+    ],
+  ])("does not ask Tailscale and sends nothing when %s", async (_, read) => {
+    activeSubscriptions.mockImplementation(read);
+    startPanelPushScheduler(4321);
+    await reachAttention("s1");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(activeSubscriptions).toHaveBeenCalledTimes(1);
+    expect(detectTailscale).not.toHaveBeenCalled();
+    expect(sendPush).not.toHaveBeenCalled();
+  });
 
   it("survives a session the payload cannot be built from", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

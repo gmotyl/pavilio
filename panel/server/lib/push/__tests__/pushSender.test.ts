@@ -127,6 +127,27 @@ describe("sendPush", () => {
     expect(logged()).toEqual([expect.stringContaining("timed out")]);
   });
 
+  it("handles a send that fails after it was given up on", async () => {
+    storeSubscription(sub(1));
+    let failLate!: (err: unknown) => void;
+    send.mockReturnValue(new Promise((_, reject) => (failLate = reject)));
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const sending = sendPush(payload());
+      await vi.advanceTimersByTimeAsync(15_000);
+      await sending;
+      failLate(failure("ECONNRESET"));
+      // Node reports an unhandled rejection only once the microtasks have run.
+      vi.useRealTimers();
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(logged()).toEqual([expect.stringContaining("timed out")]);
+  });
+
   it("leaves no timer behind after a send", async () => {
     storeSubscription(sub(1));
     await sendPush(payload());

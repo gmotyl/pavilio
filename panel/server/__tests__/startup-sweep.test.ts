@@ -90,6 +90,7 @@ vi.mock("../lib/syncRole.js", async (importOriginal) => ({
 vi.mock("../lib/terminal-identity.js", () => ({ sweepNames: vi.fn() }));
 vi.mock("../lib/terminal-manager.js", () => ({ listSessions: vi.fn(() => []) }));
 vi.mock("../lib/session-snapshot.js", () => ({ setSnapshotPort: vi.fn() }));
+vi.mock("../lib/push/instance.js", () => ({ startPanelPushScheduler: vi.fn() }));
 
 // No real socket: the fake server swallows listen() so nothing binds a port.
 // Partial mocks — express and node internals still need the rest of these.
@@ -124,6 +125,7 @@ import { isEnabled } from "../lib/autoSyncState.js";
 import { sweepNames } from "../lib/terminal-identity.js";
 import { listSessions } from "../lib/terminal-manager.js";
 import { setSnapshotPort } from "../lib/session-snapshot.js";
+import { startPanelPushScheduler } from "../lib/push/instance.js";
 import { loadPreferences } from "../lib/preferences-store.js";
 import { readMirrorIdSync } from "../lib/syncRole.js";
 import { LEGACY_PREFERENCES, preferencesPathFor } from "../lib/preferencesPath.js";
@@ -208,6 +210,20 @@ describe("startPanel session snapshot port", () => {
     expect(resolved).toBeGreaterThan(taken);
     expect(setSnapshotPort).toHaveBeenCalledTimes(1);
     expect(setSnapshotPort).toHaveBeenCalledWith(resolved);
+  });
+});
+
+describe("startPanel push scheduler", () => {
+  it("starts it with the port actually bound, not the configured one", async () => {
+    vi.mocked(getConfig).mockReturnValue({
+      port: 0,
+      projectsDir: "/tmp/pavilio-startup-sweep-projects",
+    } as unknown as ReturnType<typeof getConfig>);
+
+    await startPanel(() => {});
+
+    // 45123 is what the http mock binds for port 0.
+    expect(vi.mocked(startPanelPushScheduler).mock.calls).toEqual([[45123]]);
   });
 });
 
