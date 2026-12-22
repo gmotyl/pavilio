@@ -132,6 +132,11 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      # One slow suite runs here too: a dependency update alone can break it, and the
+      # pre-push hook does not run the slow suites for that.
+      - name: Push icon in the panel's runtime
+        run: pnpm -C panel exec vitest run --project node-slow markIcon.runtime
+
       # vite build only; it needs no secrets.
       - name: Build
         run: pnpm build
