@@ -726,6 +726,17 @@ describe("preferenceSaved", () => {
     }
   });
 
+  it("does not vouch for the value when a newer write left before its own was answered", async () => {
+    const { sent } = heldServer();
+    writePreference(portableWidth, 300);
+    const saved = preferenceSaved(portableWidth);
+    writePreference(portableWidth, 400);
+    await afterDebounce();
+    expect(sent).toHaveLength(2);
+    await sent[0].answer();
+    expect(await saved).toBe(false);
+  });
+
   it("gives up on a refusal whose body never ends", async () => {
     vi.useFakeTimers();
     try {

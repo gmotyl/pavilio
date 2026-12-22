@@ -138,7 +138,7 @@ export function PhoneBoxSection() {
 
   /** The server reads the address from the preference, which may still be on its way there. */
   const withSavedAddress = async (request: () => Promise<void>): Promise<void> => {
-    if (!(await preferenceSaved(preferences.phonebox))) throw new Error("The address could not be saved. Reload the page and try again.");
+    if (!(await preferenceSaved(preferences.phonebox))) throw new Error("The address could not be saved. Try again.");
     await request();
   };
 

@@ -174,7 +174,7 @@ describe("PhoneBoxSection", () => {
     const server = await open({ hasKey: true }, { "/api/preferences": () => new Response("", { status: 500 }) });
     await user.type(field("Address"), "192.0.2.7");
     await user.click(button("Test"));
-    await waitFor(() => expect(statusLine()).toContain("could not be saved"));
+    await waitFor(() => expect(statusLine()).toBe("The address could not be saved. Try again."));
     expect(server.to("/api/phonebox/test")).toHaveLength(0);
   });
 
@@ -250,6 +250,27 @@ describe("PhoneBoxSection", () => {
     await user.type(field("Webhook key"), KEY);
     await user.click(button(name));
     await waitFor(() => expect(statusLine()).toBe(text));
+  });
+
+  it.each([
+    ["Copy widget code", /^Widget code copied.*Start PhoneBox/],
+    ["Save key", /^Key saved.*Start PhoneBox/],
+  ])("%s keeps an error it does not answer, before the new status is there", async (name, text) => {
+    const user = userEvent.setup();
+    const server = await open(error("unreachable"));
+    server.on["/api/phonebox/status"] = never;
+    await user.type(field("Webhook key"), KEY);
+    await user.click(button(name));
+    await waitFor(() => expect(statusLine()).toMatch(text));
+  });
+
+  it("Trust keeps an error about the key, before the new status is there", async () => {
+    const user = userEvent.setup();
+    const server = await open(error("refused"), { "/api/phonebox/test": failure("untrusted-certificate") });
+    server.on["/api/phonebox/status"] = never;
+    await user.click(button("Test"));
+    await user.click(await screen.findByRole("button", { name: "Trust the new certificate" }));
+    await waitFor(() => expect(statusLine()).toMatch(/^The new certificate is trusted.*refused the key/));
   });
 
   it("shows an error about the key beside a trusted certificate", async () => {

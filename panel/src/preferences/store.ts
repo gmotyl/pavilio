@@ -125,6 +125,13 @@ const patchesOnTheWay = new Set<Promise<void>>();
  * order, so an ack does not tell which value it holds. Only `preferenceSaved` asks.
  */
 const overlappedKeys = new Set<string>();
+/**
+ * The number of the newest PATCH that carried each key. Only that one decides whether the key is
+ * still on its way or has to be sent again: when an older one fails late, a newer value may be saved
+ * already, and a re-queued key would shield it from other tabs and then overwrite theirs.
+ */
+const newestPatch = new Map<string, number>();
+let patchCount = 0;
 let channelUnsubscribe: (() => void) | null = null;
 
 /**
@@ -485,7 +492,10 @@ function flushPatch(): void {
 
   const keys = [...pendingKeys];
   pendingKeys.clear();
+  const patch = ++patchCount;
+  const isNewest = (key: string) => newestPatch.get(key) === patch;
   for (const key of keys) {
+    newestPatch.set(key, patch);
     inFlightKeys.add(key);
     if (patchesOnTheWay.size > 0) overlappedKeys.add(key);
     else overlappedKeys.delete(key);
@@ -517,13 +527,13 @@ function flushPatch(): void {
       // One tick for the whole batch: the server applied it as one PATCH.
       ackClock += 1;
       for (const key of keys) {
-        inFlightKeys.delete(key);
-        if (refused.includes(key)) pendingKeys.add(key);
-        else ackedAt.set(key, ackClock);
+        if (isNewest(key)) inFlightKeys.delete(key);
+        if (!refused.includes(key)) ackedAt.set(key, ackClock);
+        else if (isNewest(key)) pendingKeys.add(key);
       }
       // Like a network failure, a refused key stays dirty and rides along with
       // the next flush; no timer is armed (an automatic retry is a follow-up).
-      if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept pending`);
+      if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept the local value`);
     })
     .catch((err: unknown) => {
       // No rollback: the in-memory value is what the user asked for, and
@@ -534,7 +544,7 @@ function flushPatch(): void {
       // session and silently reverts on the next reload. No timer is armed
       // here: an offline tab must not turn one failure into a retry loop, and
       // the value is already correct everywhere the user can see it.
-      for (const key of keys) {
+      for (const key of keys.filter(isNewest)) {
         inFlightKeys.delete(key);
         pendingKeys.add(key);
       }
@@ -697,6 +707,7 @@ export function __resetPreferenceStoreForTests(): void {
   patchTimer = null;
   patchesOnTheWay.clear();
   overlappedKeys.clear();
+  newestPatch.clear();
   channelUnsubscribe?.();
   channelUnsubscribe = null;
 }
