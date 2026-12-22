@@ -18,6 +18,11 @@ describe("panelLink", () => {
     expect(panelLink("pavilio/notes/wiki/a.md")).toBe("/view/pavilio/notes/wiki/a.md");
   });
 
+  it("panelLink keeps a leading projects/ segment", () => {
+    // Only the CLI strips `projects/`; here it may be a real directory under projectsDir.
+    expect(panelLink("projects/pavilio/memo/a.md")).toBe("/view/projects/pavilio/memo/a.md");
+  });
+
   it("panelLink encodes reserved characters like linkHref", () => {
     expect(panelLink("my proj/notes/a #1?.md")).toBe("/view/my%20proj/notes/a%20%231%3F.md");
     expect(panelLink("my proj/wiki/a #1?.md")).toBe(

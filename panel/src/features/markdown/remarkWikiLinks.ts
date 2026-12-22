@@ -34,8 +34,9 @@ type MdNode = {
 
 /**
  * Where a wikilink target opens: a wiki page in its project's wiki tab (`?file=`), any other file
- * in the bare viewer. `scripts/wiki panel-link` (`projectFileLink`) prints the same links except for
- * files in `FILE_SECTIONS`, which it opens in their project tab.
+ * in the bare viewer. For the same projectsDir-relative path, `scripts/wiki panel-link`
+ * (`projectFileLink`) prints the same links except for files in `FILE_SECTIONS`, which it opens in
+ * their project tab.
  */
 const linkHref = panelLink;
 
