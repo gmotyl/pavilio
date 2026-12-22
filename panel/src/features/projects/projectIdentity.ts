@@ -31,15 +31,20 @@ export const PROJECT_COLOR_PRESETS: readonly { name: string; hex: string }[] = [
 export const PROJECT_COLOR_HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 /**
- * The 23 curated icons, by the short names the identity mockup uses. The
- * `ProjectMark` tile maps each to its Lucide component; this list is the only
- * thing that decides what `lucide:<name>` may hold.
+ * The 23 curated icons: the short names the identity mockup uses, each with
+ * Lucide's own name for it. The `ProjectMark` tile maps the short names to
+ * Lucide components; the server, which draws push icons, needs the names.
  */
-export const PROJECT_MARK_ICONS: readonly string[] = [
-  "folder", "rocket", "bolt", "globe", "cart", "book", "cog", "flask",
-  "shield", "cloud", "heart", "code", "db", "mail", "map", "music",
-  "leaf", "flame", "cube", "key", "term", "bug", "cam",
-];
+export const PROJECT_MARK_LUCIDE_NAMES: Readonly<Record<string, string>> = {
+  folder: "folder", rocket: "rocket", bolt: "zap", globe: "globe", cart: "shopping-cart",
+  book: "book-open", cog: "cog", flask: "flask-conical", shield: "shield", cloud: "cloud",
+  heart: "heart", code: "code", db: "database", mail: "mail", map: "map", music: "music",
+  leaf: "leaf", flame: "flame", cube: "box", key: "key", term: "terminal", bug: "bug",
+  cam: "camera",
+};
+
+/** The only thing that decides what `lucide:<name>` may hold. */
+export const PROJECT_MARK_ICONS: readonly string[] = Object.keys(PROJECT_MARK_LUCIDE_NAMES);
 
 /** Kinds that draw a fixed icon instead of the project's own mark. */
 export const PROJECT_KIND_MARKS: Partial<Record<ProjectKind, string>> = {

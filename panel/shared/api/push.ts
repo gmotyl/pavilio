@@ -21,6 +21,9 @@ export const pushSubscriptionBody = z.object(
 );
 export type PushSubscriptionBody = z.infer<typeof pushSubscriptionBody>;
 
+/** DELETE /subscriptions — which subscription to remove. */
+export const pushEndpointBody = pushSubscriptionBody.pick({ endpoint: true });
+
 /** GET /key — the VAPID public key, base64url, as `pushManager.subscribe` takes it. */
 export interface PushKeyResponse {
   publicKey: string;

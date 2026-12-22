@@ -1,12 +1,11 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
 import { createHash, randomUUID } from "crypto";
-import { lstat, rename, unlink, writeFile } from "fs/promises";
-import { join, resolve } from "path";
+import { rename, unlink, writeFile } from "fs/promises";
+import { resolve } from "path";
 import { getConfig } from "../config.js";
-import { resolveProjectRoot } from "../lib/discovery.js";
 import { isPathUnder, sniffMockup } from "../lib/mockup-import.js";
-import { validateProjectName } from "../lib/projectName.js";
+import { MARK_EXTS, MARK_TYPES, findMarkFile, markFolder, type MarkExt } from "../lib/projects/markFile.js";
 import { requireProject } from "./mockups.js";
 import type { MarkPutResponse } from "../../shared/api/projects/mark.js";
 import type { ProjectsErrorResponse } from "../../shared/api/projects/projects.js";
@@ -21,14 +20,6 @@ const router = Router();
 type Res<T> = Response<T | ProjectsErrorResponse>;
 
 export const MARK_MAX_BYTES = 256 * 1024;
-
-const MARK_TYPES = {
-  ".png": "image/png",
-  ".svg": "image/svg+xml",
-  ".webp": "image/webp",
-} as const;
-type MarkExt = keyof typeof MARK_TYPES;
-const MARK_EXTS = Object.keys(MARK_TYPES) as MarkExt[];
 
 const TOO_LARGE = "Image is larger than 256 KB";
 
@@ -130,24 +121,15 @@ router.put("/:project/mark", requireProject, receiveImage, async (req, res: Res<
 // Archive page still draws with its mark; writes stay live-only.
 // Success is the image file itself (sendFile), so only the error answers are typed.
 router.get("/:project/mark", async (req, res: Res<never>) => {
-  const project = req.params.project as string;
-  const invalid = validateProjectName(project);
-  if (invalid) return res.status(400).json({ error: invalid });
-  const found = resolveProjectRoot(getConfig().projectsDir, project);
-  if (!found) return res.status(404).json({ error: "Project not found" });
-  const dir = join(found.root, project);
-  for (const ext of MARK_EXTS) {
-    const path = resolve(dir, `mark${ext}`);
-    // Regular files only: a symlinked mark could point anywhere.
-    const stat = await lstat(path).catch(() => null);
-    if (!stat?.isFile()) continue;
-    res.setHeader("Content-Type", MARK_TYPES[ext]);
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    // SVG can carry script; sandbox it like raw mockup SVG in files.ts.
-    if (ext === ".svg") res.setHeader("Content-Security-Policy", "sandbox");
-    return res.sendFile(path);
-  }
-  res.status(404).json({ error: "No mark image" });
+  const folder = markFolder(req.params.project as string);
+  if ("error" in folder) return res.status(folder.status).json({ error: folder.error });
+  const file = await findMarkFile(folder.dir);
+  if (!file) return res.status(404).json({ error: "No mark image" });
+  res.setHeader("Content-Type", MARK_TYPES[file.ext]);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  // SVG can carry script; sandbox it like raw mockup SVG in files.ts.
+  if (file.ext === ".svg") res.setHeader("Content-Security-Policy", "sandbox");
+  res.sendFile(file.path);
 });
 
 router.delete("/:project/mark", requireProject, async (req, res: Res<void>) => {
