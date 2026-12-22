@@ -5,7 +5,7 @@ import { rename, unlink, writeFile } from "fs/promises";
 import { resolve } from "path";
 import { getConfig } from "../config.js";
 import { isPathUnder, sniffMockup } from "../lib/mockup-import.js";
-import { MARK_EXTS, MARK_TYPES, findMarkFile, markFolder, type MarkExt } from "../lib/projects/markFile.js";
+import { MARK_EXTS, MARK_MAX_BYTES, MARK_TYPES, findMarkFile, markFolder, type MarkExt } from "../lib/projects/markFile.js";
 import { requireProject } from "./mockups.js";
 import type { MarkPutResponse } from "../../shared/api/projects/mark.js";
 import type { ProjectsErrorResponse } from "../../shared/api/projects/projects.js";
@@ -18,8 +18,6 @@ const router = Router();
 
 /** A handler's response: the route's contract type, or an error answer. */
 type Res<T> = Response<T | ProjectsErrorResponse>;
-
-export const MARK_MAX_BYTES = 256 * 1024;
 
 const TOO_LARGE = "Image is larger than 256 KB";
 

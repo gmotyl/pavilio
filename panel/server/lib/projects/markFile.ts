@@ -13,6 +13,9 @@ export const MARK_TYPES = {
 export type MarkExt = keyof typeof MARK_TYPES;
 export const MARK_EXTS = Object.keys(MARK_TYPES) as MarkExt[];
 
+/** The largest mark image taken by upload, and the largest the icon is drawn from. */
+export const MARK_MAX_BYTES = 256 * 1024;
+
 /**
  * The folder a project's mark is read from, live or archived, or the answer for a name that is
  * invalid, unknown or resolves outside the projects directory.

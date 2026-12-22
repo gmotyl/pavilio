@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import sharp from "sharp";
 import { PROJECT_MARK_LUCIDE_NAMES } from "../../../src/features/projects/projectIdentity";
-import { findMarkFile } from "../projects/markFile";
+import { MARK_MAX_BYTES, findMarkFile } from "../projects/markFile";
 import type { ResolvedMark } from "./projectMark";
 
 const SIZE = 192;
@@ -41,6 +41,20 @@ async function glyphSvg(name: string, color: string): Promise<Buffer> {
   );
 }
 
+/**
+ * The project's mark image, or null when there is none or it is over the upload limit, which a file
+ * copied into the folder never met. The read itself stops one byte past the limit.
+ */
+async function markImage(dir: string): Promise<Buffer | null> {
+  // Whichever mark file is there, not the one `mark` names: that is what the panel shows.
+  const file = await findMarkFile(dir);
+  if (!file) return null;
+  const chunks: Buffer[] = [];
+  for await (const chunk of createReadStream(file.path, { end: MARK_MAX_BYTES })) chunks.push(chunk as Buffer);
+  const image = Buffer.concat(chunks);
+  return image.length > MARK_MAX_BYTES ? null : image;
+}
+
 function draw(source: Buffer, color: string): Promise<Buffer> {
   return sharp(source, { limitInputPixels: MAX_INPUT_PIXELS })
     .resize(SIZE, SIZE, { fit: "cover" })
@@ -52,11 +66,16 @@ function draw(source: Buffer, color: string): Promise<Buffer> {
 let lastDraw: Promise<unknown> = Promise.resolve();
 
 /**
- * `draw`, or null when the image cannot be decoded or is not ready within `limitMs`. A crafted SVG
+ * Load an image and draw it, or null when that fails or takes longer than `limitMs`. A crafted SVG
  * can keep librsvg busy for minutes and cannot be interrupted, so draws run one at a time: such a
- * file holds one thread of Node's pool, never all of them.
+ * file holds one thread of Node's pool, never all of them. An image is loaded only at its turn, so
+ * those waiting behind a slow one hold no memory for theirs.
  */
-async function drawWithin(source: Buffer, color: string, limitMs: number): Promise<Buffer | null> {
+async function drawWithin(
+  load: () => Promise<Buffer | null>,
+  color: string,
+  limitMs: number,
+): Promise<Buffer | null> {
   let expired = false;
   let timer: NodeJS.Timeout | undefined;
   const limit = new Promise<null>((resolve) => {
@@ -65,7 +84,11 @@ async function drawWithin(source: Buffer, color: string, limitMs: number): Promi
       resolve(null);
     }, limitMs);
   });
-  const drawn = lastDraw.then(() => (expired ? null : draw(source, color))).catch(() => null);
+  const loadAndDraw = async () => {
+    const source = expired ? null : await load();
+    return source && !expired ? draw(source, color) : null;
+  };
+  const drawn = lastDraw.then(loadAndDraw).catch(() => null);
   lastDraw = drawn;
   try {
     return await Promise.race([drawn, limit]);
@@ -76,8 +99,8 @@ async function drawWithin(source: Buffer, color: string, limitMs: number): Promi
 
 /**
  * A project's mark as a 192 px PNG on its colour. An image fills the tile, as in the panel. Null
- * for an emoji, which the service worker draws itself, and for an image or a glyph that is gone
- * or unusable.
+ * for an emoji, which the service worker draws itself, and for an image or a glyph that is gone,
+ * too large or unusable.
  */
 export async function renderMarkIcon(
   { mark, color }: ResolvedMark,
@@ -85,13 +108,7 @@ export async function renderMarkIcon(
   limitMs = TIME_LIMIT_MS,
 ): Promise<Buffer | null> {
   if (mark.startsWith("lucide:")) {
-    // The import fails when the installed lucide has no such file.
-    const glyph = await glyphSvg(mark.slice("lucide:".length), color).catch(() => null);
-    return glyph && drawWithin(glyph, color, limitMs);
+    return drawWithin(() => glyphSvg(mark.slice("lucide:".length), color), color, limitMs);
   }
-  if (!mark.startsWith("image:")) return null;
-  // Whichever mark file is there, not the one `mark` names: that is what the panel shows.
-  const file = await findMarkFile(dir);
-  const source = file && (await readFile(file.path).catch(() => null));
-  return source && drawWithin(source, color, limitMs);
+  return mark.startsWith("image:") ? drawWithin(() => markImage(dir), color, limitMs) : null;
 }
