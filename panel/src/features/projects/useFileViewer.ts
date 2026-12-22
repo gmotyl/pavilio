@@ -60,8 +60,8 @@ export function useFileViewer({ project, section }: Options) {
   // The selection also changes through the URL alone (a link, a restored tab, another tab with
   // nothing open), without `setSelectedFile`, and the Explorer would keep highlighting the previous
   // file. So a section that owns `?file=` syncs its selection, none included; one that does not
-  // leaves the active file alone. `setSelectedFile` still sets it directly, as a mockup import can
-  // finish after the user moved to such a section.
+  // leaves the active file alone. `setSelectedFile` still sets it directly, so the highlight does
+  // not wait for the router, which applies the new URL in a transition.
   useEffect(() => {
     if (ownsFileParam) setActiveFile(selectedFile);
   }, [ownsFileParam, selectedFile, setActiveFile]);

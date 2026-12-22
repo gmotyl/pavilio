@@ -161,7 +161,7 @@ describe("useFileViewer active file", () => {
     const { result, rerender } = renderWithActiveFile("notes", "/project/p/notes?file=p%2Fnotes%2Fa.md");
     await waitFor(() => expect(result.current.active.activeFile).toBe("p/notes/a.md"));
 
-    // One commit, as the router changes the section and the search params together.
+    // The navigation and the section change happen in one act.
     act(() => {
       result.current.navigate("/project/p/mockups");
       rerender({ section: "mockups" });
