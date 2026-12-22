@@ -406,13 +406,13 @@ If you want the tailnet-side proxy gone without the panel:
    # |-- /files proxy http://127.0.0.1:8000           <- something else on the same port
    ```
 
-3. Turn off that path alone. An address without a port number is on 443, which is what the panel uses when you enable it from the modal:
+3. Turn off that path alone. An `https://` address without a port number is on 443, which is what the panel uses when you enable it from the modal:
 
    ```bash
    tailscale serve --https=443 --set-path=/ off
    ```
 
-   Use the port and the path from step 2, and `--http=<port>` if the address starts with `http://`. Without `--set-path`, `off` removes every path on that port.
+   Use the port and the path from step 2, and `--http=<port>` if the address starts with `http://` (port 80 when it shows none). Without `--set-path`, `off` removes every path on that port.
 
 `tailscale serve reset` also works, but it removes every address this host serves, not only the panel's.
 

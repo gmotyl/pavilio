@@ -9,8 +9,9 @@ import { getCurrentGeneration, getPairingId, stateDir } from "../mobile-auth.js"
 /**
  * Push state: the VAPID key pair and the push subscriptions, in `push-state-<port>.json` beside the
  * mobile auth state. One file per panel: panels share the directory, but a device subscribes at one
- * panel's address, and only that panel may send to it. It also leaves each file one writer. Each subscription carries the pairing id and generation it was stored under
- * and is dropped once either has changed, so revoking a pairing also revokes its push.
+ * panel's address, and only that panel may send to it. It also leaves each file one writer. Each
+ * subscription carries the pairing id and generation it was stored under and is dropped once either
+ * has changed, so revoking a pairing also revokes its push.
  *
  * Read from disk on every call: calls are rare, and a deleted file then takes effect at once. A
  * failed read or write throws; only a file with unusable content is replaced.
