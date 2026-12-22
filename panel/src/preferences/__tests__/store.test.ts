@@ -4,6 +4,7 @@ import { bool, json, num, oneOf, str } from "../codecs";
 import { definePreference } from "../types";
 import {
   PREFERENCE_PATCH_DEBOUNCE_MS,
+  PREFERENCE_SAVED_TIMEOUT_MS,
   __resetPreferenceStoreForTests,
   clearPreference,
   preferenceSaved,
@@ -620,5 +621,48 @@ describe("preferenceSaved", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
     writePreference(portableWidth, 300);
     expect(await preferenceSaved(portableWidth)).toBe(false);
+  });
+
+  it("waits for every write on its way, not only the newest", async () => {
+    const answers: ((res: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve))));
+    writePreference(portableWidth, 300);
+    void preferenceSaved(portableWidth);
+    writePreference(portableFlag, false);
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    expect(answers).toHaveLength(2);
+
+    answers[1](new Response("{}"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+    answers[0](new Response("{}"));
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it("says no when a write is never answered", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+      writePreference(portableFlag, false);
+      const settled = vi.fn();
+      void preferenceSaved(portableWidth).then(settled);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS - 1);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says no when the page has no preferences document", async () => {
+    delete globals.__PAVILIO_PREFS__;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    writePreference(portableWidth, 300);
+    expect(await preferenceSaved(portableWidth)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

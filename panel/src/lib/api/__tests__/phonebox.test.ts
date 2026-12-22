@@ -16,8 +16,8 @@ it("phoneboxApi sends each request to its route", async () => {
   expect(fetchMock.mock.calls).toEqual([
     ["/api/phonebox/status"],
     ["/api/phonebox/key", { method: "PUT", headers: { "Content-Type": "application/json" }, body: '{"key":"key-1"}' }],
-    ["/api/phonebox/test", { method: "POST" }],
-    ["/api/phonebox/trust", { method: "POST" }],
+    ["/api/phonebox/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }],
+    ["/api/phonebox/trust", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }],
     ["/api/phonebox/widget"],
   ]);
 });

@@ -31,6 +31,7 @@ You need PhoneBox running on your computer, with the phone already connected to 
    **Let the phone connect without the USB cable**. Click **Save**, then
    **Restart to apply**, and allow PhoneBox through the firewall if Windows asks.
    The panel needs this even when the phone is on a cable: it uses the same port, 8766.
+   PhoneBox shows **Copy key** only while this is on.
 2. In PhoneBox, open **Webhooks** and press **Copy key**. In the panel, open
    **Settings → PhoneBox**, paste it into **Webhook key** and press **Save**.
 3. Leave **Address** empty to use the detected one, shown in grey, or enter the

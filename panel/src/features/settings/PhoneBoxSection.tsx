@@ -19,7 +19,8 @@ const ADVICE: Partial<Record<PhoneBoxFailureCode, string>> = {
   "untrusted-certificate":
     "PhoneBox shows a new certificate, so nothing is sent. This is expected after PhoneBox was reinstalled. If it was not, check the address first.",
   refused: 'PhoneBox refused the key. In PhoneBox, open Webhooks, press "Copy key" and paste it here again.',
-  unreachable: "PhoneBox cannot be reached. Start PhoneBox on Windows and check the address.",
+  unreachable:
+    'PhoneBox cannot be reached. Start PhoneBox on Windows, turn on "Let the phone connect without the USB cable" (General > Wi-Fi & Tailscale) and check the address.',
 };
 
 type Action = "key" | "test" | "trust" | "copy";
@@ -123,7 +124,7 @@ export function PhoneBoxSection() {
 
   /** The server reads the address from the preference, which may still be on its way there. */
   const withSavedAddress = async (request: () => Promise<void>): Promise<void> => {
-    if (!(await preferenceSaved(preferences.phonebox))) throw new Error("The address could not be saved. Try again.");
+    if (!(await preferenceSaved(preferences.phonebox))) throw new Error("The address could not be saved. Reload the page and try again.");
     await request();
   };
 
@@ -179,7 +180,7 @@ export function PhoneBoxSection() {
           />
           Send session states and banners
         </label>
-        <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 mt-3 text-sm text-(--text-primary)">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 mt-3 text-sm text-(--text-primary)">
           <label htmlFor="phonebox-host">Address</label>
           <input
             id="phonebox-host"
@@ -237,7 +238,8 @@ export function PhoneBoxSection() {
           </div>
         </div>
         <p id="phonebox-hint" className="text-xs mt-3 text-(--text-muted)">
-          The key is in PhoneBox under Webhooks, &quot;Copy key&quot;. Paste the widget code into a Custom HTML widget.
+          In PhoneBox, first turn on &quot;Let the phone connect without the USB cable&quot; (General &gt; Wi-Fi &amp;
+          Tailscale). The key is then under Webhooks, &quot;Copy key&quot;. Paste the widget code into a Custom HTML widget.
         </p>
         <div className="flex flex-wrap items-center gap-2 mt-3">
           <button

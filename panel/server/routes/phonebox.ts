@@ -1,4 +1,4 @@
-import { Router, type ErrorRequestHandler, type Response } from "express";
+import { Router, type ErrorRequestHandler, type RequestHandler, type Response } from "express";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,8 @@ import { getPreferences } from "../lib/preferences-store.js";
  *   POST /test    → 204 | 502 { code, error }. Trusts the presented certificate if none is trusted yet.
  *   POST /trust   → 204 | 502 { code, error }. Trusts the presented certificate in place of the old one.
  *   GET  /widget  → the widget's HTML, as plain text
+ *
+ * Both POSTs answer 415 to a request that is not `application/json`.
  */
 const router = Router();
 
@@ -59,6 +61,15 @@ function sendFailure(res: Res<PhoneBoxFailure>, err: unknown): void {
     );
 }
 
+/**
+ * Without a panel token, a page on another origin could otherwise replace the trusted certificate.
+ * For this type the browser asks the panel first, and the panel allows no other origin.
+ */
+const requireJson: RequestHandler = (req, res, next) => {
+  if (req.is("application/json")) return next();
+  res.status(415).json({ error: "content type must be application/json" });
+};
+
 const trust = () => trustPresentedCertificate({ host: normalisePhoneBox(getPreferences().phonebox).host });
 
 router.get("/status", (_req, res: Res<PhoneBoxStatusResponse>) => {
@@ -91,7 +102,7 @@ router.put("/key", (req, res: Res<void>) => {
   res.status(204).end();
 });
 
-router.post("/test", async (_req, res: Res<PhoneBoxFailure>) => {
+router.post("/test", requireJson, async (_req, res: Res<PhoneBoxFailure>) => {
   try {
     const bridge = getPhoneBoxBridge();
     if (!bridge) throw new Error("The PhoneBox bridge is not running");
@@ -105,7 +116,7 @@ router.post("/test", async (_req, res: Res<PhoneBoxFailure>) => {
   }
 });
 
-router.post("/trust", async (_req, res: Res<PhoneBoxFailure>) => {
+router.post("/trust", requireJson, async (_req, res: Res<PhoneBoxFailure>) => {
   try {
     await trust();
   } catch (err) {

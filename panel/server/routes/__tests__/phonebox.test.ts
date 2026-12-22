@@ -80,7 +80,7 @@ function app() {
   return app;
 }
 const putKey = (key: unknown) => request(app()).put("/api/phonebox/key").send({ key } as object);
-const post = (path: string) => request(app()).post(`/api/phonebox/${path}`);
+const post = (path: string) => request(app()).post(`/api/phonebox/${path}`).send({});
 const status = async () => (await request(app()).get("/api/phonebox/status")).body;
 const sentPaths = () => phone.post.mock.calls.map(([, path]) => path);
 
@@ -212,6 +212,44 @@ describe("/api/phonebox", () => {
     expect(readPhoneBoxState()).toEqual({ key: KEY, pin: NEW_PIN });
     // Answered by the new pin, also while the bridge is off and sends nothing that would clear it.
     expect((await status()).lastError).toBeNull();
+  });
+
+  it.each(["no-pin", "untrusted-certificate", "unreachable"] as const)("trust clears the error %s", async (code) => {
+    writePhoneBoxKey(KEY);
+    writePhoneBoxPin(PIN);
+    phone.post.mockRejectedValueOnce(new PhoneBoxError(code, "failed"));
+    await post("test");
+    expect((await status()).lastError.code).toBe(code);
+    expect((await post("trust")).status).toBe(204);
+    expect((await status()).lastError).toBeNull();
+  });
+
+  it("trust keeps an error about the key", async () => {
+    writePhoneBoxKey(KEY);
+    writePhoneBoxPin(PIN);
+    phone.post.mockRejectedValueOnce(new PhoneBoxError("refused", "refused"));
+    await post("test");
+    expect((await post("trust")).status).toBe(204);
+    expect((await status()).lastError.code).toBe("refused");
+  });
+
+  // What a page on another origin can send without a preflight.
+  it.each(["test", "trust"])("%s refuses a request that is not JSON", async (path) => {
+    writePhoneBoxKey(KEY);
+    const url = `/api/phonebox/${path}`;
+    const answers = [
+      await request(app()).post(url),
+      await request(app()).post(url).type("text/plain").send("{}"),
+      await request(app()).post(url).type("form").send("a=1"),
+    ];
+    for (const res of answers) {
+      expect(res.status).toBe(415);
+      expect(res.body).toEqual({ error: expect.any(String) });
+      expect(res.headers).not.toHaveProperty("access-control-allow-origin");
+    }
+    expect(phone.trust).not.toHaveBeenCalled();
+    expect(phone.post).not.toHaveBeenCalled();
+    expect(readPhoneBoxState().pin).toBeUndefined();
   });
 
   it("trust keeps the pin when no certificate can be read", async () => {

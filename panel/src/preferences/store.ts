@@ -62,6 +62,9 @@ export function preferencesReadOnly(): boolean {
  */
 export const PREFERENCE_PATCH_DEBOUNCE_MS = 200;
 
+/** How long `preferenceSaved` waits for the server's answers. */
+export const PREFERENCE_SAVED_TIMEOUT_MS = 10_000;
+
 const PATCH_URL = "/api/preferences";
 const SCRIPT_URL = "/api/preferences.js";
 
@@ -524,13 +527,22 @@ function flushPatch(): void {
 
 /**
  * Send what is waiting now, and tell once the server has answered whether it holds `def`'s value.
- * For a request that makes the server act on a preference written just before it.
+ * For a request that makes the server act on a preference written just before it. `false` also when
+ * an answer takes too long, and when this page has no document, so that its writes are dropped.
  */
 export async function preferenceSaved<T>(def: PreferenceDef<T>, scopeArg?: string): Promise<boolean> {
+  if (!portableDoc()) return false;
   if (patchTimer) clearTimeout(patchTimer);
   flushPatch();
-  await patchesAnswered;
-  return !pendingKeys.has(storageKey(def, scopeArg));
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const answered = await Promise.race([
+    patchesAnswered.then(() => true),
+    new Promise<false>((resolve) => {
+      limit = setTimeout(() => resolve(false), PREFERENCE_SAVED_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(limit);
+  return answered && !pendingKeys.has(storageKey(def, scopeArg));
 }
 
 /**

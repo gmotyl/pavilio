@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PhoneBoxFailureCode, PhoneBoxStatusResponse } from "../../../../shared/api/phonebox";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference } from "../../../preferences/store";
+import AgentSettings from "../../agents/AgentSettings";
 import { PhoneBoxSection, STATUS_POLL_MS } from "../PhoneBoxSection";
 
 const KEY = "webhook-key-1";
@@ -71,6 +72,21 @@ describe("PhoneBoxSection", () => {
     expect(field("Address").value).toBe("");
     expect(screen.queryByText("Saved")).toBeNull();
     expect(statusLine()).toBe("");
+  });
+
+  it("stands in Settings after Activity LED", async () => {
+    stubServer({}, { "/api/agent-settings": () => Response.json([]), "/api/agent-settings/actions": () => Response.json([]) });
+    render(<AgentSettings />);
+    const section = await screen.findByTestId("phonebox");
+    expect(screen.getByTestId("activity-led").compareDocumentPosition(section)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await waitFor(() => expect(field("Address").placeholder).toBe("192.0.2.1"));
+  });
+
+  it("says which PhoneBox option it needs", async () => {
+    await open();
+    const hint = document.getElementById("phonebox-hint")!.textContent;
+    expect(hint).toContain("General > Wi-Fi & Tailscale");
+    expect(hint).toContain("Let the phone connect without the USB cable");
   });
 
   it("saves the switch and the address, which may be emptied again", async () => {
@@ -165,7 +181,7 @@ describe("PhoneBoxSection", () => {
   it.each([
     ["no-key", /Webhooks.*Copy key/],
     ["refused", /refused the key.*Copy key.*again/],
-    ["unreachable", /Start PhoneBox on Windows and check the address/],
+    ["unreachable", /Start PhoneBox on Windows.*Let the phone connect without the USB cable.*check the address/],
   ] as const)("a test that fails with %s says what to do", async (code, text) => {
     const user = userEvent.setup();
     await open({}, { "/api/phonebox/test": failure(code) });
@@ -189,7 +205,7 @@ describe("PhoneBoxSection", () => {
     await user.click(await screen.findByRole("button", { name: "Trust the new certificate" }));
 
     await waitFor(() => expect(statusLine()).toContain("trusted"));
-    expect(server.to("/api/phonebox/trust")).toEqual([{ url: "/api/phonebox/trust", method: "POST", body: undefined }]);
+    expect(server.to("/api/phonebox/trust")).toEqual([{ url: "/api/phonebox/trust", method: "POST", body: {} }]);
     expect(screen.queryByRole("button", { name: "Trust the new certificate" })).toBeNull();
   });
 
@@ -203,6 +219,37 @@ describe("PhoneBoxSection", () => {
     };
     await user.click(button("Trust the new certificate"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Trust the new certificate" })).toBeNull());
+  });
+
+  it("keeps offering it after an action that does not touch the certificate", async () => {
+    await open({ lastError: { code: "untrusted-certificate", message: "not trusted" } });
+    fireEvent.click(button("Copy widget code"));
+    await waitFor(() => expect(statusLine()).toBe("Widget code copied"));
+    expect(button("Trust the new certificate")).toBeTruthy();
+  });
+
+  it("ignores a status answer older than the one shown", async () => {
+    const answers: ((res: Response) => void)[] = [];
+    const server = stubServer({}, { "/api/phonebox/status": () => new Promise((resolve) => answers.push(resolve)) });
+    render(<PhoneBoxSection />);
+    fireEvent.click(button("Test"));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1](Response.json({ ...server.status, hasKey: true })));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    await act(async () => answers[0](Response.json({ ...server.status, hasKey: false })));
+    expect(screen.queryByText("Saved")).toBeTruthy();
+  });
+
+  it("stops asking once it is closed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = stubServer();
+    const { unmount } = render(<PhoneBoxSection />);
+    await act(() => vi.advanceTimersByTimeAsync(STATUS_POLL_MS));
+    const asked = server.to("/api/phonebox/status").length;
+    expect(asked).toBeGreaterThan(1);
+    unmount();
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS * 3);
+    expect(server.to("/api/phonebox/status")).toHaveLength(asked);
   });
 
   it("follows what the bridge reports while the page is open", async () => {
