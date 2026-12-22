@@ -18,10 +18,8 @@ export function decodePathSegments(path: string): string {
     .join("/");
 }
 
-/** Percent-encode each `/`-separated segment of a raw path. */
-export function encodePathSegments(path: string): string {
-  return path.split("/").map(encodeURIComponent).join("/");
-}
+/** Kept in `shared/`, so `lib/query`, which never imports a feature, encodes the same way. */
+export { encodePathSegments } from "../../../shared/api/path-segments";
 
 /** The raw projectsDir-relative file path of a `/view/<path>` pathname. */
 export function viewFilePath(pathname: string): string {

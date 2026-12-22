@@ -15,6 +15,7 @@ import type {
   TreeEntry,
   Worktree,
 } from "../../../shared/api/git";
+import { encodePathSegments } from "../../../shared/api/path-segments";
 
 /**
  * The query key factory: the one module that names every cached read's key and fetch function.
@@ -203,16 +204,17 @@ export const filesQueries = {
       ...FILE_LIST_RETRY,
     }),
   /**
-   * A file's contents and absolute path; `path` is relative to the projects root and sent
-   * unencoded, as before. `query` is a read variant's query string (`meta=1`, `maxBytes=N`): it
-   * answers differently, so it is cached under its own key, one segment below the plain read's,
-   * where the bridge's file-change match on the path still reaches it.
+   * A file's contents and absolute path; `path` is raw, relative to the projects root. The key
+   * keeps it raw, as the realtime bridge matches it; the URL encodes each segment, so a `#`, `?`
+   * or `%` in a name stays in the path. `query` is a read variant's query string (`meta=1`,
+   * `maxBytes=N`): it answers differently, so it is cached under its own key, one segment below
+   * the plain read's, where the bridge's file-change match on the path still reaches it.
    */
   read: (path: string, query = "") =>
     queryOptions({
       queryKey: ["files", "read", path, ...(query ? [query] : [])] as const,
       queryFn: ({ signal }) =>
-        apiGet<FileRead>(`/api/files/read/${path}${query ? `?${query}` : ""}`, { signal }),
+        apiGet<FileRead>(`/api/files/read/${encodePathSegments(path)}${query ? `?${query}` : ""}`, { signal }),
       ...PUSH_FRESH,
     }),
 };

@@ -17,6 +17,7 @@ import ProjectView from "../ProjectView";
 import { useLastPath } from "../../shell/useLastPath";
 import { readLastPath, writeLastPath } from "../../shell/lastPath";
 import { jsonResponse, stubFetch } from "../../../test-utils";
+import { projectFileLink } from "../../../../server/lib/wiki/panel-link";
 import type { ReactElement } from "react";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 
@@ -101,6 +102,30 @@ describe("ProjectView URL state persistence", () => {
     writeLastPath("b", "/project/b/repos?repo=r&file=x.ts");
     expect(readLastPath("a")).toBe("/project/a/notes?file=a.md");
     expect(readLastPath("b")).toBe("/project/b/repos?repo=r&file=x.ts");
+  });
+});
+
+describe("ProjectView opened from a generated panel link", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("requests the linked file when its name holds # and ?", async () => {
+    const fetchMock = stubProjectFetch();
+    render(
+      <MemoryRouter initialEntries={[projectFileLink("demo/memo/release #2?.md")]}>
+        <Routes>
+          <Route path="/project/:name/:section" element={<ProjectView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("stub content")).toBeTruthy();
+    const reads = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/files/read/"));
+    expect(reads).toEqual(["/api/files/read/demo/memo/release%20%232%3F.md"]);
   });
 });
 
