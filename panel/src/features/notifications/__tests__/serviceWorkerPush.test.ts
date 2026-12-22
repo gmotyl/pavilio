@@ -158,6 +158,8 @@ describe("push in sw.js", () => {
     await worker.push(PAYLOAD);
 
     expect(worker.showNotification).not.toHaveBeenCalled();
+    // Decided before the icon is loaded, not only after.
+    expect(worker.fetch).not.toHaveBeenCalled();
   });
 
   it("shows the payload when the windows cannot be listed", async () => {

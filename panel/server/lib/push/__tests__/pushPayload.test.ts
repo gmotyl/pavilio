@@ -113,6 +113,19 @@ describe("push payload", () => {
     expect(buildPushPayload(input)).toEqual(notificationText(input));
   });
 
+  it("keeps an icon that just fits, and leaves out one that is a byte too long", () => {
+    const emoji = `👩${"\u200d👩".repeat(530)}`;
+    project("alpha", { mark: `emoji:${emoji}`, color: "#61afef" });
+    const icon = { emoji, color: "#61afef" };
+    const named = (length: number) => ({ session: { ...session, name: "x".repeat(length) } });
+    const whole = (length: number) => ({ ...notificationText(named(length)), icon });
+    const longest = 1 + LIMIT - size(whole(1));
+    expect(size(whole(longest))).toBe(LIMIT);
+    expect(buildPushPayload(named(longest))).toEqual(whole(longest));
+    expect(size(whole(longest + 1))).toBe(LIMIT + 1);
+    expect(buildPushPayload(named(longest + 1))).toEqual(notificationText(named(longest + 1)));
+  });
+
   it("keeps the notification when the project's label does not fit", () => {
     // A terminal can be created with any label. One this long names no folder, so there is no page
     // to open and a shortened one would lead nowhere.

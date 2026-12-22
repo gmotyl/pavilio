@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, type ReadStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,14 +8,15 @@ const { draws } = vi.hoisted(() => ({
   draws: [] as { resolve: (icon: Buffer) => void; reject: (error: Error) => void }[],
 }));
 /** Every mark file opened for reading. */
-const reads = vi.hoisted(() => [] as string[]);
+const reads = vi.hoisted(() => [] as ReadStream[]);
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
-      reads.push(String(args[0]));
-      return actual.createReadStream(...args);
+      const stream = actual.createReadStream(...args);
+      reads.push(stream);
+      return stream;
     },
   };
 });
@@ -114,6 +115,13 @@ describe("the draw queue", () => {
     await drawsStarted(2);
     draws[1].resolve(ICON);
     expect(await next).toBe(ICON);
+  });
+
+  it("stops reading an oversized file one byte past the limit", async () => {
+    writeFileSync(join(dir, "mark.png"), Buffer.alloc(MARK_MAX_BYTES * 2));
+    expect(await enqueue(1000)).toBeNull();
+    expect(reads).toHaveLength(1);
+    expect(reads[0].bytesRead).toBe(MARK_MAX_BYTES + 1);
   });
 
   it("never draws a file over the upload limit, and goes on", async () => {
