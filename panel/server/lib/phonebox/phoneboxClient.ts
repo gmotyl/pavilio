@@ -16,7 +16,11 @@ export type PhoneBoxErrorCode =
   | "unreachable"
   | "bad-response";
 
-/** The only error this module rejects with. Its message is safe to log and to show. */
+/**
+ * What this module rejects with when the exchange with PhoneBox fails. Its message is safe to log
+ * and to show. Other errors come through as they are: a body that JSON cannot serialize, a state
+ * file that cannot be written.
+ */
 export class PhoneBoxError extends Error {
   constructor(
     readonly code: PhoneBoxErrorCode,
@@ -98,7 +102,8 @@ function presentedPin(socket: TLSSocket): string | undefined {
 
 /**
  * POST `body` as JSON with the stored key, once the peer has shown the pinned certificate. Resolves
- * on a 2xx answer, otherwise rejects with a `PhoneBoxError`.
+ * on a 2xx answer, otherwise rejects with a `PhoneBoxError`; a body that JSON cannot serialize
+ * rejects with the error of `JSON.stringify`.
  */
 export async function postToPhoneBox(target: PhoneBoxTarget, path: string, body: unknown): Promise<void> {
   const { key, pin } = readPhoneBoxState();

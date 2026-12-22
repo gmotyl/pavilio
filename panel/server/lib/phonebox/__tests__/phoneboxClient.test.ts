@@ -112,6 +112,8 @@ describe("sending to PhoneBox", () => {
     expect(head).toContain(`Authorization: Bearer ${KEY}`);
     expect(head).toContain("Content-Type: application/json");
     expect(JSON.parse(body)).toEqual({ name: "zażółć" });
+    // Bytes, not characters: the two differ for this body.
+    expect(head).toContain(`Content-Length: ${Buffer.byteLength(body)}\r\n`);
   });
 
   // The two versions end the handshake in a different order: in 1.2 the server is ready to read
@@ -219,6 +221,8 @@ describe("sending to PhoneBox", () => {
     expect(errors.slice(-3).map((error) => error.code)).toEqual(["no-key", "no-key", "no-key"]);
     expect(seen.bytes).toBe("");
     for (const error of errors) {
+      // Checked by itself: a parser error keeps the raw answer in a Buffer, which prints as hex.
+      expect(error).not.toHaveProperty("cause");
       expect(inspect(error, { depth: null, showHidden: true })).not.toContain(KEY);
     }
   });
