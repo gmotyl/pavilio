@@ -23,6 +23,12 @@
  * server. The page takes over when the check fails, or as soon as the browser
  * turns out to hold no usable subscription.
  *
+ * A check that gets no answer from the server is not such a failure while the
+ * browser holds the subscription confirmed before. A phone often wakes before
+ * its network does, and a page that cannot reach the server hears of no session
+ * wanting attention either. The state stays `subscribed`, unconfirmed, and the
+ * next return checks again.
+ *
  * ## One run at a time
  *
  * Subscribing and unsubscribing never overlap: a call during a run makes
@@ -87,8 +93,8 @@ function supported(): boolean {
 let running = false;
 /** Aborted when the current run is superseded. */
 let superseded = new AbortController();
-/** When the server last confirmed the subscription. */
-let confirmedAt = 0;
+/** What the server last confirmed, and when. */
+let confirmed = { endpoint: "", at: 0 };
 
 /** Never throws; the outcome is published as the state. */
 export function syncPushSubscription(): void {
@@ -114,7 +120,7 @@ export function recheckPushSubscription(): void {
     return;
   }
   if (running) return;
-  if (state === "subscribed" && Date.now() - confirmedAt < RECHECK_INTERVAL_MS) return;
+  if (state === "subscribed" && Date.now() - confirmed.at < RECHECK_INTERVAL_MS) return;
   syncPushSubscription();
 }
 
@@ -137,14 +143,13 @@ async function run(): Promise<void> {
     outcome = goal ? await subscribeDevice(stop) : await unsubscribeDevice(stop);
   } while (stop.aborted || goal !== wanted());
   running = false;
-  if (outcome === "subscribed") confirmedAt = Date.now();
   setState(outcome);
 }
 
 async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
   try {
     const registration = await limited(() => navigator.serviceWorker.ready, stop);
-    const { publicKey } = await limited((signal) => pushApi.key({ signal }), stop);
+    const { publicKey } = await answered((signal) => pushApi.key({ signal }), stop);
     const key = bytesOf(publicKey);
     const { pushManager } = registration;
     let subscription = await limited(() => pushManager.getSubscription(), stop);
@@ -161,13 +166,28 @@ async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
     const body = subscription.toJSON() as PushSubscriptionBody;
     // Not cut short by `stop`: the server could still store a request we gave
     // up on, after the delete that follows a switch-off.
-    await limited((signal) => pushApi.subscribe(body, { signal }));
+    await answered((signal) => pushApi.subscribe(body, { signal }));
+    confirmed = { endpoint: subscription.endpoint, at: Date.now() };
     return "subscribed";
   } catch (err) {
+    if (err instanceof NoAnswer && state === "subscribed" && (await holdsConfirmed(stop))) {
+      return "subscribed";
+    }
     if (!stop.aborted) {
       console.warn("[panel] push subscription failed; notifications need the panel running", err);
     }
     return "failed";
+  }
+}
+
+/** Whether the browser still holds the subscription the server last confirmed. */
+async function holdsConfirmed(stop: AbortSignal): Promise<boolean> {
+  try {
+    const { pushManager } = await limited(() => navigator.serviceWorker.ready, stop);
+    const held = await limited(() => pushManager.getSubscription(), stop);
+    return held?.endpoint === confirmed.endpoint;
+  } catch {
+    return false;
   }
 }
 
@@ -212,6 +232,28 @@ async function unsubscribeDevice(stop: AbortSignal): Promise<PushState> {
   return "off";
 }
 
+/** The server could not be reached, or did not answer in time. */
+class NoAnswer extends Error {}
+
+class TimedOut extends Error {}
+
+/** A request as a {@link limited} step; rejects with `NoAnswer` when none came. */
+async function answered<T>(
+  request: (signal: AbortSignal) => Promise<T>,
+  stop?: AbortSignal,
+): Promise<T> {
+  try {
+    return await limited(request, stop);
+  } catch (err) {
+    // `fetch` reports a network error as a TypeError. An error status is an
+    // ApiError and an unreadable body a SyntaxError: both are answers.
+    if (err instanceof TypeError || err instanceof TimedOut) {
+      throw new NoAnswer("no answer from the server", { cause: err });
+    }
+    throw err;
+  }
+}
+
 /**
  * `step`, given up on after {@link STEP_LIMIT_MS} or when `stop` aborts. The
  * signal it is handed aborts at the same moment.
@@ -222,7 +264,7 @@ async function limited<T>(step: (signal: AbortSignal) => Promise<T>, stop?: Abor
   const givenUp = new Promise<never>((_, reject) => {
     limit.signal.addEventListener("abort", () => reject(limit.signal.reason));
   });
-  const timer = setTimeout(() => limit.abort(new Error("timed out")), STEP_LIMIT_MS);
+  const timer = setTimeout(() => limit.abort(new TimedOut("timed out")), STEP_LIMIT_MS);
   const onStop = () => limit.abort(stop?.reason);
   stop?.addEventListener("abort", onStop);
   try {

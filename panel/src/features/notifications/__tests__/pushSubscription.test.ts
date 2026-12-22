@@ -229,16 +229,95 @@ describe("when the page is shown again", () => {
     expect(seen).toEqual([]);
   });
 
-  it("hands back to the page when the check fails, and retries at once", async () => {
+  /** The next request of `method` goes to `respond` instead of the server. */
+  function intercept(method: "GET" | "POST", respond: () => Promise<Response>) {
+    const real = browser.request.getMockImplementation()!;
+    browser.request.mockImplementation((url, init) => {
+      if ((init?.method ?? "GET") !== method) return real(url, init);
+      browser.request.mockImplementation(real);
+      return respond();
+    });
+  }
+  const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+  const hangs = () => new Promise<Response>(() => {});
+
+  it.each([
+    ["the key request fails", "GET", unreachable],
+    ["the key request hangs", "GET", hangs],
+    ["the post fails", "POST", unreachable],
+    ["the post hangs", "POST", hangs],
+  ] as const)(
+    "no answer keeps subscribed and re-checks at the next return: %s",
+    async (_, method, respond) => {
+      const { page, seen } = await confirmedPage();
+      browser.stored.clear();
+      intercept(method, respond);
+      page.recheckPushSubscription();
+      await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS);
+      expect(seen).toEqual([]);
+      expect(browser.stored.size).toBe(0);
+
+      page.recheckPushSubscription();
+      await settle();
+      expect(seen).toEqual([]);
+      expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["the key request is refused", "GET", async () => new Response(null, { status: 502 })],
+    ["the key is unreadable", "GET", async () => new Response("<html>", { status: 200 })],
+    ["the post is refused", "POST", async () => new Response(null, { status: 401 })],
+  ] as const)("an error answer hands back to the page: %s", async (_, method, respond) => {
     const { page, seen } = await confirmedPage();
-    browser.request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    intercept(method, respond);
     page.recheckPushSubscription();
     await settle();
     expect(seen).toEqual(["failed"]);
 
+    // Handed back, so no answer now is a failure like on the first run.
+    intercept("POST", unreachable);
     page.recheckPushSubscription();
     await settle();
-    expect(seen).toEqual(["failed", "pending", "subscribed"]);
+    expect(page.getPushState()).toBe("failed");
+
+    page.recheckPushSubscription();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+  });
+
+  it("hands back to the page when the subscription is gone and cannot be replaced", async () => {
+    const offline = await confirmedPage();
+    await browser.held()!.unsubscribe();
+    intercept("GET", unreachable);
+    offline.page.recheckPushSubscription();
+    await settle();
+    expect(offline.seen).toEqual(["failed"]);
+
+    const refused = await confirmedPage();
+    await browser.held()!.unsubscribe();
+    browser.pushManager.subscribe.mockRejectedValueOnce(new Error("no push service"));
+    refused.page.recheckPushSubscription();
+    await settle();
+    expect(refused.seen).toEqual(["pending", "failed"]);
+  });
+
+  it("hands back to the page when the server never heard of the subscription held now", async () => {
+    const { page, seen } = await confirmedPage();
+    browser.hold(SERVER_KEY_BYTES);
+    intercept("POST", unreachable);
+    page.recheckPushSubscription();
+    await settle();
+    expect(seen).toEqual(["failed"]);
+  });
+
+  it("hands back to the page when the worker is what does not answer", async () => {
+    const { page, seen } = await confirmedPage();
+    browser.container.ready = new Promise(() => {});
+    page.recheckPushSubscription();
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS);
+    expect(seen).toEqual(["failed"]);
   });
 
   it("lets the page notify while a dropped subscription is replaced", async () => {

@@ -737,6 +737,25 @@ describe("handing over to push", () => {
     expect(browser.sent("POST")).toHaveLength(2);
   });
 
+  it("checks again when the network is back", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    browser.pushManager.subscribe.mockRejectedValueOnce(new Error("no push service"));
+    setVisibility("visible");
+    const { unmount } = renderHook(() => useNotifier());
+    await settled("failed");
+
+    window.dispatchEvent(new Event("online"));
+    await settled("subscribed");
+    expect(browser.sent("POST")).toHaveLength(1);
+
+    unmount();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + RECHECK_INTERVAL_MS);
+    window.dispatchEvent(new Event("online"));
+    await macrotask();
+    clock.mockRestore();
+    expect(browser.sent("POST")).toHaveLength(1);
+  });
+
   it("does not check when the page is hidden", async () => {
     renderHook(() => useNotifier());
     await settled("subscribed");
