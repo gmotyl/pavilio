@@ -97,6 +97,22 @@ For each task, in order:
 
 **Parallelism:** independent tasks (different files/areas) may run their implement→review cycles concurrently — spawn in one message. Tasks touching the same file/area run sequentially to avoid conflicts.
 
+**Batch small neighbours.** Two or three consecutive small tasks in the same area (a store, its payload, its sender) go to **one implementer and one reviewer**: still one commit per task, and the reviewer gives a separate verdict per task. Each dispatch costs a fresh read of the plan and the code, so a round per tiny task is mostly overhead. Keep a task on its own when it is large, security-relevant, or other tasks wait for it.
+
+**Run both sides of a contract together early.** When separate tasks build the two ends of an interface (client and routes, producer and consumer), integrate their branches as soon as both exist and run one real end-to-end check then. Don't leave the first joint run to the final review.
+
+#### One heavy test run at a time
+
+Parallel agents share one CPU. Several full suites at once make tests time out, and every false failure costs a rerun and an investigation.
+
+- **Implementers and reviewers run only the tests related to their task**, plus lint. The full suite runs once, in Step 3, with nothing else running.
+- **At most one agent may run a full suite or a load test at a time.** Say so in every brief, and name the agent that may.
+- **A timeout is not a verdict.** Check `uptime`, rerun that file alone when the machine is quiet, and compare with the base commit only if it still fails.
+
+#### Run the push-time checks before the first commit
+
+Leak guards, blocked-term lists and commit-message rules often run only at push, and some scan every commit in the range. Look at the repo's hooks and CI at Step 1 and have each implementer run those checks before committing. A hit found at the end means rewriting history.
+
 #### Any agent that mutates files to probe gets its own worktree
 
 The obvious hazard is two implementers editing the same file. The one that actually bites is subtler: **a reviewer temporarily reverting code to see what fails.** That is exactly what you want reviewers to do — the strongest findings come from "I reverted the fix and no test failed" — but a reviewer doing it in the shared tree is indistinguishable from corruption, and a concurrently running implementer will "helpfully" restore the file mid-probe, wrecking both.
@@ -123,7 +139,7 @@ Keep the session progress file (opened by [[pavilio-session-start]]) updated as 
 The run's end state is **a PR that is ready for the user's manual check**: green CI, no open reviewer comments, and only then a request to test. The user's manual check is the last gate, never the first — don't ask them to test, or to set anything up, while CI is red or a reviewer thread is still open.
 
 After all tasks are complete and reviewed:
-1. Run the full test/build suite and lint and confirm they're green — paste the actual result, don't assert success without evidence.
+1. With no other agent running, run the full test/build suite and lint and confirm they're green — paste the actual result, don't assert success without evidence.
 2. Optionally dispatch [[pavilio-code-review]] for a branch-level two-axis (Standards + Spec) review across the whole diff.
 3. **Push the branch and open a PR** against `main` (`gh pr create`). Don't ask whether to — the PR is the default end state; skip it only when the user said so (then leave the branch and go to step 8).
 4. **Drive the PR to clean.** Loop until both hold, bounded like the per-task loop (stop and ask if it doesn't converge):
@@ -161,6 +177,8 @@ Return to Step 1 (review) when the user updates the plan based on your feedback,
 - **Any agent that mutates files to probe gets `isolation: "worktree"`** — reviewers running mutation checks above all. Probing is the behaviour worth encouraging; doing it in the shared tree is what breaks.
 - **Never let an agent restore broadly.** `git checkout -- <exact path>`, never `.` — a broad restore discards the user's unrelated uncommitted work and no commit will show you did it.
 - **Serialise commits** even when work is parallel; two agents on one branch race `.git/index.lock`.
+- **One heavy test run at a time**; agents run the related tests, the full suite runs once in Step 3.
+- **Batch small neighbouring tasks** into one implementer and one reviewer, with one commit and one verdict per task.
 - **Check `git status` after each agent**, against the Step 1 snapshot — an agent's own report is the first signal something was clobbered, not the last word.
 - **Finish at a clean PR, then the manual check** — green CI and no open reviewer comments before asking the user to test; switch the primary clone only on their go, and prepare the test environment yourself.
 - Stop when blocked; bound the fix loop; never guess your way past a failure.
