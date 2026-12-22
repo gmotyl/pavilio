@@ -99,6 +99,8 @@ For each task, in order:
 
 **Batch small neighbours.** Two or three consecutive small tasks in the same area (a store, its payload, its sender) go to **one implementer and one reviewer**: still one commit per task, and the reviewer gives a separate verdict per task. Each dispatch costs a fresh read of the plan and the code, so a round per tiny task is mostly overhead. Keep a task on its own when it is large, security-relevant, or other tasks wait for it.
 
+**Mixed verdicts in a batch:** a fix to one task changes the tree the later tasks were approved on. Keep every later task of the batch open until the fix lands, then have the reviewer check the fix and re-check those tasks against the corrected tree. Mark a task complete only on a verdict given for the current tree.
+
 **Run both sides of a contract together early.** When separate tasks build the two ends of an interface (client and routes, producer and consumer), integrate their branches as soon as both exist and run one real end-to-end check then. Don't leave the first joint run to the final review.
 
 #### One heavy test run at a time
@@ -109,9 +111,13 @@ Parallel agents share one CPU. Several full suites at once make tests time out, 
 - **At most one agent may run a full suite or a load test at a time.** Say so in every brief, and name the agent that may.
 - **A timeout is not a verdict.** Check `uptime`, rerun that file alone when the machine is quiet, and compare with the base commit only if it still fails.
 
-#### Run the push-time checks before the first commit
+#### Run the push-time checks at every commit
 
-Leak guards, blocked-term lists and commit-message rules often run only at push, and some scan every commit in the range. Look at the repo's hooks and CI at Step 1 and have each implementer run those checks before committing. A hit found at the end means rewriting history.
+Leak guards, blocked-term lists and commit-message rules often run only at push, and some scan every commit in the range. A hit found at the end means rewriting history. Look at the repo's hooks and CI at Step 1 and tell each implementer which checks to run and how:
+
+- **Before committing**, check what the commit will publish: the staged content, the staged paths and the proposed message.
+- **A check that reads only commits** (a pre-push hook scanning a range) passes on staged changes without seeing them. Run it right after the commit, on that commit, and amend on a hit before anything is built on top.
+- The normal checks over the whole range still run at push.
 
 #### Any agent that mutates files to probe gets its own worktree
 
