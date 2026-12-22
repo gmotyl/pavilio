@@ -112,6 +112,8 @@ const inFlightKeys = new Set<string>();
 let ackClock = 0;
 const ackedAt = new Map<string, number>();
 let patchTimer: ReturnType<typeof setTimeout> | null = null;
+/** Resolves once every PATCH sent so far has been answered or has failed. */
+let patchesAnswered: Promise<void> = Promise.resolve();
 let channelUnsubscribe: (() => void) | null = null;
 
 /**
@@ -482,7 +484,7 @@ function flushPatch(): void {
   const body: Record<string, unknown> = {};
   for (const key of keys) body[key] = key in doc ? doc[key] : null;
 
-  void fetch(PATCH_URL, {
+  const answered = fetch(PATCH_URL, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -517,6 +519,18 @@ function flushPatch(): void {
       }
       console.warn("[preferences] patch failed; keeping the local value:", err);
     });
+  patchesAnswered = patchesAnswered.then(() => answered);
+}
+
+/**
+ * Send what is waiting now, and tell once the server has answered whether it holds `def`'s value.
+ * For a request that makes the server act on a preference written just before it.
+ */
+export async function preferenceSaved<T>(def: PreferenceDef<T>, scopeArg?: string): Promise<boolean> {
+  if (patchTimer) clearTimeout(patchTimer);
+  flushPatch();
+  await patchesAnswered;
+  return !pendingKeys.has(storageKey(def, scopeArg));
 }
 
 /**
@@ -631,6 +645,7 @@ export function __resetPreferenceStoreForTests(): void {
   refreshGeneration += 1;
   if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
+  patchesAnswered = Promise.resolve();
   channelUnsubscribe?.();
   channelUnsubscribe = null;
 }

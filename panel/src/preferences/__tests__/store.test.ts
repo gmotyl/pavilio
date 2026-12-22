@@ -6,6 +6,7 @@ import {
   PREFERENCE_PATCH_DEBOUNCE_MS,
   __resetPreferenceStoreForTests,
   clearPreference,
+  preferenceSaved,
   readPreference,
   subscribePreference,
   writePreference,
@@ -567,5 +568,57 @@ describe("writing", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(readPreference(portableWidth)).toBe(512);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("preferenceSaved", () => {
+  beforeEach(() => {
+    __resetPreferenceStoreForTests();
+    globals.__PAVILIO_PREFS__ = { version: 1 };
+  });
+  afterEach(() => {
+    __resetPreferenceStoreForTests();
+    delete globals.__PAVILIO_PREFS__;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends a waiting write at once and resolves when the server has answered", async () => {
+    let answer: (res: Response) => void = () => {};
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    writePreference(portableWidth, 300);
+
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+
+    answer(new Response("{}"));
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it("waits for a write already on its way", async () => {
+    let answer: (res: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    writePreference(portableWidth, 300);
+    await new Promise((resolve) => setTimeout(resolve, PREFERENCE_PATCH_DEBOUNCE_MS + 60));
+
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+    answer(new Response("{}"));
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it("says no when the write failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+    writePreference(portableWidth, 300);
+    expect(await preferenceSaved(portableWidth)).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import {
   type ActivityLedSettings,
 } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
+import { useDraft } from "./useDraft";
 
 type NumericField = keyof typeof ACTIVITY_LED_BOUNDS;
 
@@ -15,35 +16,6 @@ const inputStyle = {
   color: "var(--text-primary)",
   border: "1px solid var(--border-subtle)",
 } as const;
-
-/**
- * Text drafted locally, committed on blur / Enter, so a half-typed host or
- * number is never saved. Follows the stored value while not focused.
- */
-function useDraft(stored: string, commit: (draft: string) => string) {
-  const [draft, setDraft] = useState(stored);
-  const [base, setBase] = useState(stored);
-  const [focused, setFocused] = useState(false);
-  if (stored !== base && !focused) {
-    setBase(stored);
-    setDraft(stored);
-  }
-  return {
-    value: draft,
-    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setDraft(e.target.value),
-    onFocus: () => setFocused(true),
-    onBlur: () => {
-      setFocused(false);
-      if (draft === base) return;
-      const shown = commit(draft);
-      setBase(shown);
-      setDraft(shown);
-    },
-    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") e.currentTarget.blur();
-    },
-  };
-}
 
 function NumberField({
   id,
