@@ -146,7 +146,7 @@ that wiki's ingest lock), so the parent runs it once per project after the commi
 
 End with one list item per processed (`status: ok`) note, as a panel link per
 [[pavilio-panel-links]] built from its `note_ref`, e.g.
-`[Team Slack note](/project/my-app/notes?file=my-app%2Fnotes%2F2026-10-30_00-00-00_team_slack.md) (Pavilio panel)`.
+`- [Team Slack note](/project/my-app/notes?file=my-app%2Fnotes%2F2026-10-30_00-00-00_team_slack.md) (Pavilio panel)`.
 Repeat the step 7.3 failures and the step 10 wiki lines below the list.
 
 ## Rules
