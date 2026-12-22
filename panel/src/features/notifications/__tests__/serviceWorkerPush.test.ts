@@ -178,6 +178,21 @@ describe("push in sw.js", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("passes a mark longer than one conversion slice on unchanged", async () => {
+    // Over two 8192-byte slices, and never repeating at a slice's distance, so
+    // a skipped, doubled or reordered stretch changes the result.
+    const bytes = Uint8Array.from({ length: 20_001 }, (_, i) => (i * 31 + (i >> 8) * 7) & 0xff);
+    const worker = loadWorker({
+      fetch: () => Promise.resolve(pngResponse({ arrayBuffer: () => Promise.resolve(bytes.buffer) })),
+    });
+
+    await worker.push({ ...PAYLOAD, icon: { url: MARK_URL } });
+
+    const expected = Buffer.from(bytes).toString("base64");
+    // Compared as a boolean: a failure would otherwise print both images.
+    expect(worker.shown().options.icon === `data:image/png;base64,${expected}`).toBe(true);
+  });
+
   it("shows without an icon when the mark takes over 2 s", async () => {
     const stalls: FakeFetch[] = [
       never,

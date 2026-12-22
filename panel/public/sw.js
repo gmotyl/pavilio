@@ -3,7 +3,7 @@
  *
  * It exists so the panel can raise system notifications through a
  * registration (required on Android and by installed web apps), show the ones
- * the panel server pushes while no panel page is running, and route a
+ * the panel server pushes while no panel window is visible, and route a
  * notification click back to the right session.
  *
  * Deliberately NO network interception and NO caching: the panel is a live
