@@ -360,7 +360,14 @@ export function RestoreSessionsDialog() {
       const restored = Array.isArray(result?.sessions)
         ? result.sessions.map((s) => s.id)
         : ids.filter((id) => !skipped.has(id));
-      if (restored.length > 0) setOfferState({ awaitingRestored: { ids: restored, lists: 0 } });
+      // The server broadcasts while the POST runs, so a list fetched before it answered may
+      // already hold every restored session: then there is nothing left to wait for, and arming
+      // would hold the layout until another list succeeds if the refresh below fails.
+      const cached = queryClient.getQueryData<unknown>(TERMINAL_SESSIONS_KEY);
+      const listed = new Set(Array.isArray(cached) ? cached.map((s: { id?: unknown }) => s?.id) : []);
+      if (restored.some((id) => !listed.has(id))) {
+        setOfferState({ awaitingRestored: { ids: restored, lists: 0 } });
+      }
       // The list first, then the dismissal: ending the offer lets the grids prune against the
       // latest list, which must already hold the restored sessions or their places are lost.
       await refreshSessions();

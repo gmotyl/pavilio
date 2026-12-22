@@ -559,4 +559,50 @@ describe("RestoreSessionsDialog across a panel restart", () => {
     expect(result.current.tiles).toEqual(tiles);
     expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(order);
   });
+
+  it("a partial restore whose sessions are listed before the POST answers holds nothing after a failed refresh", async () => {
+    liveSessions = [live("a"), live("b"), live("c")];
+    render(<RestoreSessionsDialog />);
+    const { result } = renderHook(() => useTerminalSessions("pavilio"));
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b", "c"]));
+
+    act(() => result.current.reorder("c", "a"));
+    const order = result.current.sessions.map((s) => s.id);
+    expect(order).not.toEqual(["a", "b", "c"]);
+
+    restorable = [live("a"), live("b"), live("c")];
+    afterRestore = [live("a"), live("b")];
+    liveSessions = [];
+    await publishReconnect();
+    await screen.findByRole("dialog");
+    // Only "a" and "b" are restored: "c" is unticked.
+    fireEvent.click(screen.getAllByRole("checkbox")[2]!);
+
+    // The POST is held; the server broadcasts while it runs and the realtime GET lists every
+    // restored session before the POST answers.
+    let answerRestore!: () => void;
+    restoreGate = new Promise<void>((r) => {
+      answerRestore = r;
+    });
+    fireEvent.click(screen.getByTestId("restore-sessions-restore"));
+    await waitFor(() => expect(calls("/api/terminal/restore")).toHaveLength(1));
+    liveSessions = [live("a"), live("b")];
+    act(() => {
+      for (const listener of [...realtime.listeners]) listener({ type: "terminal-sessions" });
+    });
+    await waitFor(() => expect(result.current.sessions.map((s) => s.id)).toEqual(["a", "b"]));
+    expect(isRestorePending()).toBe(true);
+
+    // Then the explicit refresh after the POST fails: nothing is left to wait for.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    sessionsFailures = 1;
+    await act(async () => answerRestore());
+    await settle();
+    warn.mockRestore();
+    expect(sessionsFailures).toBe(0);
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    const kept = order.filter((id) => id !== "c");
+    await waitFor(() => expect(readPreference(preferences.terminalOrder, "pavilio")).toEqual(kept));
+    expect(result.current.sessions.map((s) => s.id)).toEqual(kept);
+  });
 });
