@@ -93,7 +93,7 @@ export async function findFreePort(start: number, span = 50): Promise<number> {
  * before `listen()` — the slot `app.use(vite.middlewares)` used to occupy.
  *
  * Keep that position. It is not a security boundary — `authMiddleware` and
- * `mobileAuthMiddleware` both 401 only `/api/` paths and `next()` everything
+ * `mobileAuthMiddleware` both 401 only API paths (`isApiPath`) and `next()` everything
  * else, so the frontend is reachable unauthenticated either way (deliberately:
  * the Login page has to render). What the position buys is precedence: the
  * frontend mount ends in a catch-all SPA fallback, so anything registered
@@ -198,8 +198,8 @@ export async function startPanel(
   // the global `express.json()`: a parsed body is a consumed stream, and the
   // relay would read nothing. Both auth gates run here, ahead of their global
   // mounts below. `app.all` rather than a path-scoped `app.use`: `use` strips
-  // the mount path from `req.path`, and both gates only 401 paths that start
-  // with `/api/`, so under `use` they would wave every request through.
+  // the mount path from `req.path`, and both gates only 401 API paths
+  // (`isApiPath`), so under `use` they would wave every request through.
   // One anytts instance for the whole server, built from the secrets store and
   // the OmniVoice server's live voice list; the speech engine routes rebuild it
   // when a key changes, and the catalog rebuilds it when the list changes.

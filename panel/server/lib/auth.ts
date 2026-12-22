@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { isApiPath } from "./api-path.js";
 
 const TOKEN = process.env.PANEL_TOKEN;
 
@@ -26,7 +27,8 @@ function hasValidToken(req: Request): boolean {
   return false;
 }
 
-// Paths that bypass auth (health + login flow)
+// Paths that bypass auth (health + login flow). Compared exactly, so ignoring case in the
+// API check below does not widen this list.
 const PUBLIC_PATHS = new Set(["/api/health", "/api/auth/login", "/api/auth/status"]);
 
 export function authMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -37,7 +39,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
   // assets, whether they come from the built bundle or from Vite on the dev
   // entry — is let through, because an unauthenticated visitor still has to
   // be able to load the SPA far enough to render the Login page.
-  if (req.path.startsWith("/api/")) {
+  if (isApiPath(req.path)) {
     return res.status(401).json({ error: "Unauthorized" });
   }
   return next();
