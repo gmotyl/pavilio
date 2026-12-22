@@ -32,6 +32,12 @@ describe("panelLink", () => {
 });
 
 describe("projectFileLink", () => {
+  it("wiki links keep raw parentheses from both panelLink and projectFileLink", () => {
+    const link = "/project/my-app/wiki?file=my-app%2Fwiki%2Fa%20(draft).md";
+    expect(panelLink("my-app/wiki/a (draft).md")).toBe(link);
+    expect(projectFileLink("my-app/wiki/a (draft).md")).toBe(link);
+  });
+
   it("projectFileLink routes file-section paths to their project tab", () => {
     expect(projectFileLink("my-app/notes/x.md")).toBe(
       "/project/my-app/notes?file=my-app%2Fnotes%2Fx.md",
@@ -78,6 +84,8 @@ describe("projectFileLink", () => {
       "archived/notes/x.md",
       "pavilio/PROJECT.md",
       "README.md",
+      // An empty project segment names no project tab.
+      "/notes/x.md",
     ]) {
       expect(projectFileLink(path)).toBe(panelLink(path));
     }
