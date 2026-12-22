@@ -37,6 +37,13 @@
  * next return checks again. A return during a check that then gets no answer
  * counts as that next return: the check runs once more.
  *
+ * ## A removal that fails
+ *
+ * Either half ends the pushes: without its subscription the browser gets none,
+ * and without its entry the server sends none. Only when both fail does this
+ * device stay reachable. The state is `off` all the same, as the switch says,
+ * and every return tries again until one half succeeds.
+ *
  * ## One run at a time
  *
  * Subscribing and unsubscribing never overlap: a call during a run makes
@@ -101,8 +108,11 @@ function supported(): boolean {
 let running = false;
 /** The page was shown again during the current run. */
 let shownMeanwhile = false;
-/** The current run got no answer from the server. */
-let unanswered = false;
+/**
+ * The latest run left something for the next return: it got no answer from the
+ * server, or it may have left this device subscribed with the switch off.
+ */
+let unfinished = false;
 /** Aborted when the current run is superseded. */
 let superseded = new AbortController();
 /** What the server last confirmed, and when. */
@@ -121,19 +131,20 @@ export function syncPushSubscription(): void {
 /**
  * For a page that is shown again. Leaves a subscription confirmed within
  * {@link RECHECK_INTERVAL_MS} alone, and a run in progress unless that ends
- * without an answer; anything else is synced at once.
+ * unfinished. With the switch off only an unfinished run is repeated. Anything
+ * else is synced at once.
  */
 export function recheckPushSubscription(): void {
   if (!wanted()) {
     // Revoked, or switched off in another tab. Forgetting the confirmation makes
     // the first return after it is wanted again sync without waiting.
     setState("off");
-    return;
   }
   if (running) {
     shownMeanwhile = true;
     return;
   }
+  if (!wanted() && !unfinished) return;
   // Negative when the clock was set back, which says nothing about the real age.
   const age = Date.now() - confirmed.at;
   if (state === "subscribed" && age >= 0 && age < RECHECK_INTERVAL_MS) return;
@@ -155,7 +166,7 @@ async function run(): Promise<void> {
     superseded = new AbortController();
     stop = superseded.signal;
     shownMeanwhile = false;
-    unanswered = false;
+    unfinished = false;
     goal = wanted();
     setWorking(goal);
     outcome = goal ? await subscribeDevice(stop) : await unsubscribeDevice(stop);
@@ -163,7 +174,7 @@ async function run(): Promise<void> {
   running = false;
   setState(outcome);
   // Each return is used up by one extra run, so this cannot repeat by itself.
-  if (unanswered && shownMeanwhile) restart();
+  if (unfinished && shownMeanwhile) restart();
 }
 
 async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
@@ -190,8 +201,8 @@ async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
     confirmed = { endpoint: subscription.endpoint, at: Date.now() };
     return "subscribed";
   } catch (err) {
-    unanswered = err instanceof NoAnswer;
-    if (unanswered && state === "subscribed" && (await holdsConfirmed(stop))) {
+    unfinished = err instanceof NoAnswer;
+    if (unfinished && state === "subscribed" && (await holdsConfirmed(stop))) {
       return "subscribed";
     }
     if (!stop.aborted) {
@@ -236,8 +247,8 @@ async function unsubscribeDevice(stop: AbortSignal): Promise<PushState> {
     const registration = await limited(() => navigator.serviceWorker.ready, stop);
     const subscription = await limited(() => registration.pushManager.getSubscription(), stop);
     if (!subscription) return "off";
-    // Neither depends on the other: whichever succeeds ends the pushes. Not cut
-    // short, so that switching on again starts from a settled browser.
+    // Neither depends on the other, and either is enough. Not cut short, so that
+    // switching on again starts from a settled browser.
     const results = await Promise.allSettled([
       limited(() => subscription.unsubscribe()),
       limited((signal) => pushApi.unsubscribe(subscription.endpoint, { signal })),
@@ -247,8 +258,10 @@ async function unsubscribeDevice(stop: AbortSignal): Promise<PushState> {
         console.warn("[panel] push subscription not fully removed", result.reason);
       }
     }
+    unfinished = results.every((result) => result.status === "rejected");
   } catch {
-    // Superseded, or no worker to hold a subscription.
+    // Superseded, or the browser did not say what it holds.
+    unfinished = true;
   }
   return "off";
 }

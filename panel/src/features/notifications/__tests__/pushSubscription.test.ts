@@ -506,6 +506,92 @@ describe("switching off", () => {
     expect(browser.stored.size).toBe(0);
   });
 
+  /** Switched off with the browser and the server both failing to end the pushes. */
+  async function leftSubscribed() {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    const subscription = browser.held()!;
+    const { unsubscribe } = subscription;
+    const respond = browser.request.getMockImplementation()!;
+    subscription.unsubscribe = () => Promise.reject(new Error("no"));
+    browser.request.mockRejectedValue(new TypeError("Failed to fetch"));
+    const seen: string[] = [];
+    turn(page, false);
+    page.subscribePushState(() => seen.push(page.getPushState()));
+    await settle();
+    expect(browser.stored.size).toBe(1);
+    expect(browser.held()).toBe(subscription);
+    const recover = () => {
+      subscription.unsubscribe = unsubscribe;
+      browser.request.mockImplementation(respond);
+    };
+    return { page, seen, recover };
+  }
+
+  it("retries on every return until a failed removal succeeds", async () => {
+    const { page, seen, recover } = await leftSubscribed();
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.sent("DELETE")).toHaveLength(2);
+    expect(browser.stored.size).toBe(1);
+
+    recover();
+    page.recheckPushSubscription();
+    await settle();
+    expectOff(page);
+    expect(browser.sent("DELETE")).toHaveLength(3);
+    expect(seen).toEqual([]);
+
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.sent("DELETE")).toHaveLength(3);
+  });
+
+  it("retries a failed removal once more when the page was shown again meanwhile", async () => {
+    const { page, recover } = await leftSubscribed();
+    const gate = deferred<Response>();
+    browser.request.mockImplementationOnce(() => gate.promise);
+    page.recheckPushSubscription();
+    await settle();
+    page.recheckPushSubscription();
+    recover();
+    gate.reject(new TypeError("Failed to fetch"));
+    await settle();
+    expectOff(page);
+  });
+
+  it("retries when the browser could not say what it holds", async () => {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    browser.pushManager.getSubscription.mockRejectedValueOnce(new Error("no"));
+    turn(page, false);
+    await settle();
+    expect(browser.stored.size).toBe(1);
+
+    page.recheckPushSubscription();
+    await settle();
+    expectOff(page);
+  });
+
+  it.each(["browser", "server"] as const)(
+    "does not retry a removal that succeeded only in the %s",
+    async (side) => {
+      const page = await loadPage();
+      page.syncPushSubscription();
+      await settle();
+      if (side === "server") browser.held()!.unsubscribe = () => Promise.reject(new Error("no"));
+      else browser.request.mockRejectedValue(new TypeError("Failed to fetch"));
+      turn(page, false);
+      await settle();
+      page.recheckPushSubscription();
+      await settle();
+      expect(page.getPushState()).toBe("off");
+      expect(browser.sent("DELETE")).toHaveLength(1);
+    },
+  );
+
   it("ends off when switched off at any step of subscribing", async () => {
     // Each gate holds one step open, the switch goes off, then the step finishes.
     const gates: ((gate: Promise<void>) => void)[] = [
