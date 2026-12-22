@@ -50,8 +50,8 @@
  * that run stop at its current step, and the same loop then does what the
  * switch says now. Every step has a time limit, because `serviceWorker.ready` never
  * settles where registration failed and a request can hang. A step that cannot
- * be cancelled may still finish later; the two that would leave something
- * behind are handled where they are made.
+ * be cancelled may still finish later; those that change the browser's
+ * subscription then start another run ({@link reconcileIfLate}).
  */
 import { pushApi } from "../../lib/api/push";
 import type { PushSubscriptionBody } from "../../../shared/api/push";
@@ -186,7 +186,7 @@ async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
     let subscription = await limited(() => pushManager.getSubscription(), stop);
     if (subscription && !isMadeWith(subscription, key)) {
       const outdated = subscription;
-      await limited(() => outdated.unsubscribe(), stop);
+      await limited((signal) => reconcileIfLate(outdated.unsubscribe(), signal), stop);
       subscription = null;
     }
     if (!subscription) {
@@ -228,18 +228,23 @@ function subscribeWith(
   key: Uint8Array<ArrayBuffer>,
   stop: AbortSignal,
 ): Promise<PushSubscription> {
-  return limited((signal) => {
-    const made = pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    // `subscribe` cannot be cancelled. One that succeeds after we gave up on it
-    // is a subscription nobody accounts for: run again to post or remove it.
-    made.then(
-      () => {
-        if (signal.aborted) restart();
-      },
-      () => {},
-    );
-    return made;
-  }, stop);
+  const options = { userVisibleOnly: true, applicationServerKey: key };
+  return limited((signal) => reconcileIfLate(pushManager.subscribe(options), signal), stop);
+}
+
+/**
+ * A change to the browser's subscription, which cannot be cancelled. One that
+ * succeeds after we gave up on it leaves the browser other than the runs since
+ * have found it: run again to post, replace or remove what it holds now.
+ */
+function reconcileIfLate<T>(change: Promise<T>, signal: AbortSignal): Promise<T> {
+  change.then(
+    () => {
+      if (signal.aborted) restart();
+    },
+    () => {},
+  );
+  return change;
 }
 
 async function unsubscribeDevice(stop: AbortSignal): Promise<PushState> {
@@ -250,7 +255,7 @@ async function unsubscribeDevice(stop: AbortSignal): Promise<PushState> {
     // Neither depends on the other, and either is enough. Not cut short, so that
     // switching on again starts from a settled browser.
     const results = await Promise.allSettled([
-      limited(() => subscription.unsubscribe()),
+      limited((signal) => reconcileIfLate(subscription.unsubscribe(), signal)),
       limited((signal) => pushApi.unsubscribe(subscription.endpoint, { signal })),
     ]);
     for (const result of results) {

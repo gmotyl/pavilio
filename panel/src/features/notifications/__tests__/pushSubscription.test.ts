@@ -230,6 +230,25 @@ describe("subscribing", () => {
     expect(page.getPushState()).toBe("subscribed");
     expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
   });
+
+  it("subscribes when the outdated subscription is removed too late", async () => {
+    const old = browser.hold([1, 2, 3, 4, 5]);
+    const { unsubscribe } = old;
+    const slow = deferred<void>();
+    old.unsubscribe = async () => {
+      await slow.promise;
+      return unsubscribe();
+    };
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS);
+    expect(page.getPushState()).toBe("failed");
+
+    slow.resolve();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+  });
 });
 
 describe("when the page is shown again", () => {
@@ -591,6 +610,50 @@ describe("switching off", () => {
       expect(browser.sent("DELETE")).toHaveLength(1);
     },
   );
+
+  /** Holds the browser's unsubscribe open until `finish`, past its time limit. */
+  async function stalledUnsubscribe() {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    const subscription = browser.held()!;
+    const { unsubscribe } = subscription;
+    const gate = deferred<void>();
+    subscription.unsubscribe = async () => {
+      await gate.promise;
+      return unsubscribe();
+    };
+    turn(page, false);
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS);
+    const finish = async () => {
+      gate.resolve();
+      await settle();
+    };
+    return { page, subscription, finish };
+  }
+
+  it("subscribes anew when a late unsubscribe removes the subscription confirmed since", async () => {
+    const { page, subscription, finish } = await stalledUnsubscribe();
+    turn(page, true);
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.sent("POST")).toHaveLength(2);
+    expect(browser.held()).toBe(subscription);
+
+    const seen: string[] = [];
+    page.subscribePushState(() => seen.push(page.getPushState()));
+    await finish();
+    expect(seen).toEqual(["pending", "subscribed"]);
+    expect(browser.held()!.endpoint).not.toBe(subscription.endpoint);
+    expect(browser.stored).toContain(browser.held()!.endpoint);
+  });
+
+  it("stays off when a late unsubscribe completes while switched off", async () => {
+    const { page, finish } = await stalledUnsubscribe();
+    await finish();
+    expectOff(page);
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1);
+  });
 
   it("ends off when switched off at any step of subscribing", async () => {
     // Each gate holds one step open, the switch goes off, then the step finishes.
