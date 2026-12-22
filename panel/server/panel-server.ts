@@ -34,6 +34,7 @@ import { listWorkspaceVoiceInfo } from "./lib/speech/workspaceVoices.js";
 import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
+import { startPanelPushScheduler } from "./lib/push/instance.js";
 import { machineId } from "./lib/hostname.js";
 import { autoSyncSettings } from "./lib/autoSyncConfig.js";
 import { startScheduler } from "./lib/autoSyncScheduler.js";
@@ -272,7 +273,7 @@ export async function startPanel(
   // exists to replace. The same listener covers every other bind failure
   // (EACCES on a privileged port, EADDRNOTAVAIL), which the probe cannot
   // predict either. Registered before `listen()` so no failure can outrun it.
-  const bound = new Promise<void>((resolveBound, rejectBound) => {
+  const bound = new Promise<number>((resolveBound, rejectBound) => {
     server.once("error", (err: NodeJS.ErrnoException) => {
       rejectBound(err.code === "EADDRINUSE" ? new PortUnavailableError(port) : err);
     });
@@ -283,9 +284,10 @@ export async function startPanel(
       // run could find: the snapshot is off for it (`null`). Set here, in the
       // `listening` callback: it runs before any connection is handled, so no
       // session can be created (and snapshotted) before it.
-      setSnapshotPort(port === 0 ? null : (server.address() as AddressInfo).port);
+      const boundPort = (server.address() as AddressInfo).port;
+      setSnapshotPort(port === 0 ? null : boundPort);
       console.log(`Panel bound to ${protocol}://127.0.0.1:${port} (loopback only)`);
-      resolveBound();
+      resolveBound(boundPort);
     });
   });
 
@@ -300,7 +302,7 @@ export async function startPanel(
   // Everything below this line is periodic work that a panel which never bound
   // has no business starting — a scheduler committing to a repo out of a
   // process that is about to exit with PortUnavailableError is the worst of it.
-  await bound;
+  const boundPort = await bound;
 
   // After the IPv4 bind, never instead of it: the IPv6 loopback listener is a
   // convenience for Windows hosts (see lib/ipv6-loopback.ts) and never fails
@@ -312,6 +314,9 @@ export async function startPanel(
 
   // Sends nothing (and opens no socket) until Settings enables it.
   startPanelActivityLed();
+
+  // Sends nothing until a device subscribes, and only while Mobile access is on.
+  startPanelPushScheduler(boundPort);
 
   if (isEnabled()) {
     const s = autoSyncSettings();
