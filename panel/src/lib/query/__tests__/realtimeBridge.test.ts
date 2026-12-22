@@ -179,6 +179,17 @@ describe("realtime bridge", () => {
     expect(client.getQueryState(filesQueries.read("p/x.md").queryKey)?.isInvalidated).toBe(true);
   });
 
+  it("a file read is matched by its raw path, special characters included", async () => {
+    const { queryKey } = filesQueries.read("p/notes/a #1.md");
+    const client = new QueryClient();
+    client.setQueryData(queryKey, { path: "p/notes/a #1.md", absolutePath: "/srv/ws/projects/p/notes/a #1.md", content: "" });
+    const channel = fakeChannel();
+    stop = startRealtimeBridge(client, channel.subscribe);
+    channel.publish({ type: "file-change", event: "change", path: "/srv/ws/projects/p/notes/a #1.md" });
+    await settle();
+    expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true);
+  });
+
   it("a plan or context file read is matched by its whole absolute path", async () => {
     const abs = "/srv/ws/projects/p/plans/openspec/changes/x/design.md";
     const keys = [projectsQueries.planFile("p", abs).queryKey, projectsQueries.contextFile("p", abs).queryKey];
