@@ -23,7 +23,7 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   browser = fakePushBrowser();
   (await loadPage()).setNotificationsEnabled(true);
@@ -202,6 +202,85 @@ describe("subscribing", () => {
     await settle();
     expect(page.getPushState()).toBe("subscribed");
     expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+  });
+});
+
+describe("when the page is shown again", () => {
+  type Page = Awaited<ReturnType<typeof loadPage>>;
+
+  /** A page whose subscription was confirmed long enough ago to be checked again. */
+  async function confirmedPage(): Promise<{ page: Page; seen: string[] }> {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    await vi.advanceTimersByTimeAsync(page.RECHECK_INTERVAL_MS);
+    const seen: string[] = [];
+    page.subscribePushState(() => seen.push(page.getPushState()));
+    return { page, seen };
+  }
+
+  it("stays subscribed while the server confirms again", async () => {
+    const { page, seen } = await confirmedPage();
+    browser.stored.clear();
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+    expect(seen).toEqual([]);
+  });
+
+  it("hands back to the page when the check fails, and retries at once", async () => {
+    const { page, seen } = await confirmedPage();
+    browser.request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    page.recheckPushSubscription();
+    await settle();
+    expect(seen).toEqual(["failed"]);
+
+    page.recheckPushSubscription();
+    await settle();
+    expect(seen).toEqual(["failed", "pending", "subscribed"]);
+  });
+
+  it("lets the page notify while a dropped subscription is replaced", async () => {
+    const { page, seen } = await confirmedPage();
+    await browser.held()!.unsubscribe();
+    page.recheckPushSubscription();
+    await settle();
+    expect(seen).toEqual(["pending", "subscribed"]);
+    expect(browser.stored).toContain(browser.held()!.endpoint);
+  });
+
+  it("checks a confirmed subscription once per interval", async () => {
+    const { page } = await confirmedPage();
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.sent("POST")).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(page.RECHECK_INTERVAL_MS - 1);
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.sent("POST")).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(1);
+    page.recheckPushSubscription();
+    await settle();
+    expect(browser.sent("POST")).toHaveLength(3);
+  });
+
+  it("does not wait for the interval once permission was seen revoked", async () => {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    await browser.held()!.unsubscribe();
+    vi.stubGlobal("Notification", { permission: "denied" });
+    page.recheckPushSubscription();
+    expect(page.getPushState()).toBe("off");
+
+    vi.stubGlobal("Notification", { permission: "granted" });
+    page.recheckPushSubscription();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.stored).toContain(browser.held()!.endpoint);
   });
 });
 

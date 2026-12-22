@@ -24,10 +24,10 @@
  * ## When the server notifies instead
  *
  * The hook also brings the device's push subscription in line with the switch
- * at mount (`syncPushSubscription`). Once the server has confirmed the
- * subscription, an edge raises nothing here: the server pushes it. Edges are
- * still recorded, and the way back below works the same for a pushed
- * notification.
+ * at mount (`syncPushSubscription`), and checks it again when the page is shown
+ * (`recheckPushSubscription`). While the subscription counts as confirmed, an
+ * edge raises nothing here: the server pushes it. Edges are still recorded, and
+ * the way back below works the same for a pushed notification.
  *
  * ## Where the registration comes from
  *
@@ -88,7 +88,7 @@ import {
   withoutNotificationSession,
 } from "./notificationClickTarget";
 import { getNotificationsEnabled, notificationsAvailability } from "./notificationsEnabled";
-import { getPushState, syncPushSubscription } from "./pushSubscription";
+import { getPushState, recheckPushSubscription, syncPushSubscription } from "./pushSubscription";
 import { registerPanelServiceWorker } from "./registerServiceWorker";
 import { shouldNotify } from "./shouldNotify";
 
@@ -207,6 +207,11 @@ export function useNotifier(options: NotifierOptions = {}): void {
     registrationRef.current = activeRegistration().catch(() => null);
     // After the registration above, which it waits for.
     syncPushSubscription();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") recheckPushSubscription();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, []);
 
   // A tapped notification, posted back by the worker. Bound once; reads the

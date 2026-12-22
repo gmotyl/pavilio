@@ -9,11 +9,19 @@
  * removes whatever subscription it finds, so one left by a load that was cut
  * short goes too.
  *
+ * An installed app can stay open for days without a load, so
+ * {@link recheckPushSubscription} does the same when the page is shown again.
+ *
  * ## Who notifies
  *
- * The state is `subscribed` only after the server has confirmed the
- * subscription in this page load; from then on `useNotifier` is silent, because
- * the server notifies this device. In every other state the page notifies.
+ * The state is `subscribed` once the server has confirmed the subscription in
+ * this page load, and `useNotifier` is then silent, because the server notifies
+ * this device. In every other state the page notifies.
+ *
+ * Checking a confirmed subscription again leaves the state `subscribed`: it most
+ * likely still works, and a page hidden meanwhile would notify alongside the
+ * server. The page takes over when the check fails, or as soon as the browser
+ * turns out to hold no usable subscription.
  *
  * ## One run at a time
  *
@@ -34,6 +42,9 @@ export type PushState = "off" | "pending" | "subscribed" | "failed" | "local";
 
 /** How long one step may take before the run gives up on it. */
 export const STEP_LIMIT_MS = 10_000;
+
+/** How long a confirmed subscription is trusted before a return to the page checks it again. */
+export const RECHECK_INTERVAL_MS = 60_000;
 
 let state: PushState = "off";
 const listeners = new Set<() => void>();
@@ -58,6 +69,12 @@ function setState(next: PushState): void {
   for (const listener of [...listeners]) listener();
 }
 
+/** The state while a run works towards `goal`. A confirmed subscription stays so. */
+function setWorking(goal: boolean): void {
+  if (!goal) setState("off");
+  else if (state !== "subscribed") setState("pending");
+}
+
 /** Whether this device should be subscribed. Storage is shared, so another tab's flip counts. */
 function wanted(): boolean {
   return getNotificationsEnabled() && notificationsAvailability() === "granted";
@@ -70,6 +87,8 @@ function supported(): boolean {
 let running = false;
 /** Aborted when the current run is superseded. */
 let superseded = new AbortController();
+/** When the server last confirmed the subscription. */
+let confirmedAt = 0;
 
 /** Never throws; the outcome is published as the state. */
 export function syncPushSubscription(): void {
@@ -81,9 +100,27 @@ export function syncPushSubscription(): void {
   restart();
 }
 
+/**
+ * For a page that is shown again. Leaves a run in progress alone, and a
+ * subscription confirmed within {@link RECHECK_INTERVAL_MS}; anything else is
+ * synced at once.
+ */
+export function recheckPushSubscription(): void {
+  if (isLocalOrigin()) return;
+  if (!wanted()) {
+    // Revoked, or switched off in another tab. Forgetting the confirmation makes
+    // the first return after it is wanted again sync without waiting.
+    setState("off");
+    return;
+  }
+  if (running) return;
+  if (state === "subscribed" && Date.now() - confirmedAt < RECHECK_INTERVAL_MS) return;
+  syncPushSubscription();
+}
+
 function restart(): void {
   superseded.abort();
-  setState(wanted() ? "pending" : "off");
+  setWorking(wanted());
   if (!running) void run();
 }
 
@@ -96,10 +133,11 @@ async function run(): Promise<void> {
     superseded = new AbortController();
     stop = superseded.signal;
     goal = wanted();
-    setState(goal ? "pending" : "off");
+    setWorking(goal);
     outcome = goal ? await subscribeDevice(stop) : await unsubscribeDevice(stop);
   } while (stop.aborted || goal !== wanted());
   running = false;
+  if (outcome === "subscribed") confirmedAt = Date.now();
   setState(outcome);
 }
 
@@ -115,8 +153,11 @@ async function subscribeDevice(stop: AbortSignal): Promise<PushState> {
       await limited(() => outdated.unsubscribe(), stop);
       subscription = null;
     }
-    subscription ??= await subscribeWith(pushManager, key, stop);
-    stop.throwIfAborted();
+    if (!subscription) {
+      // Nothing for the server to reach, so the page notifies until there is.
+      setState("pending");
+      subscription = await subscribeWith(pushManager, key, stop);
+    }
     const body = subscription.toJSON() as PushSubscriptionBody;
     // Not cut short by `stop`: the server could still store a request we gave
     // up on, after the delete that follows a switch-off.

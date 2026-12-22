@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,7 +60,7 @@ import {
 } from "../notificationClickTarget";
 import { notificationText } from "../notificationText";
 import { setNotificationsEnabled } from "../notificationsEnabled";
-import { getPushState } from "../pushSubscription";
+import { getPushState, RECHECK_INTERVAL_MS, syncPushSubscription } from "../pushSubscription";
 import { COLD_START_WAIT_MS, useNotifier } from "../useNotifier";
 import { deferred, fakePushBrowser } from "./fakePushBrowser";
 
@@ -599,7 +599,27 @@ describe("handing over to push", () => {
     browser = fakePushBrowser();
     withSessions([session("s1")]);
   });
-  afterEach(() => browser.restore());
+  afterEach(async () => {
+    // The push state outlives a test; each one starts from "off", as a page load does.
+    cleanup();
+    setNotificationsEnabled(false);
+    syncPushSubscription();
+    await macrotask();
+    browser.restore();
+  });
+
+  /** Lets everything the fake browser and server answer at once run its course. */
+  const macrotask = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+  /** The user returns to the page, `later` ms from now. */
+  async function showAgain(later = 0): Promise<void> {
+    const now = Date.now() + later;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    setVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await macrotask();
+    clock.mockRestore();
+  }
 
   /** Until the subscription has settled one way or the other. */
   const settled = (state: string) => vi.waitFor(() => expect(getPushState()).toBe(state));
@@ -690,5 +710,91 @@ describe("handing over to push", () => {
 
     expect(browser.registration.showNotification).toHaveBeenCalledTimes(1);
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed subscription when the page is shown again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    browser.pushManager.subscribe.mockRejectedValueOnce(new Error("no push service"));
+    renderHook(() => useNotifier(), { reactStrictMode: true });
+    await settled("failed");
+
+    await showAgain();
+
+    expect(getPushState()).toBe("subscribed");
+    expect(browser.sent("POST")).toHaveLength(1);
+  });
+
+  it("repairs a dropped subscription when the page is shown again", async () => {
+    renderHook(() => useNotifier(), { reactStrictMode: true });
+    await settled("subscribed");
+    await browser.held()!.unsubscribe();
+    browser.stored.clear();
+
+    await showAgain(RECHECK_INTERVAL_MS);
+
+    expect(getPushState()).toBe("subscribed");
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+    expect(browser.sent("POST")).toHaveLength(2);
+  });
+
+  it("does not check when the page is hidden", async () => {
+    renderHook(() => useNotifier());
+    await settled("subscribed");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + RECHECK_INTERVAL_MS);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await macrotask();
+    clock.mockRestore();
+    expect(browser.sent("POST")).toHaveLength(1);
+  });
+
+  it("posts once when the page is shown while the load still subscribes", async () => {
+    const answer = deferred<void>();
+    const respond = browser.request.getMockImplementation()!;
+    browser.request.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") await answer.promise;
+      return respond(url, init);
+    });
+    renderHook(() => useNotifier());
+    await vi.waitFor(() => expect(browser.sent("POST")).toHaveLength(1));
+
+    await showAgain();
+    answer.resolve();
+    await settled("subscribed");
+
+    expect(browser.sent("POST")).toHaveLength(1);
+  });
+
+  it("does nothing when shown again while switched off", async () => {
+    setNotificationsEnabled(false);
+    renderHook(() => useNotifier());
+    await macrotask();
+    browser.pushManager.getSubscription.mockClear();
+
+    await showAgain(RECHECK_INTERVAL_MS);
+
+    expect(browser.pushManager.getSubscription).not.toHaveBeenCalled();
+    expect(browser.request).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when shown again on localhost", async () => {
+    browser.restore();
+    browser = fakePushBrowser({ hostname: "localhost" });
+    renderHook(() => useNotifier());
+
+    await showAgain(RECHECK_INTERVAL_MS);
+
+    expect(browser.pushManager.getSubscription).not.toHaveBeenCalled();
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(browser.request).not.toHaveBeenCalled();
+  });
+
+  it("stops checking once unmounted", async () => {
+    const { unmount } = renderHook(() => useNotifier(), { reactStrictMode: true });
+    await settled("subscribed");
+    unmount();
+
+    await showAgain(RECHECK_INTERVAL_MS);
+
+    expect(browser.sent("POST")).toHaveLength(1);
   });
 });
