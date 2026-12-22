@@ -7,12 +7,13 @@ import { pushSubscriptionBody, type PushSubscriptionBody } from "../../../shared
 import { getCurrentGeneration, getPairingId, stateDir } from "../mobile-auth.js";
 
 /**
- * Push state: the VAPID key pair and the push subscriptions, in `push-state.json` beside the
- * mobile auth state. Each subscription carries the pairing id and generation it was stored under
+ * Push state: the VAPID key pair and the push subscriptions, in `push-state-<port>.json` beside the
+ * mobile auth state. One file per panel: panels share the directory, but a device subscribes at one
+ * panel's address, and only that panel may send to it. It also leaves each file one writer. Each subscription carries the pairing id and generation it was stored under
  * and is dropped once either has changed, so revoking a pairing also revokes its push.
  *
- * Read from disk on every call: calls are rare, and panels sharing the directory then see each
- * other's changes. A failed read or write throws; only a file with unusable content is replaced.
+ * Read from disk on every call: calls are rare, and a deleted file then takes effect at once. A
+ * failed read or write throws; only a file with unusable content is replaced.
  * Log lines never carry an endpoint or a key.
  */
 
@@ -40,12 +41,29 @@ interface PushState {
   subscriptions: StoredSubscription[]; // oldest first
 }
 
-function stateFile(): string {
-  return join(stateDir(), "push-state.json");
+let port: number | null | undefined;
+/** The whole state of a panel that keeps no file. */
+let unsaved: PushState = { subscriptions: [] };
+
+/**
+ * Called by `startPanel` with the port it bound, before any request is handled. `null` is for a
+ * panel configured with port 0: it gets another port every run, so no later run could find its
+ * file, and the state is kept in memory instead.
+ */
+export function setPushStatePort(bound: number | null): void {
+  port = bound;
+}
+
+/** Null when the state is kept in memory. */
+function stateFile(): string | null {
+  // No default: it could be another panel's file.
+  if (port === undefined) throw new Error("push state: the panel's port is not set yet");
+  return port === null ? null : join(stateDir(), `push-state-${port}.json`);
 }
 
 function readState(): PushState {
   const file = stateFile();
+  if (file === null) return unsaved;
   try {
     // The mode given at creation does not cover a file restored or edited by hand.
     if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
@@ -87,6 +105,10 @@ function readState(): PushState {
 
 function writeState(state: PushState): void {
   const file = stateFile();
+  if (file === null) {
+    unsaved = state;
+    return;
+  }
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp`;
   // A leftover tmp would keep its old mode; start from a fresh file.

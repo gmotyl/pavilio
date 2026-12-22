@@ -11,6 +11,7 @@ const projects = withProjectsDir("pavilio-push-routes-test-");
 vi.mock("../../config", () => configMock(() => projects.dir()));
 
 import { loadAuthState } from "../../lib/mobile-auth";
+import { setPushStatePort } from "../../lib/push/pushState";
 import { mobileAuthMiddleware } from "../../middleware/mobile-auth";
 import markRouter from "../mark";
 import pushRouter from "../push";
@@ -20,6 +21,7 @@ beforeEach(async () => {
   state = mkdtempSync(join(tmpdir(), "pavilio-push-state-"));
   vi.stubEnv("PANEL_AUTH_STATE_DIR", state);
   await loadAuthState();
+  setPushStatePort(4321);
 });
 afterEach(() => {
   rmSync(state, { recursive: true, force: true });
@@ -28,7 +30,7 @@ afterEach(() => {
 });
 
 const app = () => makeApp(pushRouter, "/api/push");
-const stateFile = () => join(state, "push-state.json");
+const stateFile = () => join(state, "push-state-4321.json");
 const stored = (): { endpoint: string }[] =>
   existsSync(stateFile()) ? JSON.parse(readFileSync(stateFile(), "utf8")).subscriptions : [];
 

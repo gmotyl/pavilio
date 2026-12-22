@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { WebPushError, sendNotification } from "web-push";
 import type { PushPayload } from "../../../../shared/api/push";
 import { loadAuthState } from "../../mobile-auth";
-import { activeSubscriptions, removeSubscription, storeSubscription, vapidKeys } from "../pushState";
+import { activeSubscriptions, removeSubscription, setPushStatePort, storeSubscription, vapidKeys } from "../pushState";
 
 vi.mock("web-push", async (importOriginal) => ({
   ...(await importOriginal<typeof import("web-push")>()),
@@ -25,6 +25,7 @@ beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   send.mockReset().mockResolvedValue({});
   await loadAuthState();
+  setPushStatePort(4321);
   // A fresh log limiter per test. The mocked library and the state stay shared with this file.
   vi.resetModules();
   vi.doMock("../pushState", () => ({ activeSubscriptions, removeSubscription, vapidKeys }));
@@ -202,8 +203,8 @@ describe("sendPush", () => {
     storeSubscription(sub(1));
     // The state file goes bad while the send is in flight, so the removal fails.
     send.mockImplementation(async () => {
-      rmSync(join(dir, "push-state.json"));
-      mkdirSync(join(dir, "push-state.json"));
+      rmSync(join(dir, "push-state-4321.json"));
+      mkdirSync(join(dir, "push-state-4321.json"));
       throw answer(410);
     });
     await expect(sendPush(payload())).resolves.toBeUndefined();
@@ -216,6 +217,6 @@ describe("sendPush", () => {
   it("creates no keys when no device is subscribed", async () => {
     await sendPush(payload());
     expect(send).not.toHaveBeenCalled();
-    expect(() => rmSync(join(dir, "push-state.json"))).toThrow("ENOENT");
+    expect(() => rmSync(join(dir, "push-state-4321.json"))).toThrow("ENOENT");
   });
 });

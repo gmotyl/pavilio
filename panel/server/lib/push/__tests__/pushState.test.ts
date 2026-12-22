@@ -9,7 +9,7 @@ const io = vi.hoisted(() => ({ fail: null as null | { call: "read" | "chmod"; co
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const failIfAsked = (call: "read" | "chmod", path: unknown) => {
-    if (io.fail?.call !== call || !String(path).endsWith("push-state.json")) return;
+    if (io.fail?.call !== call || !String(path).endsWith("push-state-4321.json")) return;
     throw Object.assign(new Error(`${io.fail.code}: ${call} failed`), { code: io.fail.code });
   };
   return {
@@ -31,7 +31,7 @@ let file: string;
 beforeEach(() => {
   io.fail = null;
   dir = mkdtempSync(join(tmpdir(), "panel-push-"));
-  file = join(dir, "push-state.json");
+  file = join(dir, "push-state-4321.json");
   vi.stubEnv("PANEL_AUTH_STATE_DIR", dir);
 });
 afterEach(() => {
@@ -46,6 +46,7 @@ async function load() {
   const auth = await import("../../mobile-auth");
   await auth.loadAuthState();
   const push = await import("../pushState");
+  push.setPushStatePort(4321);
   return { auth, push };
 }
 
@@ -192,6 +193,15 @@ describe("push state", () => {
     push.removeSubscription(sub(1).endpoint);
     push.removeSubscription("https://push.example.com/unknown");
     expect(push.activeSubscriptions()).toEqual([sub(2)]);
+  });
+
+  it("touches no file before the panel's port is known", async () => {
+    vi.resetModules();
+    await (await import("../../mobile-auth")).loadAuthState();
+    const push = await import("../pushState");
+    expect(() => push.vapidKeys()).toThrow("port");
+    expect(() => push.storeSubscription(sub(1))).toThrow("port");
+    expect(readdirSync(dir)).toEqual(["mobile-auth-state.json"]);
   });
 
   it("does not create the file just to look for subscriptions", async () => {

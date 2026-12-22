@@ -35,6 +35,7 @@ import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
 import { startPanelPushScheduler } from "./lib/push/instance.js";
+import { setPushStatePort } from "./lib/push/pushState.js";
 import { machineId } from "./lib/hostname.js";
 import { autoSyncSettings } from "./lib/autoSyncConfig.js";
 import { startScheduler } from "./lib/autoSyncScheduler.js";
@@ -278,14 +279,17 @@ export async function startPanel(
       rejectBound(err.code === "EADDRINUSE" ? new PortUnavailableError(port) : err);
     });
     server.listen(port, "127.0.0.1", () => {
-      // The session snapshot is keyed by the port actually bound, so an
-      // instance moved off a taken configured port never shares another's
-      // file. Port 0 binds a different ephemeral port every run, which no next
-      // run could find: the snapshot is off for it (`null`). Set here, in the
-      // `listening` callback: it runs before any connection is handled, so no
-      // session can be created (and snapshotted) before it.
+      // The session snapshot and the push state are keyed by the port actually
+      // bound, so an instance moved off a taken configured port never shares
+      // another's files. Port 0 binds a different ephemeral port every run,
+      // which no next run could find: neither gets a file then (`null`). Set
+      // here, in the `listening` callback: it runs before any connection is
+      // handled, so no session can be created (and snapshotted) and no device
+      // subscribed before it.
       const boundPort = (server.address() as AddressInfo).port;
-      setSnapshotPort(port === 0 ? null : boundPort);
+      const keyPort = port === 0 ? null : boundPort;
+      setSnapshotPort(keyPort);
+      setPushStatePort(keyPort);
       console.log(`Panel bound to ${protocol}://127.0.0.1:${port} (loopback only)`);
       resolveBound(boundPort);
     });

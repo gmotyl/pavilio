@@ -86,7 +86,7 @@ describe("panel push scheduler", () => {
     [
       "the subscriptions cannot be read",
       () => {
-        const file = "/home/someone/push-state.json";
+        const file = "/home/someone/push-state-4321.json";
         throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), {
           code: "EACCES",
           path: file,

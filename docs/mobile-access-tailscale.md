@@ -406,7 +406,7 @@ This only removes the HTTPS proxy. Phone sessions paired to the current generati
 | Path | What |
 |---|---|
 | `~/.panel/mobile-auth-state.json` | Persistent state: signing secret, current pairing token, generation counter. Delete to fully reset mobile auth. |
-| `~/.panel/push-state.json` | The push key pair and the subscribed devices. Delete to drop every subscription; a phone subscribes again the next time it loads the panel. |
+| `~/.panel/push-state-<panel-port>.json` | The push key pair and the devices subscribed to the panel on that port. Each panel on the host has its own; a panel configured with port 0 keeps it in memory. Delete to drop every subscription; a phone subscribes again the next time it loads the panel. |
 | `tailscale serve` config | Stored by the Tailscale daemon (`/Library/Tailscale/serve.json` on macOS; inside `/var/lib/tailscale/tailscaled.state` on Linux and WSL). Managed via `tailscale serve` commands. |
 | `/etc/wsl.conf` | WSL only, and yours to maintain: the `[boot] command` slot that starts `tailscaled` after a `wsl --shutdown`. The panel never reads or writes this. |
 | Panel code | `panel/server/lib/tailscale.ts` (CLI wrapper), `panel/server/lib/mobile-auth.ts` (token / cookie), `panel/server/routes/mobile-access.ts` (HTTP API), `panel/server/lib/push/` (push notifications). |
