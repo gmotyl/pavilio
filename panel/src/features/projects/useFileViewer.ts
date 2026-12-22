@@ -57,6 +57,13 @@ export function useFileViewer({ project, section }: Options) {
     [setSearchParams, setActiveFile],
   );
 
+  // A file opened through the URL (a link, a restored tab) never went through `setSelectedFile`, so
+  // the Explorer would keep highlighting the previous one. Only a selection is synced: clearing
+  // stays with `setSelectedFile`, and a section that does not own `?file=` has none.
+  useEffect(() => {
+    if (selectedFile) setActiveFile(selectedFile);
+  }, [selectedFile, setActiveFile]);
+
   // A file the server does not serve (gone, or outside the workspace) drops the selection. A
   // rejected request or an unparsable body does not: there is no answer to act on. Only a settled
   // read counts: reselecting a file whose last read failed retries it, and the old error must not
