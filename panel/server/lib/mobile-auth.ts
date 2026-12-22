@@ -12,7 +12,8 @@ interface AuthState {
 
 let state: AuthState | null = null;
 
-function stateDir(): string {
+/** Directory of the mobile auth state, shared with the push state. */
+export function stateDir(): string {
   return process.env.PANEL_AUTH_STATE_DIR ?? join(homedir(), ".panel");
 }
 function stateFile(): string {
@@ -90,6 +91,18 @@ export function getCurrentToken(): string | null {
 
 export function getCurrentGeneration(): number {
   return requireState().generation;
+}
+
+/**
+ * Names the signing key without revealing it, for state that must not outlive the key. The
+ * generation alone cannot tell: it starts over at 0 with every new key. The label keeps this
+ * apart from the cookie MACs, whose input is always base64url and so never holds a space.
+ */
+export function getPairingId(): string {
+  return createHmac("sha256", Buffer.from(requireState().signingKey, "base64url"))
+    .update("pavilio pairing id")
+    .digest("base64url")
+    .slice(0, 22);
 }
 
 const COOKIE_NAME = "mobile_session";

@@ -23,7 +23,7 @@ The host is whatever machine runs the panel — a Mac, a Linux box, or a WSL2 di
 Two layers of authentication:
 
 1. **Network layer** — Tailnet membership. Only devices signed into your Tailscale account can reach `https://<your-host>.<tailnet>.ts.net`.
-2. **Application layer** — a 256-bit pairing token carried in a signed session cookie. The token rotates every time you click **Enable**. Clicking **Disable** invalidates every paired phone in one shot.
+2. **Application layer** — a 256-bit pairing token carried in a signed session cookie. The first **Enable** creates it, and it stays the same until you click **Rotate pairing token**, which invalidates every paired phone in one shot.
 
 Both layers are required. Tailnet membership alone isn't enough — a stolen phone or a compromised tailnet device would otherwise inherit panel access (and the panel exposes a shell surface: terminal sessions, file read/write, git).
 
@@ -218,7 +218,7 @@ Sign in with the **same Tailscale account** as the host. Allow the VPN profile w
 
 1. In the panel, click the **Mobile access** toggle in the left sidebar (bottom), or open the Dashboard and click the **Mobile access** button in the header.
 2. The modal opens. Flip the toggle switch to on.
-3. The panel runs `tailscale serve --bg --https=443 http://127.0.0.1:<panel-port>` and generates a fresh 256-bit pairing token.
+3. The panel runs `tailscale serve --bg --https=443 http://127.0.0.1:<panel-port>` and generates a 256-bit pairing token if there is none yet.
 4. A QR code appears containing `https://<your-host>.<tailnet>.ts.net/#mt=<token>`.
 5. Scan the QR with your phone's camera. It opens in Safari/Chrome, authenticates via the token fragment, and sets a signed `mobile_session` cookie scoped to the tailnet host. The panel loads. Paired.
 
@@ -226,8 +226,46 @@ The full URL is shown under the QR if you prefer to copy-paste instead of scan.
 
 ## Unpairing / rotating
 
-- **Disable** — Click the toggle off in the modal. This runs `tailscale serve reset` **and** rotates the pairing-token generation, which invalidates all existing phone sessions at once. Re-enabling requires a fresh QR scan on every previously-paired phone.
-- **Rotate pairing token** (button inside the modal when on) — generates a new token and a new QR without touching `tailscale serve`. Previously-paired phones get a "Scan a fresh QR" screen on their next request.
+- **Disable** — Click the toggle off in the modal. This runs `tailscale serve --https=<port> off` for the port that proxies to the panel, so anything else you serve with `tailscale serve` keeps working. If that port also serves other paths, only the panel's path is removed. Paired phones stay paired: after re-enabling they work again without a new scan.
+- **Rotate pairing token** (button inside the modal when on) — generates a new token and a new QR without touching `tailscale serve`. Previously-paired phones get a "Scan a fresh QR" screen on their next request, and their [push notifications](#notifications-with-the-panel-closed) end.
+
+## Notifications with the panel closed
+
+A paired phone can be notified when a session wants you, even with the panel and the browser closed. The panel server sends the notification through the phone browser's push service (Google's for Chromium browsers on Android).
+
+### Switch it on
+
+On the phone, open the panel at its tailnet address, go to **Settings → Speech** and tick **Notify me when a hidden session needs attention**. Allow notifications when the browser asks. The text under the box then says that notifications arrive even when the panel is closed. A phone that already had the box ticked only has to load the panel once.
+
+The box applies to that device only. Unticking it ends the push there.
+
+On an iPhone or iPad (iOS/iPadOS 16.4 or later), Apple allows web push only for a web app on the Home Screen, not in a browser tab. In the browser, choose **Share → Add to Home Screen**, open the panel from its new icon, pair it there if it asks, and tick the box there. We have not tested this.
+
+### When a push is sent
+
+- A push is sent after a session has wanted you for 30 seconds without a break. Opening the session on any device within that time cancels it, and so does the agent resuming work.
+- You get at most one push each time a session starts to want you. A newer one replaces the older one of the same session.
+- Nothing is shown while the panel is visible on the phone.
+- A phone that is offline gets the newest push of each session when it reconnects within an hour. Older ones are dropped.
+- The phone does not need Tailscale on to receive the text, only to open the session.
+
+### What stops it
+
+- **Mobile access off** mutes it: nothing is sent, and nothing is caught up later. Switch it on again and the next push arrives without a new scan. A `tailscale serve` entry you made by hand counts as on only if it points at exactly `http://127.0.0.1:<panel-port>`; with any other target, such as `http://localhost:<panel-port>`, Mobile access is off for the panel and nothing is sent.
+- **Rotate pairing token** ends it for every phone, until the phone pairs again and loads the panel.
+- Neither of these recalls a push that was already sent. One that is still waiting for a phone that is offline can appear up to an hour later.
+- **Force stop** on the browser in Android's app settings blocks it until you open the browser again. Swiping the browser away does not.
+- The host needs outbound HTTPS to the push service.
+
+### Other addresses
+
+Only a device that opens the panel at its tailnet address, a name ending in `.ts.net`, gets push. On `localhost` and on any other HTTPS address, such as your own reverse proxy or a LAN address with your own certificate, the panel page raises the notifications itself, at once, and only while it is open but not visible. The same happens on a phone that could not be subscribed; the text under the box says so. Over the plain-HTTP LAN address there are no notifications, because browsers allow them only on `localhost` and HTTPS.
+
+### What the push service sees
+
+It sees the device's push address (the endpoint), when and how often a push is sent, its approximate size, the host's IP address, a hash that is the same for every push of one session, and a contact link to the public Pavilio repository.
+
+It cannot read the notification. The project, the terminal name and the answer preview (up to 120 characters) are encrypted for the phone's browser. It also gets no way into the panel: pushes only go out.
 
 ## Troubleshooting
 
@@ -281,15 +319,15 @@ Another process or a previous run already registered something with `tailscale s
 
 ```bash
 tailscale serve status
-# If it's yours to reset:
-tailscale serve reset
+# If the conflicting entry is yours to remove (clears everything on port 443):
+tailscale serve --https=443 off
 ```
 
 Then click Enable again.
 
 ### Phone shows "Scan a fresh QR"
 
-The pairing token on the server has rotated since your phone last connected (you clicked Enable, Disable, or Rotate on the Mac). Open the modal on the Mac, click Enable, rescan on the phone.
+The pairing token on the server has rotated since your phone last connected (you clicked Rotate on the Mac). Open the modal on the Mac and rescan the QR on the phone.
 
 ### Can reach the host URL but the panel never loads
 
@@ -355,22 +393,38 @@ Vite's anti-DNS-rebind allowlist rejected the request — which means you are on
 
 ## Manual teardown
 
-If you want the tailnet-side proxy gone but don't care about invalidating phone sessions:
+If you want the tailnet-side proxy gone without the panel:
 
-```bash
-tailscale serve reset
-```
+1. This only removes the HTTPS proxy: the cookies of paired phones stay valid. To revoke them too, click **Rotate pairing token** in the modal first, because the button is there only while Mobile access is on. Without the panel, you can delete `~/.panel/mobile-auth-state.json` and restart the panel instead.
 
-This only removes the HTTPS proxy. Phone sessions paired to the current generation still have valid cookies. To invalidate sessions, click **Disable** in the modal (or delete `~/.panel/mobile-auth.json` and restart the panel).
+2. Find the address and the path that proxy to the panel:
+
+   ```bash
+   tailscale serve status
+   # https://<your-host>.<tailnet>.ts.net (tailnet only)
+   # |-- /      proxy http://127.0.0.1:<panel-port>   <- the panel
+   # |-- /files proxy http://127.0.0.1:8000           <- something else on the same port
+   ```
+
+3. Turn off that path alone. An `https://` address without a port number is on 443, which is what the panel uses when you enable it from the modal:
+
+   ```bash
+   tailscale serve --https=443 --set-path=/ off
+   ```
+
+   Use the port and the path from step 2, and `--http=<port>` if the address starts with `http://` (port 80 when it shows none). Without `--set-path`, `off` removes every path on that port.
+
+`tailscale serve reset` also works, but it removes every address this host serves, not only the panel's.
 
 ## Files and state
 
 | Path | What |
 |---|---|
-| `~/.panel/mobile-auth.json` | Persistent state: signing secret, current pairing token, generation counter. Delete to fully reset mobile auth. |
+| `~/.panel/mobile-auth-state.json` | Persistent state: signing secret, current pairing token, generation counter. Delete to fully reset mobile auth. |
+| `~/.panel/push-state-<panel-port>.json` | The push key pair and the devices subscribed to the panel on that port. Each panel on the host has its own; a panel configured with port 0 keeps it in memory. Delete to drop every subscription; a phone subscribes again the next time it loads the panel. |
 | `tailscale serve` config | Stored by the Tailscale daemon (`/Library/Tailscale/serve.json` on macOS; inside `/var/lib/tailscale/tailscaled.state` on Linux and WSL). Managed via `tailscale serve` commands. |
 | `/etc/wsl.conf` | WSL only, and yours to maintain: the `[boot] command` slot that starts `tailscaled` after a `wsl --shutdown`. The panel never reads or writes this. |
-| Panel code | `panel/server/lib/tailscale.ts` (CLI wrapper), `panel/server/lib/mobile-auth.ts` (token / cookie), `panel/server/routes/mobile-access.ts` (HTTP API). |
+| Panel code | `panel/server/lib/tailscale.ts` (CLI wrapper), `panel/server/lib/mobile-auth.ts` (token / cookie), `panel/server/routes/mobile-access.ts` (HTTP API), `panel/server/lib/push/` (push notifications). |
 
 ## Threat model (brief)
 
@@ -380,7 +434,7 @@ This only removes the HTTPS proxy. Phone sessions paired to the current generati
 
 **Attack surface:** anyone on the tailnet can reach the HTTPS endpoint. Without a valid `mobile_session` cookie (i.e., without having scanned a recent QR), every request — HTTP and WebSocket — is rejected with 401 / WS close code 4003 before any handler attaches. Loopback origin is exempt (that's the Mac itself).
 
-**Rotation:** every **Enable** click generates a fresh 256-bit token and bumps a generation counter. Cookies are HMAC-signed with a per-install secret and bound to the generation; a cookie from a previous generation fails verification even if it hadn't expired.
+**Rotation:** **Rotate pairing token** generates a fresh 256-bit token and bumps a generation counter. **Enable** only creates a token when there is none yet, so turning access off and on again keeps phones paired. Cookies are HMAC-signed with a per-install secret and bound to the generation; a cookie from a previous generation fails verification even if it hadn't expired.
 
 ## Windows hosts
 

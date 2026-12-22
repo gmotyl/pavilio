@@ -48,8 +48,8 @@ const SLOW_SUITES = [
 // re-optimized mid-run and reloaded the page, so whichever test file was importing at that
 // moment failed with "Failed to fetch dynamically imported module". Answer 404 instead,
 // as a missing route would, before the fallback sees the request. Unmounted and matched
-// with the production server's own `isApiPath`: a connect mount path is case-insensitive
-// and also takes `/api.<anything>`, which the production server serves as an SPA route.
+// with the production server's own `isApiPath`: a connect mount path also takes
+// `/api.<anything>`, which the production server serves as an SPA route.
 function layoutApiNotFound(): Plugin {
   return {
     name: "layout-api-not-found",

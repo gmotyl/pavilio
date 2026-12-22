@@ -48,6 +48,11 @@ describe("hermeticEnv", () => {
         },
         unset: ["PAVILIO_CANONICAL_ROOT"],
       },
+      {
+        name: "speech engines set up in the shell",
+        env: { OPENAI_TTS_BASE_URL: "http://127.0.0.1:8890", AZURE_SPEECH_KEY: "secret", PATH: "/usr/bin" },
+        unset: ["AZURE_SPEECH_KEY", "OPENAI_TTS_BASE_URL"],
+      },
       { name: "clean env", env: {}, unset: [] },
       {
         name: "unrelated CLAUDE_/HOME/TZ/GIT_ keys",

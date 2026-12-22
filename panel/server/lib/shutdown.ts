@@ -17,6 +17,16 @@ const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
 let installed = false;
 let crashLogInstalled = false;
 
+const stops = new Set<() => void>();
+
+/**
+ * Have `stop` called when shutdown begins. For services whose imports would make this module slow
+ * to load if it imported them.
+ */
+export function stopOnShutdown(stop: () => void): void {
+  stops.add(stop);
+}
+
 /** How long a dying panel waits for the preference flush before exiting anyway. */
 const FLUSH_TIMEOUT_MS = 1000;
 
@@ -28,6 +38,7 @@ const FLUSH_TIMEOUT_MS = 1000;
  */
 async function flushAndCloseSessions(): Promise<void> {
   stopPanelActivityLed();
+  for (const stop of stops) stop();
   await Promise.allSettled([flushPreferences(), closeAllSessions(SHUTDOWN_SCHEDULE)]);
 }
 

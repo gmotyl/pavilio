@@ -34,6 +34,8 @@ import { listWorkspaceVoiceInfo } from "./lib/speech/workspaceVoices.js";
 import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
+import { startPanelPushScheduler } from "./lib/push/instance.js";
+import { setPushStatePort } from "./lib/push/pushState.js";
 import { machineId } from "./lib/hostname.js";
 import { autoSyncSettings } from "./lib/autoSyncConfig.js";
 import { startScheduler } from "./lib/autoSyncScheduler.js";
@@ -92,7 +94,7 @@ export async function findFreePort(start: number, span = 50): Promise<number> {
  * before `listen()` — the slot `app.use(vite.middlewares)` used to occupy.
  *
  * Keep that position. It is not a security boundary — `authMiddleware` and
- * `mobileAuthMiddleware` both 401 only `/api/` paths and `next()` everything
+ * `mobileAuthMiddleware` both 401 only API paths (`isApiPath`) and `next()` everything
  * else, so the frontend is reachable unauthenticated either way (deliberately:
  * the Login page has to render). What the position buys is precedence: the
  * frontend mount ends in a catch-all SPA fallback, so anything registered
@@ -197,8 +199,8 @@ export async function startPanel(
   // the global `express.json()`: a parsed body is a consumed stream, and the
   // relay would read nothing. Both auth gates run here, ahead of their global
   // mounts below. `app.all` rather than a path-scoped `app.use`: `use` strips
-  // the mount path from `req.path`, and both gates only 401 paths that start
-  // with `/api/`, so under `use` they would wave every request through.
+  // the mount path from `req.path`, and both gates only 401 API paths
+  // (`isApiPath`), so under `use` they would wave every request through.
   // One anytts instance for the whole server, built from the secrets store and
   // the OmniVoice server's live voice list; the speech engine routes rebuild it
   // when a key changes, and the catalog rebuilds it when the list changes.
@@ -272,20 +274,24 @@ export async function startPanel(
   // exists to replace. The same listener covers every other bind failure
   // (EACCES on a privileged port, EADDRNOTAVAIL), which the probe cannot
   // predict either. Registered before `listen()` so no failure can outrun it.
-  const bound = new Promise<void>((resolveBound, rejectBound) => {
+  const bound = new Promise<number>((resolveBound, rejectBound) => {
     server.once("error", (err: NodeJS.ErrnoException) => {
       rejectBound(err.code === "EADDRINUSE" ? new PortUnavailableError(port) : err);
     });
     server.listen(port, "127.0.0.1", () => {
-      // The session snapshot is keyed by the port actually bound, so an
-      // instance moved off a taken configured port never shares another's
-      // file. Port 0 binds a different ephemeral port every run, which no next
-      // run could find: the snapshot is off for it (`null`). Set here, in the
-      // `listening` callback: it runs before any connection is handled, so no
-      // session can be created (and snapshotted) before it.
-      setSnapshotPort(port === 0 ? null : (server.address() as AddressInfo).port);
+      // The session snapshot and the push state are keyed by the port actually
+      // bound, so an instance moved off a taken configured port never shares
+      // another's files. Port 0 binds a different ephemeral port every run,
+      // which no next run could find: neither gets a file then (`null`). Set
+      // here, in the `listening` callback: it runs before any connection is
+      // handled, so no session can be created (and snapshotted) and no device
+      // subscribed before it.
+      const boundPort = (server.address() as AddressInfo).port;
+      const keyPort = port === 0 ? null : boundPort;
+      setSnapshotPort(keyPort);
+      setPushStatePort(keyPort);
       console.log(`Panel bound to ${protocol}://127.0.0.1:${port} (loopback only)`);
-      resolveBound();
+      resolveBound(boundPort);
     });
   });
 
@@ -300,7 +306,7 @@ export async function startPanel(
   // Everything below this line is periodic work that a panel which never bound
   // has no business starting — a scheduler committing to a repo out of a
   // process that is about to exit with PortUnavailableError is the worst of it.
-  await bound;
+  const boundPort = await bound;
 
   // After the IPv4 bind, never instead of it: the IPv6 loopback listener is a
   // convenience for Windows hosts (see lib/ipv6-loopback.ts) and never fails
@@ -312,6 +318,9 @@ export async function startPanel(
 
   // Sends nothing (and opens no socket) until Settings enables it.
   startPanelActivityLed();
+
+  // Sends nothing until a device subscribes, and only while Mobile access is on.
+  startPanelPushScheduler(boundPort);
 
   if (isEnabled()) {
     const s = autoSyncSettings();

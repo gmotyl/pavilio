@@ -8,6 +8,7 @@ import { __resetMarkHashesForTests, rememberMarkHash } from "../markImage";
 import {
   PROJECT_MARK_EMOJI,
   PROJECT_MARK_ICONS,
+  PROJECT_MARK_LUCIDE_NAMES,
   derivedProjectColor,
   isSingleEmoji,
 } from "../projectIdentity";
@@ -45,7 +46,10 @@ describe("ProjectMark", () => {
   it("every registered name renders its own icon", () => {
     for (const name of PROJECT_MARK_ICONS) {
       render(<ProjectMark project="alpha" mark={`lucide:${name}`} />);
-      expect(screen.getByTestId(`project-mark-icon-${name}`).tagName.toLowerCase()).toBe("svg");
+      const icon = screen.getByTestId(`project-mark-icon-${name}`);
+      expect(icon.tagName.toLowerCase()).toBe("svg");
+      // The server draws push icons by this name, so it must be the same picture.
+      expect(icon.classList).toContain(`lucide-${PROJECT_MARK_LUCIDE_NAMES[name]}`);
       cleanup();
     }
   });

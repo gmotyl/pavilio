@@ -90,6 +90,11 @@ vi.mock("../lib/syncRole.js", async (importOriginal) => ({
 vi.mock("../lib/terminal-identity.js", () => ({ sweepNames: vi.fn() }));
 vi.mock("../lib/terminal-manager.js", () => ({ listSessions: vi.fn(() => []) }));
 vi.mock("../lib/session-snapshot.js", () => ({ setSnapshotPort: vi.fn() }));
+vi.mock("../lib/push/pushState.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/push/pushState.js")>()),
+  setPushStatePort: vi.fn(),
+}));
+vi.mock("../lib/push/instance.js", () => ({ startPanelPushScheduler: vi.fn() }));
 
 // No real socket: the fake server swallows listen() so nothing binds a port.
 // Partial mocks — express and node internals still need the rest of these.
@@ -124,6 +129,8 @@ import { isEnabled } from "../lib/autoSyncState.js";
 import { sweepNames } from "../lib/terminal-identity.js";
 import { listSessions } from "../lib/terminal-manager.js";
 import { setSnapshotPort } from "../lib/session-snapshot.js";
+import { setPushStatePort } from "../lib/push/pushState.js";
+import { startPanelPushScheduler } from "../lib/push/instance.js";
 import { loadPreferences } from "../lib/preferences-store.js";
 import { readMirrorIdSync } from "../lib/syncRole.js";
 import { LEGACY_PREFERENCES, preferencesPathFor } from "../lib/preferencesPath.js";
@@ -174,14 +181,15 @@ describe("startPanel terminal identity sweep", () => {
   });
 });
 
-describe("startPanel session snapshot port", () => {
-  it("turns the session snapshot off for an ephemeral configured port", async () => {
+describe("startPanel session snapshot and push state port", () => {
+  it("keeps neither on disk for an ephemeral configured port", async () => {
     // Port 0 (see the config mock) is what findFreePort resolves here, and the
     // OS then binds a different ephemeral port every run: a snapshot keyed by
     // it would never be found by the next run, so there is none to write.
     await startPanel(() => {});
     expect(setSnapshotPort).toHaveBeenCalledTimes(1);
     expect(setSnapshotPort).toHaveBeenCalledWith(null);
+    expect(vi.mocked(setPushStatePort).mock.calls).toEqual([[null]]);
   });
 
   it("follows the port findFreePort stepped to when the configured one is taken", async () => {
@@ -208,6 +216,21 @@ describe("startPanel session snapshot port", () => {
     expect(resolved).toBeGreaterThan(taken);
     expect(setSnapshotPort).toHaveBeenCalledTimes(1);
     expect(setSnapshotPort).toHaveBeenCalledWith(resolved);
+    expect(vi.mocked(setPushStatePort).mock.calls).toEqual([[resolved]]);
+  });
+});
+
+describe("startPanel push scheduler", () => {
+  it("starts it with the port actually bound, not the configured one", async () => {
+    vi.mocked(getConfig).mockReturnValue({
+      port: 0,
+      projectsDir: "/tmp/pavilio-startup-sweep-projects",
+    } as unknown as ReturnType<typeof getConfig>);
+
+    await startPanel(() => {});
+
+    // 45123 is what the http mock binds for port 0.
+    expect(vi.mocked(startPanelPushScheduler).mock.calls).toEqual([[45123]]);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { isApiPath } from "../lib/api-path.js";
 import { verifySessionCookie } from "../lib/mobile-auth.js";
 
 function hostnameOf(req: Request): string {
@@ -11,10 +12,11 @@ function isLocal(host: string): boolean {
 }
 
 export function mobileAuthMiddleware(req: Request, res: Response, next: NextFunction) {
+  // Exact on purpose: another spelling of an exempt path is gated like any API path.
   if (req.path === "/api/auth/mobile-login") return next();
   if (isLocal(hostnameOf(req))) return next();
   if (verifySessionCookie(req)) return next();
-  if (req.path.startsWith("/api/")) {
+  if (isApiPath(req.path)) {
     return res.status(401).json({ error: "mobile pairing required" });
   }
   return next();

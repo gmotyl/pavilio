@@ -17,7 +17,8 @@ dashboard. Fork it, configure it, and start working.
 - **Project tabs** — notes, **Plans**, **Mockups**, **Wiki** and **QA** runs for every project
 - **Time tracking** — per-project time entries recorded as you work
 - **Git panel** — status, diffs, history, branches and worktrees; stage, commit and push
-- **Mobile access** — reach the panel from your phone over Tailscale, paired by QR code
+- **Mobile access** — reach the panel from your phone over Tailscale, paired by QR code, and get
+  notified when a session wants you, even with the panel closed
 - **Auto-sync** — the workspace commits and syncs your notes across machines on its own
 
 ## Quick Start

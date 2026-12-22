@@ -24,6 +24,7 @@ import * as speech from "./speech.routes.js";
 import * as scripts from "./scripts.routes.js";
 import * as time from "./time.routes.js";
 import * as todo from "./todo.routes.js";
+import * as push from "./push.routes.js";
 
 /** Boot-time shared objects the factory-made routers are built from. */
 export interface ApiRoutesContext {
@@ -66,6 +67,7 @@ const PREFIXES = [
   scripts,
   time,
   todo,
+  push,
 ];
 
 export function mountApiRoutes(app: Express, ctx: ApiRoutesContext): void {

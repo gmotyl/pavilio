@@ -12,7 +12,7 @@ import { readPreference, subscribePreference } from "../../preferences/store";
 import { isPreferenceScope } from "../../preferences/types";
 import { useProjectColors } from "../terminal/useProjectColors";
 import { markImageSrc, useMarkHash } from "./markImage";
-import { parseProjectMark } from "./projectIdentity";
+import { PROJECT_KIND_MARKS, parseProjectMark } from "./projectIdentity";
 
 /** Registered short name (see PROJECT_MARK_ICONS) -> Lucide component. */
 export const PROJECT_MARK_COMPONENTS: Record<string, LucideIcon> = {
@@ -60,12 +60,6 @@ export interface ProjectMarkProps {
   style?: CSSProperties;
 }
 
-/** Kinds that draw a fixed icon instead of the project's own mark. */
-const KIND_MARKS: Partial<Record<ProjectKind, string>> = {
-  research: "lucide:flask",
-  knowledge: "lucide:book",
-};
-
 /** The stored mark image, filling the tile; `fallback` replaces it if it fails to load. */
 function MarkImage({ src, fallback }: { src: string; fallback: ReactNode }) {
   const [failed, setFailed] = useState(false);
@@ -85,7 +79,7 @@ export function ProjectMark({ project, mark, color, size = 22, kind, style }: Pr
   const scoped = isPreferenceScope(project);
   const stored = useStoredMark(project);
   const hex = color ?? (scoped ? colorFor(project) : NO_PROJECT_COLOR);
-  const parsed = parseProjectMark((kind && KIND_MARKS[kind]) ?? mark ?? stored);
+  const parsed = parseProjectMark((kind && PROJECT_KIND_MARKS[kind]) ?? mark ?? stored);
   const emoji = parsed.startsWith("emoji:") ? parsed.slice(6) : null;
   const hash = useMarkHash(project);
   // No project, no mark file to fetch: an image mark falls back to the glyph.
