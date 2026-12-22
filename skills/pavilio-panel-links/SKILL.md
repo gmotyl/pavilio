@@ -38,11 +38,11 @@ What the CLI returns, so you can recognise a wrong link — not a recipe for bui
 | `<p>/{notes,memo,progress,qa,mockups}/…` | `/project/<p>/<section>?file=<encoded path>` |
 | `archived/<p>/{notes,memo,progress,qa,mockups}/…` | `/project/<p>/<section>?file=archived%2F<p>%2F…` |
 | `<p>/wiki/…` | `/project/<p>/wiki?file=<encoded path>` |
-| `archived/<p>/wiki/…`, `<p>/plans/…`, `<p>/<anything else>`, root files | `/view/<segment-encoded path>` |
+| `<p>/plans/…`, `archived/<p>/wiki/…`, `archived/<p>/plans/…`, anything else under `<p>/` or `archived/<p>/`, root files | `/view/<segment-encoded path>` |
 
 Files in the five section folders open in their project tab, live wiki pages in the Wiki tab, and everything else in the standalone viewer.
 
-**Plans:** the CLI's `/view/` link covers a plan stored under `projects/`. For a plan in a linked git worktree, follow the plan-link rule in [[pavilio-openspec-storage]] (`§ Backends`) instead.
+**Plans:** the CLI's `/view/` link covers a plan stored under `projects/`. For a plan in a linked git worktree, follow the plan-link rule in [[pavilio-openspec-storage]] (`§ Backends`) instead. This is the one exception to rules 1–3: the file is outside `projects/`, so you build that link yourself with the absolute worktree path as `file`, and you check that absolute path itself on disk, not `projects/<decoded>`.
 
 ## Examples
 
