@@ -1,0 +1,356 @@
+/**
+ * The device's push subscription against a fake browser and server
+ * (`fakePushBrowser`). Each test loads the module afresh: its state lasts one
+ * page load.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred, fakePushBrowser, SERVER_KEY_BYTES } from "./fakePushBrowser";
+
+type Browser = ReturnType<typeof fakePushBrowser>;
+let browser: Browser;
+let warn: ReturnType<typeof vi.spyOn>;
+
+/** A page load: fresh module state, storage and browser kept. */
+async function loadPage() {
+  vi.resetModules();
+  const push = await import("../pushSubscription");
+  const { setNotificationsEnabled } = await import("../notificationsEnabled");
+  return { ...push, setNotificationsEnabled };
+}
+
+async function settle(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  browser = fakePushBrowser();
+  (await loadPage()).setNotificationsEnabled(true);
+});
+
+afterEach(() => {
+  browser.restore();
+  vi.useRealTimers();
+});
+
+describe("subscribing", () => {
+  it("subscribes and posts on every load when switched on", async () => {
+    const first = await loadPage();
+    const seen: string[] = [];
+    first.subscribePushState(() => seen.push(first.getPushState()));
+    first.syncPushSubscription();
+    expect(first.getPushState()).toBe("pending");
+    await settle();
+
+    expect(first.getPushState()).toBe("subscribed");
+    expect(seen).toEqual(["pending", "subscribed"]);
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1);
+    const options = browser.pushManager.subscribe.mock.calls[0][0];
+    expect(options).toMatchObject({ userVisibleOnly: true });
+    expect([...options.applicationServerKey]).toEqual(SERVER_KEY_BYTES);
+    expect(browser.sent("POST")).toEqual([
+      expect.objectContaining({
+        endpoint: "https://push.example/1",
+        keys: { p256dh: "p", auth: "a" },
+      }),
+    ]);
+
+    // The next load keeps the subscription and posts it again.
+    const second = await loadPage();
+    expect(second.getPushState()).toBe("off");
+    second.syncPushSubscription();
+    await settle();
+    expect(second.getPushState()).toBe("subscribed");
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1);
+    expect(browser.log).toEqual([
+      "subscribe https://push.example/1",
+      "POST https://push.example/1",
+      "POST https://push.example/1",
+    ]);
+  });
+
+  it("is subscribed only once the server has confirmed", async () => {
+    const answer = deferred<Response>();
+    const page = await loadPage();
+    const respond = browser.request.getMockImplementation()!;
+    browser.request.mockImplementation((url, init) =>
+      init?.method === "POST" ? answer.promise : respond(url, init),
+    );
+    page.syncPushSubscription();
+    await settle();
+    expect(browser.sent("POST")).toHaveLength(1);
+    expect(page.getPushState()).toBe("pending");
+
+    answer.resolve(new Response(null, { status: 204 }));
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+  });
+
+  it("posts once for concurrent calls", async () => {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    page.syncPushSubscription();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.sent("POST")).toHaveLength(1);
+  });
+
+  it.each(["localhost", "127.0.0.1", "::1", "[::1]"])("never subscribes on %s", async (hostname) => {
+    browser.restore();
+    browser = fakePushBrowser({ hostname });
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    page.setNotificationsEnabled(false);
+    page.syncPushSubscription();
+    await settle();
+
+    expect(page.getPushState()).toBe("local");
+    expect(browser.pushManager.getSubscription).not.toHaveBeenCalled();
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(browser.request).not.toHaveBeenCalled();
+  });
+
+  it("replaces a subscription made with another key", async () => {
+    // Same length, a longer one, and a browser that does not say.
+    for (const key of [[1, 2, 3, 4, 5], [...SERVER_KEY_BYTES, 0], null]) {
+      const old = browser.hold(key);
+      browser.log.length = 0;
+      const page = await loadPage();
+      page.syncPushSubscription();
+      await settle();
+
+      expect(page.getPushState()).toBe("subscribed");
+      const held = browser.held()!;
+      expect(held.endpoint).not.toBe(old.endpoint);
+      expect(browser.log).toEqual([
+        `unsubscribe ${old.endpoint}`,
+        `subscribe ${held.endpoint}`,
+        `POST ${held.endpoint}`,
+      ]);
+    }
+  });
+
+  it("fails without throwing when a step is refused", async () => {
+    const respond = browser.request.getMockImplementation()!;
+    const refusals: (() => void)[] = [
+      () => browser.request.mockRejectedValueOnce(new TypeError("Failed to fetch")),
+      () => browser.request.mockResolvedValueOnce(new Response("<html>", { status: 200 })),
+      () => browser.pushManager.subscribe.mockRejectedValueOnce(new Error("no push service")),
+      () =>
+        browser.request.mockImplementation(async (url, init) =>
+          init?.method === "POST" ? new Response(null, { status: 401 }) : respond(url, init),
+        ),
+    ];
+    for (const refuse of refusals) {
+      refuse();
+      const page = await loadPage();
+      page.syncPushSubscription();
+      await settle();
+      expect(page.getPushState()).toBe("failed");
+    }
+    expect(warn).toHaveBeenCalledTimes(refusals.length);
+  });
+
+  it("fails when the browser has no push", async () => {
+    Reflect.deleteProperty(window, "PushManager");
+    const noPush = await loadPage();
+    noPush.syncPushSubscription();
+    expect(noPush.getPushState()).toBe("failed");
+
+    Reflect.deleteProperty(navigator, "serviceWorker");
+    const noWorker = await loadPage();
+    noWorker.syncPushSubscription();
+    await settle();
+    expect(noWorker.getPushState()).toBe("failed");
+    expect(browser.request).not.toHaveBeenCalled();
+  });
+
+  it("does not subscribe without permission", async () => {
+    vi.stubGlobal("Notification", { permission: "denied" });
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    expect(page.getPushState()).toBe("off");
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("gives up on a worker that never becomes ready", async () => {
+    browser.container.ready = new Promise(() => {});
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS - 1);
+    expect(page.getPushState()).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.getPushState()).toBe("failed");
+  });
+
+  it("takes up a subscription the push service made too late", async () => {
+    const slow = deferred<void>();
+    const subscribe = browser.pushManager.subscribe.getMockImplementation()!;
+    browser.pushManager.subscribe.mockImplementationOnce(async (options) => {
+      await slow.promise;
+      return subscribe(options);
+    });
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await vi.advanceTimersByTimeAsync(page.STEP_LIMIT_MS);
+    expect(page.getPushState()).toBe("failed");
+
+    slow.resolve();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+  });
+});
+
+describe("switching off", () => {
+  /** The switch, as the toggle works it: stored, then synced. */
+  function turn(page: Awaited<ReturnType<typeof loadPage>>, on: boolean) {
+    page.setNotificationsEnabled(on);
+    page.syncPushSubscription();
+  }
+
+  function expectOff(page: Awaited<ReturnType<typeof loadPage>>) {
+    expect(page.getPushState()).toBe("off");
+    expect(browser.held()).toBeNull();
+    expect(browser.stored.size).toBe(0);
+  }
+
+  it("unsubscribes when switched off, even if the server cannot be reached", async () => {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    turn(page, false);
+    expect(page.getPushState()).toBe("off");
+    await settle();
+    expectOff(page);
+    expect(browser.sent("DELETE")).toEqual([{ endpoint: "https://push.example/1" }]);
+
+    turn(page, true);
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    browser.request.mockRejectedValue(new TypeError("Failed to fetch"));
+    turn(page, false);
+    await settle();
+    expect(page.getPushState()).toBe("off");
+    expect(browser.held()).toBeNull();
+    expect(browser.sent("DELETE")).toHaveLength(2);
+  });
+
+  it("asks the server to delete even when the browser fails to unsubscribe", async () => {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    browser.held()!.unsubscribe = () => Promise.reject(new Error("no"));
+    turn(page, false);
+    await settle();
+    expect(page.getPushState()).toBe("off");
+    expect(browser.stored.size).toBe(0);
+  });
+
+  it("ends off when switched off at any step of subscribing", async () => {
+    // Each gate holds one step open, the switch goes off, then the step finishes.
+    const gates: ((gate: Promise<void>) => void)[] = [
+      (gate) => {
+        browser.container.ready = gate.then(() => browser.registration);
+      },
+      (gate) => {
+        const respond = browser.request.getMockImplementation()!;
+        browser.request.mockImplementationOnce(async (...args) => {
+          await gate;
+          return respond(...args);
+        });
+      },
+      (gate) => {
+        const subscribe = browser.pushManager.subscribe.getMockImplementation()!;
+        browser.pushManager.subscribe.mockImplementationOnce(async (options) => {
+          await gate;
+          return subscribe(options);
+        });
+      },
+      (gate) => {
+        const respond = browser.request.getMockImplementation()!;
+        browser.request.mockImplementation(async (url, init) => {
+          if (init?.method === "POST") await gate;
+          return respond(url, init);
+        });
+      },
+    ];
+    for (const hold of gates) {
+      browser.restore();
+      browser = fakePushBrowser();
+      const gate = deferred<void>();
+      hold(gate.promise);
+      const page = await loadPage();
+      turn(page, true);
+      await settle();
+      expect(page.getPushState()).toBe("pending");
+
+      const seen: string[] = [];
+      page.subscribePushState(() => seen.push(page.getPushState()));
+      turn(page, false);
+      await settle();
+      expect(page.getPushState()).toBe("off");
+      gate.resolve();
+      await settle();
+
+      expectOff(page);
+      expect(seen).toEqual(["off"]);
+    }
+  });
+
+  it("ends subscribed after off and on in quick succession", async () => {
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    turn(page, false);
+    turn(page, true);
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+
+    // On again while the server is still being asked to delete.
+    const gate = deferred<void>();
+    const respond = browser.request.getMockImplementation()!;
+    browser.request.mockImplementation(async (url, init) => {
+      if (init?.method === "DELETE") await gate.promise;
+      return respond(url, init);
+    });
+    turn(page, false);
+    await settle();
+    turn(page, true);
+    await settle();
+    expect(page.getPushState()).toBe("pending");
+    gate.resolve();
+    await settle();
+    expect(page.getPushState()).toBe("subscribed");
+    expect(browser.stored).toEqual(new Set([browser.held()!.endpoint]));
+  });
+
+  it("removes a subscription left over from a load that was cut short", async () => {
+    browser.stored.add(browser.hold(SERVER_KEY_BYTES).endpoint);
+    const page = await loadPage();
+    turn(page, false);
+    await settle();
+    expectOff(page);
+  });
+
+  it("ends off when another tab switches off while this one subscribes", async () => {
+    const answer = deferred<void>();
+    const respond = browser.request.getMockImplementation()!;
+    browser.request.mockImplementation(async (url, init) => {
+      if (init?.method === "POST") await answer.promise;
+      return respond(url, init);
+    });
+    const page = await loadPage();
+    page.syncPushSubscription();
+    await settle();
+    // Only the shared storage tells this tab.
+    page.setNotificationsEnabled(false);
+    answer.resolve();
+    await settle();
+    expectOff(page);
+  });
+});

@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { NotificationsToggle } from "../NotificationsToggle";
@@ -10,6 +10,8 @@ import {
   setNotificationsEnabled,
   type NotificationsAvailability,
 } from "../notificationsEnabled";
+import { getPushState, syncPushSubscription } from "../pushSubscription";
+import { fakePushBrowser } from "./fakePushBrowser";
 
 // Mocked at the module boundary: the browser permission and the per-device
 // storage are covered by notificationsEnabled's own tests; here only the
@@ -163,5 +165,84 @@ describe("NotificationsToggle", () => {
     expect(setNotificationsEnabled).toHaveBeenCalledTimes(1);
     expect(setNotificationsEnabled).toHaveBeenCalledWith(false);
     expect(requestNotificationsPermission).not.toHaveBeenCalled();
+  });
+});
+
+describe("the switch and push", () => {
+  const TODAY = "Applies to this device only; the browser asks for permission the first time.";
+  const RUNNING_ONLY =
+    "Notifications arrive only while the panel is running — this device could not be subscribed to push.";
+  const CLOSED_TOO =
+    "Applies to this device only; notifications arrive even when the panel is closed.";
+
+  let browser: ReturnType<typeof fakePushBrowser>;
+  /** What storage holds; the switch and the subscription both read it. */
+  let stored: boolean;
+
+  beforeEach(() => {
+    browser = fakePushBrowser();
+    stored = true;
+    vi.mocked(getNotificationsEnabled).mockImplementation(() => stored);
+    vi.mocked(setNotificationsEnabled).mockImplementation((on) => (stored = on));
+    vi.mocked(notificationsAvailability).mockReturnValue("granted");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => browser.restore());
+
+  const help = () => document.getElementById("notifications-enabled-help")!;
+
+  it("says when notifications arrive only while the panel runs", async () => {
+    browser.pushManager.subscribe.mockRejectedValue(new Error("no push service"));
+    render(<NotificationsToggle />);
+    act(() => syncPushSubscription());
+    await vi.waitFor(() => expect(help()).toHaveTextContent(RUNNING_ONLY));
+    expect(toggle()).toBeChecked();
+  });
+
+  it("says when notifications arrive with the panel closed", async () => {
+    render(<NotificationsToggle />);
+    act(() => syncPushSubscription());
+    expect(help()).toHaveTextContent(TODAY);
+    await vi.waitFor(() => expect(help()).toHaveTextContent(CLOSED_TOO));
+  });
+
+  it("subscribes when switched on and unsubscribes when switched off", async () => {
+    stored = false;
+    render(<NotificationsToggle />);
+    expect(help()).toHaveTextContent(TODAY);
+
+    fireEvent.click(toggle());
+    expect(requestNotificationsPermission).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(help()).toHaveTextContent(CLOSED_TOO));
+    expect(browser.stored.size).toBe(1);
+
+    fireEvent.click(toggle());
+    expect(toggle()).not.toBeChecked();
+    expect(getPushState()).toBe("off");
+    expect(help()).toHaveTextContent(TODAY);
+    await vi.waitFor(() => expect(browser.stored.size).toBe(0));
+    expect(browser.held()).toBeNull();
+  });
+
+  it("stays off when the server cannot be asked to delete", async () => {
+    render(<NotificationsToggle />);
+    act(() => syncPushSubscription());
+    await vi.waitFor(() => expect(getPushState()).toBe("subscribed"));
+    browser.request.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    fireEvent.click(toggle());
+
+    await vi.waitFor(() => expect(browser.held()).toBeNull());
+    expect(toggle()).not.toBeChecked();
+    expect(stored).toBe(false);
+  });
+
+  it("keeps today's words on localhost", () => {
+    browser.restore();
+    browser = fakePushBrowser({ hostname: "localhost" });
+    render(<NotificationsToggle />);
+    act(() => syncPushSubscription());
+    expect(getPushState()).toBe("local");
+    expect(help()).toHaveTextContent(TODAY);
   });
 });

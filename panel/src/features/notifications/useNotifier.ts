@@ -21,6 +21,14 @@
  *   seen for a session that stays in the list, so a list refresh can never
  *   replay a notification. Only sessions that left the list are forgotten.
  *
+ * ## When the server notifies instead
+ *
+ * The hook also brings the device's push subscription in line with the switch
+ * at mount (`syncPushSubscription`). Once the server has confirmed the
+ * subscription, an edge raises nothing here: the server pushes it. Edges are
+ * still recorded, and the way back below works the same for a pushed
+ * notification.
+ *
  * ## Where the registration comes from
  *
  * `showNotification` lives on a service worker registration, and the page
@@ -80,6 +88,7 @@ import {
   withoutNotificationSession,
 } from "./notificationClickTarget";
 import { getNotificationsEnabled, notificationsAvailability } from "./notificationsEnabled";
+import { getPushState, syncPushSubscription } from "./pushSubscription";
 import { registerPanelServiceWorker } from "./registerServiceWorker";
 import { shouldNotify } from "./shouldNotify";
 
@@ -196,6 +205,8 @@ export function useNotifier(options: NotifierOptions = {}): void {
   const registrationRef = useRef<Promise<ServiceWorkerRegistration | null> | null>(null);
   useEffect(() => {
     registrationRef.current = activeRegistration().catch(() => null);
+    // After the registration above, which it waits for.
+    syncPushSubscription();
   }, []);
 
   // A tapped notification, posted back by the worker. Bound once; reads the
@@ -317,7 +328,7 @@ export function useNotifier(options: NotifierOptions = {}): void {
         enabled: getNotificationsEnabled(),
         permission: currentPermission(),
       });
-      if (notify) show(sessionId);
+      if (notify && getPushState() !== "subscribed") show(sessionId);
     };
 
     // Forget sessions that left the list; keep what was seen for the rest so a

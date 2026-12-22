@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import {
   getNotificationsEnabled,
@@ -7,6 +7,7 @@ import {
   setNotificationsEnabled,
   type NotificationsAvailability,
 } from "./notificationsEnabled";
+import { getPushState, subscribePushState, syncPushSubscription } from "./pushSubscription";
 
 /**
  * The Settings-page checkbox for system notifications on this device. It pairs
@@ -20,6 +21,10 @@ import {
  * can undo the block; an already-blocked browser is never prompted again.
  * Without the Notification API (an insecure origin, an old browser) the box is
  * disabled and says why.
+ *
+ * The switch also subscribes the device to push, or ends its subscription. That
+ * goes on in the background and never moves the box; the help text says whether
+ * notifications arrive with the panel closed.
  */
 export function NotificationsToggle() {
   const [availability, setAvailability] = useState<NotificationsAvailability>(
@@ -28,6 +33,8 @@ export function NotificationsToggle() {
   const [on, setOn] = useState<boolean>(
     () => getNotificationsEnabled() && notificationsAvailability() === "granted",
   );
+
+  const push = useSyncExternalStore(subscribePushState, getPushState);
 
   const unsupported = availability === "unsupported";
 
@@ -42,10 +49,14 @@ export function NotificationsToggle() {
     void requestNotificationsPermission().then((result) => {
       setAvailability(result);
       setOn(result === "granted" ? setNotificationsEnabled(true) : false);
+      syncPushSubscription();
     });
   };
 
-  const switchOff = () => setOn(setNotificationsEnabled(false));
+  const switchOff = () => {
+    setOn(setNotificationsEnabled(false));
+    syncPushSubscription();
+  };
 
   return (
     <div>
@@ -76,7 +87,11 @@ export function NotificationsToggle() {
           ? "This browser can't show notifications here — it needs a secure (https) origin or the installed app."
           : availability === "denied"
             ? "Notifications are blocked by your browser — allow them in the site or app settings."
-            : "Applies to this device only; the browser asks for permission the first time."}
+            : on && push === "failed"
+              ? "Notifications arrive only while the panel is running — this device could not be subscribed to push."
+              : on && push === "subscribed"
+                ? "Applies to this device only; notifications arrive even when the panel is closed."
+                : "Applies to this device only; the browser asks for permission the first time."}
       </p>
     </div>
   );
