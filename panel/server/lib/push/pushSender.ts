@@ -1,5 +1,6 @@
 /// <reference path="./web-push.d.ts" />
 import { createHash } from "node:crypto";
+import { Agent } from "node:https";
 import { WebPushError, sendNotification } from "web-push";
 import type { PushPayload } from "../../../shared/api/push.js";
 import { activeSubscriptions, removeSubscription, vapidKeys } from "./pushState.js";
@@ -44,15 +45,19 @@ function logFailure(action: string, err: unknown): void {
   console.warn(message);
 }
 
-async function withDeadline(sending: Promise<unknown>): Promise<void> {
+/** One send on a connection of its own, which is closed when the send ends or the time is up. */
+async function withDeadline(send: (agent: Agent) => Promise<unknown>): Promise<void> {
+  const agent = new Agent();
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new DeadlineError()), DEADLINE_MS);
   });
   try {
-    await Promise.race([sending, deadline]);
+    await Promise.race([send(agent), deadline]);
   } finally {
     clearTimeout(timer);
+    // The library cannot cancel a request; without its socket it fails, and nobody waits for it.
+    agent.destroy();
   }
 }
 
@@ -99,7 +104,7 @@ export async function sendPush(payload: PushPayload): Promise<void> {
   await Promise.all(
     subscriptions.map(async (subscription) => {
       try {
-        await withDeadline(sendNotification(subscription, body, options));
+        await withDeadline((agent) => sendNotification(subscription, body, { ...options, agent }));
       } catch (err) {
         if (!(err instanceof WebPushError && (err.statusCode === 404 || err.statusCode === 410))) {
           logFailure("send", err);

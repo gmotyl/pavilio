@@ -21,6 +21,7 @@ declare module "web-push" {
       topic: string;
       /** Milliseconds the socket may stay idle, not a limit on the whole request. */
       timeout: number;
+      agent: import("node:https").Agent;
     },
   ): Promise<unknown>;
 

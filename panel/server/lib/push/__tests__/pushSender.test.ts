@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Agent } from "node:https";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,7 @@ describe("sendPush", () => {
         TTL: 3600,
         topic: expect.any(String),
         timeout: expect.any(Number),
+        agent: expect.any(Agent),
       });
     }
     expect(warn).not.toHaveBeenCalled();
