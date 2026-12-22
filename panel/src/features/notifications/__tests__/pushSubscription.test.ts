@@ -96,9 +96,20 @@ describe("subscribing", () => {
     expect(browser.sent("POST")).toHaveLength(1);
   });
 
-  it.each(["localhost", "127.0.0.1", "::1", "[::1]"])("never subscribes on %s", async (hostname) => {
+  it.each([
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "[::1]",
+    "192.168.1.20",
+    "panel.example.com",
+    "panel.example.ts.net.example",
+    "panel.examplets.net",
+    "ts.net",
+  ])("never subscribes on %s", async (hostname) => {
     browser.restore();
     browser = fakePushBrowser({ hostname });
+    const leftover = browser.hold(SERVER_KEY_BYTES);
     const page = await loadPage();
     page.syncPushSubscription();
     page.recheckPushSubscription();
@@ -111,8 +122,22 @@ describe("subscribing", () => {
     expect(page.getPushState()).toBe("local");
     expect(browser.pushManager.getSubscription).not.toHaveBeenCalled();
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(browser.held()).toBe(leftover);
     expect(browser.request).not.toHaveBeenCalled();
   });
+
+  it.each(["Panel.Example.TS.NET", "panel.example.ts.net."])(
+    "subscribes on a tailnet name spelled %s",
+    async (hostname) => {
+      browser.restore();
+      browser = fakePushBrowser({ hostname });
+      const page = await loadPage();
+      page.syncPushSubscription();
+      await settle();
+      expect(page.getPushState()).toBe("subscribed");
+      expect(browser.sent("POST")).toHaveLength(1);
+    },
+  );
 
   it("replaces a subscription made with another key", async () => {
     // Same length, a longer one, and a browser that does not say.

@@ -12,6 +12,13 @@
  * An installed app can stay open for days without a load, so
  * {@link recheckPushSubscription} does the same when the page is shown again.
  *
+ * ## Where it applies
+ *
+ * Only on the panel's tailnet address, because the server sends pushes only
+ * while Mobile access serves the panel there. On any other origin the browser's
+ * push is never touched, not even to remove a subscription found there, and the
+ * page notifies.
+ *
  * ## Who notifies
  *
  * The state is `subscribed` once the server has confirmed the subscription in
@@ -41,10 +48,9 @@
  */
 import { pushApi } from "../../lib/api/push";
 import type { PushSubscriptionBody } from "../../../shared/api/push";
-import { detectHostMode } from "../host-mode/useHostMode";
 import { getNotificationsEnabled, notificationsAvailability } from "./notificationsEnabled";
 
-/** `local`: opened on the host itself, an origin that never subscribes. */
+/** `local`: an origin that never subscribes, which is any but a tailnet address. */
 export type PushState = "off" | "pending" | "subscribed" | "failed" | "local";
 
 /** How long one step may take before the run gives up on it. */
@@ -56,12 +62,13 @@ export const RECHECK_INTERVAL_MS = 60_000;
 let state: PushState = "off";
 const listeners = new Set<() => void>();
 
-function isLocalOrigin(): boolean {
-  return detectHostMode(window.location.hostname) === "local";
+/** Whether the panel was opened by a MagicDNS name, with or without the root dot. */
+function onTailnetAddress(): boolean {
+  return /\.ts\.net\.?$/i.test(window.location.hostname);
 }
 
 export function getPushState(): PushState {
-  return isLocalOrigin() ? "local" : state;
+  return onTailnetAddress() ? state : "local";
 }
 
 /** Calls `listener` on every change of the state. Returns the unsubscribe. */
@@ -103,7 +110,7 @@ let confirmed = { endpoint: "", at: 0 };
 
 /** Never throws; the outcome is published as the state. */
 export function syncPushSubscription(): void {
-  if (isLocalOrigin()) return;
+  if (!onTailnetAddress()) return;
   if (!supported()) {
     setState(wanted() ? "failed" : "off");
     return;

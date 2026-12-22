@@ -700,9 +700,9 @@ describe("handing over to push", () => {
     expect(browser.registration.showNotification).toHaveBeenCalledTimes(1);
   });
 
-  it("notifies from the page on localhost", async () => {
+  it.each(["localhost", "panel.example.com"])("notifies from the page on %s", async (hostname) => {
     browser.restore();
-    browser = fakePushBrowser({ hostname: "localhost" });
+    browser = fakePushBrowser({ hostname });
     renderHook(() => useNotifier());
     await settled("local");
 

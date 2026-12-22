@@ -237,9 +237,9 @@ describe("the switch and push", () => {
     expect(stored).toBe(false);
   });
 
-  it("keeps today's words on localhost", () => {
+  it.each(["localhost", "panel.example.com"])("keeps today's words on %s", (hostname) => {
     browser.restore();
-    browser = fakePushBrowser({ hostname: "localhost" });
+    browser = fakePushBrowser({ hostname });
     render(<NotificationsToggle />);
     act(() => syncPushSubscription());
     expect(getPushState()).toBe("local");

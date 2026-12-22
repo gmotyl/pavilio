@@ -249,14 +249,14 @@ The box applies to that device only. Unticking it ends the push there.
 
 ### What stops it
 
-- **Mobile access off** mutes it: nothing is sent, and nothing is caught up later. Switch it on again and the next push arrives without a new scan.
+- **Mobile access off** mutes it: nothing is sent, and nothing is caught up later. Switch it on again and the next push arrives without a new scan. A `tailscale serve` entry you made by hand counts as on only if it points at exactly `http://127.0.0.1:<panel-port>`; with any other target, such as `http://localhost:<panel-port>`, Mobile access is off for the panel and nothing is sent.
 - **Rotate pairing token** ends it for every phone, until the phone pairs again and loads the panel.
 - **Force stop** on the browser in Android's app settings blocks it until you open the browser again. Swiping the browser away does not.
 - The host needs outbound HTTPS to the push service.
 
 ### Other addresses
 
-On `localhost` the panel page raises the notifications itself, at once, and only while it is open but not visible. The same happens on a phone that could not be subscribed; the text under the box says so. Over the plain-HTTP LAN address there are no notifications, because browsers allow them only on `localhost` and HTTPS.
+Only a device that opens the panel at its tailnet address, a name ending in `.ts.net`, gets push. On `localhost` and on any other HTTPS address, such as your own reverse proxy or a LAN address with your own certificate, the panel page raises the notifications itself, at once, and only while it is open but not visible. The same happens on a phone that could not be subscribed; the text under the box says so. Over the plain-HTTP LAN address there are no notifications, because browsers allow them only on `localhost` and HTTPS.
 
 ### What the push service sees
 
