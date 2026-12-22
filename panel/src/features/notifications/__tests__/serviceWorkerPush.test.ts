@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "./fakePushBrowser";
 
 // panel/public/sw.js, four levels above `src/features/notifications/__tests__/`.
 const swPath = resolve(__dirname, "../../../../public/sw.js");
@@ -164,6 +165,31 @@ describe("push in sw.js", () => {
 
     await worker.push(PAYLOAD);
 
+    expect(worker.shown().title).toBe(PAYLOAD.title);
+  });
+
+  it("stays silent when a panel window became visible during the icon load", async () => {
+    const icon = deferred<unknown>();
+    const window = { url: `${ORIGIN}/`, visibilityState: "hidden" };
+    const worker = loadWorker({ windows: [window], fetch: () => icon.promise });
+
+    const done = worker.push({ ...PAYLOAD, icon: { url: MARK_URL } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(worker.fetch).toHaveBeenCalledTimes(1);
+    window.visibilityState = "visible";
+    icon.resolve(pngResponse());
+    await done;
+
+    expect(worker.showNotification).not.toHaveBeenCalled();
+  });
+
+  it("shows the payload when the windows cannot be listed after the icon load", async () => {
+    const worker = loadWorker();
+    worker.matchAll.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("shutting down"));
+
+    await worker.push(PAYLOAD);
+
+    expect(worker.matchAll).toHaveBeenCalledTimes(2);
     expect(worker.shown().title).toBe(PAYLOAD.title);
   });
 

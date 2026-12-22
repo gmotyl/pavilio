@@ -208,11 +208,15 @@ async function iconWithinLimit(icon) {
   }
 }
 
+/** False when the windows cannot be listed: showing is then the safe side. */
+async function panelIsVisible() {
+  const windows = await panelWindows().catch(() => []);
+  return windows.some((client) => client.visibilityState === "visible");
+}
+
 async function showPush(event) {
   // Browsers excuse a silent push only while a window of the site is visible.
-  // If the windows cannot be listed, showing is the safe side.
-  const windows = await panelWindows().catch(() => []);
-  if (windows.some((client) => client.visibilityState === "visible")) return;
+  if (await panelIsVisible()) return;
 
   const payload = readPayload(event);
   const options = {
@@ -225,6 +229,8 @@ async function showPush(event) {
   };
   const icon = await iconWithinLimit(payload.icon);
   if (icon) options.icon = icon;
+  // The panel may have been opened while the icon loaded.
+  if (await panelIsVisible()) return;
   await self.registration.showNotification(payload.title, options);
 }
 
