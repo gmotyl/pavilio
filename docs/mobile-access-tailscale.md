@@ -227,7 +227,42 @@ The full URL is shown under the QR if you prefer to copy-paste instead of scan.
 ## Unpairing / rotating
 
 - **Disable** — Click the toggle off in the modal. This runs `tailscale serve --https=<port> off` for the port that proxies to the panel, so anything else you serve with `tailscale serve` keeps working. If that port also serves other paths, only the panel's path is removed. Paired phones stay paired: after re-enabling they work again without a new scan.
-- **Rotate pairing token** (button inside the modal when on) — generates a new token and a new QR without touching `tailscale serve`. Previously-paired phones get a "Scan a fresh QR" screen on their next request.
+- **Rotate pairing token** (button inside the modal when on) — generates a new token and a new QR without touching `tailscale serve`. Previously-paired phones get a "Scan a fresh QR" screen on their next request, and their [push notifications](#notifications-with-the-panel-closed) end.
+
+## Notifications with the panel closed
+
+A paired phone can be notified when a session wants you, even with the panel and the browser closed. The panel server sends the notification through the phone browser's push service (Google's for Chromium browsers on Android).
+
+### Switch it on
+
+On the phone, open the panel at its tailnet address, go to **Settings → Speech** and tick **Notify me when a hidden session needs attention**. Allow notifications when the browser asks. The text under the box then says that notifications arrive even when the panel is closed. A phone that already had the box ticked only has to load the panel once.
+
+The box applies to that device only. Unticking it ends the push there.
+
+### When a push is sent
+
+- A push is sent after a session has wanted you for 30 seconds without a break. Opening the session on any device within that time cancels it, and so does the agent resuming work.
+- You get at most one push each time a session starts to want you. A newer one replaces the older one of the same session.
+- Nothing is shown while the panel is visible on the phone.
+- A phone that is offline gets the newest push of each session when it reconnects within an hour. Older ones are dropped.
+- The phone does not need Tailscale on to receive the text, only to open the session.
+
+### What stops it
+
+- **Mobile access off** mutes it: nothing is sent, and nothing is caught up later. Switch it on again and the next push arrives without a new scan.
+- **Rotate pairing token** ends it for every phone, until the phone pairs again and loads the panel.
+- **Force stop** on the browser in Android's app settings blocks it until you open the browser again. Swiping the browser away does not.
+- The host needs outbound HTTPS to the push service.
+
+### Other addresses
+
+On `localhost` the panel page raises the notifications itself, at once, and only while it is open but not visible. The same happens on a phone that could not be subscribed; the text under the box says so. Over the plain-HTTP LAN address there are no notifications, because browsers allow them only on `localhost` and HTTPS.
+
+### What the push service sees
+
+It sees the device's push address (the endpoint), when and how often a push is sent, its approximate size, the host's IP address, a hash that is the same for every push of one session, and a contact link to the public Pavilio repository.
+
+It cannot read the notification. The project, the terminal name and the answer preview (up to 120 characters) are encrypted for the phone's browser. It also gets no way into the panel: pushes only go out.
 
 ## Troubleshooting
 
@@ -371,9 +406,10 @@ This only removes the HTTPS proxy. Phone sessions paired to the current generati
 | Path | What |
 |---|---|
 | `~/.panel/mobile-auth-state.json` | Persistent state: signing secret, current pairing token, generation counter. Delete to fully reset mobile auth. |
+| `~/.panel/push-state.json` | The push key pair and the subscribed devices. Delete to drop every subscription; a phone subscribes again the next time it loads the panel. |
 | `tailscale serve` config | Stored by the Tailscale daemon (`/Library/Tailscale/serve.json` on macOS; inside `/var/lib/tailscale/tailscaled.state` on Linux and WSL). Managed via `tailscale serve` commands. |
 | `/etc/wsl.conf` | WSL only, and yours to maintain: the `[boot] command` slot that starts `tailscaled` after a `wsl --shutdown`. The panel never reads or writes this. |
-| Panel code | `panel/server/lib/tailscale.ts` (CLI wrapper), `panel/server/lib/mobile-auth.ts` (token / cookie), `panel/server/routes/mobile-access.ts` (HTTP API). |
+| Panel code | `panel/server/lib/tailscale.ts` (CLI wrapper), `panel/server/lib/mobile-auth.ts` (token / cookie), `panel/server/routes/mobile-access.ts` (HTTP API), `panel/server/lib/push/` (push notifications). |
 
 ## Threat model (brief)
 
