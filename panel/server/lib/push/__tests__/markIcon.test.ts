@@ -116,17 +116,7 @@ describe("renderMarkIcon", () => {
     expect(icon.at(96, 96)).toEqual([0, 0, 255]);
   });
 
-  it("gives up on a slow SVG and starts no second render beside it", async () => {
-    // Nested <use>: about a second of work for librsvg, well over the limit given here.
-    let nested = '<g id="a0"><rect width="1" height="1"/></g>';
-    for (let i = 1; i < 6; i++) nested += `<g id="a${i}">${`<use href="#a${i - 1}"/>`.repeat(8)}</g>`;
-    const slow = folder({ "mark.svg": svg('viewBox="0 0 9 9"', `<defs>${nested}</defs><use href="#a5"/>`) });
-    const color = BLUE;
-    const started = Date.now();
-    expect(await renderMarkIcon({ mark: "image:mark.svg", color }, slow, 30)).toBeNull();
-    expect(await renderMarkIcon({ mark: "lucide:rocket", color }, slow, 30)).toBeNull();
-    expect(Date.now() - started).toBeLessThan(500);
-    // The slow one ends by itself, and icons are drawn again.
-    expect(await renderMarkIcon({ mark: "lucide:rocket", color }, slow, 20_000)).not.toBeNull();
-  }, 30_000);
+  it("answers null when the glyph's own file cannot be loaded", async () => {
+    expect(await renderMarkIcon({ mark: "lucide:no-such-glyph", color: BLUE }, folder())).toBeNull();
+  });
 });

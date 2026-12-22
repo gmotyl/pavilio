@@ -76,7 +76,8 @@ async function drawWithin(source: Buffer, color: string, limitMs: number): Promi
 
 /**
  * A project's mark as a 192 px PNG on its colour. An image fills the tile, as in the panel. Null
- * for an emoji, which the service worker draws itself, and for an image that is gone or unusable.
+ * for an emoji, which the service worker draws itself, and for an image or a glyph that is gone
+ * or unusable.
  */
 export async function renderMarkIcon(
   { mark, color }: ResolvedMark,
@@ -84,7 +85,9 @@ export async function renderMarkIcon(
   limitMs = TIME_LIMIT_MS,
 ): Promise<Buffer | null> {
   if (mark.startsWith("lucide:")) {
-    return drawWithin(await glyphSvg(mark.slice("lucide:".length), color), color, limitMs);
+    // The import fails when the installed lucide has no such file.
+    const glyph = await glyphSvg(mark.slice("lucide:".length), color).catch(() => null);
+    return glyph && drawWithin(glyph, color, limitMs);
   }
   if (!mark.startsWith("image:")) return null;
   // Whichever mark file is there, not the one `mark` names: that is what the panel shows.
