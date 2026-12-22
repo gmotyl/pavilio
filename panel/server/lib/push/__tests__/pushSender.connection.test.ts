@@ -47,6 +47,16 @@ function selfSigned() {
   };
 }
 
+/**
+ * Every connection the local servers hold. A failed test leaves its own open, and `close()` waits
+ * for them; a server does not list a connection in its TLS handshake or handed over by CONNECT.
+ */
+const open = new Set<Socket>();
+const track = (socket: Socket) => {
+  open.add(socket);
+  socket.once("close", () => open.delete(socket));
+};
+
 /** A push service on this machine, reached over real TLS with the real library. */
 let server: Server | undefined;
 let answer: Parameters<typeof createServer>[1];
@@ -55,25 +65,35 @@ let sockets: TLSSocket[];
 beforeAll(async () => {
   const started = createServer(selfSigned(), (req, res) => answer!(req, res));
   server = started;
-  started.on("secureConnection", (socket) => sockets.push(socket));
+  started.on("connection", track);
+  started.on("secureConnection", (socket) => {
+    track(socket);
+    sockets.push(socket);
+  });
   await new Promise<void>((resolve) => started.listen(0, "127.0.0.1", resolve));
   endpoint.url = `https://127.0.0.1:${(started.address() as AddressInfo).port}/send/1`;
 });
 afterAll(async () => {
   if (!server) return; // the setup failed first, and its error is the one to show
-  server.closeAllConnections();
   await new Promise((resolve) => server!.close(resolve));
 });
 
+const originalAgent = https.globalAgent;
 let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   sockets = [];
+  // Without the proxy this process may have been started with: these tests stay on this machine.
+  https.globalAgent = new https.Agent();
   vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", "0");
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   // The deadline alone: the sockets and their idle timeout run on real time.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
-afterEach(() => {
+afterEach(async () => {
+  for (const socket of open) socket.destroy();
+  // A send that a failed test left behind ends here, not during the next test.
+  await vi.runOnlyPendingTimersAsync();
+  https.globalAgent = originalAgent;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -119,11 +139,11 @@ const nodeHasProxySupport = process.allowedNodeEnvironmentFlags.has("--use-env-p
 
 describe.skipIf(!nodeHasProxySupport)("the connection of a send through Node's own proxy setting", () => {
   const proxy = createHttpServer();
-  const originalAgent = https.globalAgent;
   let asked: string[];
   let onConnect: (socket: Socket) => void;
   const tunnel = (socket: Socket) => {
     const upstream = connect(Number(new URL(endpoint.url).port), "127.0.0.1", () => socket.write("HTTP/1.1 200 Connection established\r\n\r\n"));
+    track(upstream);
     for (const [one, other] of [[socket, upstream], [upstream, socket]]) {
       one.on("error", () => {});
       one.on("close", () => other.destroy());
@@ -132,6 +152,7 @@ describe.skipIf(!nodeHasProxySupport)("the connection of a send through Node's o
   };
 
   beforeAll(async () => {
+    proxy.on("connection", track);
     proxy.on("connect", (req, socket: Socket) => {
       asked.push(req.url!);
       onConnect(socket);
@@ -144,9 +165,6 @@ describe.skipIf(!nodeHasProxySupport)("the connection of a send through Node's o
     // What Node itself does at startup; the test below checks that it does.
     const proxyEnv = { HTTPS_PROXY: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}` };
     https.globalAgent = new https.Agent({ proxyEnv });
-  });
-  afterEach(() => {
-    https.globalAgent = originalAgent;
   });
 
   it.each([
