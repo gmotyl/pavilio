@@ -26,11 +26,12 @@ Every `scripts/wiki` and `scripts/project` command runs from the workspace root 
 JSON object; exit 0 ok, 1 error, 2 ask the user.
 
 Every workspace page or file named to the user — step 3's knowledge summary, wiki pages, the
-ingest report, answers, gaps — is the link `scripts/wiki panel-link <path>` prints (a
-`projects/`-prefixed path is accepted); never a bare or workspace path. A spike memo is the
-`/project/<p>/memo?file=…` link [[pavilio-memo-explain]] returns, which opens it in the Memo tab
-(`panel-link` gives a `/view/…` link for a memo). Web candidates and fetched sources are shown
-with their original URL.
+ingest report, answers, gaps — is the link `scripts/wiki panel-link <path>` prints, per
+[[pavilio-panel-links]]; never a bare or workspace path. The command is section-aware: live wiki
+pages open in the Wiki tab, notes / memo / progress / qa / mockups files in their project tab, other
+files in `/view/…`. So a spike memo's link is the same `/project/<p>/memo?file=…` one
+[[pavilio-memo-explain]] returns. Web candidates and fetched sources are shown with their
+original URL.
 
 ## Steps
 
@@ -131,9 +132,9 @@ with their original URL.
    Every spike that ran: write the findings with [[pavilio-memo-explain]] to
    `projects/<p>/memo/`, then give `<slug>/` a one-line `README.md` linking the memo's
    `/project/<p>/memo?file=…` link that pavilio-memo-explain returns (committed with the code: on
-   the branch for A, in the spikes repo otherwise) — never a `FINDINGS.md`, never a `panel-link`
-   one. Spike memos are wiki records, so the next ingest picks them up, not this round's
-   answers; note them in step 8's next-round line.
+   the branch for A, in the spikes repo otherwise) — never a `FINDINGS.md`. Spike memos are
+   wiki records, so the next ingest picks them up, not this round's answers; note them
+   in step 8's next-round line.
 8. **Commit + next round** — commit `projects/<p>/PROJECT.md` (plus `repos.json` and the spike
    memos after a spike) as `<p>: research round <topic>` (the wiki commits are pavilio-wiki's).
    On a new project's first round commit the whole `projects/<p>/` instead (the scaffold's

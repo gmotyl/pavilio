@@ -83,11 +83,13 @@ is optional, and only its `## Archived Projects` rows are refused.
    Claims taken from a `kind: research` project are labelled `(research, unverified)` unless this
    project is research too (ladder step 6). A grouped project reads its group wiki (step 6b)
    before the shared `knowledge` wiki (step 7), citing `<group-wiki>:wiki/…`.
-3. Answer citing every page used as a panel link — `[<title>](<link>)`, the link from
-   `scripts/wiki panel-link <p>/wiki/<page>.md` (projects-relative path; a record such as
-   `<p>/progress/<file>.md` gets a `/view/…` link). Never a bare path or a hand-encoded URL. If the
-   wiki does not answer, say so — never fill the gap from general knowledge presented as the
-   wiki's. The question page keeps D14 links (`PAGES.md § Question`).
+3. Answer citing every page used as a panel link — `[<title>](<link>) (Pavilio panel)`, the link from
+   `scripts/wiki panel-link <p>/wiki/<page>.md` (projects-relative path), per
+   [[pavilio-panel-links]]. The command is section-aware: a live wiki page opens in the Wiki tab,
+   a notes / memo / progress / qa / mockups file in its project tab, any other file in `/view/…`.
+   Never a bare path or a hand-encoded URL. If the wiki does not answer, say so — never
+   fill the gap from general knowledge presented as the wiki's. The question page keeps D14 links
+   (`PAGES.md § Question`).
    An answer that describes a lifecycle, a decision rule, an ordering between actors or a map
    adds one mermaid diagram (`CONVENTIONS.md § Diagrams`); a single fact or a short list gets
    none. The same diagram goes in the answer shown to the user and in the question page. Sources
