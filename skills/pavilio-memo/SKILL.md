@@ -32,11 +32,7 @@ This skill owns project resolution, memo storage, naming, edit preservation, and
 
 ### Link to the memo in Pavilio
 
-After writing or editing, return a Markdown link to the saved memo in the panel, plus a short description. Build it from the **actual saved path**:
-
-1. Make the memo path relative to `<workspace>/projects/`, using `/` separators. A normal memo yields `<project>/memo/<filename>.md` — no leading slash, no filesystem prefix, and no `projects/` prefix.
-2. Encode that entire relative path once as a query value (`encodeURIComponent` semantics); encode the project identifier separately as a route segment.
-3. Use the origin-relative URL `/project/<encoded-project>/memo?file=<encoded-relative-path>`. Starting with `/` keeps it independent of the current panel tab. Do not hardcode a host or port.
+After writing or editing, return a Markdown link to the saved memo in the panel, plus a short description. Get it from the **actual saved path** and write it per [pavilio-panel-links](../pavilio-panel-links/SKILL.md), the shared reference for panel links.
 
 Example for `projects/my-app/memo/2026-01-09_1423_release_notes.md`:
 
@@ -44,7 +40,7 @@ Example for `projects/my-app/memo/2026-01-09_1423_release_notes.md`:
 [Release notes](/project/my-app/memo?file=my-app%2Fmemo%2F2026-01-09_1423_release_notes.md) (Pavilio panel) — saved memo.
 ```
 
-Check that the decoded `file` value points to the memo just saved, including any nested directories. Use an absolute URL only when needed outside the panel, with an origin supplied by the user or verified from configuration; do not assume `localhost:3010`. A filesystem path may be supplementary, but is not the panel link. Relative Markdown references inside a memo may remain relative to that memo; this rule governs the link used to open the memo in Pavilio.
+Check that the decoded `file` value points to the memo just saved, including any nested directories. A filesystem path may be supplementary, but is not the panel link. Relative Markdown references inside a memo may remain relative to that memo; this rule governs the link used to open the memo in Pavilio.
 
 ## Input Modes
 
