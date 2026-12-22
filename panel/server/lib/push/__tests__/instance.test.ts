@@ -15,7 +15,10 @@ vi.mock("../../../routes/speech.js", () => ({
   latestUtteranceText: (id: string) => latestUtteranceText(id),
 }));
 const sendPush = vi.fn<(payload: unknown) => Promise<void>>(async () => {});
-vi.mock("../pushSender.js", () => ({ sendPush: (payload: unknown) => sendPush(payload) }));
+vi.mock("../pushSender.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pushSender")>()),
+  sendPush: (payload: unknown) => sendPush(payload),
+}));
 const activeSubscriptions = vi.fn<() => unknown[]>();
 vi.mock("../pushState.js", () => ({ activeSubscriptions: () => activeSubscriptions() }));
 vi.mock("../projectMark", () => ({ resolveProjectMark: () => null }));
@@ -78,20 +81,27 @@ describe("panel push scheduler", () => {
     },
   );
 
-  it.each([
-    ["no device is subscribed", () => []],
+  it.each<[string, () => unknown[], string[]]>([
+    ["no device is subscribed", () => [], []],
     [
       "the subscriptions cannot be read",
       () => {
-        throw new Error("EACCES");
+        const file = "/home/someone/push-state.json";
+        throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), {
+          code: "EACCES",
+          path: file,
+        });
       },
+      ["[push] reading the push state failed: EACCES"],
     ],
-  ])("does not ask Tailscale and sends nothing when %s", async (_, read) => {
+  ])("does not ask Tailscale and sends nothing when %s", async (_, read, logged) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     activeSubscriptions.mockImplementation(read);
     startPanelPushScheduler(4321);
     await reachAttention("s1");
     await vi.advanceTimersByTimeAsync(30_000);
     expect(activeSubscriptions).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual(logged.map((line) => [line]));
     expect(detectTailscale).not.toHaveBeenCalled();
     expect(sendPush).not.toHaveBeenCalled();
   });

@@ -8,8 +8,7 @@ import { listSessions } from "../terminal-manager.js";
 import { getState, subscribe } from "../terminalActivity.js";
 import { buildPushPayload } from "./pushPayload.js";
 import { startPushScheduler, type PushScheduler } from "./pushScheduler.js";
-import { sendPush } from "./pushSender.js";
-import { activeSubscriptions } from "./pushState.js";
+import { hasSubscribers, sendPush } from "./pushSender.js";
 
 let current: PushScheduler | null = null;
 
@@ -23,8 +22,7 @@ export function startPanelPushScheduler(port: number): PushScheduler {
     // With no device subscribed there is nobody to send to, so Tailscale is not asked.
     // `fresh`: a cached "on" could be older than Mobile access being switched off.
     isMobileAccessOn: async () =>
-      activeSubscriptions().length > 0 &&
-      (await detectTailscale(port, { fresh: true })).state === "on",
+      hasSubscribers() && (await detectTailscale(port, { fresh: true })).state === "on",
     send: async (session) =>
       sendPush(buildPushPayload({ session, latestUtterance: latestUtteranceText(session.id) })),
     log: (msg) => console.warn(`[push] ${msg}`),

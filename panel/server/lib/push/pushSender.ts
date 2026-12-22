@@ -61,6 +61,16 @@ function topicFor(sessionId: string): string {
   return createHash("sha256").update(sessionId).digest("base64url").slice(0, 32);
 }
 
+/** Whether any device is subscribed. Never throws: an unreadable state is logged and counts as none. */
+export function hasSubscribers(): boolean {
+  try {
+    return activeSubscriptions().length > 0;
+  } catch (err) {
+    logFailure("reading the push state", err);
+    return false;
+  }
+}
+
 /**
  * Send to every subscribed device, once. Never rejects: a failure is logged, and a subscription
  * the push service reports gone is removed.
