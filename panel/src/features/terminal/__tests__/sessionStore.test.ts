@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REALTIME_RECONNECT_FRAME } from "../../realtime/channel";
 import type { SessionMeta } from "../useTerminalSessions";
+import { TERMINAL_SESSIONS_KEY } from "../../../lib/query/keys";
+import { queryClient } from "../../../lib/query/queryClient";
 import {
   __resetSessionStoreForTests,
   getSessions,
@@ -12,10 +14,10 @@ import {
 // The store's realtime dependency, stubbed so a test can hand it a frame
 // without opening a socket.
 const realtime = vi.hoisted(() => {
-  const listeners = new Set<(frame: { type: string }) => void>();
+  const listeners = new Set<(frame: { type: string; path?: string }) => void>();
   return {
     listeners,
-    subscribeRealtime(listener: (frame: { type: string }) => void) {
+    subscribeRealtime(listener: (frame: { type: string; path?: string }) => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -37,9 +39,10 @@ vi.mock("../../realtime/channel", async () => {
   };
 });
 
+/** The broadcast the server sends whenever the session list changes. */
 function emitFrame(): void {
   for (const listener of [...realtime.listeners]) {
-    listener({ type: "file-change" });
+    listener({ type: "terminal-sessions" });
   }
 }
 
@@ -53,7 +56,7 @@ function emitReconnect(): void {
     listener({ ...REALTIME_RECONNECT_FRAME });
   }
   for (const listener of [...realtime.listeners]) {
-    listener({ type: "file-change" });
+    listener({ type: "file-change", path: "" });
   }
 }
 
@@ -77,7 +80,7 @@ function respond(next: SessionMeta[]): void {
   failure = null;
 }
 
-const fetchMock = vi.fn(() => {
+const fetchMock = vi.fn((_url?: string, _init?: RequestInit): Promise<Response> => {
   if (failure) return Promise.reject(failure);
   return Promise.resolve({
     ok: status >= 200 && status < 300,
@@ -86,10 +89,32 @@ const fetchMock = vi.fn(() => {
   } as unknown as Response);
 });
 
+/**
+ * The next GET hangs until its signal aborts, then rejects with an AbortError as
+ * a real fetch does. Returns a reader for the signal it was handed.
+ */
+function hangingGet(): { signal: () => AbortSignal } {
+  let handed: AbortSignal | undefined;
+  fetchMock.mockImplementationOnce(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        handed = init?.signal ?? undefined;
+        handed?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+      }),
+  );
+  return {
+    signal: () => {
+      if (!handed) throw new Error("the hanging GET was never issued, or got no signal");
+      return handed;
+    },
+  };
+}
+
 /** Let the in-flight fetch settle without moving the clock. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-const POLL_MS = 8000;
+/** The safety refetch; every real change arrives as a frame. */
+const POLL_MS = 60_000;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -106,17 +131,60 @@ afterEach(() => {
 });
 
 describe("terminal session store", () => {
-  it("fetches once and starts polling on the first subscriber", async () => {
+  it("fetches once and starts the safety refetch on the first subscriber", async () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     subscribeSessions(vi.fn());
     await flush();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions");
+    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions", { signal: expect.any(AbortSignal) });
 
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands fetch the query's signal, which aborts when the GET is cancelled", async () => {
+    const hung = hangingGet();
+    subscribeSessions(vi.fn());
+    await flush();
+
+    const signal = hung.signal();
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(false);
+
+    await queryClient.cancelQueries({ queryKey: TERMINAL_SESSIONS_KEY, exact: true });
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("a frame that supersedes a hanging GET aborts it quietly and keeps the last good list", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    respond([session("a"), session("b")]);
+    const listener = vi.fn();
+    subscribeSessions(listener);
+    await flush();
+    const loaded = getSessions();
+    expect(loaded).toHaveLength(2);
+
+    // The first frame's GET never answers on its own.
+    const hung = hangingGet();
+    emitFrame();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(hung.signal().aborted).toBe(false);
+
+    // The next frame's refetch cancels it: the cancelled GET rejects with an
+    // AbortError, as a real fetch does, and that is no failure to report.
+    respond([session("a"), session("b")]);
+    emitFrame();
+    await flush();
+    expect(hung.signal().aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(warn).not.toHaveBeenCalled();
+    expect(getSessions()).toBe(loaded);
+    expect(listener).toHaveBeenCalledTimes(2); // the empty start, then the list
+
+    warn.mockRestore();
   });
 
   it("a later subscriber gets the current list without a second fetch", async () => {
@@ -133,7 +201,7 @@ describe("terminal session store", () => {
     expect(getSessions()).toHaveLength(2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // One poll for the tab, not one per subscriber.
+    // One safety refetch for the tab, not one per subscriber.
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -155,8 +223,9 @@ describe("terminal session store", () => {
   });
 
   it("one refetch per reconnect, not one per reconnect frame", async () => {
-    // A reconnect publishes two frames. Both reach this listener, and an
-    // unfiltered one would refetch the whole list twice for a single reconnect.
+    // A reconnect publishes two frames. Both reach the store's listener; only
+    // the neutral one refetches. The realtime bridge, not mounted here, also
+    // sees both: `sessionStore.bridge.test.ts` pins that it stays out of it.
     subscribeSessions(vi.fn());
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -166,7 +235,7 @@ describe("terminal session store", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("one refetch per poll tick", async () => {
+  it("one refetch per safety tick", async () => {
     subscribeSessions(vi.fn());
     subscribeSessions(vi.fn());
     await flush();
@@ -288,9 +357,8 @@ describe("terminal session store", () => {
     expect(listener).toHaveBeenCalledTimes(2);
 
     // A 200 carrying an error object rather than a list. This does not throw on
-    // the way in: `.length` is undefined, which `isUnchanged` reads as "changed",
-    // so without the guard the object is published and every consumer's
-    // `sessions.map(...)` breaks during render.
+    // the way in, so without the guard the object is cached and published and
+    // every consumer's `sessions.map(...)` breaks during render.
     body = { error: "boom" } as unknown as SessionMeta[];
     await refreshSessions();
 
@@ -329,7 +397,7 @@ describe("terminal session store", () => {
     expect(listener).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(2);
 
-    // The poll survives a failed fetch and recovers on the next one.
+    // The safety refetch survives a failed fetch and recovers on the next one.
     respond([session("a"), session("b")]);
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(getSessions()).toHaveLength(2);
@@ -347,7 +415,7 @@ describe("terminal session store", () => {
 
     // The thrower goes first on purpose: `subscribeSessions` notifies before it
     // starts, so a throw escaping that immediate call would leave the store
-    // never fetching and never polling — deaf for the whole tab.
+    // never fetching and never refetching — deaf for the whole tab.
     expect(() => subscribeSessions(throws)).not.toThrow();
     subscribeSessions(good);
 
@@ -362,7 +430,7 @@ describe("terminal session store", () => {
     expect(getSessions()).toHaveLength(2);
     expect(warn).toHaveBeenCalled();
 
-    // The store survives the failure: the poll still runs and still delivers.
+    // The store survives the failure: the safety refetch still runs and delivers.
     respond([session("a")]);
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -373,8 +441,8 @@ describe("terminal session store", () => {
   });
 
   it("ignores a superseded fetch that lands after a newer one", async () => {
-    // Two loads in flight at once is the steady state here — a realtime frame or a
-    // refresh lands on top of the poll — so the store must honour the last request
+    // Two loads in flight at once is routine — a refresh lands on top of the
+    // first load or a frame's refetch — so the store must honour the last request
     // *issued*, not the last one to resolve.
     const pending: ((list: SessionMeta[]) => void)[] = [];
     const deferred = () =>
@@ -432,7 +500,7 @@ describe("terminal session store", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it("keeps polling after the last subscriber leaves", async () => {
+  it("keeps refetching after the last subscriber leaves", async () => {
     respond([session("a")]);
     const unsubscribe = subscribeSessions(vi.fn());
     await flush();
@@ -447,7 +515,7 @@ describe("terminal session store", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(getSessions()).toHaveLength(1);
 
-    // And a fresh subscriber joins the still-running store, no second poll.
+    // And a fresh subscriber joins the still-running store, no second refetch timer.
     const late = vi.fn();
     subscribeSessions(late);
     expect(late).toHaveBeenCalledWith(getSessions());
@@ -474,7 +542,7 @@ describe("terminal session store", () => {
     expect(seen[2]).toHaveLength(2);
   });
 
-  it("the test reset clears the list, subscribers and poll", async () => {
+  it("the test reset clears the list, subscribers and safety refetch", async () => {
     respond([session("a")]);
     const listener = vi.fn();
     subscribeSessions(listener);

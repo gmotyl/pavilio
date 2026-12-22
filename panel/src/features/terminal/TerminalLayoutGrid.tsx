@@ -186,6 +186,12 @@ export function TerminalLayoutGrid({
           visibleIds,
           getLayoutPresets(visibleIds.length)[0] ?? { label: "", slots: [] },
         ));
+  const sessionById = new Map(sessions.map((s) => [s.id, s]));
+  // A rectangle whose session is not in the list: a restore is bringing it back (the
+  // ordering keeps its place while `restorePending`). The gestures would resize or place
+  // over that blank place as if it were a terminal, so they are held until it is filled;
+  // the tiling itself is untouched, so the place survives for the session it belongs to.
+  const holdsAbsent = resolvedTiles.some((tile) => !sessionById.has(tile.sessionId));
 
   const sessionMenu = useSessionContextMenu({ strip: sessions, kill: onExit });
   const modal = (
@@ -246,7 +252,9 @@ export function TerminalLayoutGrid({
         onHeaderContextMenu={(e) => sessionMenu.onContextMenu(e, session)}
         onReady={onReady}
         onRename={onRename}
-        onDragStart={() => overlayRef.current?.begin(session.id)}
+        onDragStart={() => {
+          if (!holdsAbsent) overlayRef.current?.begin(session.id);
+        }}
         onDragEnd={() => overlayRef.current?.end()}
         // The last visible session cannot leave the grid: an empty grid with
         // live sessions behind it would be a dead end.
@@ -299,7 +307,6 @@ export function TerminalLayoutGrid({
   } else {
     // One CSS grid of 48x48 zone tracks; each cell is placed by its tile's grid-area.
     // No nested columns and no gutter elements: the tiling carries the whole shape.
-    const sessionById = new Map(sessions.map((s) => [s.id, s]));
 
     body = (
       <div
@@ -354,7 +361,7 @@ export function TerminalLayoutGrid({
         {/* One grab strip per seam, over the gutters. Below the overlay in the
             stack so a placement preview paints on top, which costs nothing: the
             overlay never takes pointer events. */}
-        {count > 1 && (
+        {count > 1 && !holdsAbsent && (
           <TerminalSeamHandles
             layout={resolvedTiles}
             onResize={onSeamResize}

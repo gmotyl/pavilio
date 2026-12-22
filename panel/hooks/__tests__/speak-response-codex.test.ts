@@ -104,26 +104,46 @@ interface CapturedRequest {
 let server: Server | undefined;
 let panelUrl = "";
 let captured: CapturedRequest[] = [];
+/**
+ * Agent-binding PUTs, kept apart from `captured` so every assertion on
+ * `captured` keeps meaning "the utterance posts".
+ */
+let binds: CapturedRequest[] = [];
 let scratch: string;
+
+/** The bind route's path shape: `PUT /api/terminal/sessions/:id/agent`. */
+const BIND_PATH = /^\/api\/terminal\/sessions\/[^/]+\/agent$/;
 
 /**
  * Stand-in panel. `respond` decides the answer; `hang` accepts the body and
- * then never answers at all, which is what the timeout case needs.
+ * then never answers at all, which is what the timeout case needs. Bind PUTs
+ * land in `binds`, answered by `bind` — or never, with `bindHang`.
  */
 async function listenAsPanel(
   respond: (res: ServerResponse) => void = (res) => res.writeHead(204).end(),
-  { hang = false }: { hang?: boolean } = {},
+  {
+    hang = false,
+    bind = (res) => res.writeHead(204).end(),
+    bindHang = false,
+  }: { hang?: boolean; bind?: (res: ServerResponse) => void; bindHang?: boolean } = {},
 ): Promise<void> {
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      captured.push({
+      const request = {
         method: req.method,
         url: req.url,
         authorization: req.headers.authorization,
         body: Buffer.concat(chunks).toString("utf8"),
-      });
+      };
+      if (BIND_PATH.test(req.url ?? "")) {
+        binds.push(request);
+        if (bindHang) return;
+        bind(res);
+        return;
+      }
+      captured.push(request);
       if (hang) return;
       respond(res);
     });
@@ -234,6 +254,7 @@ function stopPayloadWith(transcriptPath: string, message: unknown) {
 
 beforeEach(() => {
   captured = [];
+  binds = [];
   panelUrl = "";
   scratch = mkdtempSync(join(tmpdir(), "pavilio-speak-response-codex-"));
 });
@@ -406,6 +427,7 @@ describe("speak-response-codex", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe("");
     expect(captured).toHaveLength(0);
+    expect(binds).toHaveLength(0);
   });
 
   it("finds the rollout by session id when the payload carries no transcript_path", async () => {
@@ -606,6 +628,93 @@ describe("speak-response-codex", () => {
       expect(captured[0].url).toBe("/api/speech/utterance");
       expect(captured[0].authorization).toBe(`Bearer ${TEST_TOKEN}`);
       expect(JSON.parse(captured[0].body)).toEqual({ sessionId: TERMINAL_ID, text: ANSWER });
+      // The bind goes over the same `node:http` transport, so it survives too.
+      expect(binds).toHaveLength(1);
     },
   );
+  it("codex hook binds session_id and cwd from the payload", async () => {
+    await listenAsPanel();
+
+    const result = await run(stopPayload(FIXTURE), { PANEL_TOKEN: TEST_TOKEN });
+
+    expect(result.status).toBe(0);
+    expect(binds).toHaveLength(1);
+    expect(binds[0].method).toBe("PUT");
+    expect(binds[0].url).toBe(`/api/terminal/sessions/${TERMINAL_ID}/agent`);
+    expect(binds[0].authorization).toBe(`Bearer ${TEST_TOKEN}`);
+    expect(JSON.parse(binds[0].body)).toEqual({
+      kind: "codex",
+      conversationId: SESSION_ID,
+      cwd: "/root/git/prv/pavilio",
+    });
+    expect(captured).toHaveLength(1);
+  });
+
+  it("codex hook binds from rollout suffix when session_id is missing", async () => {
+    await listenAsPanel();
+    const rollout = writeRollout(`rollout-2026-09-11T08-00-00-${SESSION_ID}.jsonl`, [
+      userTurn("process the note batch and commit it"),
+      taskComplete(ANSWER),
+    ]);
+    const {
+      session_id: _noId,
+      cwd: _noCwd,
+      ...withoutIdOrCwd
+    } = stopPayload(rollout);
+
+    const result = await run(withoutIdOrCwd);
+
+    expect(result.status).toBe(0);
+    expect(binds).toHaveLength(1);
+    expect(JSON.parse(binds[0].body)).toEqual({
+      kind: "codex",
+      conversationId: SESSION_ID,
+      // The hook inherits this suite's working directory.
+      cwd: process.cwd(),
+    });
+    expect(captured).toHaveLength(1);
+  });
+
+  it("bind is sent on a turn without speakable text", async () => {
+    await listenAsPanel();
+    const noAnswer = writeRollout("no-answer.jsonl", [
+      userTurn("process the note batch and commit it"),
+      taskComplete(""),
+    ]);
+
+    const result = await run(stopPayload(noAnswer));
+
+    expect(result.status).toBe(0);
+    expect(captured).toHaveLength(0);
+    expect(binds).toHaveLength(1);
+    expect(JSON.parse(binds[0].body)).toMatchObject({ kind: "codex", conversationId: SESSION_ID });
+  });
+
+  it("a failing bind does not block the utterance post", async () => {
+    for (const failing of [
+      { bind: (res: ServerResponse) => res.writeHead(500).end() },
+      { bindHang: true },
+    ]) {
+      captured = [];
+      binds = [];
+      await listenAsPanel(undefined, failing);
+
+      const startedAt = Date.now();
+      const result = await run(stopPayloadWith(FIXTURE, PAYLOAD_ANSWER));
+      const elapsed = Date.now() - startedAt;
+
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(binds).toHaveLength(1);
+      expect(captured).toHaveLength(1);
+      expect(JSON.parse(captured[0].body)).toEqual({
+        sessionId: TERMINAL_ID,
+        text: PAYLOAD_ANSWER,
+      });
+      expect(elapsed).toBeLessThan(3_000);
+
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
+  });
 });

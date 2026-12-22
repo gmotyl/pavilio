@@ -33,6 +33,16 @@ import type {
 export const PUSH_FRESH = { staleTime: Infinity } as const;
 
 /**
+ * The tab-wide terminal session list. Its owner (`features/terminal/sessionStore`) refetches it
+ * itself on the `terminal-sessions` and `realtime-reconnect` frames, so the realtime bridge must
+ * leave it out of the invalidate-everything it runs on the synthetic `file-change` (`path: ""`)
+ * published right after `realtime-reconnect`: otherwise one reconnect would cancel and restart
+ * the store's GET, costing two requests. Named here, not in the feature, because `lib/query` never imports a
+ * feature.
+ */
+export const TERMINAL_SESSIONS_KEY = ["terminal-sessions"] as const;
+
+/**
  * Pinned to commit SHAs: the answer can never change, so the read is never stale. `"static"`, not
  * `Infinity`, so an invalidation (a `git-change`, a reconnect, a git write's repo prefix) never
  * refetches it either. A read at a ref (a branch, `HEAD`) or of the working tree must never carry

@@ -4,6 +4,8 @@ import { clearPreference, readPreference, writePreference } from "../../preferen
 import { isPreferenceScope } from "../../preferences/types";
 import { destroyTerminal } from "./terminalInstances";
 import { useTerminalOrdering } from "./useTerminalOrdering";
+import { queryClient } from "../../lib/query/queryClient";
+import { loadSessionList, subscribeSessions, TERMINAL_SESSIONS_KEY } from "./sessionStore";
 import type { TodoLink } from "../../../shared/api/terminal";
 
 export const TERMINAL_FOCUS_EVENT = "panel-terminal-focus";
@@ -125,7 +127,7 @@ export function nextProjectName(
  * The accepted edge: a session renamed by hand to exactly `pavilio-9` re-enters
  * the set, and its title starts showing again.
  */
-export function isAutoName(session: SessionMeta): boolean {
+export function isAutoName(session: Pick<SessionMeta, "name" | "project">): boolean {
   return new RegExp(`^${escapeForRegExp(session.project)}-\\d+$`).test(
     session.name,
   );
@@ -137,7 +139,7 @@ export function isAutoName(session: SessionMeta): boolean {
  * process inside the terminal publishes — including a title that arrives after
  * the rename.
  */
-export function sessionLabel(session: SessionMeta): string {
+export function sessionLabel(session: Pick<SessionMeta, "name" | "project" | "title">): string {
   return isAutoName(session) ? session.title ?? session.name : session.name;
 }
 
@@ -182,42 +184,69 @@ export function useTerminalSessions(project: string) {
   const latestFetch = useRef(0);
   const listProject = useRef(project);
 
-  const fetchSessions = useCallback(async () => {
+  // `fresh: false` serves the shared cache (joining a GET already in flight, so
+  // every surface mounting together costs one request); `fresh: true` asks the
+  // server again, for a session this list has not seen yet.
+  const loadSessions = useCallback(async (fresh: boolean) => {
     const seq = ++latestFetch.current;
     const current = () => seq === latestFetch.current && listProject.current === project;
+    let data: SessionMeta[];
     try {
-      const res = await fetch("/api/terminal/sessions");
-      if (!current()) return;
-      if (!res.ok) {
-        console.warn(
-          `[terminal] GET /api/terminal/sessions returned ${res.status}`,
-        );
-        return;
-      }
-      const data: SessionMeta[] = await res.json();
-      if (!current()) return;
-      const filtered = data.filter((s) => s.project === project);
+      data = await loadSessionList(fresh);
+    } catch {
+      // Logged by the store's fetch; a superseded load lands here too.
+      return;
+    }
+    if (!current()) return;
+    const filtered = data.filter((s) => s.project === project);
+    setSessions(filtered);
+    syncIds(filtered.map((s) => s.id));
+    // A pending focus is settled by the latest successful answer only: every
+    // pending mark starts a GET, so the latest one was sent after it. If that
+    // answer still lacks the session, the adopt effect may fall back. A
+    // failed GET says nothing about the session, so focus stays on the
+    // launched terminal until a later list settles it.
+    setPendingFocusId(null);
+  }, [project, syncIds]);
+
+  const fetchSessions = useCallback(() => loadSessions(true), [loadSessions]);
+
+  // Follow the shared list after the first answer too: a restore, a frame's
+  // refetch or another surface's refresh updates the tab-wide cache, and this
+  // project's grid must show it without a remount. A publish is the cache's
+  // latest state, so it applies as is; it settles a pending focus only when it
+  // delivers that session, because the GET behind it may predate the mark.
+  useEffect(() => {
+    return subscribeSessions((all) => {
+      // Before the first answer the store holds its empty start, not a list:
+      // syncing that would prune the stored order.
+      if (queryClient.getQueryData(TERMINAL_SESSIONS_KEY) === undefined) return;
+      if (listProject.current !== project) return;
+      const filtered = all.filter((s) => s.project === project);
+      // Another project's change: structural sharing keeps this project's
+      // session objects, so nothing here changed and the order is not touched.
+      const prev = sessionsRef.current;
+      if (filtered.length === prev.length && filtered.every((s, i) => s === prev[i])) return;
+      sessionsRef.current = filtered;
       setSessions(filtered);
       syncIds(filtered.map((s) => s.id));
-      // A pending focus is settled by the latest successful answer only: every
-      // pending mark starts a GET, so the latest one was sent after it. If that
-      // answer still lacks the session, the adopt effect may fall back. A
-      // failed GET says nothing about the session, so focus stays on the
-      // launched terminal until a later list settles it.
-      setPendingFocusId(null);
-    } catch (err) {
-      console.warn(`[terminal] fetch sessions failed:`, err);
-    }
+      // A list that CONTAINS the pending session settles it, whenever its GET
+      // was sent: the session is shown, so the adopt effect may move focus off
+      // it once it is gone. One that lacks it says nothing and keeps it pending.
+      setPendingFocusId((pending) =>
+        pending !== null && filtered.some((s) => s.id === pending) ? null : pending,
+      );
+    });
   }, [project, syncIds]);
 
   useEffect(() => {
-    fetchSessions();
-    // A session moved to another project: this per-project list owns its own
-    // fetch (not the shared store), so it refetches on the move's signal.
+    void loadSessions(false);
+    // A session moved to another project: this per-project list reads the
+    // shared query on demand, so it asks again on the move's signal.
     const onMoved = () => void fetchSessions();
     window.addEventListener(SESSION_MOVED_EVENT, onMoved);
     return () => window.removeEventListener(SESSION_MOVED_EVENT, onMoved);
-  }, [fetchSessions]);
+  }, [loadSessions, fetchSessions]);
 
   // Adopt the session the surface actually shows when the stored focus cannot
   // name it. The focus key is only written by an explicit act — a sidebar row
@@ -311,7 +340,10 @@ export function useTerminalSessions(project: string) {
         }
         const created: SessionMeta = await res.json();
         if (created.project === project) {
-          setSessions((prev) => [...prev, created]);
+          // Idempotent by id: the server broadcasts the list change before it
+          // answers the POST, so the shared-list subscriber may have shown the
+          // new session already.
+          setSessions((prev) => (prev.some((s) => s.id === created.id) ? prev : [...prev, created]));
           // Reconcile the tiling the same way fetchSessions does — otherwise a
           // custom layout falls out of sync with the session order and the new
           // session is silently missing from the grid until the next poll.

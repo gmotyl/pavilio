@@ -104,6 +104,15 @@
  * which would leak the token system-wide. On a token-protected panel, run-as
  * terminals therefore hit the 401 path (one stderr line, exit 0); on an
  * untokened panel they work like any other terminal.
+ *
+ * ## Agent binding
+ *
+ * Every turn also reports which conversation this terminal is running —
+ * `PUT /api/terminal/sessions/:id/agent` with `{ kind: "claude",
+ * conversationId: session_id, cwd }` — so the panel can offer to resume it
+ * after a restart. It is started before the speech selection, so a turn with
+ * nothing to say still binds, and it runs alongside the utterance POST under
+ * its own shorter timeout: a failed or hung bind never delays or changes it.
  */
 import { readFileSync, writeSync } from "node:fs";
 
@@ -129,6 +138,12 @@ const PANEL_URL = (process.env.PAVILIO_PANEL_URL ?? "http://127.0.0.1:3010").rep
  * aborted rather than awaited, so a wedged panel costs this much and no more.
  */
 const REQUEST_TIMEOUT_MS = 1000;
+
+/**
+ * The bind's own deadline. Shorter than the POST's because it runs alongside
+ * it, and a turn's speech must never wait on a bookkeeping call.
+ */
+const BIND_TIMEOUT_MS = 500;
 
 /**
  * Mirror of `MAX_UTTERANCE_BYTES` in `server/routes/speech.ts`. The route
@@ -418,12 +433,38 @@ function trimToCap(sessionId, text) {
   return cutAt(text, fits);
 }
 
-async function post(sessionId, text) {
+function jsonHeaders() {
   const headers = { "content-type": "application/json" };
   // Present only when the panel is token-protected; the value is never logged.
   if (process.env.PANEL_TOKEN) {
     headers.authorization = `Bearer ${process.env.PANEL_TOKEN}`;
   }
+  return headers;
+}
+
+/**
+ * Report the conversation this terminal runs. Resolves on every outcome — a
+ * refused, rejected or timed-out bind is as much a non-event as a failed POST.
+ * Nothing is sent without a conversation id to report.
+ */
+async function bind(sessionId, payload) {
+  const conversationId = payload?.session_id;
+  if (typeof conversationId !== "string" || conversationId === "") return;
+  const cwd = typeof payload?.cwd === "string" && payload.cwd !== "" ? payload.cwd : process.cwd();
+  try {
+    await fetch(`${PANEL_URL}/api/terminal/sessions/${encodeURIComponent(sessionId)}/agent`, {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ kind: "claude", conversationId, cwd }),
+      signal: AbortSignal.timeout(BIND_TIMEOUT_MS),
+    });
+  } catch {
+    // Silent by design, like everything else here.
+  }
+}
+
+async function post(sessionId, text) {
+  const headers = jsonHeaders();
 
   const response = await fetch(`${PANEL_URL}/api/speech/utterance`, {
     method: "POST",
@@ -455,6 +496,17 @@ async function main() {
   } catch {
     return;
   }
+  // Started first and awaited last: a silent turn still binds, and the bind
+  // never sits in front of the utterance POST.
+  const bound = bind(sessionId, payload);
+  try {
+    await speak(sessionId, payload);
+  } finally {
+    await bound;
+  }
+}
+
+async function speak(sessionId, payload) {
   // The payload first: it cannot be a turn behind, and it costs no wait. Only
   // without it is the transcript needed at all — see "Which turn" above.
   let text = payloadResponseText(payload);

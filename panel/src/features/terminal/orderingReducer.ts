@@ -55,7 +55,8 @@ export type LayoutCommitKind = "placement" | "resize";
  * not a reordering event.
  */
 export type OrderingAction =
-  | { type: "sync"; ids: string[] }
+  /** `keep`: add the new ids but drop none (a restore may still bring the missing ones back). */
+  | { type: "sync"; ids: string[]; keep?: boolean }
   | { type: "append"; id: string }
   | { type: "remove"; id: string }
   | { type: "reorder"; fromId: string; toId: string }
@@ -195,7 +196,10 @@ export function orderingReducer(state: OrderingState, action: OrderingAction): O
       // An ended session leaves the minimised set with it; the layout only ever saw
       // visible sessions, so dropping a minimised one does not touch it. If the last
       // visible session ended, a minimised one comes back (`ensureVisible`).
-      const order = mergeOrder(state.order, action.ids);
+      const ids = action.keep
+        ? [...state.order, ...action.ids.filter((id) => !state.order.includes(id))]
+        : action.ids;
+      const order = mergeOrder(state.order, ids);
       const minimised = state.minimised.filter((id) => order.includes(id));
       const next = ensureVisible({
         order,

@@ -6,7 +6,7 @@ import express, {
 } from "express";
 import { createServer as createHttpServer, type Server as HttpServer } from "http";
 import { createServer as createHttpsServer } from "https";
-import { createServer as createNetServer } from "net";
+import { createServer as createNetServer, type AddressInfo } from "net";
 import { readFileSync } from "fs";
 import { resolve } from "node:path";
 import { loadConfig, getConfig, isPortExplicit } from "./config.js";
@@ -45,6 +45,7 @@ import { listenIpv6Loopback } from "./lib/ipv6-loopback.js";
 import { sweepNames } from "./lib/terminal-identity.js";
 import { listSessions } from "./lib/terminal-manager.js";
 import { listOsUsers } from "./lib/os-users.js";
+import { setSnapshotPort } from "./lib/session-snapshot.js";
 
 /**
  * Raised when the port the operator named by `PANEL_PORT` is already taken.
@@ -276,6 +277,13 @@ export async function startPanel(
       rejectBound(err.code === "EADDRINUSE" ? new PortUnavailableError(port) : err);
     });
     server.listen(port, "127.0.0.1", () => {
+      // The session snapshot is keyed by the port actually bound, so an
+      // instance moved off a taken configured port never shares another's
+      // file. Port 0 binds a different ephemeral port every run, which no next
+      // run could find: the snapshot is off for it (`null`). Set here, in the
+      // `listening` callback: it runs before any connection is handled, so no
+      // session can be created (and snapshotted) before it.
+      setSnapshotPort(port === 0 ? null : (server.address() as AddressInfo).port);
       console.log(`Panel bound to ${protocol}://127.0.0.1:${port} (loopback only)`);
       resolveBound();
     });

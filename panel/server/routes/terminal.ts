@@ -11,6 +11,7 @@ import {
   closeSession,
   updateSession,
   getSessionOwner,
+  setSessionAgent,
 } from "../lib/terminal-manager.js";
 import { appendReconnectMetric } from "../lib/reconnect-log.js";
 import { getConfig } from "../config.js";
@@ -20,7 +21,8 @@ import { isProjectDir } from "../lib/project-dir.js";
 import { isDirectoryOnThisMachine } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
 import { parseBody } from "../lib/api/parse-body.js";
-import { createSessionBody } from "../../shared/api/terminal.js";
+import { agentBindingBody, createSessionBody, restoreBody } from "../../shared/api/terminal.js";
+import { restorableSessions, restoreSessions } from "../lib/session-restore.js";
 
 /**
  * The single expansion used for a requested directory: the presence check, the
@@ -115,6 +117,34 @@ router.patch("/sessions/:id", (req, res) => {
   const ok = updateSession(req.params.id, updates);
   if (!ok) return res.status(404).json({ error: "Session not found" });
   res.json({ ok: true });
+});
+
+// Called by an agent's Stop hook running inside the session: binds the
+// conversation so a restore can resume it. A new binding replaces the old one.
+router.put("/sessions/:id/agent", (req, res) => {
+  const agent = parseBody(agentBindingBody, req, res);
+  if (agent === null) return;
+  if (!setSessionAgent(req.params.id, agent)) {
+    return res.status(404).json({ error: "Session not found" });
+  }
+  res.status(204).end();
+});
+
+// The saved sessions the restore dialog offers: only while nothing is live.
+router.get("/restorable", (_req, res) => {
+  res.json({ sessions: restorableSessions() });
+});
+
+// Recreates the chosen snapshot sessions with their saved ids; each failure
+// is reported in `skipped` and does not stop the others. A recreated session
+// whose agent could not be resumed (its cwd is gone) is reported in `notes`.
+router.post("/restore", (req, res) => {
+  const body = parseBody(restoreBody, req, res);
+  if (body === null) return;
+  const result = restoreSessions(body.ids, {
+    fallbackCwd: resolve(getConfig().projectsDir, ".."),
+  });
+  res.status(201).json(result);
 });
 
 router.delete("/sessions/:id", async (req, res) => {

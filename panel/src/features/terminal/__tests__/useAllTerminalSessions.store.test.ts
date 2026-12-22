@@ -41,7 +41,8 @@ const fetchMock = vi.fn(() =>
 /** Let the in-flight fetch land and React commit, without moving the clock. */
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
-const POLL_MS = 8000;
+/** The store's safety refetch (every real change arrives as a frame). */
+const POLL_MS = 60_000;
 /** `terminal.order` under the cross-project `__all__` scope; `portable: false`. */
 const storeOrder = (order: string[]) =>
   writePreference(preferences.terminalOrder, order, "__all__");
@@ -89,7 +90,7 @@ describe("useAllTerminalSessions over the shared session store", () => {
     await settle();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions");
+    expect(fetchMock).toHaveBeenCalledWith("/api/terminal/sessions", expect.anything());
     expect(idsOf(first)).toEqual(["a", "b"]);
     expect(idsOf(second)).toEqual(["a", "b"]);
     // The same list object, not two equal copies.

@@ -18,8 +18,17 @@ import { nextSessionName, removeName, writeName } from "./terminal-identity";
 import { createTitleState, scanTitle, type TitleState } from "./terminal-title";
 import { listOsUsers, hasGitBindMount } from "./os-users";
 import { translateCwd, buildRunAsSpawnCommand } from "./terminal-run-as";
-import type { TodoLink } from "../../shared/api/terminal.js";
+import type { AgentBinding, TodoLink } from "../../shared/api/terminal.js";
+
+export type { AgentBinding, AgentKind } from "../../shared/api/terminal.js";
 import { descendants, readProcessTable, type ProcessTable } from "./session-tree";
+import {
+  freezeSnapshot,
+  registerSnapshotSource,
+  scheduleSnapshot,
+  type SnapshotSession,
+} from "./session-snapshot";
+import { broadcast } from "../watcher.js";
 
 export interface TerminalSession {
   id: string;
@@ -59,6 +68,17 @@ export interface TerminalSession {
    * changed, gone with the session. Absent (no key at all) for a plain one.
    */
   todo?: TodoLink;
+  /**
+   * The account this session was spawned as when that is not the panel
+   * owner (a wrapped run-as session). Absent (no key) for the owner's own
+   * sessions, including an unknown or self-referencing `runAsUser`.
+   */
+  runAsUser?: string;
+  /**
+   * The agent conversation running in this session, as last reported by its
+   * Stop hook. Replaced on every report; absent until the first one.
+   */
+  agent?: AgentBinding;
   _suppressRecordUntil?: number;
 }
 
@@ -116,6 +136,24 @@ function toMeta(session: TerminalSession): TerminalSessionMeta {
   return meta;
 }
 
+/** The persistable part of a session, as kept in the session snapshot. */
+function toSnapshotSession(session: TerminalSession): SnapshotSession {
+  const { id, name, project, cwd, createdAt, title, todo, runAsUser, agent } = session;
+  return {
+    id,
+    name,
+    project,
+    cwd,
+    createdAt,
+    ...(title !== undefined ? { title } : {}),
+    ...(todo ? { todo: { project: todo.project, taskId: todo.taskId } } : {}),
+    ...(runAsUser !== undefined ? { runAsUser } : {}),
+    ...(agent ? { agent: { ...agent } } : {}),
+  };
+}
+
+registerSnapshotSource(() => Array.from(sessions.values()).map(toSnapshotSession));
+
 /**
  * The POSIX identity a session's PTY runs as, for server-side use only —
  * never routed through `toMeta`. `undefined` for an unknown session id, and
@@ -134,6 +172,17 @@ function panelOwner(): TerminalOwner | undefined {
 /** Set once shutdown starts: no session may be created after the final sweep. */
 let closingForShutdown = false;
 
+/**
+ * Every change to the session list goes through here: the snapshot is
+ * rewritten (debounced) and open tabs are told to refetch the list. The
+ * shutdown sweep sends no frames — its closes are not list changes a tab
+ * should react to, and the snapshot is frozen for the same reason.
+ */
+function sessionsChanged(): void {
+  scheduleSnapshot();
+  if (!closingForShutdown) broadcast({ type: "terminal-sessions" });
+}
+
 /** Thrown by `createSession` while the panel is shutting down. */
 export class PanelShuttingDownError extends Error {
   readonly code = "PANEL_SHUTTING_DOWN";
@@ -147,7 +196,11 @@ export function __resetShuttingDownForTests(): void {
   closingForShutdown = false;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function createSession(opts: {
+  /** A restored session's saved id; must be a UUID no live session holds. */
+  id?: string;
   cwd: string;
   cols: number;
   rows: number;
@@ -157,7 +210,16 @@ export function createSession(opts: {
   todo?: TodoLink;
 }): TerminalSessionMeta {
   if (closingForShutdown) throw new PanelShuttingDownError();
-  const id = randomUUID();
+  // Validated before anything spawns: the id becomes an env var, a file name
+  // under the identity dir and a map key, so a malformed or live one is fatal.
+  if (opts.id !== undefined) {
+    if (!UUID_RE.test(opts.id)) throw new Error(`invalid session id: ${opts.id}`);
+    if (sessions.has(opts.id)) throw new Error(`session id already live: ${opts.id}`);
+    // Its PTY exited but the close is still ending survivors: a session reusing
+    // the id now would have its own close join that old, unrelated promise.
+    if (pendingCloses.has(opts.id)) throw new Error(`session id still closing: ${opts.id}`);
+  }
+  const id = opts.id ?? randomUUID();
   const shell = defaultShell();
 
   // A `runAsUser` that doesn't match a discovered account falls back to the
@@ -246,11 +308,13 @@ export function createSession(opts: {
     owner: targetUser ? { uid: targetUser.uid, gid: targetUser.gid } : panelOwner(),
     // Copied, so a caller mutating its object later cannot change the link.
     ...(opts.todo ? { todo: { project: opts.todo.project, taskId: opts.todo.taskId } } : {}),
+    ...(targetUser ? { runAsUser: targetUser.username } : {}),
   };
 
   sessions.set(id, session);
   recordAssignedName(opts.project, session.name);
   writeName(id, session.name, identityHomeDir);
+  sessionsChanged();
 
   // Mirror every PTY output chunk into a headless replay buffer so a client
   // reconnecting later can be sent a serialized snapshot instead of a blank
@@ -294,13 +358,16 @@ export function createSession(opts: {
       // `null` means the chunk said nothing about the title; `""` is a clear.
       if (title === null) return;
       if (title === "") {
+        if (session.title === undefined) return;
         delete session.title;
+        sessionsChanged();
         return;
       }
       // An unchanged value is not reassigned: an agent's animating prefix
       // republishes the same prose every 960 ms, and it normalises away.
       if (title === session.title) return;
       session.title = title;
+      sessionsChanged();
     } catch (err) {
       console.warn("[terminal] title scan threw:", err);
     }
@@ -313,6 +380,8 @@ export function createSession(opts: {
     removeSession(id);
     removeName(id, session.identityHomeDir);
     sessions.delete(id);
+    // Frozen during the shutdown sweep, so a panel stop keeps the snapshot.
+    sessionsChanged();
     const waiters = exitWaiters.get(id);
     exitWaiters.delete(id);
     for (const wake of waiters ?? []) wake();
@@ -327,6 +396,30 @@ export function getSession(id: string): TerminalSession | undefined {
 
 export function listSessions(): TerminalSessionMeta[] {
   return Array.from(sessions.values()).map(toMeta);
+}
+
+/**
+ * Binds (or re-binds) the agent conversation running in a session. A later
+ * call replaces the earlier binding. `false` for an unknown session id.
+ * Every agent turn re-reports its binding; an unchanged one is no list
+ * change (no snapshot rewrite, no frame).
+ */
+export function setSessionAgent(id: string, agent: AgentBinding): boolean {
+  const session = sessions.get(id);
+  if (!session) return false;
+  const current = session.agent;
+  if (
+    current &&
+    current.kind === agent.kind &&
+    current.conversationId === agent.conversationId &&
+    current.cwd === agent.cwd
+  ) {
+    return true;
+  }
+  // Copied, so a caller mutating its object later cannot change the binding.
+  session.agent = { kind: agent.kind, conversationId: agent.conversationId, cwd: agent.cwd };
+  sessionsChanged();
+  return true;
 }
 
 export type CloseOutcome = "exited" | "not-found" | "still-alive";
@@ -575,6 +668,8 @@ export function closeSession(
 
 export async function closeAllSessions(schedule: CloseSchedule): Promise<void> {
   closingForShutdown = true;
+  // The sweep's closes must neither rewrite nor delete the snapshot.
+  freezeSnapshot();
   // Sweep until a pass finds nothing new; each id is closed once, and
   // closeSession itself is bounded by `schedule`, so this terminates.
   const handled = new Set<string>();
@@ -613,12 +708,19 @@ export function updateSession(
 ): boolean {
   const session = sessions.get(id);
   if (!session) return false;
+  let changed = false;
   // A move reassigns the project only; process, cwd and name stay put.
-  if (updates.project !== undefined) session.project = updates.project;
-  if (updates.name !== undefined) {
+  if (updates.project !== undefined && updates.project !== session.project) {
+    session.project = updates.project;
+    changed = true;
+  }
+  if (updates.name !== undefined && updates.name !== session.name) {
     session.name = updates.name;
     writeName(id, session.name, session.identityHomeDir);
+    changed = true;
   }
+  // A no-op PATCH is no list change: no snapshot write, no frame.
+  if (changed) sessionsChanged();
   return true;
 }
 

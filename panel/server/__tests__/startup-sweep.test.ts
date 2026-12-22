@@ -89,20 +89,27 @@ vi.mock("../lib/syncRole.js", async (importOriginal) => ({
 
 vi.mock("../lib/terminal-identity.js", () => ({ sweepNames: vi.fn() }));
 vi.mock("../lib/terminal-manager.js", () => ({ listSessions: vi.fn(() => []) }));
+vi.mock("../lib/session-snapshot.js", () => ({ setSnapshotPort: vi.fn() }));
 
 // No real socket: the fake server swallows listen() so nothing binds a port.
 // Partial mocks — express and node internals still need the rest of these.
 vi.mock("http", async (importOriginal) => ({
   ...(await importOriginal<typeof import("http")>()),
-  createServer: vi.fn(() => ({
-    // startPanel registers an `error` listener before listen() so a bind
-    // failure becomes PortUnavailableError instead of an unhandled event; a
-    // double without it is not a server this code can be started against.
-    once: vi.fn(),
-    listen: vi.fn((_port: number, _host: string, cb?: () => void) => {
-      cb?.();
-    }),
-  })),
+  createServer: vi.fn(() => {
+    // What the OS hands a listen on port 0; any other port binds as asked.
+    let bound = 0;
+    return {
+      // startPanel registers an `error` listener before listen() so a bind
+      // failure becomes PortUnavailableError instead of an unhandled event; a
+      // double without it is not a server this code can be started against.
+      once: vi.fn(),
+      listen: vi.fn((port: number, _host: string, cb?: () => void) => {
+        bound = port === 0 ? 45123 : port;
+        cb?.();
+      }),
+      address: vi.fn(() => ({ address: "127.0.0.1", family: "IPv4", port: bound })),
+    };
+  }),
 }));
 vi.mock("https", async (importOriginal) => ({
   ...(await importOriginal<typeof import("https")>()),
@@ -116,11 +123,14 @@ import { startScheduler } from "../lib/autoSyncScheduler.js";
 import { isEnabled } from "../lib/autoSyncState.js";
 import { sweepNames } from "../lib/terminal-identity.js";
 import { listSessions } from "../lib/terminal-manager.js";
+import { setSnapshotPort } from "../lib/session-snapshot.js";
 import { loadPreferences } from "../lib/preferences-store.js";
 import { readMirrorIdSync } from "../lib/syncRole.js";
 import { LEGACY_PREFERENCES, preferencesPathFor } from "../lib/preferencesPath.js";
 import { WORKSPACE_ROOT } from "../../panel.config.js";
 import { join } from "node:path";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { registerPanelServer } from "../lib/panel-listener.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -161,6 +171,43 @@ describe("startPanel terminal identity sweep", () => {
     expect(listSessions).toHaveBeenCalled();
     expect(sweepNames).toHaveBeenCalledWith([]);
     expect(mountOrder).toEqual(["mount", "sweep"]);
+  });
+});
+
+describe("startPanel session snapshot port", () => {
+  it("turns the session snapshot off for an ephemeral configured port", async () => {
+    // Port 0 (see the config mock) is what findFreePort resolves here, and the
+    // OS then binds a different ephemeral port every run: a snapshot keyed by
+    // it would never be found by the next run, so there is none to write.
+    await startPanel(() => {});
+    expect(setSnapshotPort).toHaveBeenCalledTimes(1);
+    expect(setSnapshotPort).toHaveBeenCalledWith(null);
+  });
+
+  it("follows the port findFreePort stepped to when the configured one is taken", async () => {
+    // findFreePort is called from inside its own module, so a module mock
+    // cannot reach it: hold the configured port with a real listener instead
+    // and let the real probe step past it.
+    const squatter = createNetServer();
+    await new Promise<void>((resolve) => squatter.listen(0, "127.0.0.1", () => resolve()));
+    const taken = (squatter.address() as AddressInfo).port;
+    vi.mocked(getConfig).mockReturnValue({
+      port: taken,
+      projectsDir: "/tmp/pavilio-startup-sweep-projects",
+      tlsCert: undefined,
+      tlsKey: undefined,
+    } as unknown as ReturnType<typeof getConfig>);
+
+    try {
+      await startPanel(() => {});
+    } finally {
+      await new Promise<void>((resolve) => squatter.close(() => resolve()));
+    }
+
+    const resolved = vi.mocked(registerPanelServer).mock.calls.at(-1)?.[1];
+    expect(resolved).toBeGreaterThan(taken);
+    expect(setSnapshotPort).toHaveBeenCalledTimes(1);
+    expect(setSnapshotPort).toHaveBeenCalledWith(resolved);
   });
 });
 

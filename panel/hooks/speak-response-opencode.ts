@@ -65,6 +65,17 @@
  * It costs nothing, and a plugin constructed once at opencode start would
  * otherwise freeze whatever the process happened to be launched with.
  *
+ * ## Agent binding
+ *
+ * When a root session idles, the plugin also reports which conversation this
+ * terminal is running — `PUT /api/terminal/sessions/:id/agent` with
+ * `{ kind: "opencode", conversationId: sessionID, cwd: directory }` — so the
+ * panel can offer to resume it after a restart. Subagent sessions never bind,
+ * by the same filter that keeps them from speaking. The bind is started before
+ * the messages are read, so a turn with nothing to say still binds, and it
+ * runs alongside the utterance POST under its own shorter timeout: a failed
+ * or hung bind never delays or changes it.
+ *
  * ## Dependencies: none, deliberately
  *
  * Only the type-only import below, which is erased at compile time. The
@@ -109,6 +120,12 @@ function panelUrl(): string {
  * this much and no more.
  */
 const REQUEST_TIMEOUT_MS = 1000;
+
+/**
+ * The bind's own deadline. Shorter than the POST's because it runs alongside
+ * it, and a turn's speech must never wait on a bookkeeping call.
+ */
+const BIND_TIMEOUT_MS = 500;
 
 /**
  * The payload of a generated SDK call. On success the client resolves
@@ -204,22 +221,42 @@ function lastAnswer(messages: unknown): string {
     .trim();
 }
 
-async function post(sessionId: string, text: string): Promise<void> {
+function jsonHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   // Present only when the panel is token-protected; the value is never logged.
   if (process.env.PANEL_TOKEN) {
     headers.authorization = `Bearer ${process.env.PANEL_TOKEN}`;
   }
+  return headers;
+}
 
+/**
+ * Report the conversation this terminal runs. Resolves on every outcome — a
+ * refused, rejected or timed-out bind is as much a non-event as a failed POST.
+ */
+async function bind(cellId: string, conversationId: string, cwd: string): Promise<void> {
+  try {
+    await fetch(`${panelUrl()}/api/terminal/sessions/${encodeURIComponent(cellId)}/agent`, {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ kind: "opencode", conversationId, cwd }),
+      signal: AbortSignal.timeout(BIND_TIMEOUT_MS),
+    });
+  } catch {
+    // Silent by design: see "Why this one has … no `exit 0`".
+  }
+}
+
+async function post(sessionId: string, text: string): Promise<void> {
   await fetch(`${panelUrl()}/api/speech/utterance`, {
     method: "POST",
-    headers,
+    headers: jsonHeaders(),
     body: JSON.stringify({ sessionId, text }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 }
 
-export const PavilioSpeechPlugin: Plugin = async ({ client }) => ({
+export const PavilioSpeechPlugin: Plugin = async ({ client, directory }) => ({
   event: async ({ event }) => {
     try {
       // Every other event — a part streaming in, a status change, a permission
@@ -237,11 +274,19 @@ export const PavilioSpeechPlugin: Plugin = async ({ client }) => ({
       const opencode = client as unknown as OpencodeClientLike;
       if (await isChildSession(opencode, sessionID)) return;
 
-      const messages = payloadOf(await opencode.session.messages({ path: { id: sessionID } }));
-      const text = lastAnswer(messages);
-      if (text === "") return;
+      // Started first and awaited last: a silent turn still binds, and the bind
+      // never sits in front of the utterance POST.
+      const cwd = typeof directory === "string" && directory !== "" ? directory : process.cwd();
+      const bound = bind(cellId, sessionID, cwd);
+      try {
+        const messages = payloadOf(await opencode.session.messages({ path: { id: sessionID } }));
+        const text = lastAnswer(messages);
+        if (text === "") return;
 
-      await post(cellId, text);
+        await post(cellId, text);
+      } finally {
+        await bound;
+      }
     } catch {
       // Every failure is a non-event — a client that threw, a panel that is not
       // running, a POST that timed out. This handler runs inside the agent's
