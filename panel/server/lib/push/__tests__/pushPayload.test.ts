@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createECDH, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { encrypt } from "web-push";
 import { notificationText } from "../../../../src/features/notifications/notificationText";
 import { derivedProjectColor } from "../../../../src/features/projects/projectIdentity";
 
 let root = "";
 vi.mock("../../../config.js", () => ({ getConfig: () => ({ projectsDir: root }) }));
 
+import { resolveProjectMark } from "../projectMark";
 import { buildPushPayload } from "../pushPayload";
 
 beforeEach(() => {
@@ -95,5 +98,41 @@ describe("push payload", () => {
     });
     expect(payload.icon).toBeDefined();
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(3 * 1024);
+  });
+
+  // A push body may be 4096 bytes, of which the encryption takes 103.
+  const size = (payload: object) => Buffer.byteLength(JSON.stringify(payload));
+  const LIMIT = 4096 - 103;
+
+  it("leaves out an icon that does not fit, and nothing else", () => {
+    // One grapheme, and so a valid mark, with as many joined parts as you like.
+    const emoji = `👩${"\u200d👩".repeat(700)}`;
+    project("alpha", { mark: `emoji:${emoji}` });
+    const input = { session, latestUtterance: "All tests pass." };
+    expect(resolveProjectMark("alpha")?.mark).toBe(`emoji:${emoji}`);
+    expect(buildPushPayload(input)).toEqual(notificationText(input));
+  });
+
+  it("keeps the notification when the project's label does not fit", () => {
+    // A terminal can be created with any label. One this long names no folder, so there is no page
+    // to open and a shortened one would lead nowhere.
+    for (const label of ["漢".repeat(30_000), "\u0001".repeat(2000), "x".repeat(2000)]) {
+      const payload = buildPushPayload({
+        session: { ...session, name: "\u0001".repeat(5000), project: label },
+        latestUtterance: "漢".repeat(5000),
+      });
+      expect(size(payload)).toBeLessThanOrEqual(LIMIT);
+      expect(payload.title).toBe(label.slice(0, 200));
+      expect(payload.body).toContain("漢".repeat(100));
+      expect(payload).toMatchObject({ tag: session.id, data: { sessionId: session.id, project: "" } });
+    }
+  });
+
+  it("measures the limit as the encrypted body the push service gets", () => {
+    const device = createECDH("prime256v1");
+    device.generateKeys();
+    const encrypted = (text: string) =>
+      encrypt(device.getPublicKey("base64url"), randomBytes(16).toString("base64url"), text, "aes128gcm").cipherText.length;
+    expect(encrypted("x".repeat(LIMIT))).toBe(4096);
   });
 });

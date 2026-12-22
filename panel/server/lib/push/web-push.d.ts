@@ -2,6 +2,14 @@
 declare module "web-push" {
   export function generateVAPIDKeys(): { publicKey: string; privateKey: string };
 
+  /** What `sendNotification` does to the payload. Used by a test only. */
+  export function encrypt(
+    p256dh: string,
+    auth: string,
+    payload: string,
+    contentEncoding: "aes128gcm",
+  ): { cipherText: Buffer };
+
   /** Rejects with `WebPushError` for an answer outside 2xx, else with the underlying error. */
   export function sendNotification(
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
