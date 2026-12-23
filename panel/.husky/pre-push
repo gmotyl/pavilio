@@ -91,5 +91,7 @@ EOF
 # The fast run (`pnpm test`) is CI's required `unit` check, not a push gate.
 pnpm lint || exit 1
 pnpm knip || exit 1
-if [ "$slow" = 1 ]; then pnpm test:slow || exit 1; fi
+# Outside the machine-wide test queue: git keeps the connection to the remote open
+# while this hook runs, and a long wait for other runs could drop it.
+if [ "$slow" = 1 ]; then PAVILIO_TEST_QUEUE=off pnpm test:slow || exit 1; fi
 exit 0

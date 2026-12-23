@@ -22,7 +22,7 @@ const SLOW_INCLUDE = [
   "server/lib/__tests__/{syncRepo,syncRole,trackedFiles,terminal-manager.close.integration}.test.ts",
   "server/lib/push/__tests__/markIcon.runtime.test.ts",
   "server/lib/wiki/__tests__/cli-script.test.ts",
-  "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime}.test.ts",
+  "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime,test-queue}.test.ts",
   "hooks/__tests__/*.test.ts",
 ];
 
@@ -71,7 +71,17 @@ describe("test projects", () => {
     expect(slow.testTimeout).toBe(120_000);
     // default pool (forks): these suites chdir, mutate env and spawn children
     expect(slow.pool).toBeUndefined();
-    expect(slowFiles()).toHaveLength(26);
+    expect(slowFiles()).toHaveLength(27);
+  });
+
+  it("the test scripts run these projects, all but watch mode through run-tests.mjs", () => {
+    const { scripts } = JSON.parse(readFileSync(join(PANEL, "package.json"), "utf8"));
+    expect(scripts).toMatchObject({
+      test: "node scripts/run-tests.mjs --project browser --project node --project layout --",
+      "test:slow": "node scripts/run-tests.mjs --project node-slow --",
+      "test:all": "node scripts/run-tests.mjs --",
+      "test:watch": "vitest",
+    });
   });
 
   it("layout runs after node, and browser (jsdom) leaves its suites to it", () => {

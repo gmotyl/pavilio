@@ -1,7 +1,7 @@
 # Configuration
 
 Where the panel reads its settings: the layered config files, the port, the
-per-machine preferences, and the local speech servers.
+per-machine preferences, the test queue, and the local speech servers.
 
 ## Panel config
 
@@ -41,6 +41,24 @@ There is **one file per machine**, written only by that machine's panel; nothing
 The files are gitignored in this repository (they would carry your project names and absolute repo paths); `.pavilio/preferences.example.json` is shipped in their place, so you can see the format. The panel reads its file **once at boot** — after pulling a change to it, restart the panel.
 
 In a Quick Start clone (clone mode) that ignore stays in force: the workspace *is* a pavilio clone, so `.pavilio/preferences/` is never committed there, per-machine files do not travel between machines, and seeding from the mirror or **Copy preferences from another machine** has nothing to offer. The multi-machine setup is a sync-mode workspace (see [Teams: a private workspace tracking upstream](workspaces.md#teams-a-private-workspace-tracking-upstream)).
+
+## Test queue
+
+`pavilio-test-queue <command>` runs a heavy test command when no other one runs on the machine, whatever the project or account. In pavilio, `pnpm test`, `pnpm test:slow` and `pnpm test:all` use it, also when you name a directory; a run of named test files or with `--watch` starts at once. Environment variables change how it runs:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PAVILIO_TEST_CPUS` | half of the available cores, rounded down, at least one | Number of cores the command gets. |
+| `PAVILIO_TEST_TIMEOUT` | `20` | Run limit in minutes, counted from the start of the tests, not the wait. A run that reaches it is stopped and exits with code 124. |
+| `PAVILIO_TEST_QUEUE` | unset: the queue is on | `off` runs the command at once, with no queue, core share or run limit. The same happens on GitHub Actions. |
+
+A core count or run limit that is not a positive number prints a warning, and the default applies.
+
+Known limits:
+
+- **macOS, and Linux where `taskset` is missing or refuses:** the core share reaches vitest only, through `VITEST_MAX_WORKERS` (a value you set yourself wins). Other test runners may use every core.
+- **Sandboxes:** a command inside a sandbox with its own process namespace, such as Codex's `workspace-write` sandbox, cannot see the queue and does not wait. Run it outside the sandbox.
+- **Own process groups:** a process that the command starts in a process group of its own is not stopped at the run limit.
 
 ## Local speech servers
 

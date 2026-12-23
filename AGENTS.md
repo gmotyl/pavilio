@@ -83,6 +83,17 @@ Supported agents (Claude Code, opencode, Codex), their config locations and setu
 
 **To override:** Add project-specific row below the default rules.
 
+## Running tests
+
+In every repository, heavy runs take turns in one machine-wide test queue, so that parallel sessions do not make each other's tests time out.
+
+- **Heavy run** (a whole suite or end-to-end tests): `pavilio-test-queue <command>`, e.g. `pavilio-test-queue npm test`. `<command>` is a program with its arguments; shell syntax (`cd x && …`, `FOO=1 …`) needs `pavilio-test-queue sh -c '…'`, or the part after `&&` runs outside the queue. Not on PATH → call this workspace's `scripts/pavilio-test-queue` by its full path.
+- **Run it in the background** if you can. The wait has no limit, so a waiting run is not stuck: don't kill or restart it.
+- **Named test files** run directly, without the queue.
+- **Watch mode** never goes through the queue; it would hold it until the run limit.
+- **Exit code 124 with a "run limit" line** is the time limit (20 minutes, `PAVILIO_TEST_TIMEOUT=<minutes>` changes it), not a failing test.
+- **Run it outside a sandbox that hides other processes**, such as Codex's `workspace-write`: in there it cannot see the queue and does not wait.
+
 ## Domain Context & Decisions
 
 Two kinds of documents anchor non-trivial design and scope decisions:
