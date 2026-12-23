@@ -1,6 +1,6 @@
 /**
  * Behind `pnpm test`, `test:slow` and `test:all`: runs vitest, in the machine-wide
- * test queue unless the caller named test files.
+ * test queue unless the caller named test files or asked for watch mode.
  *
  *   node scripts/run-tests.mjs [the script's own vitest arguments] -- [the caller's]
  *

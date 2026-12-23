@@ -1,8 +1,9 @@
 /**
  * Which of pavilio's test runs are heavy, and so wait in the machine-wide queue.
  *
- * Only a run that clearly names test files is not heavy. A wrong "heavy" costs a
- * wait; a wrong "not heavy" runs most of the suite beside somebody else's.
+ * Only watch mode, which would hold the queue while idle, and a run that clearly
+ * names test files are not heavy. A wrong "heavy" costs a wait; a wrong "not
+ * heavy" runs most of the suite beside somebody else's.
  */
 
 import { statSync } from "node:fs";
@@ -30,6 +31,12 @@ export function vitestArgs(args, cwd) {
   });
 }
 
+/** Whether `vitest run` watches with these arguments, going by its own CLI parser. */
+function watches(args) {
+  const on = args.some((arg, i) => /^(-w|--watch)(=true)?$/.test(arg) && args[i + 1] !== "false");
+  return on && !args.includes("--no-watch");
+}
+
 /**
  * Whether a run with these arguments (the caller's, without the script's own) is heavy.
  *
@@ -38,15 +45,17 @@ export function vitestArgs(args, cwd) {
  * @returns {boolean}
  */
 export function isHeavy(args, cwd) {
+  const passed = vitestArgs(args, cwd);
+  if (watches(passed)) return false;
   let namesFiles = false;
   let option; // the option just before, when it may take the next argument as its value
-  for (const arg of vitestArgs(args, cwd)) {
+  for (const arg of passed) {
     if (arg.startsWith("-")) {
       option = arg.includes("=") ? undefined : arg;
       continue;
     }
     // Even after an option: it may be one without a value, and then this is a filter.
-    if (arg === "" || stat(arg, cwd)?.isDirectory()) return true;
+    if (stat(arg, cwd)?.isDirectory()) return true;
     if (option === undefined || (option !== "--exclude" && isTestFile(arg, cwd))) namesFiles = true;
     option = undefined;
   }

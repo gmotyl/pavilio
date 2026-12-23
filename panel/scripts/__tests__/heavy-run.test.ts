@@ -45,6 +45,23 @@ describe("heavy runs", () => {
     // An existing file, but not one that names tests to run.
     [["--config", "vitest.config.ts"], true],
     [["--exclude", "src/a.test.ts"], true],
+    // An existing file would have been a filter; a missing one is the option's value.
+    [["-t", "missing.test.ts"], true],
+    // Watch mode never holds the queue.
+    [["--watch"], false],
+    [["-w"], false],
+    [["--watch=true"], false],
+    [["--watch", "a.test"], false],
+    [["-w", "src"], false],
+    [["--run", "--watch"], false],
+    [["--", "--watch"], false],
+    // Not watch mode for vitest.
+    [["--watch=false"], true],
+    [["--watch", "false"], true],
+    [["--no-watch"], true],
+    [["--watch", "--no-watch"], true],
+    [["--run"], true],
+    [["--watch=false", "src/a.test.ts"], false],
     // An empty filter matches every file.
     [[""], true],
   ])("decides heavy or named files: %j -> %s", (args, heavy) => {
