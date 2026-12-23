@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -892,19 +893,93 @@ describe("pavilio-test-queue", () => {
     expect(isAlive(Number(run.out()))).toBe(false);
   });
 
+  /** A directory with a `node` that is a shell script. */
+  function nodeDir(path: string, script: string): string {
+    const bin = join(root, path);
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "node"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return bin;
+  }
+
+  /** A node too old for the queue: it knows its version and fails at everything else. */
+  const oldNode = () => nodeDir("old", `[ "$1" = -v ] && echo v14.21.3`);
+
+  /** This suite's node under another path; `ranQueue` tells whether the queue ran on it. */
+  function realNode(path: string) {
+    const log = join(root, `${path.replaceAll("/", "-")}.log`);
+    const bin = nodeDir(path, `echo "$@" >> '${log}'\nexec '${process.execPath}' "$@"`);
+    return { dir: bin, ranQueue: () => existsSync(log) && readFileSync(log, "utf8").includes("test-queue.mjs") };
+  }
+
+  /**
+   * The command in a workspace of its own, on a PATH with only `dirs` and what the
+   * script needs: no node, version manager or pin of this machine can be found.
+   */
+  function isolated(command: string[], dirs: string[], env: NodeJS.ProcessEnv = {}): Call {
+    const scripts = join(root, "workspace/scripts");
+    mkdirSync(scripts, { recursive: true });
+    for (const name of ["pavilio-test-queue", "pm"]) copyFileSync(join(dirname(SCRIPT), name), join(scripts, name));
+    symlinkSync(resolve(TEST_DIR, "../.."), join(root, "workspace/panel"));
+    const tools = join(root, "tools");
+    mkdirSync(tools);
+    symlinkSync("/usr/bin/dirname", join(tools, "dirname"));
+    return call("/bin/bash", [join(scripts, "pavilio-test-queue"), ...command], {
+      env: {
+        PATH: [...dirs, tools].join(":"),
+        HOME: root,
+        NVM_DIR: undefined,
+        PNPM_HOME: undefined,
+        PAVILIO_NODE_BIN: undefined,
+        ...env,
+      },
+    });
+  }
+
+  it("runs on a newer node when the caller's is too old", async () => {
+    const newer = realNode("newer");
+    const run = isolated(["node", "-v"], [oldNode(), newer.dir]);
+    expect(await run.code).toBe(0);
+    expect(run.err()).toBe("");
+    // The command still gets the caller's.
+    expect(run.out()).toBe("v14.21.3\n");
+    expect(newer.ranQueue()).toBe(true);
+  });
+
+  it("asks the version managers when every node on PATH is too old", async () => {
+    const managed = realNode(".nvm/versions/node/v24.0.0/bin");
+    const run = isolated(["node", "-v"], [oldNode()]);
+    expect(await run.code).toBe(0);
+    expect(run.err()).toBe("");
+    expect(run.out()).toBe("v14.21.3\n");
+    expect(managed.ranQueue()).toBe(true);
+  });
+
+  it("prefers the pinned node over others on PATH", async () => {
+    const pinned = realNode("pinned");
+    const dirs = [oldNode(), realNode("newer").dir, pinned.dir];
+    const run = isolated(["node", "-v"], dirs, { PAVILIO_NODE_BIN: pinned.dir });
+    expect(await run.code).toBe(0);
+    expect(run.out()).toBe("v14.21.3\n");
+    expect(pinned.ranQueue()).toBe(true);
+  });
+
+  it("says so when there is no node it can run on", async () => {
+    const run = isolated(["node", "-v"], [oldNode()]);
+    expect(await run.code).toBe(1);
+    expect(run.err()).toBe("pavilio-test-queue: needs Node 22 or newer\n");
+    expect(run.out()).toBe("");
+    expect(queueFiles()).toEqual([]);
+  });
+
   it("keeps the caller's PATH and directory", async () => {
-    // The pinned node is the first thing scripts/pm puts on PATH.
-    const pinned = join(root, "pinned");
-    mkdirSync(pinned);
-    const used = join(root, "used");
-    writeFileSync(join(pinned, "node"), `#!/bin/sh\n: > '${used}'\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+    const { dir: pinned, ranQueue } = realNode("pinned");
     const options = { cwd: root, env: { PAVILIO_NODE_BIN: pinned } };
     const show = sh("pwd; env");
     const direct = call(show[0], show.slice(1), options);
     expect(await direct.code).toBe(0);
     const run = queued(show, options);
     expect(await run.code).toBe(0);
-    expect(existsSync(used)).toBe(true);
+    expect(ranQueue()).toBe(true);
     // `_` and SHLVL are the shells' own.
     const lines = (text: string) => text.split("\n").filter((line) => !/^(_|SHLVL)=/.test(line)).sort();
     const added = lines(run.out()).filter((line) => !/^VITEST_MAX_WORKERS=/.test(line));

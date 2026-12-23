@@ -6,9 +6,10 @@
 # Works from any directory and through symlinks. The implementation, with the
 # environment variables it reads, is panel/scripts/test-queue.mjs.
 #
-# scripts/pm may have to change PATH and load a version manager to find node. It
-# does that in a subshell: the command has to see the caller's environment, or
-# tests in other repositories would run on this workspace's node.
+# The queue needs a newer node than the command may want, so it looks for its own.
+# That changes PATH and may load a version manager, so it happens in a subshell:
+# the command has to see the caller's environment, or tests in other repositories
+# would run on the wrong node.
 #
 # Has to run in bash 3.2, which macOS ships; its readlink may lack -f.
 set -u
@@ -23,14 +24,31 @@ while [ -L "$self" ]; do
 done
 script_dir="$(cd "$(dirname "$self")" >/dev/null 2>&1 && pwd -P)"
 
-# pm_resolve also fails when only pnpm is missing, which does not matter here, so
-# the test is whether there is a node.
-node_bin="$(
+# Print the first node that is new enough: the pinned one, then those on PATH,
+# then what the version managers have. Not pm_resolve, which takes any version.
+# shellcheck disable=SC2030,SC2031,SC2123
+find_node() {
   # shellcheck source=scripts/pm
-  . "$script_dir/pm" || exit
-  pm_resolve >/dev/null 2>&1
-  type -P node || pm_not_found
-)"
+  . "$script_dir/pm" || return
+  set +u # for the version managers' own code
+  local pin probe node version
+  # On an empty PATH, because the probe leaves a pin that is already on PATH in its place.
+  pin="$(PATH=""; pm_probe_pinned; printf '%s' "$PATH")"
+  PATH="$pin$PATH"
+  for probe in : pm_probe_pnpm_home pm_probe_nvm pm_probe_fnm pm_probe_volta pm_probe_newest_nvm_version; do
+    "$probe" >/dev/null 2>&1
+    while IFS= read -r node; do
+      version="$("$node" -v 2>/dev/null </dev/null)"
+      version="${version#v}"
+      if [ "${version%%.*}" -ge 22 ] 2>/dev/null; then
+        printf '%s\n' "$node"
+        return
+      fi
+    done < <(type -aP node)
+  done
+  echo "pavilio-test-queue: needs Node 22 or newer" >&2
+}
+node_bin="$(find_node)"
 [ -n "$node_bin" ] || exit 1
 
 exec "$node_bin" "$script_dir/../panel/scripts/test-queue.mjs" "$@"
