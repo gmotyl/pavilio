@@ -949,10 +949,17 @@ describe("pavilio-test-queue", () => {
   });
 
   it("ends a nested run whose launcher alone gets the signal", async () => {
-    const run = queued(counter(0), { env: { PAVILIO_TEST_QUEUE_HELD: "1" } });
+    // The command has to get it too, or nobody would stop the command's own child.
+    const command = [process.execPath, "-e", `
+      const child = require("child_process").spawn("sleep", ["300"]);
+      child.on("exit", () => { console.log("cleaned up"); process.exit(0); });
+      process.on("SIGINT", () => { console.log("got it"); child.kill(); });
+      console.log(child.pid);`];
+    const run = queued(command, { env: { PAVILIO_TEST_QUEUE_HELD: "1" } });
     await printed(run, "\n");
     run.child.kill("SIGINT");
     expect(await run.code).toBe(130);
+    expect(run.out()).toContain("got it\ncleaned up\n");
     expect(isAlive(Number.parseInt(run.out()))).toBe(false);
   });
 

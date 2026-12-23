@@ -19,6 +19,8 @@ const DEFAULT_LIMIT_MINUTES = 20;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** How long a run gets to end by itself before SIGKILL. */
 const KILL_AFTER_MS = 10_000;
+/** See `nested` in runCommand. Late, but with time left to clean up before SIGKILL. */
+const NESTED_SIGNAL_DELAY_MS = 8_000;
 /** How long to wait for a killed group. Where nothing reaps orphans it never goes away. */
 const GIVE_UP_AFTER_MS = 2_000;
 const TIMED_OUT = 124;
@@ -142,6 +144,7 @@ function runCommand(command, args, { pin = [], env, cwd, signals, nested = false
     }
 
     let stopCode; // set once the run is being stopped; wins over the command's own code
+    let lateSignal;
     let killTimer;
     let killedAt;
     const target = nested ? child.pid : -child.pid;
@@ -156,10 +159,12 @@ function runCommand(command, args, { pin = [], env, cwd, signals, nested = false
     };
     const stop = (signal, code) => {
       stopCode ??= code;
-      // The outer call signals its whole group, the command of a nested one included,
-      // and a second Ctrl-C makes a test runner skip its cleanup. A command that got
-      // no signal, because only the nested launcher did, ends with the SIGKILL below.
-      if (!nested) send(signal);
+      // Usually the outer call has signalled its whole group, the command of a nested
+      // one included, and a second Ctrl-C makes a test runner skip its cleanup. So
+      // pass the signal on only when the command had time to end and did not: then
+      // perhaps nobody but the nested launcher got it.
+      if (nested) lateSignal ??= setTimeout(() => send(signal), NESTED_SIGNAL_DELAY_MS);
+      else send(signal);
       killTimer ??= setTimeout(() => {
         killedAt = Date.now();
         send("SIGKILL");
@@ -178,6 +183,7 @@ function runCommand(command, args, { pin = [], env, cwd, signals, nested = false
 
     child.once("exit", async (code, signal) => {
       clearTimeout(limitTimer);
+      clearTimeout(lateSignal);
       // A stopped run is over when its workers are gone too, not just the leader.
       while (stopCode !== undefined && send(0)) {
         if (killedAt !== undefined && Date.now() - killedAt > GIVE_UP_AFTER_MS) break;
