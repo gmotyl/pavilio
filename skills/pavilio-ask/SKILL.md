@@ -49,3 +49,5 @@ The panel's answer pane renders the turn's **last message** as markdown, and mar
 
 - Does not decide *whether* a skill should ask — that stays with the calling skill.
 - Does not cover the `AskUserQuestion` tool; when a harness offers it, its own UI renders the options.
+
+<!-- docs-only CI probe, never merged -->
