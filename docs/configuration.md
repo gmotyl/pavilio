@@ -44,7 +44,7 @@ In a Quick Start clone (clone mode) that ignore stays in force: the workspace *i
 
 ## Test queue
 
-`pavilio-test-queue <command>` runs a heavy test command when no other one runs on the machine, whatever the project or account. In pavilio, `pnpm test`, `pnpm test:slow` and `pnpm test:all` use it unless you name test files. Environment variables change how it runs:
+`pavilio-test-queue <command>` runs a heavy test command when no other one runs on the machine, whatever the project or account. In pavilio, `pnpm test`, `pnpm test:slow` and `pnpm test:all` use it unless you name test files or pass `--watch`. Environment variables change how it runs:
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -58,6 +58,7 @@ Known limits:
 
 - **macOS:** the core share reaches vitest only, through `VITEST_MAX_WORKERS` (a value you set yourself wins). Other test runners may use every core.
 - **Sandboxes:** a command inside a sandbox with its own process namespace, such as Codex's `workspace-write` sandbox, cannot see the queue and does not wait. Run it outside the sandbox.
+- **Own process groups:** a process that the command starts in a process group of its own is not stopped at the run limit.
 
 ## Local speech servers
 
