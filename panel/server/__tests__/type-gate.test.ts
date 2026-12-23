@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -24,12 +25,19 @@ interface Job {
   if?: string;
   needs?: string | string[];
   strategy?: { matrix?: unknown; "fail-fast"?: boolean };
-  steps: { name?: string; if?: string; run?: string }[];
+  steps: { name?: string; if?: string; run?: string; env?: Record<string, string> }[];
 }
 
 function ciJobs(): Record<string, Job> {
   const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/test.yml"), "utf8");
   return (parseYaml(workflow) as { jobs: Record<string, Job> }).jobs;
+}
+
+/** The CI step whose script contains `text`. */
+function stepRunning(job: Job, text: string) {
+  const found = job.steps.filter((step) => step.run?.includes(text));
+  expect(found).toHaveLength(1);
+  return found[0];
 }
 
 describe("type gate", () => {
@@ -87,6 +95,58 @@ describe("type gate", () => {
     expect(tests.needs).toBe("changes");
     expect(tests.strategy?.matrix).toBe("${{ fromJSON(needs.changes.outputs.matrix) }}");
     expect(tests.strategy?.["fail-fast"]).toBe(false);
+  });
+
+  const GREEN = {
+    GUARD: "success",
+    CHANGES: "success",
+    STATIC: "success",
+    TESTS: "success",
+    DOCS_ONLY: "false",
+  };
+  it.each([
+    { name: "all success", env: {}, green: true },
+    { name: "docs-only, static skipped", env: { STATIC: "skipped", DOCS_ONLY: "true" }, green: true },
+    { name: "static skipped, not docs-only", env: { STATIC: "skipped" }, green: false },
+    ...["GUARD", "CHANGES", "STATIC", "TESTS"].flatMap((job) =>
+      ["failure", "cancelled"].map((result) => ({
+        name: `${job} ${result}`,
+        env: { [job]: result },
+        green: false,
+      })),
+    ),
+  ])("CI unit job's verdict: $name", ({ env, green }) => {
+    const { steps } = ciJobs().unit;
+    expect(steps).toHaveLength(1);
+    const { status } = spawnSync("bash", ["-e", "-c", steps[0].run ?? ""], {
+      env: { PATH: process.env.PATH, ...GREEN, ...env },
+    });
+    // A number: a script killed by a signal or never started has no verdict.
+    expect(status).toEqual(expect.any(Number));
+    expect(status === 0).toBe(green);
+  });
+
+  it("CI unit job reads each result from the job of that name", () => {
+    expect(ciJobs().unit.steps[0].env).toEqual({
+      GUARD: "${{ needs.guard.result }}",
+      CHANGES: "${{ needs.changes.result }}",
+      STATIC: "${{ needs.static.result }}",
+      TESTS: "${{ needs.tests.result }}",
+      DOCS_ONLY: "${{ needs.changes.outputs.docs_only }}",
+    });
+  });
+
+  it("CI changes job lists both sides of a rename", () => {
+    const step = stepRunning(ciJobs().changes, "lane.mjs");
+    expect(step.run).toMatch(/^\s*git diff --name-only --no-renames /m);
+  });
+
+  it("CI tests job runs its matrix entry, and the push icon suite only for node", () => {
+    const { tests } = ciJobs();
+    const run = stepRunning(tests, '--project "$PROJECT"');
+    expect(run.run).toContain('${SHARD:+"--shard=$SHARD"}');
+    expect(run.env).toEqual({ PROJECT: "${{ matrix.project }}", SHARD: "${{ matrix.shard }}" });
+    expect(stepRunning(tests, "markIcon.runtime").if).toBe("matrix.project == 'node'");
   });
 
   it("root lint delegates to the panel", () => {

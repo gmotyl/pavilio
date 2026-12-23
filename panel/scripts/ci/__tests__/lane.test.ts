@@ -36,6 +36,8 @@ describe("decideLane", () => {
     [["panel/src/a.ts"]],
     [[".github/workflows/test.yml"]],
     [["skills-extra/a.txt"]],
+    [["docs-site/x.ts"]],
+    [["notes-md"]],
     [["README.mdx"]],
     [["README.md", "panel/src/App.tsx"]],
   ])("a path outside the allowlist gives the full lane: %j", (paths) => {
