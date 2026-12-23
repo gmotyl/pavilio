@@ -1,12 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 
 /**
  * The type gate: `pnpm lint` typechecks both the client (tsconfig.json) and the
  * server (tsconfig.node.json) configs, runs in pre-push ahead of knip and the
  * slow project, and is no longer part of `vite build`. The fast run (`pnpm test`)
- * is not a push gate: CI's `unit` job runs it, after typecheck and knip.
+ * is not a push gate: CI runs it in the `tests` job, beside the `static` job (lint,
+ * knip, build), and the required `unit` check waits for both.
  */
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -16,6 +18,18 @@ function scripts(manifest: string): Record<string, string> {
       scripts?: Record<string, string>;
     }
   ).scripts ?? {};
+}
+
+interface Job {
+  if?: string;
+  needs?: string | string[];
+  strategy?: { matrix?: unknown; "fail-fast"?: boolean };
+  steps: { name?: string; if?: string; run?: string }[];
+}
+
+function ciJobs(): Record<string, Job> {
+  const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/test.yml"), "utf8");
+  return (parseYaml(workflow) as { jobs: Record<string, Job> }).jobs;
 }
 
 describe("type gate", () => {
@@ -48,14 +62,31 @@ describe("type gate", () => {
     expect(hook).not.toMatch(/\bpnpm test(?!:)/);
   });
 
-  it("CI unit job runs typecheck, then knip, then the unit tests", () => {
-    const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/test.yml"), "utf8");
-    const lint = workflow.search(/^\s*run: pnpm lint\s*$/m);
-    const knip = workflow.search(/^\s*run: pnpm knip\s*$/m);
-    const test = workflow.search(/^\s*run: pnpm test\s*$/m);
-    expect(lint).toBeGreaterThanOrEqual(0);
-    expect(knip).toBeGreaterThan(lint);
-    expect(test).toBeGreaterThan(knip);
+  it("CI static job runs lint, knip and build", () => {
+    const { static: job } = ciJobs();
+    expect(job).toBeDefined();
+    const runs = job.steps.map((step) => step.run);
+    expect(job.steps.find((step) => step.name === "Lint")?.run).toBe("pnpm lint");
+    expect(runs).toContain("pnpm knip");
+    expect(runs).toContain("pnpm build");
+    // Only a docs-only run may skip it.
+    expect(job.needs).toBe("changes");
+    expect(job.if).toBe("needs.changes.outputs.docs_only != 'true'");
+  });
+
+  it("CI unit job waits for every other job and always runs", () => {
+    const { unit, ...others } = ciJobs();
+    expect(Object.keys(others).sort()).toEqual(["changes", "guard", "static", "tests"]);
+    expect([unit.needs].flat().sort()).toEqual(Object.keys(others).sort());
+    expect(unit.if).toBe("always()");
+  });
+
+  it("CI tests job takes its matrix from the changes job and does not fail fast", () => {
+    const { tests } = ciJobs();
+    expect(tests).toBeDefined();
+    expect(tests.needs).toBe("changes");
+    expect(tests.strategy?.matrix).toBe("${{ fromJSON(needs.changes.outputs.matrix) }}");
+    expect(tests.strategy?.["fail-fast"]).toBe(false);
   });
 
   it("root lint delegates to the panel", () => {
