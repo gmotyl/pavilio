@@ -26,8 +26,17 @@ let repo: string;
 let base: string;
 
 function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  // No inherited git location, and no user config: core.quotePath has to be git's default.
-  return { ...gitSafeEnv(), HOME: sandbox, XDG_CONFIG_HOME: sandbox, GIT_CONFIG_NOSYSTEM: "1", ...extra };
+  // No inherited git location, and none of the caller's config: core.quotePath has to be
+  // git's default, and commit.gpgSign would make the fixture commits ask for a key.
+  return {
+    ...gitSafeEnv(),
+    HOME: sandbox,
+    XDG_CONFIG_HOME: sandbox,
+    GIT_CONFIG_GLOBAL: join(sandbox, "gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_COUNT: "0",
+    ...extra,
+  };
 }
 
 function git(...args: string[]): string {
