@@ -334,7 +334,12 @@ describe("writes while a PATCH is on its way", () => {
   /** Holds every PATCH until told how it ends; an unanswered one ends with its abort. */
   function heldServer() {
     const serverDoc: Record<string, unknown> = { version: 1 };
-    const sent: { body: Record<string, unknown>; apply: () => void; end: (how: End) => Promise<void> }[] = [];
+    const sent: {
+      body: Record<string, unknown>;
+      signal?: AbortSignal | null;
+      apply: () => void;
+      end: (how: End) => Promise<void>;
+    }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
@@ -345,6 +350,7 @@ describe("writes while a PATCH is on its way", () => {
           const apply = () => void Object.assign(serverDoc, body);
           sent.push({
             body,
+            signal: init?.signal,
             apply,
             end: (how) => {
               if (how === "accept") {
@@ -374,8 +380,9 @@ describe("writes while a PATCH is on its way", () => {
   });
   afterEach(() => {
     __resetPreferenceStoreForTests();
-    expect(vi.getTimerCount()).toBe(0); // also with a PATCH still on its way
+    const timersLeft = vi.getTimerCount();
     vi.useRealTimers();
+    expect(timersLeft).toBe(0); // also with a PATCH still on its way
   });
 
   it("wait for its end and then go out merged, with their latest values", async () => {
@@ -397,8 +404,10 @@ describe("writes while a PATCH is on its way", () => {
     writePreference(portableWidth, 300);
     await flushed();
     writePreference(portableWidth, 400);
+    await tick(PREFERENCE_PATCH_DEBOUNCE_MS / 2);
     await sent[0].end("accept");
-    await tick(PREFERENCE_PATCH_DEBOUNCE_MS - 1);
+    // Neither at the answer nor a full window after it.
+    await tick(PREFERENCE_PATCH_DEBOUNCE_MS / 2 - 1);
     expect(sent).toHaveLength(1);
     await tick(1);
     expect(sent).toHaveLength(2);
@@ -458,9 +467,11 @@ describe("writes while a PATCH is on its way", () => {
     writePreference(portableWidth, 300);
     await flushed();
     __resetPreferenceStoreForTests();
+    expect(sent[0].signal?.aborted).toBe(true);
     writePreference(portableFlag, false);
     await flushed();
-    await sent[0].end("fail");
+    expect(sent[1].body).toEqual({ "test.flag": false });
+    expect(console.warn).not.toHaveBeenCalled();
     writePreference(portableWidth, 400);
     await flushed();
     expect(sent).toHaveLength(2); // the new one is still on its way

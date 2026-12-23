@@ -57,8 +57,10 @@ export function preferencesReadOnly(): boolean {
  * A fixed ceiling, not a resetting debounce: the timer starts at the first
  * write of a burst and later writes join it rather than pushing it back. So a
  * sustained drag lands one PATCH per window instead of nothing at all until the
- * pointer stops, and a tab closed shortly after a click never had to wait
- * longer than this. The server debounces the *file* write again on top of it.
+ * pointer stops. A write waits longer than this only while an earlier PATCH is
+ * on its way: it leaves when that one ends, at the latest after
+ * `PATCH_TIMEOUT_MS`, and is lost if the tab is closed before. The server
+ * debounces the *file* write again on top of it.
  */
 export const PREFERENCE_PATCH_DEBOUNCE_MS = 200;
 
@@ -122,9 +124,15 @@ let patchTimer: ReturnType<typeof setTimeout> | null = null;
  * The PATCH on its way; `ended` resolves once it was answered or has failed. Never more than one, or
  * the server could apply an older value last. What is written meanwhile waits in `pendingKeys`.
  */
-let runningPatch: { ended: Promise<void>; limit: ReturnType<typeof setTimeout> } | null = null;
+let runningPatch: {
+  ended: Promise<void>;
+  limit: ReturnType<typeof setTimeout>;
+  abort: AbortController;
+} | null = null;
 /** A flush came due while a PATCH was on its way; it runs when that one ends. */
 let flushIsDue = false;
+/** The abort reason of the test reset, which is no failure to report. */
+const STORE_RESET = "store reset";
 let channelUnsubscribe: (() => void) | null = null;
 
 /**
@@ -490,7 +498,7 @@ async function sendPatch(body: Record<string, unknown>, signal: AbortSignal): Pr
     if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept pending`);
     return refused;
   } catch (err) {
-    console.warn("[preferences] patch failed; keeping the local value:", err);
+    if (signal.reason !== STORE_RESET) console.warn("[preferences] patch failed; keeping the local value:", err);
     return keys;
   }
 }
@@ -544,7 +552,7 @@ function flushPatch(): void {
     }
     if (flushIsDue) flushPatch();
   });
-  const patch = { ended, limit };
+  const patch = { ended, limit, abort };
   runningPatch = patch;
 }
 
@@ -686,9 +694,11 @@ export function __resetPreferenceStoreForTests(): void {
   refreshGeneration += 1;
   if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
-  if (runningPatch) clearTimeout(runningPatch.limit);
+  // Detached first, so that its end changes nothing here.
+  const patch = runningPatch;
   runningPatch = null;
-  flushIsDue = false;
+  clearTimeout(patch?.limit);
+  patch?.abort.abort(STORE_RESET);
   channelUnsubscribe?.();
   channelUnsubscribe = null;
 }
