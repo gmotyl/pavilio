@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   statSync,
@@ -50,6 +51,7 @@ const RUN_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-run.mjs")).hr
 const SCRIPT = resolve(TEST_DIR, "../../../scripts/pavilio-test-queue");
 const MINUTE = 60_000;
 const LINUX = process.platform === "linux";
+const PID_NAMESPACE = LINUX ? readlinkSync("/proc/self/ns/pid") : undefined;
 
 type Place = ReturnType<typeof enterQueue>;
 interface Waiting {
@@ -155,7 +157,7 @@ async function lookOnce(): Promise<"starts" | Waiting> {
 const WAITS = { position: expect.any(Number) };
 
 function ticket(pid: number, start: string | null = processStart(pid)) {
-  return { user: "someone", cwd: "/work/theirs", pid, start };
+  return { user: "someone", cwd: "/work/theirs", pid, start, pidNamespace: PID_NAMESPACE };
 }
 
 function marker(pid: number, fields: object = {}) {
@@ -1114,6 +1116,24 @@ describe("queue directory", () => {
     const own = enter();
     own.leave();
     expect(readdirSync(dir)).toEqual(["2-2.run"]);
+  });
+
+  it("leaves files of other process namespaces alone", async () => {
+    // A sandbox or container that shares the directory cannot see the processes
+    // outside, so to its calls all of them look dead.
+    const pid = await deadPid();
+    const seenFromOutside = { ...marker(pid), start: "1", pidNamespace: "pid:[1]" };
+    put("1-2.ticket", seenFromOutside);
+    put("1-2.run", seenFromOutside);
+    const place = enter();
+    await place.waitForTurn();
+    const own = readdirSync(dir).filter((file) => !file.startsWith("1-2."));
+    expect(own).toHaveLength(2);
+    for (const file of own) {
+      expect(JSON.parse(readFileSync(join(dir, file), "utf8")).pidNamespace).toBe(PID_NAMESPACE);
+    }
+    place.leave();
+    expect(readdirSync(dir).sort()).toEqual(["1-2.run", "1-2.ticket"]);
   });
 
   it("removes its own files when it finishes", async () => {

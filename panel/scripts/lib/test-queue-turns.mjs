@@ -4,7 +4,7 @@
  * The queue is a directory shared by every account on the machine. A call puts a
  * ticket there, and a marker while it runs its tests:
  *
- *   <time>-<pid>.ticket   { user, cwd, pid, start }
+ *   <time>-<pid>.ticket   { user, cwd, pid, start, pidNamespace }
  *   <time>-<pid>.run      the same, plus { group, startedAt, limitMs }
  *
  * There is no lock file and no service. A call creates its marker first and lists
@@ -25,6 +25,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -107,6 +108,15 @@ function inspect(pid) {
 /** Tells a process from a later one with the same pid. Null when it cannot be read. */
 export function processStart(pid) {
   return inspect(pid)?.start ?? null;
+}
+
+/** Which processes this one can see, where the system has a name for it (Linux). */
+function pidNamespace() {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether `target` (a pid, or a negated process group id) exists. */
@@ -219,7 +229,14 @@ function userName() {
  */
 export function enterQueue(dir, { cwd, limitMs }) {
   prepareDirectory(dir);
-  const self = { user: userName(), cwd, pid: process.pid, start: processStart(process.pid) };
+  const namespace = pidNamespace();
+  const self = {
+    user: userName(),
+    cwd,
+    pid: process.pid,
+    start: processStart(process.pid),
+    pidNamespace: namespace,
+  };
   let time = Date.now();
   // Two calls from one process in the same millisecond.
   while (existsSync(join(dir, `${time}-${process.pid}.ticket`))) time += 1;
@@ -288,7 +305,10 @@ export function enterQueue(dir, { cwd, limitMs }) {
       const uid = process.geteuid();
       try {
         for (const file of readQueue(dir)) {
-          if (!file.live && file.uid === uid) rmSync(file.path, { force: true });
+          // To a call in a sandbox or container, every process outside looks dead.
+          // A file without content was judged by its age alone.
+          const judged = !file.data || file.data.pidNamespace === namespace;
+          if (!file.live && judged && file.uid === uid) rmSync(file.path, { force: true });
         }
       } catch {
         // Housekeeping only: dead files are skipped anyway, and a failure here
