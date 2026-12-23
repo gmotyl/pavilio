@@ -47,6 +47,9 @@ describe("heavy runs", () => {
     [["--exclude", "src/a.test.ts"], true],
     // An existing file would have been a filter; a missing one is the option's value.
     [["-t", "missing.test.ts"], true],
+    // Longer than a file name can be, which the file system reports as an error.
+    [["-t", "x".repeat(300)], true],
+    [["-t", `${"x".repeat(300)}.test.ts`, "src/a.test.ts"], false],
     // Watch mode never holds the queue.
     [["--watch"], false],
     [["-w"], false],

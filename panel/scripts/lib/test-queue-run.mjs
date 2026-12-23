@@ -21,8 +21,6 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const KILL_AFTER_MS = 10_000;
 /** How long to wait for a killed group. Where nothing reaps orphans it never goes away. */
 const GIVE_UP_AFTER_MS = 2_000;
-/** See `nested` in runCommand. */
-const NESTED_SIGNAL_DELAY_MS = 1_000;
 const TIMED_OUT = 124;
 
 /** The number in a variable, or undefined (with a warning) when it is not a usable one. */
@@ -158,14 +156,10 @@ function runCommand(command, args, { pin = [], env, cwd, signals, nested = false
     };
     const stop = (signal, code) => {
       stopCode ??= code;
-      if (nested) {
-        // Usually the outer call has signalled its whole group, the command included,
-        // and a second Ctrl-C makes a test runner skip its cleanup. So pass the
-        // signal on only when the command does not seem to have got it.
-        setTimeout(() => child.exitCode ?? child.signalCode ?? send(signal), NESTED_SIGNAL_DELAY_MS).unref();
-      } else {
-        send(signal);
-      }
+      // The outer call signals its whole group, the command of a nested one included,
+      // and a second Ctrl-C makes a test runner skip its cleanup. A command that got
+      // no signal, because only the nested launcher did, ends with the SIGKILL below.
+      if (!nested) send(signal);
       killTimer ??= setTimeout(() => {
         killedAt = Date.now();
         send("SIGKILL");

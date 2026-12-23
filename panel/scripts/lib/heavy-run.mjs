@@ -11,7 +11,15 @@ import { resolve } from "node:path";
 
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
-const stat = (arg, cwd) => statSync(resolve(cwd, arg), { throwIfNoEntry: false });
+/** Undefined when nothing is there, or when the argument (a long `-t` pattern) cannot be a path. */
+function stat(arg, cwd) {
+  try {
+    return statSync(resolve(cwd, arg));
+  } catch {
+    return undefined;
+  }
+}
+
 const isTestFile = (arg, cwd) => TEST_FILE.test(arg) && stat(arg, cwd)?.isFile() === true;
 
 /**

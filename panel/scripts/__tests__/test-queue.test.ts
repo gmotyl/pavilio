@@ -904,16 +904,19 @@ describe("pavilio-test-queue", () => {
     expect(run.err()).toBe("");
   });
 
-  /** Counts the interrupts it gets, and ends a little after the first. */
-  const COUNTER = [process.execPath, "-e", `
+  /** Counts the interrupts it gets, and ends `cleanupMs` after the first. */
+  const counter = (cleanupMs: number) => [process.execPath, "-e", `
     let count = 0;
-    process.on("SIGINT", () => { count += 1; setTimeout(() => { console.log("got " + count); process.exit(0); }, 300); });
+    process.on("SIGINT", () => {
+      count += 1;
+      setTimeout(() => { console.log("got " + count); process.exit(0); }, ${cleanupMs});
+    });
     setInterval(() => {}, 1000);
     console.log(process.pid);`];
 
   it("stops a direct run on Ctrl-C", async () => {
-    for (const mode of DIRECT) {
-      const run = queued(COUNTER, { env: mode });
+    for (const mode of DIRECT.filter((env) => !env.PAVILIO_TEST_QUEUE_HELD)) {
+      const run = queued(counter(300), { env: mode });
       await printed(run, "\n");
       run.child.kill("SIGINT");
       expect(await run.code).toBe(130);
@@ -924,11 +927,19 @@ describe("pavilio-test-queue", () => {
 
   it("interrupts a nested run once", async () => {
     // Twice would make a test runner skip its cleanup.
-    const run = queued([SCRIPT, ...COUNTER]);
+    const run = queued([SCRIPT, ...counter(2500)]);
     await printed(run, "\n");
     run.child.kill("SIGINT");
     expect(await run.code).toBe(130);
     expect(run.out()).toContain("got 1\n");
+  });
+
+  it("ends a nested run whose launcher alone gets the signal", async () => {
+    const run = queued(counter(0), { env: { PAVILIO_TEST_QUEUE_HELD: "1" } });
+    await printed(run, "\n");
+    run.child.kill("SIGINT");
+    expect(await run.code).toBe(130);
+    expect(isAlive(Number.parseInt(run.out()))).toBe(false);
   });
 
   it("stops a nested run at the outer call's limit", async () => {
@@ -1039,6 +1050,17 @@ describe("pavilio-test-queue", () => {
     expect(await run.code).toBe(0);
     expect(run.err()).toBe("");
     expect(run.out()).toBe(`${root}\n`);
+  });
+
+  it("loads its own checkout whatever CDPATH says", async () => {
+    mkdirSync(join(root, "other/scripts"), { recursive: true });
+    const run = call("scripts/pavilio-test-queue", sh('echo "$CDPATH"'), {
+      cwd: resolve(dirname(SCRIPT), ".."),
+      env: { CDPATH: join(root, "other") },
+    });
+    expect(await run.code).toBe(0);
+    expect(run.err()).toBe("");
+    expect(run.out()).toBe(`${join(root, "other")}\n`);
   });
 
   it("passes arguments on as they are", async () => {

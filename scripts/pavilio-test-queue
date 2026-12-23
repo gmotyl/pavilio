@@ -22,7 +22,8 @@ while [ -L "$self" ]; do
     *) self="$(dirname "$self")/$target" ;;
   esac
 done
-script_dir="$(cd "$(dirname "$self")" >/dev/null 2>&1 && pwd -P)"
+# With a CDPATH, cd would look for a relative directory in other places first.
+script_dir="$(CDPATH='' cd -- "$(dirname "$self")" >/dev/null 2>&1 && pwd -P)"
 
 # Print the first node that is new enough: the pinned one, then those on PATH,
 # then what the version managers have. Not pm_resolve, which takes any version.
