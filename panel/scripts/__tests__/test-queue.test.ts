@@ -649,7 +649,7 @@ describe("result and signals", () => {
   });
 
   it("forwards Ctrl-C and leaves the queue", async () => {
-    for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+    for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129], ["SIGQUIT", 131]] as const) {
       // Node and not sh: a shell starts its background jobs deaf to SIGINT.
       const run = inTurn([process.execPath, "-e", `
         const child = require("child_process").spawn("sleep", ["300"]);

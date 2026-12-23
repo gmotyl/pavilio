@@ -107,7 +107,7 @@ const signalCode = (signal) => 128 + constants.signals[signal];
  */
 function catchSignals() {
   const caught = { first: undefined, handler: undefined, release: undefined };
-  const names = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const names = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
   const listener = (signal) => {
     caught.first ??= signal;
     caught.handler?.(signal);
