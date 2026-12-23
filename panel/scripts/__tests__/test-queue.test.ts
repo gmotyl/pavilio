@@ -29,11 +29,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * inherited queue variables would make the tests pass without testing anything.
  */
 
-// Lets a test act in the instant after a file appears in the queue or is looked
-// at, which no amount of real racing hits reliably. Everything else goes to the real fs.
+// Lets a test act in the instant after a file is created or appears in the queue
+// or is looked at, which no amount of real racing hits reliably. Everything else goes to the real fs.
 const hooks = vi.hoisted(() => ({
   afterRename: undefined as ((to: string) => void) | undefined,
   afterLstat: undefined as ((path: string) => void) | undefined,
+  afterCreate: undefined as ((path: string) => void) | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -46,7 +47,18 @@ vi.mock("node:fs", async (importOriginal) => {
     hooks.afterLstat?.(path);
     return info;
   }) as typeof actual.lstatSync;
-  return { ...actual, renameSync, lstatSync, default: { ...actual, renameSync, lstatSync } };
+  // Creating a file by either call.
+  const openSync = ((path: string, flags: string | number, ...rest: []) => {
+    const fd = actual.openSync(path, flags, ...rest);
+    if (flags === "wx") hooks.afterCreate?.(path);
+    return fd;
+  }) as typeof actual.openSync;
+  const writeFileSync: typeof actual.writeFileSync = (file, ...rest) => {
+    actual.writeFileSync(file, ...rest);
+    if (typeof file === "string") hooks.afterCreate?.(file);
+  };
+  const mocked = { ...actual, renameSync, lstatSync, openSync, writeFileSync };
+  return { ...mocked, default: mocked };
 });
 
 const { enterQueue, processStart, queueDir } = await import("../lib/test-queue-turns.mjs");
@@ -82,6 +94,7 @@ beforeEach(() => {
 afterEach(() => {
   hooks.afterRename = undefined;
   hooks.afterLstat = undefined;
+  hooks.afterCreate = undefined;
   vi.restoreAllMocks();
   for (const place of places.splice(0)) place.leave();
   for (const child of children.splice(0)) child.kill("SIGKILL");
@@ -1178,6 +1191,22 @@ describe("queue directory", () => {
     places.push(enterQueue(join(root, "link/queue/v1"), { cwd: "/", limitMs: MINUTE }));
     expect(statSync(join(root, "real/queue/v1")).mode & 0o7777).toBe(0o1777);
     expect(statSync(join(root, "real/queue")).mode & 0o7777).toBe(0o755);
+  });
+
+  it("does not touch the target of a link that replaces its new file", () => {
+    const target = join(root, "target");
+    writeFileSync(target, "private", { mode: 0o600 });
+    let swapped = false;
+    hooks.afterCreate = (path) => {
+      hooks.afterCreate = undefined;
+      rmSync(path);
+      symlinkSync(target, path);
+      swapped = true;
+    };
+    enter();
+    expect(swapped).toBe(true);
+    expect(statSync(target).mode & 0o7777).toBe(0o600);
+    expect(readFileSync(target, "utf8")).toBe("private");
   });
 
   it("removes only its own account's dead files", async () => {

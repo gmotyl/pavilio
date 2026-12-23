@@ -18,7 +18,6 @@
 import { spawnSync } from "node:child_process";
 import {
   accessSync,
-  chmodSync,
   closeSync,
   constants,
   existsSync,
@@ -249,8 +248,14 @@ function readQueue(dir) {
 function writeQueueFile(dir, id, kind, data) {
   const temporary = join(dir, `${id}.tmp`);
   rmSync(temporary, { force: true });
-  writeFileSync(temporary, JSON.stringify(data), { flag: "wx" });
-  chmodSync(temporary, 0o644); // whatever the umask: other accounts read it
+  // By descriptor only: the owner of the directory could put a link in this place.
+  const fd = openSync(temporary, "wx");
+  try {
+    writeFileSync(fd, JSON.stringify(data));
+    fchmodSync(fd, 0o644); // whatever the umask: other accounts read it
+  } finally {
+    closeSync(fd);
+  }
   renameSync(temporary, join(dir, `${id}.${kind}`));
 }
 
