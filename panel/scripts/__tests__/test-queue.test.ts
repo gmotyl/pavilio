@@ -29,16 +29,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * inherited queue variables would make the tests pass without testing anything.
  */
 
-// Lets one test act in the instant after a file appears in the queue, which no
-// amount of real racing hits reliably. Everything else goes to the real fs.
-const hooks = vi.hoisted(() => ({ afterRename: undefined as ((to: string) => void) | undefined }));
+// Lets a test act in the instant after a file appears in the queue or is looked
+// at, which no amount of real racing hits reliably. Everything else goes to the real fs.
+const hooks = vi.hoisted(() => ({
+  afterRename: undefined as ((to: string) => void) | undefined,
+  afterLstat: undefined as ((path: string) => void) | undefined,
+}));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const renameSync: typeof actual.renameSync = (from, to) => {
     actual.renameSync(from, to);
     hooks.afterRename?.(String(to));
   };
-  return { ...actual, renameSync, default: { ...actual, renameSync } };
+  const lstatSync = ((path: string) => {
+    const info = actual.lstatSync(path);
+    hooks.afterLstat?.(path);
+    return info;
+  }) as typeof actual.lstatSync;
+  return { ...actual, renameSync, lstatSync, default: { ...actual, renameSync, lstatSync } };
 });
 
 const { enterQueue, processStart, queueDir } = await import("../lib/test-queue-turns.mjs");
@@ -72,6 +80,7 @@ beforeEach(() => {
 
 afterEach(() => {
   hooks.afterRename = undefined;
+  hooks.afterLstat = undefined;
   vi.restoreAllMocks();
   for (const place of places.splice(0)) place.leave();
   for (const child of children.splice(0)) child.kill("SIGKILL");
@@ -485,13 +494,44 @@ describe("alive or dead", () => {
   });
 
   it.each(["1-2.ticket", "1-2.run"])("ignores an unreadable file after a minute (%s)", async (name) => {
-    for (const content of ["{ half a fi", "{}", "null"]) {
+    const valid = marker(process.pid);
+    const contents = [
+      "{ half a fi",
+      "{}",
+      "null",
+      { ...valid, user: undefined },
+      { ...valid, cwd: { toString: null } },
+      { ...valid, padding: "x".repeat(100_000) },
+    ];
+    for (const content of contents) {
       const path = put(name, content);
       age(path, 45_000);
       expect(await lookOnce()).toMatchObject({ ...WAITS, holder: null });
       age(path, 61_000);
       expect(await lookOnce()).toBe("starts");
     }
+  });
+
+  it.each(["link", "FIFO"])("does not read a queue file that turns into a %s", async (kind) => {
+    // Its content would count as a live ticket, the old file it replaces does not.
+    const live = join(root, "live");
+    writeFileSync(live, JSON.stringify(ticket(process.pid)));
+    const path = put("1-2.ticket", "{ half");
+    age(path, 61_000);
+    hooks.afterLstat = (seen) => {
+      if (seen !== path) return;
+      hooks.afterLstat = undefined;
+      rmSync(path);
+      if (kind === "link") {
+        symlinkSync(live, path);
+      } else {
+        expect(spawnSync("mkfifo", [path]).status).toBe(0);
+        // Without a writer, a reader that waits would hang this suite instead of failing.
+        start("sh", ["-c", 'exec cat "$0" > "$1"', live, path]);
+      }
+    };
+    expect(await lookOnce()).toBe("starts");
+    expect(hooks.afterLstat).toBeUndefined();
   });
 });
 
@@ -1093,6 +1133,28 @@ describe("queue directory", () => {
     chmodSync(dir, 0o700);
     enter();
     expect(statSync(dir).mode & 0o7777).toBe(0o1777);
+  });
+
+  it.each(["queue", "queue/v1"])("refuses a link in place of %s", (component) => {
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    const link = join(root, component);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(elsewhere, link);
+    // With a trailing slash the system would follow the link after all.
+    for (const path of [dir, `${dir}/`]) {
+      expect(() => enterQueue(path, { cwd: "/", limitMs: MINUTE })).toThrow(`${link} is not a real directory`);
+    }
+    expect(statSync(elsewhere).mode & 0o7777).toBe(0o700);
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  it("accepts a link further up, and leaves an existing parent's mode alone", () => {
+    mkdirSync(join(root, "real/queue"), { recursive: true, mode: 0o755 });
+    symlinkSync("real", join(root, "link"));
+    places.push(enterQueue(join(root, "link/queue/v1"), { cwd: "/", limitMs: MINUTE }));
+    expect(statSync(join(root, "real/queue/v1")).mode & 0o7777).toBe(0o1777);
+    expect(statSync(join(root, "real/queue")).mode & 0o7777).toBe(0o755);
   });
 
   it("removes only its own account's dead files", async () => {

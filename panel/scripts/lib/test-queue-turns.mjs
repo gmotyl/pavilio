@@ -19,26 +19,33 @@ import { spawnSync } from "node:child_process";
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   existsSync,
+  fchmodSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const CHECK_INTERVAL_MS = 1000;
 /** How long an unreadable file counts, and how far past its limit a marker does. */
 const GRACE_MS = 60_000;
 const SHARED_MODE = 0o1777;
+/** Far more than a queue file needs. The rest of a longer one is not read, which makes it invalid. */
+const MAX_FILE_BYTES = 64 * 1024;
 /** `.tmp` is a file still being written; it never counts, but a crash can leave one behind. */
 const FILE_NAME = /^(\d+)-(\d+)\.(ticket|run|tmp)$/;
 
@@ -60,7 +67,16 @@ export function queueDir(env, lockRoot = "/run/lock") {
   return join(shared ? lockRoot : "/tmp", "pavilio-test-queue/v1");
 }
 
-function createShared(path) {
+/**
+ * Create one level of the queue directory for every account. With `repair`, one
+ * that exists gets the right mode too, if this account owns it.
+ *
+ * Another account may have put a link there, and root would open up whatever
+ * directory it points to. So links are refused, and the mode is changed through a
+ * descriptor, which stays with the directory that was checked.
+ */
+function shareDirectory(path, { repair }) {
+  let created = true;
   // With the umask out of the way mkdir sets the final mode at once. A chmod
   // afterwards would leave a moment in which another account is locked out.
   const umask = process.umask(0);
@@ -68,20 +84,34 @@ function createShared(path) {
     mkdirSync(path, { mode: SHARED_MODE });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
-    return;
+    created = false;
   } finally {
     process.umask(umask);
   }
-  chmodSync(path, SHARED_MODE); // macOS ignores the sticky bit in mkdir
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (error.code !== "ENOTDIR" && error.code !== "ELOOP") throw error;
+    throw new Error(`${path} is not a real directory`);
+  }
+  try {
+    const { mode, uid } = fstatSync(fd);
+    // Also after creating it: macOS ignores the sticky bit in mkdir.
+    const wrong = (mode & 0o7777) !== SHARED_MODE && uid === process.geteuid();
+    if (wrong && (created || repair)) fchmodSync(fd, SHARED_MODE);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function prepareDirectory(dir) {
-  mkdirSync(dirname(dirname(dir)), { recursive: true });
-  createShared(dirname(dir));
-  createShared(dir);
-  // Only its owner may change the mode of a directory somebody else created.
-  const { mode, uid } = statSync(dir);
-  if ((mode & 0o7777) !== SHARED_MODE && uid === process.geteuid()) chmodSync(dir, SHARED_MODE);
+  const path = resolve(dir); // without a trailing slash, which would follow a link
+  const parent = dirname(path);
+  mkdirSync(dirname(parent), { recursive: true });
+  // Under PAVILIO_TEST_QUEUE_DIR an existing parent can be any directory of the caller's.
+  shareDirectory(parent, { repair: false });
+  shareDirectory(path, { repair: true });
 }
 
 /** State and start time of a process; undefined when it is gone or hidden from this account. */
@@ -148,6 +178,21 @@ function isGroupAlive({ pid, start }) {
   return exists(-pid);
 }
 
+/**
+ * The text of a queue file. Another account may swap its file for a link or a FIFO
+ * at any moment, so neither is followed or waited for.
+ */
+function readText(path) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a file`);
+    const buffer = Buffer.alloc(MAX_FILE_BYTES);
+    return buffer.toString("utf8", 0, readSync(fd, buffer));
+  } finally {
+    closeSync(fd);
+  }
+}
+
 const isProcess = (value) =>
   Number.isInteger(value?.pid) && value.pid > 0 && (value.start === null || typeof value.start === "string");
 
@@ -159,7 +204,7 @@ function parse(text, kind) {
   } catch {
     return undefined;
   }
-  if (!isProcess(data)) return undefined;
+  if (!isProcess(data) || typeof data.user !== "string" || typeof data.cwd !== "string") return undefined;
   if (kind === "ticket") return data;
   const valid =
     Number.isFinite(data.startedAt) && Number.isFinite(data.limitMs) && (data.group === null || isProcess(data.group));
@@ -182,7 +227,7 @@ function readQueue(dir) {
     try {
       info = lstatSync(path);
       if (!info.isFile()) continue;
-      if (kind !== "tmp") data = parse(readFileSync(path, "utf8"), kind);
+      if (kind !== "tmp") data = parse(readText(path), kind);
     } catch (error) {
       if (error.code === "ENOENT") continue; // its owner has just removed it
     }
