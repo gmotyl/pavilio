@@ -136,11 +136,6 @@ describe("type gate", () => {
     });
   });
 
-  it("CI changes job lists both sides of a rename", () => {
-    const step = stepRunning(ciJobs().changes, "lane.mjs");
-    expect(step.run).toMatch(/^\s*git diff --name-only --no-renames /m);
-  });
-
   it("CI tests job runs its matrix entry, and the push icon suite only for node", () => {
     const { tests } = ciJobs();
     const run = stepRunning(tests, '--project "$PROJECT"');

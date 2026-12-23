@@ -4,7 +4,7 @@
  * for a pull request that touches nothing but docs and skills. The `tests` job
  * takes its matrix from here.
  *
- *   git diff --name-only --no-renames <base>...HEAD | node lane.mjs <event>
+ *   git diff --name-only --no-renames HEAD^1 HEAD | node lane.mjs <event>
  *
  * prints `docs_only=` and `matrix=` lines for $GITHUB_OUTPUT. It runs before
  * any install, so built-in modules only.

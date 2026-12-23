@@ -95,21 +95,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history, so the diff against the base branch has a merge base.
-          fetch-depth: 0
+          # On a pull request HEAD is a merge commit; the Lane step needs its parents.
+          fetch-depth: 2
 
+      # A pull request is judged on the merge commit under test, against its first parent.
+      # origin/<base> will not do: it may have moved on since that merge was made, and a
+      # commit it now shares with the PR would drop out of the diff. A HEAD that is not a
+      # merge fails the step, because its diff would cover only the last commit.
+      # quotePath=false keeps a non-ASCII docs path readable to the lane module.
       # The list goes through a file, not a pipe: a pipe would hide a failing git diff.
       # Event values reach the script only through env:, never interpolated into it.
       - name: Lane
         id: lane
         env:
           EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
         run: |
           paths="$RUNNER_TEMP/changed-paths"
           : > "$paths"
           if [ "$EVENT" = pull_request ]; then
-            git diff --name-only --no-renames "origin/$BASE_REF...HEAD" > "$paths"
+            if ! git rev-parse --verify --quiet HEAD^2 > /dev/null; then
+              echo "::error::HEAD is not a merge commit, so the PR's diff is unknown"
+              exit 1
+            fi
+            git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$paths"
           fi
           node panel/scripts/ci/lane.mjs "$EVENT" < "$paths" >> "$GITHUB_OUTPUT"
 
