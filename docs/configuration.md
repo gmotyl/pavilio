@@ -44,7 +44,7 @@ In a Quick Start clone (clone mode) that ignore stays in force: the workspace *i
 
 ## Test queue
 
-`pavilio-test-queue <command>` runs a heavy test command when no other one runs on the machine, whatever the project or account. In pavilio, `pnpm test`, `pnpm test:slow` and `pnpm test:all` use it unless you name test files or pass `--watch`. Environment variables change how it runs:
+`pavilio-test-queue <command>` runs a heavy test command when no other one runs on the machine, whatever the project or account. In pavilio, `pnpm test`, `pnpm test:slow` and `pnpm test:all` use it, also when you name a directory; a run of named test files or with `--watch` starts at once. Environment variables change how it runs:
 
 | Variable | Default | What it does |
 |---|---|---|

@@ -87,7 +87,7 @@ Supported agents (Claude Code, opencode, Codex), their config locations and setu
 
 In every repository, heavy runs take turns in one machine-wide test queue, so that parallel sessions do not make each other's tests time out.
 
-- **Heavy run** (a whole suite or end-to-end tests): `pavilio-test-queue <command>`, e.g. `pavilio-test-queue npm test`. Not on PATH → call this workspace's `scripts/pavilio-test-queue` by its full path.
+- **Heavy run** (a whole suite or end-to-end tests): `pavilio-test-queue <command>`, e.g. `pavilio-test-queue npm test`. `<command>` is a program with its arguments; shell syntax (`cd x && …`, `FOO=1 …`) needs `pavilio-test-queue sh -c '…'`, or the part after `&&` runs outside the queue. Not on PATH → call this workspace's `scripts/pavilio-test-queue` by its full path.
 - **Run it in the background** if you can. The wait has no limit, so a waiting run is not stuck: don't kill or restart it.
 - **Named test files** run directly, without the queue.
 - **Watch mode** never goes through the queue; it would hold it until the run limit.
