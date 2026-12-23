@@ -2,7 +2,7 @@
  * Runs a heavy test command when no other one runs on this machine, whatever the
  * project or account. Behind `scripts/pavilio-test-queue`.
  *
- *   PAVILIO_TEST_CPUS       cores for the command (default: three quarters of the available ones)
+ *   PAVILIO_TEST_CPUS       cores for the command (default: half of the available ones)
  *   PAVILIO_TEST_TIMEOUT    minutes it may run, waiting not included (default: 20)
  *   PAVILIO_TEST_QUEUE=off  run at once, without a queue, core share or limit
  */

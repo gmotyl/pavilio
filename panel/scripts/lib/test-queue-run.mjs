@@ -60,7 +60,7 @@ function allowedCores() {
 function coreShare(env, warn) {
   const cores = allowedCores();
   const available = cores?.length ?? cpus().length;
-  const asked = positiveNumber(env, "PAVILIO_TEST_CPUS", warn) ?? available * 0.75;
+  const asked = positiveNumber(env, "PAVILIO_TEST_CPUS", warn) ?? available * 0.5;
   const count = Math.max(1, Math.floor(Math.min(asked, available)));
   if (cores) {
     const pin = ["taskset", "-c", cores.slice(0, count).join(",")];

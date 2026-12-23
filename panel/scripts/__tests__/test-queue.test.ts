@@ -579,8 +579,8 @@ describe("share of the cores", () => {
     return parseCores(run.out().split(":")[1]);
   }
 
-  it.runIf(HAS_TASKSET)("gives the command three quarters of the cores", async () => {
-    expect(await coresOf()).toEqual(CORES.slice(0, Math.max(1, Math.floor(CORES.length * 0.75))));
+  it.runIf(HAS_TASKSET)("gives the command half of the cores", async () => {
+    expect(await coresOf()).toEqual(CORES.slice(0, Math.max(1, Math.floor(CORES.length * 0.5))));
     // Rounded down that would be none.
     expect(await coresOf({}, ["taskset", "-c", String(CORES.at(-1))])).toEqual([CORES.at(-1)]);
   });
@@ -606,7 +606,7 @@ describe("share of the cores", () => {
     if (HAS_TASKSET) expect(await workers({})).toBe("unset");
     expect(await workers({ PATH: bin, PAVILIO_TEST_CPUS: "1" })).toBe("1");
     const available = LINUX ? CORES.length : cpus().length;
-    expect(await workers({ PATH: bin })).toBe(String(Math.max(1, Math.floor(available * 0.75))));
+    expect(await workers({ PATH: bin })).toBe(String(Math.max(1, Math.floor(available * 0.5))));
     expect(await workers({ PATH: bin, VITEST_MAX_WORKERS: "7" })).toBe("7");
     // One that is there but refuses, as in some containers.
     writeFileSync(join(bin, "taskset"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });

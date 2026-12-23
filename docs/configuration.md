@@ -48,7 +48,7 @@ In a Quick Start clone (clone mode) that ignore stays in force: the workspace *i
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PAVILIO_TEST_CPUS` | three quarters of the available cores, rounded down, at least one | Number of cores the command gets. |
+| `PAVILIO_TEST_CPUS` | half of the available cores, rounded down, at least one | Number of cores the command gets. |
 | `PAVILIO_TEST_TIMEOUT` | `20` | Run limit in minutes, counted from the start of the tests, not the wait. A run that reaches it is stopped and exits with code 124. |
 | `PAVILIO_TEST_QUEUE` | unset: the queue is on | `off` runs the command at once, with no queue, core share or run limit. The same happens on GitHub Actions. |
 
