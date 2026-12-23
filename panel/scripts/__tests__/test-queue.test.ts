@@ -515,7 +515,8 @@ describe("alive or dead", () => {
       "null",
       { ...valid, user: undefined },
       { ...valid, cwd: { toString: null } },
-      { ...valid, padding: "x".repeat(100_000) },
+      // Too long, though what is read of it is complete.
+      JSON.stringify(valid).padEnd(100_000),
     ];
     for (const content of contents) {
       const path = put(name, content);
@@ -1190,6 +1191,18 @@ describe("queue directory", () => {
     }
     expect(statSync(elsewhere).mode & 0o7777).toBe(0o700);
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  it("uses one directory when the path leaves a link through `..`", async () => {
+    mkdirSync(join(root, "elsewhere/deep"), { recursive: true });
+    symlinkSync("elsewhere/deep", join(root, "link"));
+    // To the system this is elsewhere/queue/v1, by the text it is queue/v1.
+    const place = enterQueue(`${root}/link/../queue/v1`, { cwd: "/", limitMs: MINUTE });
+    places.push(place);
+    expect(queueFiles()).toHaveLength(1);
+    await place.waitForTurn();
+    place.leave();
+    expect(queueFiles()).toEqual([]);
   });
 
   it("accepts a link further up, and leaves an existing parent's mode alone", () => {

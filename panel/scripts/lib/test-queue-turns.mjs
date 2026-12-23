@@ -43,7 +43,7 @@ const CHECK_INTERVAL_MS = 1000;
 /** How long an unreadable file counts, and how far past its limit a marker does. */
 const GRACE_MS = 60_000;
 const SHARED_MODE = 0o1777;
-/** Far more than a queue file needs. The rest of a longer one is not read, which makes it invalid. */
+/** Far more than a queue file needs. A longer one is invalid. */
 const MAX_FILE_BYTES = 64 * 1024;
 /** `.tmp` is a file still being written; it never counts, but a crash can leave one behind. */
 const FILE_NAME = /^(\d+)-(\d+)\.(ticket|run|tmp)$/;
@@ -105,12 +105,11 @@ function shareDirectory(path, { repair }) {
 }
 
 function prepareDirectory(dir) {
-  const path = resolve(dir); // without a trailing slash, which would follow a link
-  const parent = dirname(path);
+  const parent = dirname(dir);
   mkdirSync(dirname(parent), { recursive: true });
   // Under PAVILIO_TEST_QUEUE_DIR an existing parent can be any directory of the caller's.
   shareDirectory(parent, { repair: false });
-  shareDirectory(path, { repair: true });
+  shareDirectory(dir, { repair: true });
 }
 
 /** State and start time of a process; undefined when it is gone or hidden from this account. */
@@ -185,8 +184,10 @@ function readText(path) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a file`);
-    const buffer = Buffer.alloc(MAX_FILE_BYTES);
-    return buffer.toString("utf8", 0, readSync(fd, buffer));
+    const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+    const length = readSync(fd, buffer);
+    if (length > MAX_FILE_BYTES) throw new Error(`${path} is too long`);
+    return buffer.toString("utf8", 0, length);
   } finally {
     closeSync(fd);
   }
@@ -274,10 +275,13 @@ function userName() {
  * `limitMs` is the run limit. A marker that is a minute past it stops counting,
  * which frees the queue from a launcher that is frozen.
  *
- * @param {string} dir
+ * @param {string} path the queue directory
  * @param {{ cwd: string, limitMs: number }} options
  */
-export function enterQueue(dir, { cwd, limitMs }) {
+export function enterQueue(path, { cwd, limitMs }) {
+  // One spelling for every use: the system reads `link/..` differently from `join`,
+  // and a trailing slash would follow a link.
+  const dir = resolve(path);
   prepareDirectory(dir);
   const namespace = pidNamespace();
   const self = {
