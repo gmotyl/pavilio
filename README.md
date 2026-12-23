@@ -48,7 +48,7 @@ The panel is then on <http://localhost:3010>. What `pnpm bootstrap` does, and wh
 | `pnpm sync --promote` | Record this machine as the mirror machine, push that, then sync. |
 | `pnpm pull` | Update this machine from the workspace's `origin` (`git pull --no-rebase`), then reinstall, regenerate commands and rebuild. Never touches upstream, never commits. |
 | `pnpm build` | Rebuild the served bundle by hand. |
-| `pnpm test` | The panel test suite. |
+| `pnpm test` | The panel test suite. Waits for its turn in the machine-wide [test queue](./docs/configuration.md#test-queue) (`pavilio-test-queue`); with test files named, it runs at once. |
 | `pnpm bootstrap` | Re-run setup. Safe at any time, and the way to re-pin node. |
 | `pnpm setup:shortcut` | Rewrite the Windows desktop shortcut in place (WSL2 only). |
 | `pnpm setup:codex` | Re-link `skills/` into Codex. |

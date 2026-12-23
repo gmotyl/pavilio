@@ -103,12 +103,12 @@ For each task, in order:
 
 **Run both sides of a contract together early.** When separate tasks build the two ends of an interface (client and routes, producer and consumer), integrate their branches as soon as both exist and run one real end-to-end check then. Don't leave the first joint run to the final review.
 
-#### One heavy test run at a time
+#### One heavy run at a time
 
 Parallel agents share one CPU. Several full suites at once make tests time out, and every false failure costs a rerun and an investigation.
 
-- **Implementers and reviewers run only the tests related to their task**, plus lint. The full suite runs once, in Step 3, with nothing else running.
-- **At most one agent may run a full suite or a load test at a time.** Say so in every brief, and name the agent that may.
+- **Implementers and reviewers run only the tests related to their task**, plus lint. The full suite runs once, in Step 3, through the test queue. Say so in every brief.
+- **Heavy runs go through `pavilio-test-queue`**, by the rule in `AGENTS.md` § Running tests. It makes them take turns with every other session on the machine.
 - **A timeout is not a verdict.** Check `uptime`, rerun that file alone when the machine is quiet, and compare with the base commit only if it still fails.
 
 #### Run the push-time checks at every commit
@@ -145,7 +145,7 @@ Keep the session progress file (opened by [[pavilio-session-start]]) updated as 
 The run's end state is **a PR that is ready for the user's manual check**: green CI, no open reviewer comments, and only then a request to test. The user's manual check is the last gate, never the first — don't ask them to test, or to set anything up, while CI is red or a reviewer thread is still open.
 
 After all tasks are complete and reviewed:
-1. With no other agent running, run the full test/build suite and lint and confirm they're green — paste the actual result, don't assert success without evidence.
+1. With no other agent running, run the full test suite (through the test queue), the build and lint, and confirm they're green — paste the actual result, don't assert success without evidence.
 2. Optionally dispatch [[pavilio-code-review]] for a branch-level two-axis (Standards + Spec) review across the whole diff.
 3. **Push the branch and open a PR** against `main` (`gh pr create`). Don't ask whether to — the PR is the default end state; skip it only when the user said so (then leave the branch and go to step 8).
 4. **Drive the PR to clean.** Loop until both hold, bounded like the per-task loop (stop and ask if it doesn't converge):
@@ -183,7 +183,7 @@ Return to Step 1 (review) when the user updates the plan based on your feedback,
 - **Any agent that mutates files to probe gets `isolation: "worktree"`** — reviewers running mutation checks above all. Probing is the behaviour worth encouraging; doing it in the shared tree is what breaks.
 - **Never let an agent restore broadly.** `git checkout -- <exact path>`, never `.` — a broad restore discards the user's unrelated uncommitted work and no commit will show you did it.
 - **Serialise commits** even when work is parallel; two agents on one branch race `.git/index.lock`.
-- **One heavy test run at a time**; agents run the related tests, the full suite runs once in Step 3.
+- **One heavy run at a time**, through the test queue; agents run the related tests, the full suite runs once in Step 3.
 - **Batch small neighbouring tasks** into one implementer and one reviewer, with one commit and one verdict per task.
 - **Check `git status` after each agent**, against the Step 1 snapshot — an agent's own report is the first signal something was clobbered, not the last word.
 - **Finish at a clean PR, then the manual check** — green CI and no open reviewer comments before asking the user to test; switch the primary clone only on their go, and prepare the test environment yourself.
