@@ -22,7 +22,7 @@ const SLOW_INCLUDE = [
   "server/lib/__tests__/{syncRepo,syncRole,trackedFiles,terminal-manager.close.integration}.test.ts",
   "server/lib/push/__tests__/markIcon.runtime.test.ts",
   "server/lib/wiki/__tests__/cli-script.test.ts",
-  "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime}.test.ts",
+  "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime,test-queue}.test.ts",
   "hooks/__tests__/*.test.ts",
 ];
 
@@ -71,7 +71,7 @@ describe("test projects", () => {
     expect(slow.testTimeout).toBe(120_000);
     // default pool (forks): these suites chdir, mutate env and spawn children
     expect(slow.pool).toBeUndefined();
-    expect(slowFiles()).toHaveLength(26);
+    expect(slowFiles()).toHaveLength(27);
   });
 
   it("layout runs after node, and browser (jsdom) leaves its suites to it", () => {

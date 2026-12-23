@@ -38,7 +38,7 @@ const SLOW_SUITES = [
   "server/lib/__tests__/{syncRepo,syncRole,trackedFiles,terminal-manager.close.integration}.test.ts",
   "server/lib/push/__tests__/markIcon.runtime.test.ts",
   "server/lib/wiki/__tests__/cli-script.test.ts",
-  "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime}.test.ts",
+  "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime,test-queue}.test.ts",
   "hooks/__tests__/*.test.ts",
 ];
 
