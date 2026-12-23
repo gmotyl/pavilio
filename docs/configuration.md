@@ -56,7 +56,7 @@ A core count or run limit that is not a positive number prints a warning, and th
 
 Known limits:
 
-- **macOS:** the core share reaches vitest only, through `VITEST_MAX_WORKERS` (a value you set yourself wins). Other test runners may use every core.
+- **macOS, and Linux where `taskset` is missing or refuses:** the core share reaches vitest only, through `VITEST_MAX_WORKERS` (a value you set yourself wins). Other test runners may use every core.
 - **Sandboxes:** a command inside a sandbox with its own process namespace, such as Codex's `workspace-write` sandbox, cannot see the queue and does not wait. Run it outside the sandbox.
 - **Own process groups:** a process that the command starts in a process group of its own is not stopped at the run limit.
 

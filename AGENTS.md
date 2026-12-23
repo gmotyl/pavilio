@@ -91,7 +91,7 @@ In every repository, heavy runs take turns in one machine-wide test queue, so th
 - **Run it in the background** if you can. The wait has no limit, so a waiting run is not stuck: don't kill or restart it.
 - **Named test files** run directly, without the queue.
 - **Watch mode** never goes through the queue; it would hold it until the run limit.
-- **Exit code 124** is the run limit (20 minutes, `PAVILIO_TEST_TIMEOUT=<minutes>` changes it), not a failing test.
+- **Exit code 124 with a "run limit" line** is the time limit (20 minutes, `PAVILIO_TEST_TIMEOUT=<minutes>` changes it), not a failing test.
 - **Run it outside a sandbox that hides other processes**, such as Codex's `workspace-write`: in there it cannot see the queue and does not wait.
 
 ## Domain Context & Decisions
