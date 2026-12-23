@@ -27,6 +27,9 @@ let calls: string;
 function env(opts: { gitleaks?: boolean; extra?: Record<string, string> } = {}): NodeJS.ProcessEnv {
   const base = { ...process.env };
   delete base.PAVILIO_BLOCKED_TERMS;
+  // Set when this suite itself runs outside the queue (from this very hook, for
+  // one); inherited, it would answer for the hook.
+  delete base.PAVILIO_TEST_QUEUE;
   // Git exports these into hooks in linked worktrees; inherited, they would
   // point every fixture git call at the real repository.
   delete base.GIT_DIR;
@@ -308,5 +311,22 @@ describe("pre-push hook", () => {
     expect(r.status, r.output).toBe(0);
     const pnpm = recorded().filter((c) => c.startsWith("pnpm"));
     expect(pnpm).toEqual(["pnpm lint", "pnpm knip", "pnpm test:slow"]);
+  });
+
+  it("runs the slow project outside the test queue", () => {
+    // Git holds the connection to the remote open while the hook runs, so the
+    // slow project must not wait there for somebody else's tests.
+    shim(bin, "pnpm", 'printf \'%s\\n\' "pnpm $* queue=${PAVILIO_TEST_QUEUE-unset}" >> "$CALLS"\n[ "$*" != "test:slow" ] || exit "${SLOW_EXIT:-0}"');
+    git(["checkout", "-q", "-b", "topic"]);
+    commit("scripts/tool.sh", "echo hi\n");
+
+    const refused = push(["origin", "topic"], { extra: { SLOW_EXIT: "1" } });
+    expect(refused.status).not.toBe(0);
+    expect(recorded()).toContain("pnpm test:slow queue=off");
+    expect(git(["ls-remote", "--heads", remote, "topic"])).toBe("");
+
+    const r = push(["origin", "topic"]);
+    expect(r.status, r.output).toBe(0);
+    expect(git(["ls-remote", "--heads", remote, "topic"])).not.toBe("");
   });
 });
