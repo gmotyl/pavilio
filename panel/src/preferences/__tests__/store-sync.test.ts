@@ -3,7 +3,6 @@ import { bool, num } from "../codecs";
 import { definePreference } from "../types";
 import {
   PREFERENCE_PATCH_DEBOUNCE_MS,
-  PREFERENCE_SAVED_TIMEOUT_MS,
   __resetPreferenceStoreForTests,
   preferenceSaved,
   readPreference,
@@ -329,13 +328,13 @@ describe("a failed PATCH", () => {
   });
 });
 
-describe("a PATCH that fails after a later one of the same key was sent", () => {
-  const refusal = () => Response.json({ ok: false, failedKeys: ["test.width"] }, { status: 503 });
+describe("writes while a PATCH is on its way", () => {
+  type End = "accept" | "refuse" | "fail";
 
   /** Holds every PATCH until told how it ends; an unanswered one ends with its abort. */
   function heldServer() {
     const serverDoc: Record<string, unknown> = { version: 1 };
-    const sent: { body: Record<string, unknown>; accept: () => void; refuse: () => void }[] = [];
+    const sent: { body: Record<string, unknown>; apply: () => void; end: (how: End) => Promise<void> }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
@@ -343,24 +342,29 @@ describe("a PATCH that fails after a later one of the same key was sent", () => 
         return new Promise<Response>((resolve, reject) => {
           init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          const apply = () => void Object.assign(serverDoc, body);
           sent.push({
             body,
-            accept: () => {
-              Object.assign(serverDoc, body);
-              resolve(new Response('{"ok":true}'));
+            apply,
+            end: (how) => {
+              if (how === "accept") {
+                apply();
+                resolve(new Response('{"ok":true}'));
+              } else if (how === "refuse") {
+                resolve(Response.json({ ok: false, failedKeys: Object.keys(body) }, { status: 503 }));
+              } else reject(new TypeError("Failed to fetch"));
+              return tick();
             },
-            refuse: () => resolve(refusal()),
           });
         });
       }),
     );
     return { serverDoc, sent };
   }
-  const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+  const tick = async (ms = 0) => void (await vi.advanceTimersByTimeAsync(ms));
   const flushed = () => tick(PREFERENCE_PATCH_DEBOUNCE_MS);
-  async function otherTabSets(serverDoc: Record<string, unknown>, width: number) {
-    serverDoc["test.width"] = width;
-    for (const listener of [...frameListeners]) listener({ type: "preferences-change", keys: ["test.width"] });
+  async function frame(key: string) {
+    for (const listener of [...frameListeners]) listener({ type: "preferences-change", keys: [key] });
     await tick();
   }
 
@@ -368,72 +372,122 @@ describe("a PATCH that fails after a later one of the same key was sent", () => 
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
-  afterEach(() => vi.useRealTimers());
-
-  it.each(["given up after the later ack", "given up before the later ack", "refused after the later ack"])(
-    "%s, does not bring the key back over another tab's change",
-    async (how) => {
-      const { serverDoc, sent } = heldServer();
-      const unsubscribe = attach();
-      writePreference(portableWidth, 300);
-      await flushed();
-      writePreference(portableWidth, 400);
-      await flushed();
-      if (how === "given up before the later ack") {
-        await tick(PREFERENCE_SAVED_TIMEOUT_MS - PREFERENCE_PATCH_DEBOUNCE_MS);
-        sent[1].accept();
-      } else {
-        sent[1].accept();
-        await tick();
-        if (how.startsWith("refused")) sent[0].refuse();
-        else await tick(PREFERENCE_SAVED_TIMEOUT_MS);
-      }
-      await tick();
-
-      await otherTabSets(serverDoc, 500);
-      expect(readPreference(portableWidth)).toBe(500);
-      writePreference(portableFlag, false);
-      await flushed();
-      expect(sent.at(-1)!.body).toEqual({ "test.flag": false });
-      sent.at(-1)!.accept();
-      await tick();
-      expect(serverDoc).toMatchObject({ "test.width": 500, "test.flag": false });
-      unsubscribe();
-    },
-  );
-
-  it("still protects a third write that is on its way", async () => {
-    const { serverDoc, sent } = heldServer();
-    const unsubscribe = attach();
-    for (const width of [300, 400, 450]) {
-      writePreference(portableWidth, width);
-      await flushed();
-    }
-    sent[0].accept();
-    await tick();
-    await otherTabSets(serverDoc, 500); // confirms the first ack, so only the third shields the key
-    sent[1].refuse();
-    await tick();
-    await otherTabSets(serverDoc, 500);
-    expect(readPreference(portableWidth)).toBe(450);
-    unsubscribe();
+  afterEach(() => {
+    __resetPreferenceStoreForTests();
+    expect(vi.getTimerCount()).toBe(0); // also with a PATCH still on its way
+    vi.useRealTimers();
   });
 
-  it("is sent again by preferenceSaved, as the server may have applied it last", async () => {
-    const { serverDoc, sent } = heldServer();
+  it("wait for its end and then go out merged, with their latest values", async () => {
+    const { sent } = heldServer();
     writePreference(portableWidth, 300);
     await flushed();
     writePreference(portableWidth, 400);
     await flushed();
-    sent[1].accept();
-    await tick(PREFERENCE_SAVED_TIMEOUT_MS);
-    serverDoc["test.width"] = 300;
+    writePreference(portableWidth, 450);
+    writePreference(portableFlag, false);
+    await tick(PREFERENCE_PATCH_DEBOUNCE_MS * 5);
+    expect(sent).toHaveLength(1);
+    await sent[0].end("accept");
+    expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.width": 450, "test.flag": false }]);
+  });
 
+  it("keep their debounce when it ends sooner", async () => {
+    const { sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await flushed();
+    writePreference(portableWidth, 400);
+    await sent[0].end("accept");
+    await tick(PREFERENCE_PATCH_DEBOUNCE_MS - 1);
+    expect(sent).toHaveLength(1);
+    await tick(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("are not replaced by the older value when the server announces it before it answers", async () => {
+    const { serverDoc, sent } = heldServer();
+    const unsubscribe = attach();
+    writePreference(portableWidth, 300);
+    await flushed();
+    writePreference(portableWidth, 400);
+    await flushed();
+    expect(sent).toHaveLength(1); // so the older one cannot be applied last
+    sent[0].apply();
+    await frame("test.width");
+    expect(readPreference(portableWidth)).toBe(400);
     const saved = preferenceSaved(portableWidth);
-    expect(sent[2]?.body).toEqual({ "test.width": 400 });
-    sent[2].accept();
+
+    await sent[0].end("accept");
+    await frame("test.width");
+    expect(readPreference(portableWidth)).toBe(400);
+    expect(sent[1].body).toEqual({ "test.width": 400 });
+    await sent[1].end("accept");
     expect(await saved).toBe(true);
     expect(serverDoc["test.width"]).toBe(400);
+    unsubscribe();
+  });
+
+  it.each<End>(["refuse", "fail"])("go out after it with what it lost (%s), and that is all", async (how) => {
+    const { sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await flushed();
+    writePreference(portableFlag, false);
+    await flushed();
+    await sent[0].end(how);
+    expect(sent.at(-1)!.body).toEqual({ "test.width": 300, "test.flag": false });
+    await sent[1].end(how);
+    // Nothing was written meanwhile, so nothing is tried again.
+    expect(vi.getTimerCount()).toBe(0);
+    await tick(10 * 60_000);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("wait for one that is never answered no longer than its limit", async () => {
+    const { sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await flushed();
+    writePreference(portableFlag, false);
+    await tick(9_999);
+    expect(sent).toHaveLength(1);
+    await tick(1);
+    expect(sent.at(-1)!.body).toEqual({ "test.width": 300, "test.flag": false });
+  });
+
+  it("are not touched by one from before the store was reset", async () => {
+    const { sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await flushed();
+    __resetPreferenceStoreForTests();
+    writePreference(portableFlag, false);
+    await flushed();
+    await sent[0].end("fail");
+    writePreference(portableWidth, 400);
+    await flushed();
+    expect(sent).toHaveLength(2); // the new one is still on its way
+    await sent[1].end("accept");
+    expect(sent.at(-1)!.body).toEqual({ "test.width": 400 });
+  });
+
+  it.each(["given up", "refused"])("leave another tab's later change alone when it was %s", async (how) => {
+    const { serverDoc, sent } = heldServer();
+    const unsubscribe = attach();
+    writePreference(portableWidth, 300);
+    await flushed();
+    writePreference(portableWidth, 400);
+    await flushed();
+    if (how === "refused") await sent[0].end("refuse");
+    else await tick(10_000);
+    await sent[1].end("accept");
+
+    serverDoc["test.width"] = 500;
+    await frame("test.width");
+    expect(readPreference(portableWidth)).toBe(500);
+    writePreference(portableFlag, false);
+    await flushed();
+    expect(sent.at(-1)!.body).toEqual({ "test.flag": false });
+    await sent.at(-1)!.end("accept");
+    expect(serverDoc).toMatchObject({ "test.width": 500, "test.flag": false });
+    unsubscribe();
   });
 });
 

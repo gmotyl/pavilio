@@ -356,7 +356,7 @@ describe("the machine-local guard", () => {
     }
   });
 
-  it("no portable preference is mirrored into localStorage", () => {
+  it("no portable preference is mirrored into localStorage", async () => {
     const portable = ALL_PREFERENCES.filter((def) => def.portable);
     expect(portable.length).toBeGreaterThan(0);
 
@@ -366,7 +366,7 @@ describe("the machine-local guard", () => {
       const key = storageKey(def, scopeArg);
 
       writePreference(def, value, scopeArg);
-      vi.advanceTimersByTime(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
 
       // The document changed, and by exactly this one key.
       expect(Object.keys(globals.__PAVILIO_PREFS__ ?? {}).sort()).toEqual(
@@ -390,7 +390,7 @@ describe("the machine-local guard", () => {
       // `clearPreference` that took the browser branch would leave the key in
       // the file forever, un-deletable from this machine.
       clearPreference(def, scopeArg);
-      vi.advanceTimersByTime(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
 
       expect(Object.keys(globals.__PAVILIO_PREFS__ ?? {})).toEqual(["version"]);
       expect(readPreference(def, scopeArg)).toEqual(def.default);

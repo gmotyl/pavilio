@@ -623,10 +623,10 @@ describe("preferenceSaved", () => {
     expect(await preferenceSaved(portableWidth)).toBe(false);
   });
 
-  /** A server that applies and answers each PATCH when told to, in any order. */
+  /** A server that applies and answers each PATCH when told to. */
   function heldServer() {
     const doc: Record<string, unknown> = {};
-    const sent: { body: Record<string, unknown>; answer: () => Promise<void> }[] = [];
+    const sent: { body: Record<string, unknown>; answer: () => Promise<void>; fail: () => Promise<void> }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -634,12 +634,17 @@ describe("preferenceSaved", () => {
           new Promise<Response>((resolve, reject) => {
             init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
             const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            const handled = () => new Promise<void>((done) => setTimeout(done, 0));
             sent.push({
               body,
-              answer: async () => {
+              answer: () => {
                 Object.assign(doc, body);
                 resolve(new Response("{}"));
-                await new Promise((done) => setTimeout(done, 0));
+                return handled();
+              },
+              fail: () => {
+                reject(new TypeError("Failed to fetch"));
+                return handled();
               },
             });
           }),
@@ -648,24 +653,6 @@ describe("preferenceSaved", () => {
     return { doc, sent };
   }
   const afterDebounce = () => new Promise((resolve) => setTimeout(resolve, PREFERENCE_PATCH_DEBOUNCE_MS + 60));
-
-  it("waits for every write on its way, not only the newest", async () => {
-    const { sent } = heldServer();
-    writePreference(portableWidth, 300);
-    await afterDebounce();
-    writePreference(portableFlag, false);
-    await afterDebounce();
-    expect(sent).toHaveLength(2);
-    const settled = vi.fn();
-    const saved = preferenceSaved(portableWidth).then(settled);
-
-    await sent[1].answer();
-    expect(settled).not.toHaveBeenCalled();
-    await sent[0].answer();
-    await saved;
-    expect(settled).toHaveBeenCalledWith(true);
-    expect(sent).toHaveLength(2);
-  });
 
   it("sends its own write only after the ones already sent were answered", async () => {
     const { doc, sent } = heldServer();
@@ -681,26 +668,46 @@ describe("preferenceSaved", () => {
     expect(doc).toEqual({ "test.width": 400 });
   });
 
-  it.each([
-    ["before it was asked", true],
-    ["while it waits", false],
-  ])("sends the value again when two ordinary writes of it overlapped %s", async (_, overlapFirst) => {
+  it("is not held up by another preference that is written all the time", async () => {
+    const { doc, sent } = heldServer();
+    writePreference(portableFlag, false);
+    await afterDebounce();
+    writePreference(portableWidth, 300);
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    writePreference(portableFlag, true);
+    await sent[0].answer();
+    writePreference(portableFlag, false);
+    await afterDebounce();
+    expect(settled).not.toHaveBeenCalled();
+    await sent[1].answer();
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+    expect(doc["test.width"]).toBe(300);
+    // The other one goes on, on its own.
+    expect(sent[2].body).toEqual({ "test.flag": false });
+    await sent[2].answer();
+  });
+
+  it("does not wait for another preference when its own value is saved", async () => {
+    const { sent } = heldServer();
+    writePreference(portableFlag, false);
+    await afterDebounce();
+    expect(await preferenceSaved(portableWidth)).toBe(true);
+    await sent[0].answer();
+  });
+
+  it("sends a value again that was lost in the PATCH it waited for", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const { doc, sent } = heldServer();
     writePreference(portableWidth, 300);
     await afterDebounce();
-    writePreference(portableWidth, 400);
-    if (overlapFirst) await afterDebounce();
     const saved = preferenceSaved(portableWidth);
-    if (!overlapFirst) await afterDebounce();
-    expect(sent).toHaveLength(2); // ordinary writes do not wait for each other
-
+    await sent[0].fail();
+    expect(sent).toHaveLength(2);
     await sent[1].answer();
-    await sent[0].answer();
-    expect(doc).toEqual({ "test.width": 300 });
-    expect(sent).toHaveLength(3);
-    await sent[2].answer();
     expect(await saved).toBe(true);
-    expect(doc).toEqual({ "test.width": 400 });
+    expect(doc).toEqual({ "test.width": 300 });
   });
 
   it("recovers from a write that is never answered", async () => {
@@ -726,13 +733,11 @@ describe("preferenceSaved", () => {
     }
   });
 
-  it("does not vouch for the value when a newer write left before its own was answered", async () => {
+  it("does not vouch for a value written while its PATCH was on its way", async () => {
     const { sent } = heldServer();
     writePreference(portableWidth, 300);
     const saved = preferenceSaved(portableWidth);
     writePreference(portableWidth, 400);
-    await afterDebounce();
-    expect(sent).toHaveLength(2);
     await sent[0].answer();
     expect(await saved).toBe(false);
   });
@@ -760,30 +765,12 @@ describe("preferenceSaved", () => {
     }
   });
 
-  it("sends nothing once it has given up", async () => {
-    vi.useFakeTimers();
-    try {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      const { sent } = heldServer();
-      writePreference(portableWidth, 300);
-      await vi.advanceTimersByTimeAsync(PREFERENCE_PATCH_DEBOUNCE_MS);
-      const saved = preferenceSaved(portableWidth);
-      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS / 2);
-      writePreference(portableFlag, false); // on its way beyond the limit
-      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS * 3);
-      expect(await saved).toBe(false);
-      // The lost writes wait for the next one, as ever.
-      expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.flag": false }]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("says no when a write is never answered", async () => {
     vi.useFakeTimers();
     try {
-      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
-      writePreference(portableFlag, false);
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      heldServer();
+      writePreference(portableWidth, 300);
       const settled = vi.fn();
       void preferenceSaved(portableWidth).then(settled);
       await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS - 1);

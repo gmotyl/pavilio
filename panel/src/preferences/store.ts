@@ -118,20 +118,13 @@ const inFlightKeys = new Set<string>();
 let ackClock = 0;
 const ackedAt = new Map<string, number>();
 let patchTimer: ReturnType<typeof setTimeout> | null = null;
-/** The PATCHes on their way. Each resolves once it has been answered or has failed. */
-const patchesOnTheWay = new Set<Promise<void>>();
 /**
- * Keys last sent while another PATCH was on its way. The server may have applied the two in either
- * order, so an ack does not tell which value it holds. Only `preferenceSaved` asks.
+ * The PATCH on its way; `ended` resolves once it was answered or has failed. Never more than one, or
+ * the server could apply an older value last. What is written meanwhile waits in `pendingKeys`.
  */
-const overlappedKeys = new Set<string>();
-/**
- * The number of the newest PATCH that carried each key. Only that one decides whether the key is
- * still on its way or has to be sent again: when an older one fails late, a newer value may be saved
- * already, and a re-queued key would shield it from other tabs and then overwrite theirs.
- */
-const newestPatch = new Map<string, number>();
-let patchCount = 0;
+let runningPatch: { ended: Promise<void>; limit: ReturnType<typeof setTimeout> } | null = null;
+/** A flush came due while a PATCH was on its way; it runs when that one ends. */
+let flushIsDue = false;
 let channelUnsubscribe: (() => void) | null = null;
 
 /**
@@ -316,8 +309,8 @@ export function readPreference<T>(def: PreferenceDef<T>, scopeArg?: string): T {
  * is absent, not equal, so putting the same value back is still a real change.
  *
  * WHAT THE SKIP COSTS ON THE PORTABLE TIER. It returns before `queuePatch`, so
- * it arms no debounce timer — and `flushPatch`'s `.catch` deliberately arms
- * none either. A key a failed PATCH put back into `pendingKeys` therefore sits
+ * it arms no debounce timer — and a failed PATCH deliberately arms none
+ * either. A key a failed PATCH put back into `pendingKeys` therefore sits
  * there until the next `queuePatch`, and only three things call it: a CHANGED
  * value of the stranded key, a CHANGED value of any other key, or any portable
  * `clearPreference` (which queues unconditionally). An identical re-write of
@@ -481,24 +474,36 @@ async function refusedKeys(res: Response, sent: string[]): Promise<string[] | un
   }
 }
 
+/** Send `body` and name the keys the server did not take. Never rejects. */
+async function sendPatch(body: Record<string, unknown>, signal: AbortSignal): Promise<string[]> {
+  const keys = Object.keys(body);
+  try {
+    const res = await fetch(PATCH_URL, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    // A refusal that names its keys is partial: the server applied the rest.
+    const refused = res.ok ? [] : await refusedKeys(res, keys);
+    if (!refused) throw new Error(`HTTP ${res.status}`);
+    if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept pending`);
+    return refused;
+  } catch (err) {
+    console.warn("[preferences] patch failed; keeping the local value:", err);
+    return keys;
+  }
+}
+
 function flushPatch(): void {
+  if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
-  if (pendingKeys.size === 0) return;
+  flushIsDue = runningPatch !== null;
+  if (flushIsDue || pendingKeys.size === 0) return;
   const doc = portableDoc();
   if (!doc) {
     pendingKeys.clear();
     return;
-  }
-
-  const keys = [...pendingKeys];
-  pendingKeys.clear();
-  const patch = ++patchCount;
-  const isNewest = (key: string) => newestPatch.get(key) === patch;
-  for (const key of keys) {
-    newestPatch.set(key, patch);
-    inFlightKeys.add(key);
-    if (patchesOnTheWay.size > 0) overlappedKeys.add(key);
-    else overlappedKeys.delete(key);
   }
 
   // The body is read off the document NOW rather than accumulated as the writes
@@ -507,35 +512,25 @@ function flushPatch(): void {
   // resurrect one the user has since changed. A key the document no longer
   // holds is a `null` — the server store's delete.
   const body: Record<string, unknown> = {};
-  for (const key of keys) body[key] = key in doc ? doc[key] : null;
+  for (const key of pendingKeys) {
+    body[key] = key in doc ? doc[key] : null;
+    inFlightKeys.add(key);
+  }
+  pendingKeys.clear();
 
-  const limit = new AbortController();
-  const limitTimer = setTimeout(
-    () => limit.abort(new Error(`no answer in ${PATCH_TIMEOUT_MS / 1000} s`)),
+  const abort = new AbortController();
+  const limit = setTimeout(
+    () => abort.abort(new Error(`no answer in ${PATCH_TIMEOUT_MS / 1000} s`)),
     PATCH_TIMEOUT_MS,
   );
-  const answered = fetch(PATCH_URL, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: limit.signal,
-  })
-    .then(async (res) => {
-      // A refusal that names its keys is partial: the server applied the rest.
-      const refused = res.ok ? [] : await refusedKeys(res, keys);
-      if (!refused) throw new Error(`HTTP ${res.status}`);
-      // One tick for the whole batch: the server applied it as one PATCH.
-      ackClock += 1;
-      for (const key of keys) {
-        if (isNewest(key)) inFlightKeys.delete(key);
-        if (!refused.includes(key)) ackedAt.set(key, ackClock);
-        else if (isNewest(key)) pendingKeys.add(key);
-      }
-      // Like a network failure, a refused key stays dirty and rides along with
-      // the next flush; no timer is armed (an automatic retry is a follow-up).
-      if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept the local value`);
-    })
-    .catch((err: unknown) => {
+  const ended = sendPatch(body, abort.signal).then((lost) => {
+    clearTimeout(limit);
+    if (runningPatch !== patch) return; // the store was reset
+    runningPatch = null;
+    inFlightKeys.clear();
+    // One tick for the whole batch: the server applied it as one PATCH.
+    ackClock += 1;
+    for (const key of Object.keys(body)) {
       // No rollback: the in-memory value is what the user asked for, and
       // yanking a pane back to its old width seconds after the drag would be
       // worse than a lost write. But the key stays dirty, so the next flush
@@ -544,49 +539,35 @@ function flushPatch(): void {
       // session and silently reverts on the next reload. No timer is armed
       // here: an offline tab must not turn one failure into a retry loop, and
       // the value is already correct everywhere the user can see it.
-      for (const key of keys.filter(isNewest)) {
-        inFlightKeys.delete(key);
-        pendingKeys.add(key);
-      }
-      console.warn("[preferences] patch failed; keeping the local value:", err);
-    })
-    .finally(() => {
-      clearTimeout(limitTimer);
-      patchesOnTheWay.delete(answered);
-    });
-  patchesOnTheWay.add(answered);
+      if (lost.includes(key)) pendingKeys.add(key);
+      else ackedAt.set(key, ackClock);
+    }
+    if (flushIsDue) flushPatch();
+  });
+  const patch = { ended, limit };
+  runningPatch = patch;
 }
 
 /**
  * Send what is waiting, and tell once the server has answered whether it holds `def`'s value. For
  * a request that makes the server act on a preference written just before it. `false` also when an
  * answer takes too long, and when this page has no document, so that its writes are dropped.
- *
- * It sends only when no other PATCH is on its way, so that an older value cannot be applied last.
  */
 export async function preferenceSaved<T>(def: PreferenceDef<T>, scopeArg?: string): Promise<boolean> {
   if (!portableDoc()) return false;
   const key = storageKey(def, scopeArg);
-  let expired = false;
-  let limit: ReturnType<typeof setTimeout> | undefined;
-
-  const sendAlone = async (): Promise<boolean> => {
-    // A loop: ordinary writes do not wait, so more may leave meanwhile.
-    while (patchesOnTheWay.size > 0) await Promise.all(patchesOnTheWay);
-    if (expired) return false;
-    if (overlappedKeys.has(key)) pendingKeys.add(key);
-    if (patchTimer) clearTimeout(patchTimer);
+  const isSaved = () => !pendingKeys.has(key) && !inFlightKeys.has(key);
+  const settle = async (): Promise<boolean> => {
     flushPatch();
-    await Promise.all(patchesOnTheWay);
-    return !pendingKeys.has(key) && !overlappedKeys.has(key);
+    // The PATCH on its way, then the one that carries what waited for it.
+    while (runningPatch && !isSaved()) await runningPatch.ended;
+    return isSaved();
   };
+  let limit: ReturnType<typeof setTimeout> | undefined;
   const saved = await Promise.race([
-    sendAlone(),
+    settle(),
     new Promise<false>((resolve) => {
-      limit = setTimeout(() => {
-        expired = true;
-        resolve(false);
-      }, PREFERENCE_SAVED_TIMEOUT_MS);
+      limit = setTimeout(() => resolve(false), PREFERENCE_SAVED_TIMEOUT_MS);
     }),
   ]);
   clearTimeout(limit);
@@ -705,9 +686,9 @@ export function __resetPreferenceStoreForTests(): void {
   refreshGeneration += 1;
   if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
-  patchesOnTheWay.clear();
-  overlappedKeys.clear();
-  newestPatch.clear();
+  if (runningPatch) clearTimeout(runningPatch.limit);
+  runningPatch = null;
+  flushIsDue = false;
   channelUnsubscribe?.();
   channelUnsubscribe = null;
 }
