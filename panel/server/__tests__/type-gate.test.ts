@@ -22,10 +22,11 @@ function scripts(manifest: string): Record<string, string> {
 }
 
 interface Job {
+  outputs?: Record<string, string>;
   if?: string;
   needs?: string | string[];
   strategy?: { matrix?: unknown; "fail-fast"?: boolean };
-  steps: { name?: string; if?: string; run?: string; env?: Record<string, string> }[];
+  steps: { id?: string; name?: string; if?: string; run?: string; env?: Record<string, string> }[];
 }
 
 function ciJobs(): Record<string, Job> {
@@ -115,6 +116,14 @@ describe("type gate", () => {
         green: false,
       })),
     ),
+    // Only static may be skipped, whatever the lane.
+    ...["GUARD", "CHANGES", "TESTS"].flatMap((job) =>
+      ["false", "true"].map((docsOnly) => ({
+        name: `${job} skipped, docs_only ${docsOnly}`,
+        env: { [job]: "skipped", DOCS_ONLY: docsOnly },
+        green: false,
+      })),
+    ),
   ])("CI unit job's verdict: $name", ({ env, green }) => {
     const { steps } = ciJobs().unit;
     expect(steps).toHaveLength(1);
@@ -134,6 +143,22 @@ describe("type gate", () => {
       TESTS: "${{ needs.tests.result }}",
       DOCS_ONLY: "${{ needs.changes.outputs.docs_only }}",
     });
+  });
+
+  it("CI changes job hands on the lane step's own outputs", () => {
+    const { changes } = ciJobs();
+    expect(stepRunning(changes, "lane.mjs").id).toBe("lane");
+    expect(changes.outputs).toEqual({
+      docs_only: "${{ steps.lane.outputs.docs_only }}",
+      matrix: "${{ steps.lane.outputs.matrix }}",
+    });
+  });
+
+  it("no CI job or step may fail without turning its job red", () => {
+    const lenient = Object.entries(ciJobs()).flatMap(([name, job]) =>
+      [job, ...job.steps].filter((part) => "continue-on-error" in part).map(() => name),
+    );
+    expect(lenient).toEqual([]);
   });
 
   it("CI tests job runs its matrix entry, and the push icon suite only for node", () => {
