@@ -479,11 +479,16 @@ function TrustedMarkdown({ content, basePath, externalLinksInNewTab }: {
       return linkElement(href, children, props);
     };
 
+    // A raw `<base>` would change the whole page's base URL, so a link
+    // `isExternalHref` calls local could load another site in this tab.
+    const noBaseTag: Components = externalLinksInNewTab ? { base: () => null } : {};
+
     // Relative links and images can only be resolved against a known base.
-    if (!basePath) return { ...codeBlocks, a };
+    if (!basePath) return { ...codeBlocks, ...noBaseTag, a };
 
     return {
       ...codeBlocks,
+      ...noBaseTag,
       a,
       img: ({ src, alt, ...props }) => {
         if (!src || src.startsWith("http") || src.startsWith("data:")) {

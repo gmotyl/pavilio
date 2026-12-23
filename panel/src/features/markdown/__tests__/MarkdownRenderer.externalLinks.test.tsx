@@ -97,6 +97,23 @@ describe("MarkdownRenderer externalLinksInNewTab", () => {
     expect(link("malformed")).toHaveAttribute("href", "http://[");
   });
 
+  it.each([undefined, "my-app/memo/a.md"])("does not let a raw base tag redirect links (basePath: %s)", (basePath) => {
+    const before = document.baseURI;
+    const { container } = render(
+      <MemoryRouter>
+        <MarkdownRenderer
+          content={`<base href="https://example.com/" target="_self">\n\n<a href="page">relative</a>`}
+          basePath={basePath}
+          externalLinksInNewTab
+        />
+      </MemoryRouter>,
+    );
+
+    expect(document.baseURI).toBe(before);
+    expect(container.querySelector("base")).toBeNull();
+    expect((link("relative") as HTMLAnchorElement).origin).toBe(window.location.origin);
+  });
+
   it("leaves external links alone when the option is off", () => {
     const content = "[external](https://example.com/page)";
     const { rerender } = render(md(content));
