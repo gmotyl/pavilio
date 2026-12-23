@@ -21,6 +21,8 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const KILL_AFTER_MS = 10_000;
 /** How long to wait for a killed group. Where nothing reaps orphans it never goes away. */
 const GIVE_UP_AFTER_MS = 2_000;
+/** See `nested` in runCommand. */
+const NESTED_SIGNAL_DELAY_MS = 1_000;
 const TIMED_OUT = 124;
 
 /** The number in a variable, or undefined (with a warning) when it is not a usable one. */
@@ -117,15 +119,20 @@ function catchSignals() {
   return caught;
 }
 
-/** Start the command in its own process group and resolve to its exit code. */
-function runCommand(command, args, { pin, env, cwd, signals, limitMs, onStart, warn }) {
+/**
+ * Start the command and resolve to its exit code. Without `limitMs` it may run forever.
+ *
+ * It gets its own process group, except when `nested`: then it stays in the outer
+ * call's group, or the outer call could no longer reach it.
+ */
+function runCommand(command, args, { pin = [], env, cwd, signals, nested = false, limitMs, onStart, warn }) {
   return new Promise((done) => {
     const [program, ...rest] = [...pin, command, ...args];
     const child = spawn(program, rest, {
       env: { ...env, PAVILIO_TEST_QUEUE_HELD: "1" },
       cwd,
       stdio: "inherit", // nothing passes through this process, so nothing can get lost in it
-      detached: true,
+      detached: !nested,
     });
     if (child.pid === undefined) {
       child.once("error", (error) => {
@@ -139,10 +146,11 @@ function runCommand(command, args, { pin, env, cwd, signals, limitMs, onStart, w
     let stopCode; // set once the run is being stopped; wins over the command's own code
     let killTimer;
     let killedAt;
-    /** Signal the whole group; false when it is gone. */
+    const target = nested ? child.pid : -child.pid;
+    /** Signal everything this call started; false when it is gone. */
     const send = (signal) => {
       try {
-        process.kill(-child.pid, signal);
+        process.kill(target, signal);
         return true;
       } catch (error) {
         return error.code === "EPERM";
@@ -150,7 +158,14 @@ function runCommand(command, args, { pin, env, cwd, signals, limitMs, onStart, w
     };
     const stop = (signal, code) => {
       stopCode ??= code;
-      send(signal);
+      if (nested) {
+        // Usually the outer call has signalled its whole group, the command included,
+        // and a second Ctrl-C makes a test runner skip its cleanup. So pass the
+        // signal on only when the command does not seem to have got it.
+        setTimeout(() => child.exitCode ?? child.signalCode ?? send(signal), NESTED_SIGNAL_DELAY_MS).unref();
+      } else {
+        send(signal);
+      }
       killTimer ??= setTimeout(() => {
         killedAt = Date.now();
         send("SIGKILL");
@@ -159,10 +174,13 @@ function runCommand(command, args, { pin, env, cwd, signals, limitMs, onStart, w
 
     // A second Ctrl-C is passed on as well: test runners take it as "now".
     signals.handler = (signal) => stop(signal, signalCode(signal));
-    const limitTimer = setTimeout(() => {
-      warn(`stopped at the run limit of ${limitMs / MINUTE} minutes (PAVILIO_TEST_TIMEOUT)`);
-      stop("SIGTERM", TIMED_OUT);
-    }, limitMs);
+    let limitTimer;
+    if (limitMs !== undefined) {
+      limitTimer = setTimeout(() => {
+        warn(`stopped at the run limit of ${limitMs / MINUTE} minutes (PAVILIO_TEST_TIMEOUT)`);
+        stop("SIGTERM", TIMED_OUT);
+      }, limitMs);
+    }
 
     child.once("exit", async (code, signal) => {
       clearTimeout(limitTimer);
@@ -175,7 +193,7 @@ function runCommand(command, args, { pin, env, cwd, signals, limitMs, onStart, w
       done(stopCode ?? code ?? signalCode(signal));
     });
 
-    onStart(child.pid);
+    onStart?.(child.pid);
   });
 }
 
@@ -233,6 +251,29 @@ export async function runInTurn(command, args, { dir, env, cwd, warn, onWait }) 
     } catch (error) {
       warn(`cannot leave the queue directory ${dir}: ${error.message}`);
     }
+    signals.release();
+  }
+}
+
+/**
+ * Run the command at once: no queue, no core share, no limit.
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string, nested: boolean, warn: (line: string) => void }} options
+ *   `nested`: a queued call started this one, and stops it with the rest of its run
+ * @returns {Promise<number>}
+ */
+export async function runDirectly(command, args, { env, cwd, nested, warn }) {
+  const problem = findProblem(command, { env, cwd });
+  if (problem) {
+    warn(problem.message);
+    return problem.code;
+  }
+  const signals = catchSignals();
+  try {
+    return await runCommand(command, args, { env, cwd, nested, signals, warn });
+  } finally {
     signals.release();
   }
 }

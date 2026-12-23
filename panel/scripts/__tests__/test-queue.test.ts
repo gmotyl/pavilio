@@ -8,10 +8,11 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { cpus, tmpdir } from "node:os";
+import { cpus, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -38,10 +39,12 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const { enterQueue, processStart, queueDir } = await import("../lib/test-queue-turns.mjs");
 const { runLimit } = await import("../lib/test-queue-run.mjs");
+const { waitReporter } = await import("../test-queue.mjs");
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const TURNS_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-turns.mjs")).href;
 const RUN_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-run.mjs")).href;
+const SCRIPT = resolve(TEST_DIR, "../../../scripts/pavilio-test-queue");
 const MINUTE = 60_000;
 const LINUX = process.platform === "linux";
 
@@ -727,6 +730,210 @@ describe("result and signals", () => {
     expect(await run.code).toBe(1);
     expect(run.err()).toMatch(/^queue: cannot use the queue directory .*\n$/);
     expect(run.out()).toBe("");
+  });
+});
+
+describe("pavilio-test-queue", () => {
+  const queued = (command: string[], options: SpawnOptions = {}) => call(SCRIPT, command, options);
+
+  /** A queued call that runs until `finish()`. */
+  async function occupy(options: SpawnOptions = {}) {
+    const run = queued(sh("echo running $$; read line # secret-token"), options);
+    await printed(run, "running");
+    const finish = async () => {
+      run.child.stdin!.write("go\n");
+      expect(await run.code).toBe(0);
+    };
+    return { ...run, group: Number(/\d+/.exec(run.out())![0]), finish };
+  }
+
+  async function waiter(command: string[]): Promise<Call> {
+    const run = queued(command);
+    await printed(run, "waiting", "err");
+    return run;
+  }
+
+  it("runs three waiting calls in order", async () => {
+    const holder = await occupy();
+    const log = join(root, "log");
+    const waiting: Call[] = [];
+    for (const name of ["a", "b", "c"]) waiting.push(await waiter(sh(`echo ${name} >> '${log}'`)));
+    expect(waiting.map((run) => /position (\d+)/.exec(run.err())![1])).toEqual(["1", "2", "3"]);
+    expect(existsSync(log)).toBe(false);
+    await holder.finish();
+    expect(await Promise.all(waiting.map((run) => run.code))).toEqual([0, 0, 0]);
+    expect(readFileSync(log, "utf8")).toBe("a\nb\nc\n");
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("shows who holds the queue without the command line", async () => {
+    const holder = await occupy({ cwd: root });
+    const next = await waiter(sh("true # other-secret"));
+    expect(next.err()).toMatch(/^pavilio-test-queue: .*position 1.*\n$/);
+    expect(next.err()).toContain(`${userInfo().username} in ${root}`);
+    expect(next.err()).toMatch(/for \d+ s/);
+    expect(queueFiles()).toHaveLength(3);
+    const files = queueFiles().map((file) => readFileSync(join(dir, file), "utf8"));
+    for (const text of [next.err(), ...files]) expect(text).not.toMatch(/secret|echo|true/);
+    await holder.finish();
+    expect(await next.code).toBe(0);
+  });
+
+  it("reports on joining and every 30 s", () => {
+    vi.useFakeTimers();
+    try {
+      const lines: string[] = [];
+      const report = waitReporter((line: string) => lines.push(line));
+      const holder = { user: "someone", cwd: "/work/\u001b[2Jtheirs", runningMs: 0 };
+      const at: number[] = [];
+      for (let second = 0; second <= 65; second += 1) {
+        const before = lines.length;
+        report({ position: 2, holder: { ...holder, runningMs: (120 + second) * 1000 } });
+        if (lines.length > before) at.push(second);
+        vi.advanceTimersByTime(1000);
+      }
+      expect(at).toEqual([0, 30, 60]);
+      expect(lines[1]).toContain("position 2");
+      expect(lines[1]).toContain("for 2 min 30 s");
+      // Another account wrote this; it must not control the terminal.
+      expect(lines[1]).toContain("someone in /work/?[2Jtheirs");
+      waitReporter((line: string) => lines.push(line))({ position: 1, holder: null });
+      expect(lines.at(-1)).toContain("position 1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves on after a killed waiter", async () => {
+    const holder = await occupy();
+    const killed = await waiter(sh("echo started"));
+    const next = await waiter(sh("echo started"));
+    killed.child.kill("SIGKILL");
+    await killed.code;
+    await holder.finish();
+    const free = Date.now();
+    await printed(next, "started");
+    expect(Date.now() - free).toBeLessThan(5000);
+    expect(await next.code).toBe(0);
+    expect(killed.out()).toBe("");
+  });
+
+  it("moves on after a killed holder", async () => {
+    const holder = await occupy();
+    const next = await waiter(sh("echo started"));
+    holder.child.kill("SIGKILL");
+    killGroup(holder.group);
+    const free = Date.now();
+    await printed(next, "started");
+    expect(Date.now() - free).toBeLessThan(5000);
+    expect(await next.code).toBe(0);
+    expect(queueFiles()).toEqual([]);
+  });
+
+  const DIRECT = [{ GITHUB_ACTIONS: "true" }, { PAVILIO_TEST_QUEUE: "off" }, { PAVILIO_TEST_QUEUE_HELD: "1" }];
+
+  it("runs directly in GitHub Actions, when switched off and when nested", async () => {
+    put("1-2.run", marker(process.pid)); // would block a queued call
+    for (const mode of DIRECT) {
+      const env = { ...mode, PAVILIO_TEST_CPUS: "1", PAVILIO_TEST_TIMEOUT: "0.001" };
+      const show = `ls "$PAVILIO_TEST_QUEUE_DIR"; echo "[$VITEST_MAX_WORKERS]"; grep Cpus_allowed_list /proc/self/status`;
+      // Outlives the limit of 60 ms that a queued call would have.
+      const run = queued(sh(`${show}; sleep 0.5; exit 7`), { env });
+      expect(await run.code).toBe(7);
+      expect(run.err()).toBe(LINUX ? "" : expect.any(String));
+      const [files, workers, cores] = run.out().split("\n");
+      expect(files).toBe("1-2.run");
+      expect(workers).toBe("[]");
+      if (LINUX) expect(parseCores(cores.split(":")[1])).toEqual(CORES);
+
+      const missing = queued(["no-such-command"], { env });
+      expect(await missing.code).toBe(127);
+      expect(missing.err()).toContain("no-such-command");
+    }
+  });
+
+  it("runs a nested call inside the outer one", async () => {
+    const run = queued([SCRIPT, "sh", "-c", `ls "$PAVILIO_TEST_QUEUE_DIR"; exit 7`]);
+    expect(await run.code).toBe(7);
+    expect(run.out().trim().split("\n")).toHaveLength(2); // the outer call's ticket and marker
+    expect(run.err()).toBe("");
+  });
+
+  /** Counts the interrupts it gets, and ends a little after the first. */
+  const COUNTER = [process.execPath, "-e", `
+    let count = 0;
+    process.on("SIGINT", () => { count += 1; setTimeout(() => { console.log("got " + count); process.exit(0); }, 300); });
+    setInterval(() => {}, 1000);
+    console.log(process.pid);`];
+
+  it("stops a direct run on Ctrl-C", async () => {
+    for (const mode of DIRECT) {
+      const run = queued(COUNTER, { env: mode });
+      await printed(run, "\n");
+      run.child.kill("SIGINT");
+      expect(await run.code).toBe(130);
+      expect(run.out()).toContain("got 1");
+      expect(isAlive(Number.parseInt(run.out()))).toBe(false);
+    }
+  });
+
+  it("interrupts a nested run once", async () => {
+    // Twice would make a test runner skip its cleanup.
+    const run = queued([SCRIPT, ...COUNTER]);
+    await printed(run, "\n");
+    run.child.kill("SIGINT");
+    expect(await run.code).toBe(130);
+    expect(run.out()).toContain("got 1\n");
+  });
+
+  it("stops a nested run at the outer call's limit", async () => {
+    const run = queued([SCRIPT, ...sh("sleep 300 & echo $!; wait")], { env: { PAVILIO_TEST_TIMEOUT: "0.03" } });
+    expect(await run.code).toBe(124);
+    expect(isAlive(Number(run.out()))).toBe(false);
+  });
+
+  it("keeps the caller's PATH and directory", async () => {
+    // The pinned node is the first thing scripts/pm puts on PATH.
+    const pinned = join(root, "pinned");
+    mkdirSync(pinned);
+    const used = join(root, "used");
+    writeFileSync(join(pinned, "node"), `#!/bin/sh\n: > '${used}'\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+    const options = { cwd: root, env: { PAVILIO_NODE_BIN: pinned } };
+    const show = sh("pwd; env");
+    const direct = call(show[0], show.slice(1), options);
+    expect(await direct.code).toBe(0);
+    const run = queued(show, options);
+    expect(await run.code).toBe(0);
+    expect(existsSync(used)).toBe(true);
+    // `_` and SHLVL are the shells' own.
+    const lines = (text: string) => text.split("\n").filter((line) => !/^(_|SHLVL)=/.test(line)).sort();
+    const added = lines(run.out()).filter((line) => !/^VITEST_MAX_WORKERS=/.test(line));
+    expect(added).toEqual([...lines(direct.out()), "PAVILIO_TEST_QUEUE_HELD=1"].sort());
+  });
+
+  it("works through a symlink", async () => {
+    const bin = join(root, "my bin");
+    mkdirSync(bin);
+    symlinkSync(SCRIPT, join(root, "absolute"));
+    symlinkSync("../absolute", join(bin, "queue"));
+    const run = call("sh", ["-c", "queue pwd"], { cwd: root, env: { PATH: `${bin}:${process.env.PATH}` } });
+    expect(await run.code).toBe(0);
+    expect(run.err()).toBe("");
+    expect(run.out()).toBe(`${root}\n`);
+  });
+
+  it("passes arguments on as they are", async () => {
+    const args = ["a b", "", "*", "--", "-t", "$HOME", "it's"];
+    const run = queued([process.execPath, "-e", "console.log(JSON.stringify(process.argv.slice(1)))", "--", ...args]);
+    expect(await run.code).toBe(0);
+    expect(JSON.parse(run.out())).toEqual(args);
+  });
+
+  it("prints usage without a command", async () => {
+    const run = queued([]);
+    expect(await run.code).toBe(2);
+    expect(run.err()).toContain("Usage: pavilio-test-queue <command>");
+    expect(queueFiles()).toEqual([]);
   });
 });
 

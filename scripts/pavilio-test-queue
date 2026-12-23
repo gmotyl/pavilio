@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run a heavy test command when no other one runs on this machine.
+#
+#   pavilio-test-queue <command> [args...]
+#
+# Works from any directory and through symlinks. The implementation, with the
+# environment variables it reads, is panel/scripts/test-queue.mjs.
+#
+# scripts/pm may have to change PATH and load a version manager to find node. It
+# does that in a subshell: the command has to see the caller's environment, or
+# tests in other repositories would run on this workspace's node.
+#
+# Has to run in bash 3.2, which macOS ships; its readlink may lack -f.
+set -u
+
+self="${BASH_SOURCE[0]}"
+while [ -L "$self" ]; do
+  target="$(readlink "$self")"
+  case "$target" in
+    /*) self="$target" ;;
+    *) self="$(dirname "$self")/$target" ;;
+  esac
+done
+script_dir="$(cd "$(dirname "$self")" >/dev/null 2>&1 && pwd -P)"
+
+# pm_resolve also fails when only pnpm is missing, which does not matter here, so
+# the test is whether there is a node.
+node_bin="$(
+  # shellcheck source=scripts/pm
+  . "$script_dir/pm" || exit
+  pm_resolve >/dev/null 2>&1
+  type -P node || pm_not_found
+)"
+[ -n "$node_bin" ] || exit 1
+
+exec "$node_bin" "$script_dir/../panel/scripts/test-queue.mjs" "$@"
