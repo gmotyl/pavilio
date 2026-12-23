@@ -677,7 +677,7 @@ export function AnswerPane({
                 onPlay={onPlay}
                 onPause={onPause}
               >
-                <MarkdownRenderer content={answer.text} />
+                <MarkdownRenderer content={answer.text} externalLinksInNewTab />
               </PlayFromHere>
             ) : null}
           </div>
