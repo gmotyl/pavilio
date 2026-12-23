@@ -12,7 +12,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export const BROWSER_SHARDS = 2;
+export const BROWSER_SHARDS = 3;
 
 // Markdown inside panel/ is not docs: it ships with the panel's code and tests.
 function isDocsPath(path) {
