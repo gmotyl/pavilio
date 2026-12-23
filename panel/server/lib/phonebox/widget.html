@@ -1,0 +1,195 @@
+<!-- Pavilio project tiles, for PhoneBox's Custom HTML widget. PhoneBox adds the doctype, charset and window.phonebox.
+     Kept to what Chromium 80 understands: the phone's WebView may be old. -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; color: #eef3f7; font-family: system-ui, sans-serif; }
+  [hidden] { display: none !important; }
+  #widget { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; }
+  #tiles { flex: 1; min-height: 0; display: grid; padding: 10px; }
+  #message { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; font-size: 20px; text-align: center; color: #9aa8b5; }
+  #offline { flex: none; height: 32px; line-height: 32px; font-size: 15px; text-align: center; white-space: nowrap; background: #3b2f10; color: #fcd34d; }
+
+  .tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: calc(var(--k) * 12px) calc(var(--k) * 14px); border: 1px solid #26303b; border-radius: calc(var(--k) * 12px); background-color: #141a21; }
+  .tile.waiting { border-color: #4ade80; background-color: #10241a; }
+  .name { font-size: calc(var(--k) * 21px); font-weight: 700; line-height: 1.2; }
+  .name, .who, .state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dots { display: flex; flex-wrap: wrap; row-gap: 3px; margin-top: calc(var(--k) * 12px); }
+  .dot { flex: none; width: var(--dot); height: var(--dot); margin-right: calc(var(--dot) * .45); border-radius: 50%; }
+  .dot:last-child { margin-right: 0; }
+  .dot.attention { position: relative; background-color: #4ade80; }
+  .dot.attention::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: 50%; background-color: rgba(74, 222, 128, .25); opacity: 0; animation: pulse 1.6s ease-in-out infinite; }
+  .dot.busy { background-color: #f87171; }
+  .dot.idle { border: 2px solid #64748b; }
+  .state { display: flex; margin-top: auto; font-size: calc(var(--k) * 15px); line-height: 1.3; color: #9aa8b5; }
+  .waiting .state { color: #4ade80; }
+  .sep, .time { flex: none; white-space: pre; }
+
+  /* Two columns leave no room for a name and a time side by side. */
+  .narrow .tile { padding-top: calc(var(--k) * 8px); padding-bottom: calc(var(--k) * 8px); }
+  .narrow .dots { margin-top: calc(var(--k) * 7px); }
+  .narrow .state { flex-direction: column; }
+  .narrow .sep { display: none; }
+
+  /* Low tiles: the dots move up beside the name. */
+  .low .tile { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); align-content: space-between; align-items: center; padding: calc(var(--k) * 6px) calc(var(--k) * 12px); }
+  .low .dots { justify-content: flex-end; margin: 0 0 0 8px; }
+  .low .state { grid-column: 1 / -1; margin: 0; }
+
+  /* Only transform and opacity: the phone is always on, and these need no repaint. */
+  @keyframes pulse { 50% { transform: scale(1.6); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dot.attention::after { animation: none; } }
+</style>
+
+<div id="widget">
+  <div id="tiles" hidden></div>
+  <div id="message"></div>
+  <div id="offline" hidden></div>
+</div>
+
+<script>
+(function () {
+  const VERSION = 1;
+  const REFRESH_MS = 15000;
+  // The panel sends at least every 60 s, so this is two missed heartbeats and a margin.
+  const OFFLINE_MS = 150000;
+  const PADDING = 10;
+  const OFFLINE_BAR = 32;
+
+  const $ = (id) => document.getElementById(id);
+  let feed = null;
+  let lastRaw;
+
+  const el = (className, text) => {
+    const node = document.createElement('div');
+    node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  /** What the widget can draw of a feed, or null when it is not one. Bad entries are left out. */
+  function parse(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    if (data.v !== VERSION) return { unknownVersion: true };
+    // A number can still be no date, which the clock would print as NaN:NaN.
+    if (typeof data.sentAt !== 'number' || Number.isNaN(new Date(data.sentAt).getTime()) || !Array.isArray(data.projects)) return null;
+    const projects = data.projects
+      .filter((p) => p && typeof p.name === 'string' && Array.isArray(p.sessions))
+      .map((p) => ({
+        name: p.name,
+        sessions: p.sessions.filter((s) => s && typeof s === 'object').map((s) => ({
+          name: typeof s.name === 'string' && s.name ? s.name : 'Unnamed session',
+          state: s.state === 'attention' || s.state === 'busy' ? s.state : 'idle',
+          since: Number.isFinite(s.since) ? s.since : null,
+        })),
+      }))
+      .filter((p) => p.sessions.length > 0);
+    return { sentAt: data.sentAt, projects };
+  }
+
+  function waited(since) {
+    const minutes = Math.floor((Date.now() - since) / 60000);
+    if (minutes < 1) return '<1 min';
+    if (minutes < 60) return minutes + ' min';
+    const hours = Math.floor(minutes / 60);
+    return hours < 48 ? hours + ' h' : Math.floor(hours / 24) + ' d';
+  }
+
+  function clock(ms) {
+    const at = new Date(ms);
+    return String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+  }
+
+  function stateLine(sessions) {
+    const line = el('state');
+    const waiting = sessions.filter((s) => s.state === 'attention');
+    if (waiting.length === 0) {
+      const busy = sessions.filter((s) => s.state === 'busy').length;
+      line.textContent = busy ? busy + ' working' : 'idle';
+      return line;
+    }
+    const age = (s) => (s.since === null ? Infinity : s.since);
+    const longest = waiting.reduce((a, b) => (age(b) < age(a) ? b : a));
+    const time = longest.since === null ? '' : waited(longest.since);
+    const more = waiting.length > 1 ? '+' + (waiting.length - 1) : '';
+    line.append(el('who', longest.name));
+    if (time) line.append(el('sep', ' \u00b7 '));
+    if (time || more) line.append(el('time', time && more ? time + ' ' + more : time || ' ' + more));
+    return line;
+  }
+
+  /** Sizes everything from the space one tile gets, so that any number of projects fits without scrolling. */
+  function layout(count, offline) {
+    const narrow = window.innerWidth <= 420;
+    const columns = narrow ? 2 : 3;
+    const rows = Math.ceil(count / columns);
+    const gap = rows > 3 ? 6 : 10;
+    const height = window.innerHeight - 2 * PADDING - (offline ? OFFLINE_BAR : 0);
+    const width = window.innerWidth - 2 * PADDING;
+    const rowHeight = (height - gap * (rows - 1)) / rows;
+    // Heights a tile needs at full size: dots on their own line, or beside the name.
+    const full = narrow ? 113 : 114;
+    const low = rowHeight < 0.8 * full;
+    const needed = low ? (narrow ? 84 : 64) : full;
+    const scale = Math.max(0.3, Math.min(1, rowHeight / needed));
+
+    const tiles = $('tiles');
+    tiles.className = (narrow ? 'narrow' : '') + (low ? ' low' : '');
+    tiles.style.gridTemplateColumns = 'repeat(' + columns + ', minmax(0, 1fr))';
+    tiles.style.gridTemplateRows = 'repeat(' + rows + ', minmax(0, 1fr))';
+    tiles.style.gap = gap + 'px';
+    tiles.style.setProperty('--k', scale.toFixed(3));
+
+    const inner = (width - gap * (columns - 1)) / columns - 28 * scale - 2;
+    const room = low ? inner * (narrow ? 0.38 : 0.5) - 8 : inner;
+    return (dots) => Math.floor(Math.max(5, Math.min(20 * scale, room / (1.45 * dots - 0.45))) * 10) / 10;
+  }
+
+  function render() {
+    const known = feed && !feed.unknownVersion;
+    const projects = known ? feed.projects : [];
+    const offline = Boolean(known) && Date.now() - feed.sentAt > OFFLINE_MS;
+
+    $('offline').hidden = !offline;
+    $('offline').textContent = offline ? 'Panel offline since ' + clock(feed.sentAt) : '';
+    $('message').hidden = projects.length > 0;
+    $('message').textContent = !feed
+      ? 'Waiting for the panel'
+      : feed.unknownVersion ? 'Copy the widget code again' : 'No sessions';
+    $('tiles').hidden = projects.length === 0;
+
+    const tiles = $('tiles');
+    tiles.textContent = '';
+    if (projects.length === 0) return;
+    const dotSize = layout(projects.length, offline);
+    for (const project of projects) {
+      const waiting = project.sessions.some((s) => s.state === 'attention');
+      const tile = el(waiting ? 'tile waiting' : 'tile');
+      const dots = el('dots');
+      dots.style.setProperty('--dot', dotSize(project.sessions.length) + 'px');
+      for (const s of project.sessions) dots.append(el('dot ' + s.state));
+      tile.append(el('name', project.name), dots, stateLine(project.sessions));
+      tiles.append(tile);
+    }
+  }
+
+  function onPush(value) {
+    const item = value && value.pavilio;
+    // Every pushed key arrives here, some once a second. Redrawing for those would restart the pulse each time.
+    const raw = item ? JSON.stringify(item.data) : undefined;
+    if (raw === lastRaw) return;
+    lastRaw = raw;
+    if (item) {
+      // A feed that makes no sense leaves the last good one, which the offline bar then labels as old.
+      feed = parse(item.data) || feed;
+    } else {
+      feed = null;
+    }
+    render();
+  }
+
+  render();
+  setInterval(render, REFRESH_MS);
+  window.addEventListener('resize', render);
+  if (window.phonebox) window.phonebox.on('push', onPush);
+})();
+</script>

@@ -8,6 +8,8 @@ import {
   getModePreamble,
   getSession,
   listSessions,
+  onSessionsChanged,
+  updateSession,
 } from "../terminal-manager"
 import {
   serializeReplay,
@@ -266,5 +268,31 @@ describe("a session's title", () => {
     expect(getSession(meta.id)!.titleState.pending).not.toContain(
       "compiled module",
     )
+  })
+})
+
+describe("onSessionsChanged", () => {
+  it("reports an opened, renamed, retitled and exited session, with the list already changed", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const seen: (string | undefined)[] = []
+    const offBroken = onSessionsChanged(() => {
+      throw new Error("broken listener")
+    })
+    const off = onSessionsChanged(() => {
+      const [only] = listSessions()
+      seen.push(only && (only.title ?? only.name))
+    })
+    const { id } = createSession({ cwd: process.cwd(), cols: 80, rows: 24, project: "alpha", name: "first" })
+    updateSession(id, { name: "second" })
+    emitPtyData("\x1b]0;Titled\x07")
+    destroySession(id)
+    expect(seen).toEqual(["first", "second", "Titled", undefined])
+    expect(error).toHaveBeenCalledTimes(4)
+
+    off()
+    offBroken()
+    destroySession(open().id)
+    expect(seen).toHaveLength(4)
+    error.mockRestore()
   })
 })

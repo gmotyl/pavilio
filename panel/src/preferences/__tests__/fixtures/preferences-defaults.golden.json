@@ -12,6 +12,7 @@
   "home.groupFilter": "",
   "layout.focus": false,
   "notifications.on": false,
+  "phonebox": {"enabled":false,"host":""},
   "plans.runBanner.expanded": true,
   "plans.runBanner.launcher": "",
   "plans.taskPrompt": "pavilio-execute-plan Implement all tasks in {path}; done when every task is checked and tests + lint pass.",

@@ -128,6 +128,7 @@ The panel picks up any folder under `projects/` that has a `PROJECT.md` — no r
 - [docs/agents.md](./docs/agents.md) — supported agents and how skills reach each of them
 - [docs/architecture.md](./docs/architecture.md) — how the panel, skills, scripts and project data fit together
 - [docs/mobile-access-tailscale.md](./docs/mobile-access-tailscale.md) — phone access over Tailscale: setup, pairing, threat model
+- [docs/phonebox.md](./docs/phonebox.md) — session states and banners on a phone that runs PhoneBox
 - [docs/notebooklm-integration.md](./docs/notebooklm-integration.md) — exporting a project or codebase to Google NotebookLM
 - [panel/help/panel-guide.md](./panel/help/panel-guide.md) — panel features and keyboard shortcuts
 

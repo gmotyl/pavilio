@@ -202,6 +202,9 @@ const FIXTURES: Record<string, Fixture> = {
   "activityLed": {
     value: { enabled: true, host: "10.0.0.7", port: 4211, colourAttention: "#00FF00", colourBusy: "#FF0000", brightness: 50, blinkMs: 200, pauseMs: 3000 },
   },
+
+  // ── PhoneBox ─────────────────────────────────────────────────────────────
+  "phonebox": { value: { enabled: true, host: "192.0.2.7" } },
 };
 
 /**
@@ -284,8 +287,8 @@ describe("the registry this guard is driven from", () => {
 
     // A loop over an empty registry asserts nothing, and neither does one over
     // a registry that has become all one tier.
-    expect(ALL_PREFERENCES.length).toBe(73);
-    expect(portable.length).toBe(59);
+    expect(ALL_PREFERENCES.length).toBe(74);
+    expect(portable.length).toBe(60);
     expect(machineLocal.length).toBe(14);
     expect(sessionTier.length).toBe(4);
     // The portable arm of the union forbids `browserStore`; this says the
@@ -353,7 +356,7 @@ describe("the machine-local guard", () => {
     }
   });
 
-  it("no portable preference is mirrored into localStorage", () => {
+  it("no portable preference is mirrored into localStorage", async () => {
     const portable = ALL_PREFERENCES.filter((def) => def.portable);
     expect(portable.length).toBeGreaterThan(0);
 
@@ -363,7 +366,7 @@ describe("the machine-local guard", () => {
       const key = storageKey(def, scopeArg);
 
       writePreference(def, value, scopeArg);
-      vi.advanceTimersByTime(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
 
       // The document changed, and by exactly this one key.
       expect(Object.keys(globals.__PAVILIO_PREFS__ ?? {}).sort()).toEqual(
@@ -387,7 +390,7 @@ describe("the machine-local guard", () => {
       // `clearPreference` that took the browser branch would leave the key in
       // the file forever, un-deletable from this machine.
       clearPreference(def, scopeArg);
-      vi.advanceTimersByTime(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_PATCH_DEBOUNCE_MS * 10);
 
       expect(Object.keys(globals.__PAVILIO_PREFS__ ?? {})).toEqual(["version"]);
       expect(readPreference(def, scopeArg)).toEqual(def.default);

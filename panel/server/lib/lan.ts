@@ -151,7 +151,7 @@ export function getWslHostGatewayIp(
   return wslGatewayCache;
 }
 
-export function resetWslGatewayCacheForTests(): void {
+export function resetWslGatewayCache(): void {
   wslGatewayCache = undefined;
 }
 

@@ -34,6 +34,7 @@ import { listWorkspaceVoiceInfo } from "./lib/speech/workspaceVoices.js";
 import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
+import { startPanelPhoneBoxBridge } from "./lib/phonebox/instance.js";
 import { startPanelPushScheduler } from "./lib/push/instance.js";
 import { setPushStatePort } from "./lib/push/pushState.js";
 import { machineId } from "./lib/hostname.js";
@@ -318,6 +319,8 @@ export async function startPanel(
 
   // Sends nothing (and opens no socket) until Settings enables it.
   startPanelActivityLed();
+  // The same for the PhoneBox bridge.
+  startPanelPhoneBoxBridge();
 
   // Sends nothing until a device subscribes, and only while Mobile access is on.
   startPanelPushScheduler(boundPort);

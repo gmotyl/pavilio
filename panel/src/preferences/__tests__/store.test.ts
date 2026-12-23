@@ -4,8 +4,10 @@ import { bool, json, num, oneOf, str } from "../codecs";
 import { definePreference } from "../types";
 import {
   PREFERENCE_PATCH_DEBOUNCE_MS,
+  PREFERENCE_SAVED_TIMEOUT_MS,
   __resetPreferenceStoreForTests,
   clearPreference,
+  preferenceSaved,
   readPreference,
   subscribePreference,
   writePreference,
@@ -567,5 +569,225 @@ describe("writing", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(readPreference(portableWidth)).toBe(512);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("preferenceSaved", () => {
+  beforeEach(() => {
+    __resetPreferenceStoreForTests();
+    globals.__PAVILIO_PREFS__ = { version: 1 };
+  });
+  afterEach(() => {
+    __resetPreferenceStoreForTests();
+    delete globals.__PAVILIO_PREFS__;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends a waiting write at once and resolves when the server has answered", async () => {
+    let answer: (res: Response) => void = () => {};
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    writePreference(portableWidth, 300);
+
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+
+    answer(new Response("{}"));
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it("waits for a write already on its way", async () => {
+    let answer: (res: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    writePreference(portableWidth, 300);
+    await new Promise((resolve) => setTimeout(resolve, PREFERENCE_PATCH_DEBOUNCE_MS + 60));
+
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+    answer(new Response("{}"));
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it("says no when the write failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+    writePreference(portableWidth, 300);
+    expect(await preferenceSaved(portableWidth)).toBe(false);
+  });
+
+  /** A server that applies and answers each PATCH when told to. */
+  function heldServer() {
+    const doc: Record<string, unknown> = {};
+    const sent: { body: Record<string, unknown>; answer: () => Promise<void>; fail: () => Promise<void> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            const handled = () => new Promise<void>((done) => setTimeout(done, 0));
+            sent.push({
+              body,
+              answer: () => {
+                Object.assign(doc, body);
+                resolve(new Response("{}"));
+                return handled();
+              },
+              fail: () => {
+                reject(new TypeError("Failed to fetch"));
+                return handled();
+              },
+            });
+          }),
+      ),
+    );
+    return { doc, sent };
+  }
+  const afterDebounce = () => new Promise((resolve) => setTimeout(resolve, PREFERENCE_PATCH_DEBOUNCE_MS + 60));
+
+  it("sends its own write only after the ones already sent were answered", async () => {
+    const { doc, sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await afterDebounce();
+    writePreference(portableWidth, 400);
+    const saved = preferenceSaved(portableWidth);
+    expect(sent).toHaveLength(1);
+    await sent[0].answer();
+    expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.width": 400 }]);
+    await sent[1].answer();
+    expect(await saved).toBe(true);
+    expect(doc).toEqual({ "test.width": 400 });
+  });
+
+  it("is not held up by another preference that is written all the time", async () => {
+    const { doc, sent } = heldServer();
+    writePreference(portableFlag, false);
+    await afterDebounce();
+    writePreference(portableWidth, 300);
+    const settled = vi.fn();
+    const saved = preferenceSaved(portableWidth).then(settled);
+    writePreference(portableFlag, true);
+    await sent[0].answer();
+    writePreference(portableFlag, false);
+    await afterDebounce();
+    expect(settled).not.toHaveBeenCalled();
+    await sent[1].answer();
+    await saved;
+    expect(settled).toHaveBeenCalledWith(true);
+    expect(doc["test.width"]).toBe(300);
+    // The other one goes on, on its own.
+    expect(sent[2].body).toEqual({ "test.flag": false });
+    await sent[2].answer();
+  });
+
+  it("does not wait for another preference when its own value is saved", async () => {
+    const { sent } = heldServer();
+    writePreference(portableFlag, false);
+    await afterDebounce();
+    expect(await preferenceSaved(portableWidth)).toBe(true);
+    await sent[0].answer();
+  });
+
+  it("sends a value again that was lost in the PATCH it waited for", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { doc, sent } = heldServer();
+    writePreference(portableWidth, 300);
+    await afterDebounce();
+    const saved = preferenceSaved(portableWidth);
+    await sent[0].fail();
+    expect(sent).toHaveLength(2);
+    await sent[1].answer();
+    expect(await saved).toBe(true);
+    expect(doc).toEqual({ "test.width": 300 });
+  });
+
+  it("recovers from a write that is never answered", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { doc, sent } = heldServer();
+      writePreference(portableWidth, 300);
+      const first = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS);
+      expect(await first).toBe(false);
+
+      const second = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent.map((s) => s.body)).toEqual([{ "test.width": 300 }, { "test.width": 300 }]);
+      void sent[1].answer();
+      expect(await second).toBe(true);
+      expect(doc).toEqual({ "test.width": 300 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not vouch for a value written while its PATCH was on its way", async () => {
+    const { sent } = heldServer();
+    writePreference(portableWidth, 300);
+    const saved = preferenceSaved(portableWidth);
+    writePreference(portableWidth, 400);
+    await sent[0].answer();
+    expect(await saved).toBe(false);
+  });
+
+  it("gives up on a refusal whose body never ends", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => ({
+          ok: false,
+          status: 503,
+          json: () => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason))),
+        })),
+      );
+      writePreference(portableWidth, 300);
+      const first = preferenceSaved(portableWidth);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS);
+      expect(await first).toBe(false);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+      expect(await preferenceSaved(portableWidth)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says no when a write is never answered", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      heldServer();
+      writePreference(portableWidth, 300);
+      const settled = vi.fn();
+      void preferenceSaved(portableWidth).then(settled);
+      await vi.advanceTimersByTimeAsync(PREFERENCE_SAVED_TIMEOUT_MS - 1);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says no when the page has no preferences document", async () => {
+    delete globals.__PAVILIO_PREFS__;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    writePreference(portableWidth, 300);
+    expect(await preferenceSaved(portableWidth)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

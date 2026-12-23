@@ -3,7 +3,7 @@ import type { NetworkInterfaceInfo } from "os";
 import {
   detectLanIp,
   getWslHostGatewayIp,
-  resetWslGatewayCacheForTests,
+  resetWslGatewayCache,
 } from "../lan";
 
 const notWsl = () => false;
@@ -113,7 +113,7 @@ describe("detectLanIp", () => {
 
 describe("getWslHostGatewayIp", () => {
   const yesWsl = () => true;
-  beforeEach(() => resetWslGatewayCacheForTests());
+  beforeEach(() => resetWslGatewayCache());
 
   it("parses the default-route Gateway column from /proc/net/route", () => {
     // Real /proc/net/route layout (tab-separated). 01001AAC is little-endian

@@ -57,10 +57,18 @@ export function preferencesReadOnly(): boolean {
  * A fixed ceiling, not a resetting debounce: the timer starts at the first
  * write of a burst and later writes join it rather than pushing it back. So a
  * sustained drag lands one PATCH per window instead of nothing at all until the
- * pointer stops, and a tab closed shortly after a click never had to wait
- * longer than this. The server debounces the *file* write again on top of it.
+ * pointer stops. A write waits longer than this only while an earlier PATCH is
+ * on its way: it leaves when that one ends, at the latest after
+ * `PATCH_TIMEOUT_MS`, and is lost if the tab is closed before. The server
+ * debounces the *file* write again on top of it.
  */
 export const PREFERENCE_PATCH_DEBOUNCE_MS = 200;
+
+/** How long `preferenceSaved` waits for the server's answers. */
+export const PREFERENCE_SAVED_TIMEOUT_MS = 10_000;
+
+/** How long one PATCH may take. After that it counts as failed, like one the network lost. */
+const PATCH_TIMEOUT_MS = 10_000;
 
 const PATCH_URL = "/api/preferences";
 const SCRIPT_URL = "/api/preferences.js";
@@ -112,6 +120,19 @@ const inFlightKeys = new Set<string>();
 let ackClock = 0;
 const ackedAt = new Map<string, number>();
 let patchTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * The PATCH on its way; `ended` resolves once it was answered or has failed. Never more than one, or
+ * the server could apply an older value last. What is written meanwhile waits in `pendingKeys`.
+ */
+let runningPatch: {
+  ended: Promise<void>;
+  limit: ReturnType<typeof setTimeout>;
+  abort: AbortController;
+} | null = null;
+/** A flush came due while a PATCH was on its way; it runs when that one ends. */
+let flushIsDue = false;
+/** The abort reason of the test reset, which is no failure to report. */
+const STORE_RESET = "store reset";
 let channelUnsubscribe: (() => void) | null = null;
 
 /**
@@ -296,8 +317,8 @@ export function readPreference<T>(def: PreferenceDef<T>, scopeArg?: string): T {
  * is absent, not equal, so putting the same value back is still a real change.
  *
  * WHAT THE SKIP COSTS ON THE PORTABLE TIER. It returns before `queuePatch`, so
- * it arms no debounce timer — and `flushPatch`'s `.catch` deliberately arms
- * none either. A key a failed PATCH put back into `pendingKeys` therefore sits
+ * it arms no debounce timer — and a failed PATCH deliberately arms none
+ * either. A key a failed PATCH put back into `pendingKeys` therefore sits
  * there until the next `queuePatch`, and only three things call it: a CHANGED
  * value of the stranded key, a CHANGED value of any other key, or any portable
  * `clearPreference` (which queues unconditionally). An identical re-write of
@@ -461,18 +482,37 @@ async function refusedKeys(res: Response, sent: string[]): Promise<string[] | un
   }
 }
 
+/** Send `body` and name the keys the server did not take. Never rejects. */
+async function sendPatch(body: Record<string, unknown>, signal: AbortSignal): Promise<string[]> {
+  const keys = Object.keys(body);
+  try {
+    const res = await fetch(PATCH_URL, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    // A refusal that names its keys is partial: the server applied the rest.
+    const refused = res.ok ? [] : await refusedKeys(res, keys);
+    if (!refused) throw new Error(`HTTP ${res.status}`);
+    if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept pending`);
+    return refused;
+  } catch (err) {
+    if (signal.reason !== STORE_RESET) console.warn("[preferences] patch failed; keeping the local value:", err);
+    return keys;
+  }
+}
+
 function flushPatch(): void {
+  if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
-  if (pendingKeys.size === 0) return;
+  flushIsDue = runningPatch !== null;
+  if (flushIsDue || pendingKeys.size === 0) return;
   const doc = portableDoc();
   if (!doc) {
     pendingKeys.clear();
     return;
   }
-
-  const keys = [...pendingKeys];
-  pendingKeys.clear();
-  for (const key of keys) inFlightKeys.add(key);
 
   // The body is read off the document NOW rather than accumulated as the writes
   // came in. That is what makes the retry below safe: a key re-sent after a
@@ -480,29 +520,25 @@ function flushPatch(): void {
   // resurrect one the user has since changed. A key the document no longer
   // holds is a `null` — the server store's delete.
   const body: Record<string, unknown> = {};
-  for (const key of keys) body[key] = key in doc ? doc[key] : null;
+  for (const key of pendingKeys) {
+    body[key] = key in doc ? doc[key] : null;
+    inFlightKeys.add(key);
+  }
+  pendingKeys.clear();
 
-  void fetch(PATCH_URL, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
-    .then(async (res) => {
-      // A refusal that names its keys is partial: the server applied the rest.
-      const refused = res.ok ? [] : await refusedKeys(res, keys);
-      if (!refused) throw new Error(`HTTP ${res.status}`);
-      // One tick for the whole batch: the server applied it as one PATCH.
-      ackClock += 1;
-      for (const key of keys) {
-        inFlightKeys.delete(key);
-        if (refused.includes(key)) pendingKeys.add(key);
-        else ackedAt.set(key, ackClock);
-      }
-      // Like a network failure, a refused key stays dirty and rides along with
-      // the next flush; no timer is armed (an automatic retry is a follow-up).
-      if (refused.length > 0) console.warn(`[preferences] server refused ${refused.join(", ")}; kept pending`);
-    })
-    .catch((err: unknown) => {
+  const abort = new AbortController();
+  const limit = setTimeout(
+    () => abort.abort(new Error(`no answer in ${PATCH_TIMEOUT_MS / 1000} s`)),
+    PATCH_TIMEOUT_MS,
+  );
+  const ended = sendPatch(body, abort.signal).then((lost) => {
+    clearTimeout(limit);
+    if (runningPatch !== patch) return; // the store was reset
+    runningPatch = null;
+    inFlightKeys.clear();
+    // One tick for the whole batch: the server applied it as one PATCH.
+    ackClock += 1;
+    for (const key of Object.keys(body)) {
       // No rollback: the in-memory value is what the user asked for, and
       // yanking a pane back to its old width seconds after the drag would be
       // worse than a lost write. But the key stays dirty, so the next flush
@@ -511,12 +547,39 @@ function flushPatch(): void {
       // session and silently reverts on the next reload. No timer is armed
       // here: an offline tab must not turn one failure into a retry loop, and
       // the value is already correct everywhere the user can see it.
-      for (const key of keys) {
-        inFlightKeys.delete(key);
-        pendingKeys.add(key);
-      }
-      console.warn("[preferences] patch failed; keeping the local value:", err);
-    });
+      if (lost.includes(key)) pendingKeys.add(key);
+      else ackedAt.set(key, ackClock);
+    }
+    if (flushIsDue) flushPatch();
+  });
+  const patch = { ended, limit, abort };
+  runningPatch = patch;
+}
+
+/**
+ * Send what is waiting, and tell once the server has answered whether it holds `def`'s value. For
+ * a request that makes the server act on a preference written just before it. `false` also when an
+ * answer takes too long, and when this page has no document, so that its writes are dropped.
+ */
+export async function preferenceSaved<T>(def: PreferenceDef<T>, scopeArg?: string): Promise<boolean> {
+  if (!portableDoc()) return false;
+  const key = storageKey(def, scopeArg);
+  const isSaved = () => !pendingKeys.has(key) && !inFlightKeys.has(key);
+  const settle = async (): Promise<boolean> => {
+    flushPatch();
+    // The PATCH on its way, then the one that carries what waited for it.
+    while (runningPatch && !isSaved()) await runningPatch.ended;
+    return isSaved();
+  };
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const saved = await Promise.race([
+    settle(),
+    new Promise<false>((resolve) => {
+      limit = setTimeout(() => resolve(false), PREFERENCE_SAVED_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(limit);
+  return saved;
 }
 
 /**
@@ -631,6 +694,11 @@ export function __resetPreferenceStoreForTests(): void {
   refreshGeneration += 1;
   if (patchTimer) clearTimeout(patchTimer);
   patchTimer = null;
+  // Detached first, so that its end changes nothing here.
+  const patch = runningPatch;
+  runningPatch = null;
+  clearTimeout(patch?.limit);
+  patch?.abort.abort(STORE_RESET);
   channelUnsubscribe?.();
   channelUnsubscribe = null;
 }

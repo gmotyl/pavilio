@@ -32,6 +32,7 @@ import { createAnswerCacheRouter } from "../answerCache.js";
 import scriptsRouter from "../scripts.js";
 import { createTodoRouter } from "../todo.js";
 import pushRouter from "../push.js";
+import phoneboxRouter, { hideUnreadableBody } from "../phonebox.js";
 
 /**
  * Snapshot of the post-auth `/api` mount order as it stood in `startPanel`
@@ -77,6 +78,8 @@ const EXPECTED_MOUNTS = [
   "GET /api/time/today",
   "/api/todo",
   "/api/push",
+  "/api/phonebox", // routes
+  "/api/phonebox", // unreadable body
 ];
 
 /** The slice of a router 2.x (Express 5) layer this test reads. */
@@ -221,6 +224,8 @@ describe("mountApiRoutes", () => {
         factory: () => createTodoRouter({ workspaceRoot: STUB_CTX.workspaceRoot, projectsDir: STUB_CTX.projectsDir }),
       },
       { name: "push", router: pushRouter },
+      { name: "phonebox", router: phoneboxRouter },
+      { name: "phonebox unreadable body", router: hideUnreadableBody },
     ];
     // The fingerprints must be distinct, or a swap between two factory slots
     // would go unnoticed.
