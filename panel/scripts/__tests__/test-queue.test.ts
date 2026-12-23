@@ -46,6 +46,7 @@ const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const TURNS_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-turns.mjs")).href;
 const RUN_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-run.mjs")).href;
 const SCRIPT = resolve(TEST_DIR, "../../../scripts/pavilio-test-queue");
+const RUN_TESTS = resolve(TEST_DIR, "../run-tests.mjs");
 const MINUTE = 60_000;
 const LINUX = process.platform === "linux";
 
@@ -1009,6 +1010,41 @@ describe("pavilio-test-queue", () => {
     expect(await run.code).toBe(2);
     expect(run.err()).toContain("Usage: pavilio-test-queue <command>");
     expect(queueFiles()).toEqual([]);
+  });
+});
+
+describe("run-tests.mjs", () => {
+  /**
+   * Pavilio's test script with `args` as the caller's. Both sides of the `--` name a
+   * project that does not exist, so vitest refuses to run anything, even when one
+   * side gets lost; the limit is for the case that both do.
+   */
+  const runTests = (...args: string[]) =>
+    call(process.execPath, [RUN_TESTS, "--project=own-none", "--", "--project=callers-none", ...args], {
+      env: { PAVILIO_TEST_TIMEOUT: "0.5" },
+    });
+
+  /** Vitest got both sides' arguments, and its failure is the script's. */
+  async function expectRefusal(run: Call) {
+    expect(await run.code).toBe(1);
+    expect(run.err()).toMatch(/No projects matched the filter.*own-none.*callers-none/);
+  }
+
+  it("queues a heavy run and returns vitest's exit code", async () => {
+    const other = put("1-2.run", marker(process.pid));
+    const run = runTests();
+    await printed(run, "waiting at position 1", "err");
+    expect(run.err()).not.toContain("No projects");
+    rmSync(other);
+    await expectRefusal(run);
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("starts a run of named files at once", async () => {
+    put("1-2.run", marker(process.pid)); // would block a queued call
+    const run = runTests("no-such-file.test.ts");
+    await expectRefusal(run);
+    expect(run.err()).not.toContain("waiting");
   });
 });
 

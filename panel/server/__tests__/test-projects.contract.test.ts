@@ -74,6 +74,16 @@ describe("test projects", () => {
     expect(slowFiles()).toHaveLength(27);
   });
 
+  it("the test scripts run these projects, all but watch mode through run-tests.mjs", () => {
+    const { scripts } = JSON.parse(readFileSync(join(PANEL, "package.json"), "utf8"));
+    expect(scripts).toMatchObject({
+      test: "node scripts/run-tests.mjs --project browser --project node --project layout --",
+      "test:slow": "node scripts/run-tests.mjs --project node-slow --",
+      "test:all": "node scripts/run-tests.mjs --",
+      "test:watch": "vitest",
+    });
+  });
+
   it("layout runs after node, and browser (jsdom) leaves its suites to it", () => {
     const layout = project("layout");
     const browser = project("browser");
