@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -11,7 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -37,9 +37,11 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 const { enterQueue, processStart, queueDir } = await import("../lib/test-queue-turns.mjs");
+const { runLimit } = await import("../lib/test-queue-run.mjs");
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const TURNS_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-turns.mjs")).href;
+const RUN_URL = pathToFileURL(resolve(TEST_DIR, "../lib/test-queue-run.mjs")).href;
 const MINUTE = 60_000;
 const LINUX = process.platform === "linux";
 
@@ -65,6 +67,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   for (const place of places.splice(0)) place.leave();
   for (const child of children.splice(0)) child.kill("SIGKILL");
+  // A killed launcher leaves its tests running; its marker says which group they are.
+  for (const file of queueFiles()) {
+    if (!file.endsWith(".run")) continue;
+    const group = JSON.parse(readFileSync(join(dir, file), "utf8")).group?.pid;
+    if (group && group !== process.pid) killGroup(group);
+  }
   for (const group of groups.splice(0)) killGroup(group);
   rmSync(root, { recursive: true, force: true });
 });
@@ -82,10 +90,16 @@ function childEnv(): NodeJS.ProcessEnv {
   delete env.PAVILIO_TEST_QUEUE;
   delete env.PAVILIO_TEST_QUEUE_HELD;
   delete env.GITHUB_ACTIONS;
+  // Set by a developer, or by the queue this suite runs in.
+  delete env.PAVILIO_TEST_CPUS;
+  delete env.PAVILIO_TEST_TIMEOUT;
+  delete env.VITEST_MAX_WORKERS;
   return env;
 }
 
-function start(command: string, args: string[], options: { uid?: number } = {}): ChildProcess {
+const queueFiles = () => (existsSync(dir) ? readdirSync(dir) : []);
+
+function start(command: string, args: string[], options: SpawnOptions = {}): ChildProcess {
   const child = spawn(command, args, { env: childEnv(), stdio: ["pipe", "pipe", "inherit"], ...options });
   children.push(child);
   return child;
@@ -161,6 +175,61 @@ async function deadPid(): Promise<number> {
   child.kill("SIGKILL");
   await gone;
   return child.pid!;
+}
+
+interface Call {
+  child: ChildProcess;
+  pid: number;
+  out: () => string;
+  err: () => string;
+  /** Exit code, once all output has arrived. */
+  code: Promise<number | null>;
+}
+
+/** Start a process and collect its output. */
+function call(command: string, args: string[], { env = {}, ...options }: SpawnOptions = {}): Call {
+  const child = start(command, args, { env: { ...childEnv(), ...env }, stdio: "pipe", ...options });
+  let out = "";
+  let err = "";
+  child.stdout!.on("data", (data) => (out += data));
+  child.stderr!.on("data", (data) => (err += data));
+  const code = new Promise<number | null>((done) => child.once("close", done));
+  return { child, pid: child.pid!, out: () => out, err: () => err, code };
+}
+
+/** A process that runs `command` through `runInTurn`; `afterwards` runs right after the call. */
+function inTurn(command: string[], options: SpawnOptions & { via?: string[]; afterwards?: string } = {}): Call {
+  const { via = [], afterwards = "", ...rest } = options;
+  const code = `
+    import { runInTurn } from ${JSON.stringify(RUN_URL)};
+    const [command, ...args] = process.argv.slice(1);
+    const result = runInTurn(command, args, {
+      dir: process.env.PAVILIO_TEST_QUEUE_DIR,
+      env: process.env,
+      cwd: process.env.RUN_IN ?? process.cwd(),
+      warn: (line) => console.error("queue: " + line),
+      onWait: () => console.error("queue: waiting"),
+    });
+    ${afterwards}
+    process.exit(await result);`;
+  const [program, ...args] = [...via, process.execPath, "--input-type=module", "-e", code, "--", ...command];
+  return call(program, args, rest);
+}
+
+const sh = (script: string) => ["sh", "-c", script];
+
+/** Wait until the process has printed `text`, on stdout unless told otherwise. */
+const printed = (run: Call, text: string | RegExp, stream: "out" | "err" = "out") =>
+  vi.waitFor(() => expect(run[stream]()).toMatch(text), { timeout: 20_000, interval: 20 });
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  // A zombie is dead, whoever has yet to collect it.
+  return !LINUX || !readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ");
 }
 
 describe("turns", () => {
@@ -415,6 +484,249 @@ describe("alive or dead", () => {
       age(path, 61_000);
       expect(await lookOnce()).toBe("starts");
     }
+  });
+});
+
+const HAS_TASKSET = LINUX && spawnSync("taskset", ["-c", "0", "true"]).error === undefined;
+
+/** The cores this process may use, by number. */
+function ownCores(): number[] {
+  const list = /Cpus_allowed_list:\s*(\S+)/.exec(readFileSync("/proc/self/status", "utf8"))![1];
+  return parseCores(list);
+}
+
+function parseCores(list: string): number[] {
+  return list.split(",").flatMap((range) => {
+    const [first, last = first] = range.trim().split("-").map(Number);
+    return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  });
+}
+
+const CORES = LINUX ? ownCores() : [];
+
+describe("share of the cores", () => {
+  /** The cores a grandchild of the queued call ends up on. */
+  async function coresOf(env: NodeJS.ProcessEnv = {}, via: string[] = []): Promise<number[]> {
+    const run = inTurn(sh(`sh -c 'grep Cpus_allowed_list /proc/self/status; :'; :`), { env, via });
+    expect(await run.code).toBe(0);
+    return parseCores(run.out().split(":")[1]);
+  }
+
+  it.runIf(HAS_TASKSET)("gives the command three quarters of the cores", async () => {
+    expect(await coresOf()).toEqual(CORES.slice(0, Math.max(1, Math.floor(CORES.length * 0.75))));
+    // Rounded down that would be none.
+    expect(await coresOf({}, ["taskset", "-c", String(CORES.at(-1))])).toEqual([CORES.at(-1)]);
+  });
+
+  it.runIf(HAS_TASKSET && CORES.length >= 3)("honours PAVILIO_TEST_CPUS", async () => {
+    // The caller's own cores need not start at 0 or be neighbours.
+    const mine = CORES.filter((_, i) => i % 2 === 0);
+    const via = ["taskset", "-c", mine.join(",")];
+    expect(await coresOf({ PAVILIO_TEST_CPUS: "2" }, via)).toEqual(mine.slice(0, 2));
+    expect(await coresOf({ PAVILIO_TEST_CPUS: "0.5" }, via)).toEqual(mine.slice(0, 1));
+    expect(await coresOf({ PAVILIO_TEST_CPUS: "9999" }, via)).toEqual(mine);
+  });
+
+  it("sets VITEST_MAX_WORKERS only without taskset", async () => {
+    const workers = async (env: NodeJS.ProcessEnv) => {
+      const print = "console.log(process.env.VITEST_MAX_WORKERS ?? 'unset')";
+      const run = inTurn([process.execPath, "-e", print], { env });
+      expect(await run.code).toBe(0);
+      return run.out().trim();
+    };
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    if (HAS_TASKSET) expect(await workers({})).toBe("unset");
+    expect(await workers({ PATH: bin, PAVILIO_TEST_CPUS: "1" })).toBe("1");
+    const available = LINUX ? CORES.length : cpus().length;
+    expect(await workers({ PATH: bin })).toBe(String(Math.max(1, Math.floor(available * 0.75))));
+    expect(await workers({ PATH: bin, VITEST_MAX_WORKERS: "7" })).toBe("7");
+    // One that is there but refuses, as in some containers.
+    writeFileSync(join(bin, "taskset"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    expect(await workers({ PATH: bin, PAVILIO_TEST_CPUS: "1" })).toBe("1");
+  });
+
+  it("warns about an invalid override and uses the default", async () => {
+    const show = `grep Cpus_allowed_list /proc/self/status; echo "$VITEST_MAX_WORKERS"`;
+    const plain = inTurn(sh(show));
+    expect(await plain.code).toBe(0);
+    expect(plain.err()).toBe("");
+    for (const value of ["many", "0", "-3", "Infinity", ""]) {
+      const run = inTurn(sh(show), { env: { PAVILIO_TEST_CPUS: value } });
+      expect(await run.code).toBe(0);
+      expect(run.err()).toContain(`PAVILIO_TEST_CPUS=${JSON.stringify(value)} is not a positive number`);
+      expect(run.out()).toBe(plain.out());
+
+      const warnings: string[] = [];
+      expect(runLimit({ PAVILIO_TEST_TIMEOUT: value }, (line: string) => warnings.push(line))).toBe(20 * MINUTE);
+      expect(warnings).toEqual([expect.stringContaining("PAVILIO_TEST_TIMEOUT")]);
+    }
+  });
+});
+
+describe("run limit", () => {
+  it("is 20 minutes unless set, in minutes", () => {
+    const warn = () => expect.unreachable("nothing to warn about");
+    expect(runLimit({}, warn)).toBe(20 * MINUTE);
+    expect(runLimit({ PAVILIO_TEST_TIMEOUT: "1.5" }, warn)).toBe(90_000);
+    // A timer cannot wait longer, and would fire at once instead.
+    expect(runLimit({ PAVILIO_TEST_TIMEOUT: "1e300" }, warn)).toBe(2 ** 31 - 1);
+  });
+
+  it("notes the limit and the test process group in the queue", async () => {
+    const run = inTurn(sh("echo $$; read line"));
+    await printed(run, "\n");
+    const file = queueFiles().find((f) => f.endsWith(".run"))!;
+    expect(JSON.parse(readFileSync(join(dir, file), "utf8"))).toMatchObject({
+      pid: run.pid,
+      group: { pid: Number(run.out()) },
+      limitMs: 20 * MINUTE,
+    });
+    run.child.stdin!.write("go\n");
+    expect(await run.code).toBe(0);
+  });
+
+  it("stops a run and its children at the limit with exit 124", async () => {
+    // Ends with success on SIGTERM, which must not look like a passed run.
+    const run = inTurn(sh(`trap 'exit 0' TERM; sleep 300 & echo $!; wait`), {
+      env: { PAVILIO_TEST_TIMEOUT: "0.02" },
+    });
+    expect(await run.code).toBe(124);
+    expect(isAlive(Number(run.out()))).toBe(false);
+    expect(run.err()).toContain("run limit of 0.02 minutes");
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("kills a run that ignores SIGTERM", async () => {
+    // The leader ends at SIGTERM, its worker does not: the run is not over yet.
+    const run = inTurn(
+      sh(`(trap '' TERM; echo worker; exec sleep 300) & echo $!; trap 'echo stopping; exit 0' TERM; wait`),
+      { env: { PAVILIO_TEST_TIMEOUT: "0.02" } },
+    );
+    await printed(run, "stopping");
+    const stopping = Date.now();
+    const worker = Number(/\d+/.exec(run.out())![0]);
+    expect(isAlive(worker)).toBe(true);
+    expect(await run.code).toBe(124);
+    expect(Date.now() - stopping).toBeGreaterThan(9000);
+    expect(isAlive(worker)).toBe(false);
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("does not count the time spent waiting", async () => {
+    const other = put("1-2.run", marker(process.pid));
+    const run = inTurn(sh("exit 7"), { env: { PAVILIO_TEST_TIMEOUT: "0.02" } });
+    // One look a second: at the fourth, the limit of 1.2 s is long past.
+    await printed(run, /(queue: waiting\n){4}/, "err");
+    rmSync(other);
+    expect(await run.code).toBe(7);
+  });
+});
+
+describe("result and signals", () => {
+  it("passes exit code and output through unchanged", async () => {
+    const run = inTurn(sh(`cat; printf 'no newline'; printf 'to stderr' >&2; exit 7`));
+    run.child.stdin!.end("from stdin\n");
+    expect(await run.code).toBe(7);
+    expect(run.out()).toBe("from stdin\nno newline");
+    expect(run.err()).toBe("to stderr");
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("does not lose output that is still in the pipe", async () => {
+    const size = 1_000_000;
+    const run = inTurn(sh(`head -c ${size} /dev/zero | tr '\\0' x`));
+    expect(await run.code).toBe(0);
+    expect(run.out()).toHaveLength(size);
+  });
+
+  it("reports a command killed by a signal as a shell does", async () => {
+    expect(await inTurn(sh("kill -KILL $$")).code).toBe(137);
+  });
+
+  it("forwards Ctrl-C and leaves the queue", async () => {
+    for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+      // Node and not sh: a shell starts its background jobs deaf to SIGINT.
+      const run = inTurn([process.execPath, "-e", `
+        const child = require("child_process").spawn("sleep", ["300"]);
+        process.on("${signal}", () => { console.log("got it"); process.exit(0); });
+        console.log(child.pid);`]);
+      await printed(run, "\n");
+      run.child.kill(signal);
+      expect(await run.code).toBe(code);
+      expect(run.out()).toContain("got it");
+      expect(isAlive(Number.parseInt(run.out()))).toBe(false);
+      expect(queueFiles()).toEqual([]);
+    }
+  });
+
+  it("passes a second Ctrl-C on and still leaves the queue", async () => {
+    const run = inTurn([process.execPath, "-e", `
+      let count = 0;
+      process.on("SIGINT", () => { console.log("got " + ++count); if (count === 2) process.exit(1); });
+      setInterval(() => {}, 1000);
+      console.log("ready");`]);
+    await printed(run, "ready");
+    run.child.kill("SIGINT");
+    await printed(run, "got 1");
+    expect(queueFiles()).toHaveLength(2);
+    run.child.kill("SIGINT");
+    expect(await run.code).toBe(130);
+    expect(run.out()).toContain("got 2");
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("leaves the queue on Ctrl-C while waiting", async () => {
+    put("1-2.run", marker(process.pid));
+    const run = inTurn(sh("echo started"));
+    await printed(run, "waiting", "err");
+    run.child.kill("SIGINT");
+    expect(await run.code).toBe(130);
+    expect(run.out()).toBe("");
+    expect(queueFiles()).toEqual(["1-2.run"]);
+  });
+
+  it("does not start the command when the signal comes together with the turn", async () => {
+    // The queue is free, so the turn is taken before the call returns its promise;
+    // the command starts only after that.
+    const run = inTurn(sh("echo started"), { afterwards: `process.emit("SIGTERM", "SIGTERM");` });
+    expect(await run.code).toBe(143);
+    expect(run.out()).toBe("");
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("releases the queue when the command does not exist", async () => {
+    const missing = inTurn(["no-such-command", "--flag"]);
+    expect(await missing.code).toBe(127);
+    expect(missing.err()).toBe("queue: command not found: no-such-command\n");
+    expect(queueFiles()).toEqual([]);
+
+    const plain = join(root, "plain.txt");
+    writeFileSync(plain, "text");
+    const denied = inTurn([plain]);
+    expect(await denied.code).toBe(126);
+    expect(denied.err()).toBe(`queue: cannot execute: ${plain}\n`);
+
+    // Found, but starting it fails once the turn has come.
+    const nowhere = inTurn([process.execPath, "-e", ""], { env: { RUN_IN: join(root, "gone") } });
+    expect(await nowhere.code).toBe(127);
+    expect(nowhere.err()).toContain(process.execPath);
+    expect(queueFiles()).toEqual([]);
+  });
+
+  it("finds a command relative to the caller's directory", async () => {
+    writeFileSync(join(root, "here"), "#!/bin/sh\necho found\n", { mode: 0o755 });
+    const run = inTurn(["./here"], { cwd: root });
+    expect(await run.code).toBe(0);
+    expect(run.out()).toBe("found\n");
+  });
+
+  it("explains an unusable queue directory in one line", async () => {
+    writeFileSync(join(root, "file"), "");
+    const run = inTurn(sh("echo started"), { env: { PAVILIO_TEST_QUEUE_DIR: join(root, "file/v1") } });
+    expect(await run.code).toBe(1);
+    expect(run.err()).toMatch(/^queue: cannot use the queue directory .*\n$/);
+    expect(run.out()).toBe("");
   });
 });
 
