@@ -74,7 +74,8 @@ const groups: number[] = [];
 const places: Place[] = [];
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "test-queue-"));
+  // Its real path, as children report their directory: TMPDIR may lead through a link.
+  root = realpathSync(mkdtempSync(join(tmpdir(), "test-queue-")));
   dir = join(root, "queue", "v1");
 });
 
@@ -535,8 +536,6 @@ describe("alive or dead", () => {
   });
 });
 
-const HAS_TASKSET = LINUX && spawnSync("taskset", ["-c", "0", "true"]).error === undefined;
-
 /** The cores this process may use, by number. */
 function ownCores(): number[] {
   const list = /Cpus_allowed_list:\s*(\S+)/.exec(readFileSync("/proc/self/status", "utf8"))![1];
@@ -551,6 +550,8 @@ function parseCores(list: string): number[] {
 }
 
 const CORES = LINUX ? ownCores() : [];
+/** As the queue decides it: one that is there may still refuse. */
+const HAS_TASKSET = LINUX && spawnSync("taskset", ["-c", String(CORES[0]), "true"]).status === 0;
 
 describe("share of the cores", () => {
   /** The cores a grandchild of the queued call ends up on. */
@@ -595,7 +596,7 @@ describe("share of the cores", () => {
   });
 
   it("warns about an invalid override and uses the default", async () => {
-    const show = `grep Cpus_allowed_list /proc/self/status; echo "$VITEST_MAX_WORKERS"`;
+    const show = `${LINUX ? "grep Cpus_allowed_list /proc/self/status; " : ""}echo "$VITEST_MAX_WORKERS"`;
     const plain = inTurn(sh(show));
     expect(await plain.code).toBe(0);
     expect(plain.err()).toBe("");
@@ -1107,7 +1108,7 @@ describe("run-tests.mjs", () => {
 
   async function expectVitest(run: Call, args: string[]) {
     expect(await run.code).toBe(7);
-    expect(JSON.parse(run.out())).toEqual([realpathSync(join(root, "panel")), "run", "--project=own", ...args]);
+    expect(JSON.parse(run.out())).toEqual([join(root, "panel"), "run", "--project=own", ...args]);
   }
 
   it("queues a heavy run and returns vitest's exit code", async () => {
