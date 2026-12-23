@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { gitSafeEnv } from "../../../server/lib/gitEnv.js";
 
 /**
  * Runs the `Lane` step's script, as the workflow file has it, in a temporary git repo.
@@ -25,16 +24,23 @@ let sandbox: string;
 let repo: string;
 let base: string;
 
+// The identity test-setup.node.ts sets for every fixture.
+const FIXTURE_IDENTITY = /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/;
+
 function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  // No inherited git location, and none of the caller's config: core.quotePath has to be
-  // git's default, and commit.gpgSign would make the fixture commits ask for a key.
+  // Nothing of the caller's git gets in: core.quotePath has to be git's default, and a
+  // commit.gpgSign would make the fixture commits ask for a key. Config arrives by many
+  // variables (GIT_CONFIG_*, GIT_TEMPLATE_DIR, what `git -c` exports) and the repo's
+  // location by others, so every GIT_* goes rather than a list of them.
+  const inherited = Object.entries(process.env).filter(
+    ([name]) => !name.startsWith("GIT_") || FIXTURE_IDENTITY.test(name),
+  );
   return {
-    ...gitSafeEnv(),
+    ...Object.fromEntries(inherited),
     HOME: sandbox,
     XDG_CONFIG_HOME: sandbox,
     GIT_CONFIG_GLOBAL: join(sandbox, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_COUNT: "0",
     ...extra,
   };
 }
