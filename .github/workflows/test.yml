@@ -1,7 +1,10 @@
 name: Test
 
-# Leak guard, lint (type check plus ESLint), dead files, unit tests and build on every pull
-# request and on pushes to main.
+# The gates for every pull request and every push to main, as parallel jobs: the leak guard
+# (`guard`), lint, dead files and build (`static`), and one job per Vitest project of
+# `pnpm test` (`tests`). A pull request that touches only docs and skills runs just `guard`
+# and the `node` project; `changes` decides that. `unit` sums the run up in the one check
+# the main ruleset requires.
 on:
   pull_request:
   push:
@@ -15,9 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  unit:
+  guard:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,6 +85,50 @@ jobs:
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="$SCAN_RANGE"
 
+  # What this run has to cover: see panel/scripts/ci/lane.mjs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.lane.outputs.docs_only }}
+      matrix: ${{ steps.lane.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # On a pull request HEAD is a merge commit; the Lane step needs its parents.
+          fetch-depth: 2
+
+      # A pull request is judged on the merge commit under test, against its first parent.
+      # origin/<base> will not do: it may have moved on since that merge was made, and a
+      # commit it now shares with the PR would drop out of the diff. A HEAD that is not a
+      # merge fails the step, because its diff would cover only the last commit.
+      # quotePath=false keeps a non-ASCII docs path readable to the lane module.
+      # The list goes through a file, not a pipe: a pipe would hide a failing git diff.
+      # Event values reach the script only through env:, never interpolated into it.
+      - name: Lane
+        id: lane
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          paths="$RUNNER_TEMP/changed-paths"
+          : > "$paths"
+          if [ "$EVENT" = pull_request ]; then
+            if ! git rev-parse --verify --quiet HEAD^2 > /dev/null; then
+              echo "::error::HEAD is not a merge commit, so the PR's diff is unknown"
+              exit 1
+            fi
+            git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$paths"
+          fi
+          node panel/scripts/ci/lane.mjs "$EVENT" < "$paths" >> "$GITHUB_OUTPUT"
+
+  static:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
       # The pnpm version comes from the root package.json "packageManager" field.
       - run: corepack enable
 
@@ -98,9 +145,38 @@ jobs:
       - name: Dead files
         run: pnpm knip
 
+      # vite build only; it needs no secrets.
+      - name: Build
+        run: pnpm build
+
+  # One job per Vitest project, `browser` in shards. The matrix is generated because a
+  # job-level `if:` cannot read `matrix`, so a docs-only run could not skip single entries
+  # of a fixed one.
+  tests:
+    name: tests (${{ matrix.project }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pnpm version comes from the root package.json "packageManager" field.
+      - run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
       # The layout test project runs in Chromium. The browser is cached per installed
       # Playwright version; OS libraries are not cached, so a cache hit still installs them.
       - name: Playwright version
+        if: matrix.project == 'layout'
         id: playwright
         working-directory: panel
         run: |
@@ -112,6 +188,7 @@ jobs:
           echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
 
       - name: Playwright browser cache
+        if: matrix.project == 'layout'
         uses: actions/cache@v4
         id: playwright-cache
         with:
@@ -119,6 +196,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
+        if: matrix.project == 'layout'
         working-directory: panel
         env:
           CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
@@ -129,14 +207,38 @@ jobs:
             pnpm exec playwright install --with-deps chromium
           fi
 
-      - name: Unit tests
-        run: pnpm test
+      - name: Tests
+        env:
+          PROJECT: ${{ matrix.project }}
+          SHARD: ${{ matrix.shard }}
+        run: pnpm -C panel exec vitest run --project "$PROJECT" ${SHARD:+"--shard=$SHARD"}
 
       # One slow suite runs here too: a dependency update alone can break it, and the
       # pre-push hook does not run the slow suites for that.
       - name: Push icon in the panel's runtime
+        if: matrix.project == 'node'
         run: pnpm -C panel exec vitest run --project node-slow markIcon.runtime
 
-      # vite build only; it needs no secrets.
-      - name: Build
-        run: pnpm build
+  # The check the main ruleset requires, under the name it requires. The other jobs come and
+  # go with the lane and the shard count, so only this one is a stable name to demand. It
+  # always runs, because GitHub counts a skipped required check as passed.
+  unit:
+    needs: [guard, changes, static, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job ended as intended
+        env:
+          GUARD: ${{ needs.guard.result }}
+          CHANGES: ${{ needs.changes.result }}
+          STATIC: ${{ needs.static.result }}
+          TESTS: ${{ needs.tests.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+        run: |
+          echo "guard=$GUARD changes=$CHANGES static=$STATIC tests=$TESTS docs_only=$DOCS_ONLY"
+          [ "$GUARD" = success ] || exit 1
+          [ "$CHANGES" = success ] || exit 1
+          [ "$TESTS" = success ] || exit 1
+          # Only a docs-only run skips static on purpose.
+          [ "$STATIC" = success ] || { [ "$STATIC" = skipped ] && [ "$DOCS_ONLY" = true ]; }
