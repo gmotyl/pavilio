@@ -533,6 +533,7 @@ describe("alive or dead", () => {
     writeFileSync(live, JSON.stringify(ticket(process.pid)));
     const path = put("1-2.ticket", "{ half");
     age(path, 61_000);
+    const writeAfterMs = 10_000;
     hooks.afterLstat = (seen) => {
       if (seen !== path) return;
       hooks.afterLstat = undefined;
@@ -541,11 +542,14 @@ describe("alive or dead", () => {
         symlinkSync(live, path);
       } else {
         expect(spawnSync("mkfifo", [path]).status).toBe(0);
-        // Without a writer, a reader that waits would hang this suite instead of failing.
-        start("sh", ["-c", 'exec cat "$0" > "$1"', live, path]);
+        // A reader that waits for a writer gets one in the end, to fail and not hang this suite.
+        const write = `setTimeout(() => fs.writeFileSync(process.argv[1], ""), ${writeAfterMs})`;
+        start(process.execPath, ["-e", write, path]);
       }
     };
+    const before = performance.now();
     expect(await lookOnce()).toBe("starts");
+    expect(performance.now() - before).toBeLessThan(writeAfterMs / 2);
     expect(hooks.afterLstat).toBeUndefined();
   });
 });
@@ -952,12 +956,13 @@ describe("pavilio-test-queue", () => {
   it("ends a nested run whose launcher alone gets the signal", async () => {
     // The command has to get it too, or nobody would stop the command's own child.
     const command = [process.execPath, "-e", `
-      const child = require("child_process").spawn("sleep", ["300"]);
+      const child = require("child_process").spawn("sleep", ["300"], { detached: true });
       child.on("exit", () => { console.log("cleaned up"); process.exit(0); });
       process.on("SIGINT", () => { console.log("got it"); child.kill(); });
       console.log(child.pid);`];
     const run = queued(command, { env: { PAVILIO_TEST_QUEUE_HELD: "1" } });
     await printed(run, "\n");
+    groups.push(Number.parseInt(run.out())); // in case the command does not stop it
     run.child.kill("SIGINT");
     expect(await run.code).toBe(130);
     expect(run.out()).toContain("got it\ncleaned up\n");
