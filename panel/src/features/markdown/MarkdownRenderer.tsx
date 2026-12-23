@@ -32,6 +32,8 @@ interface MarkdownRendererProps {
    * raw bytes, where `linkBase` is its HTML page).
    */
   untrusted?: { linkBase: string; imageBase?: string };
+  /** Open links to another http(s) origin in a new browser tab. Off by default. */
+  externalLinksInNewTab?: boolean;
 }
 
 /** `url` made safe (`defaultUrlTransform`) and absolute against `base`; "" when it can't be. */
@@ -52,6 +54,19 @@ function resolveUntrustedUrl(url: string, base: string): string {
  */
 function isAppRoute(href: string): boolean {
   return href.startsWith("/") && !href.startsWith("//");
+}
+
+/**
+ * Whether the browser would leave the panel's origin for `href`. Decided on the
+ * resolved URL, so `//host/…` and `/\host/…` count; a malformed URL does not.
+ */
+function isExternalHref(href: string): boolean {
+  try {
+    const url = new URL(href, window.location.href);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.origin !== window.location.origin;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -231,9 +246,9 @@ function useMissingWikiLinks(targets: string): ReadonlySet<string> {
   return missing;
 }
 
-export default function MarkdownRenderer({ content, basePath, untrusted }: MarkdownRendererProps) {
+export default function MarkdownRenderer({ content, basePath, untrusted, externalLinksInNewTab = false }: MarkdownRendererProps) {
   if (untrusted) return <UntrustedMarkdown content={content} linkBase={untrusted.linkBase} imageBase={untrusted.imageBase} />;
-  return <TrustedMarkdown content={content} basePath={basePath} />;
+  return <TrustedMarkdown content={content} basePath={basePath} externalLinksInNewTab={externalLinksInNewTab} />;
 }
 
 /**
@@ -268,7 +283,11 @@ function UntrustedMarkdown({ content, linkBase, imageBase }: { content: string; 
   );
 }
 
-function TrustedMarkdown({ content, basePath }: { content: string; basePath?: string }) {
+function TrustedMarkdown({ content, basePath, externalLinksInNewTab }: {
+  content: string;
+  basePath?: string;
+  externalLinksInNewTab: boolean;
+}) {
   const navigate = useNavigate();
   const targets = useMemo(() => wikiLinkTargets(content, basePath), [content, basePath]);
   const missingWikiLinks = useMissingWikiLinks(targets);
@@ -419,6 +438,11 @@ function TrustedMarkdown({ content, basePath }: { content: string; basePath?: st
     // App routes do not depend on where the file lives, so they work without a
     // basePath too (e.g. a design doc from an OpenSpec backend outside projectsDir).
     const linkElement = (href: string, children: ReactNode, props: Record<string, unknown>) => {
+      // Before the app-route check, which `/\host/…` would pass. The attributes
+      // go last, so authored ones cannot bring the link back into this tab.
+      if (externalLinksInNewTab && isExternalHref(href)) {
+        return <a href={href} {...props} target="_blank" rel="noopener noreferrer">{children}</a>;
+      }
       if (isAppRoute(href)) return inAppLink(href, children, props);
       if (!basePath) return <a href={href} {...props}>{children}</a>;
 
@@ -470,7 +494,7 @@ function TrustedMarkdown({ content, basePath }: { content: string; basePath?: st
         return <img src={rawFileUrl(resolved)} alt={alt} {...props} />;
       },
     };
-  }, [basePath, navigate, missingWikiLinks]);
+  }, [basePath, navigate, missingWikiLinks, externalLinksInNewTab]);
 
   return (
     <div className="prose prose-invert prose-zinc max-w-none">
