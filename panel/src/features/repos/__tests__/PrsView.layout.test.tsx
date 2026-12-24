@@ -157,5 +157,6 @@ it("real key presses drive the switcher from its field", async () => {
   // The press must not go on to click the trigger it moved focus to.
   expect(popover()).toBeNull();
   expect(trigger).toHaveFocus();
-  expect(trigger).toHaveTextContent("#249 Faster gallery");
+  // The router applies the URL in a transition, after the popover has closed.
+  await waitFor(() => expect(trigger).toHaveTextContent("#249 Faster gallery"));
 });
