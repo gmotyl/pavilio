@@ -187,7 +187,7 @@ beforeEach(() => {
   vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
   vi.mocked(Element.prototype.scrollTo).mockClear();
   speech.speakDocument.mockClear();
-  writePreference(preferences.reposPrFilter, { preset: "mine", author: null }, "pavilio");
+  writePreference(preferences.reposPrFilter, { preset: "mine", author: null, repo: null }, "pavilio");
 });
 
 describe("ReviewView", () => {

@@ -10,27 +10,32 @@ export type StoryLanguage = "en" | "pl";
 export type ReposView = "review" | "code" | "prs";
 export const REPOS_VIEWS: readonly ReposView[] = ["review", "code", "prs"];
 
-/** The PRs view's filter: a preset chip plus an optional author narrowing it. */
+/** The PRs view's filter: a preset chip plus an optional author and repo narrowing it. */
 export type PrFilterPreset = "mine" | "review" | "all";
 export interface PrFilter {
   preset: PrFilterPreset;
   author: string | null;
+  /** A linked repository's `repos.json` name. */
+  repo: string | null;
 }
 const PR_FILTER_PRESETS: readonly string[] = ["mine", "review", "all"];
 
-/** Whole-value: an unknown preset or a non-string author reads as the default. */
+/** Whole-value: an unknown preset or a non-string author or repo reads as the default. */
 const prFilterCodec: PreferenceCodec<PrFilter> = {
   parse(raw) {
     const parsed = JSON.parse(raw) as unknown;
+    if (!isRecord(parsed)) throw new Error(`not a PR filter: ${raw}`);
+    // Filters stored before the repo select existed have no `repo`.
+    const { preset, author, repo = null } = parsed;
     if (
-      !isRecord(parsed) ||
-      typeof parsed.preset !== "string" ||
-      !PR_FILTER_PRESETS.includes(parsed.preset) ||
-      !(parsed.author === null || typeof parsed.author === "string")
+      typeof preset !== "string" ||
+      !PR_FILTER_PRESETS.includes(preset) ||
+      !(author === null || typeof author === "string") ||
+      !(repo === null || typeof repo === "string")
     ) {
       throw new Error(`not a PR filter: ${raw}`);
     }
-    return { preset: parsed.preset as PrFilterPreset, author: parsed.author };
+    return { preset: preset as PrFilterPreset, author, repo };
   },
   serialize: (value) => JSON.stringify(value),
 };
@@ -78,7 +83,7 @@ export const reposPreferences = {
   reposPrFilter: definePreference<PrFilter>({
     key: "repos.prFilter", // was: nothing — new with the PRs view
     scope: "project",
-    default: { preset: "review", author: null },
+    default: { preset: "review", author: null, repo: null },
     codec: prFilterCodec,
     portable: true,
   }),

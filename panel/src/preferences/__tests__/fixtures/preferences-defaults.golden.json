@@ -23,7 +23,7 @@
   "project.mark@golden-project": "",
   "project.runLauncher@golden-project": "",
   "projects.favorites": [],
-  "repos.prFilter@golden-project": {"preset":"review","author":null},
+  "repos.prFilter@golden-project": {"preset":"review","author":null,"repo":null},
   "repos.storyLanguage": "en",
   "repos.tree.paneWidth": 280,
   "repos.view@golden-project": "code",

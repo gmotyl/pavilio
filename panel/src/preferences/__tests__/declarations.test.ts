@@ -169,7 +169,7 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
   ["project.language", null, "project"],
   ["projects.favorites", [], "global"],
   ["repos.view", "code", "project"],
-  ["repos.prFilter", { preset: "review", author: null }, "project"],
+  ["repos.prFilter", { preset: "review", author: null, repo: null }, "project"],
   ["fileViewer.diffLayout", "split", "global"],
   ["repos.storyLanguage", "en", "global"],
   ["alerts.durationSeconds", 15, "global"],

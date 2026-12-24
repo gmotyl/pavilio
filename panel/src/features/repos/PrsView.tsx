@@ -446,7 +446,7 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
         {!showingAll && (
           <>
             {" "}
-            <button type="button" data-testid="prs-show-all" onClick={() => setFilter({ preset: "all", author: null })}>
+            <button type="button" data-testid="prs-show-all" onClick={() => setFilter({ preset: "all", author: null, repo: null })}>
               Show all
             </button>
           </>

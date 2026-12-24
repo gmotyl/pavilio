@@ -95,7 +95,7 @@ const FIXTURES: Record<string, Fixture> = {
   "shell.starredCollapsed": { value: true },
   "shell.projectsCollapsed": { value: true },
   "repos.view": { value: "prs", scopeArg: "pavilio" },
-  "repos.prFilter": { value: { preset: "mine", author: "gmotyl" }, scopeArg: "pavilio" },
+  "repos.prFilter": { value: { preset: "mine", author: "gmotyl", repo: "shop-web" }, scopeArg: "pavilio" },
   "fileViewer.diffLayout": { value: "unified" },
   "repos.storyLanguage": { value: "pl" },
   "search.includeArchived": { value: false },

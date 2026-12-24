@@ -23,11 +23,11 @@ describe("repos preferences", () => {
     expect(reposPrFilter.scope).toBe("project");
     expect(preferences.fileViewerDiffLayout.scope).toBe("global");
 
-    writePreference(reposPrFilter, { preset: "mine", author: "gmotyl" }, "pavilio");
+    writePreference(reposPrFilter, { preset: "mine", author: "gmotyl", repo: null }, "pavilio");
     writePreference(reposView, "prs", "pavilio");
 
-    expect(readPreference(reposPrFilter, "pavilio")).toEqual({ preset: "mine", author: "gmotyl" });
-    expect(readPreference(reposPrFilter, "tailspin")).toEqual({ preset: "review", author: null });
+    expect(readPreference(reposPrFilter, "pavilio")).toEqual({ preset: "mine", author: "gmotyl", repo: null });
+    expect(readPreference(reposPrFilter, "tailspin")).toEqual({ preset: "review", author: null, repo: null });
     expect(readPreference(reposView, "pavilio")).toBe("prs");
     expect(readPreference(reposView, "tailspin")).toBe("code");
   });
@@ -54,10 +54,40 @@ describe("repos preferences", () => {
       expect(readPreference(reposPrFilter, "pavilio"), JSON.stringify(junk)).toEqual({
         preset: "review",
         author: null,
+        repo: null,
       });
     }
     expect(readPreference(reposView, "pavilio")).toBe("code");
     expect(readPreference(fileViewerDiffLayout)).toBe("split");
+  });
+
+  const storePrFilter = (value: unknown) => {
+    globals.__PAVILIO_PREFS__ = { version: 1, "repos.prFilter@pavilio": value };
+    __resetPreferenceStoreForTests();
+  };
+
+  it("a PR filter stored without a repo keeps its preset and author", () => {
+    storePrFilter({ preset: "mine", author: "anna-k" });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "mine", author: "anna-k", repo: null });
+  });
+
+  it("a PR filter with a junk repo reads as the default", () => {
+    for (const repo of [7, true, ["shop-web"], { name: "shop-web" }]) {
+      storePrFilter({ preset: "mine", author: "anna-k", repo });
+      expect(readPreference(preferences.reposPrFilter, "pavilio"), JSON.stringify(repo)).toEqual({
+        preset: "review",
+        author: null,
+        repo: null,
+      });
+    }
+  });
+
+  it("the PR filter's repo round-trips per project", () => {
+    const { reposPrFilter } = preferences;
+    const filter = { preset: "all", author: null, repo: "shop-web" } as const;
+    writePreference(reposPrFilter, filter, "pavilio");
+    expect(readPreference(reposPrFilter, "pavilio")).toEqual(filter);
+    expect(readPreference(reposPrFilter, "tailspin")).toEqual({ preset: "review", author: null, repo: null });
   });
 
   it("storyLanguage falls back to en for unknown values", () => {

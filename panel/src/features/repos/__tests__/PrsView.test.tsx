@@ -100,7 +100,7 @@ const rows = () => within(screen.getByRole("listbox", { name: "Open pull request
 const rowNumbers = () => rows().map((r) => r.getAttribute("data-number"));
 
 beforeEach(() => {
-  writePreference(preferences.reposPrFilter, { preset: "all", author: null }, "pavilio");
+  writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null }, "pavilio");
   writePreference(preferences.terminalLaunchers, [CLAUDE]);
   writePreference(preferences.storyLanguage, "en");
   for (const p of ["pavilio", "demo-app"]) writePreference(preferences.projectLanguage, null, p);
@@ -212,13 +212,13 @@ describe("PrsView", () => {
     await waitFor(() => expect(rows()).toHaveLength(6));
 
     fireEvent.click(chip(/^Review requested/));
-    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: null });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: null, repo: null });
     expect(rowNumbers()).toEqual(["3", "4", "5"]);
 
     fireEvent.change(within(filterRow()).getByRole("combobox", { name: "Author" }), { target: { value: "anna" } });
-    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: "anna" });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: "anna", repo: null });
     expect(rowNumbers()).toEqual(["3", "4"]);
-    expect(readPreference(preferences.reposPrFilter, "other")).toEqual({ preset: "review", author: null });
+    expect(readPreference(preferences.reposPrFilter, "other")).toEqual({ preset: "review", author: null, repo: null });
   });
 
   it("opening a row switches to Review with the PR in the URL", async () => {
@@ -259,18 +259,18 @@ describe("PrsView", () => {
   });
 
   it("no open pull requests at all says so without Show all", async () => {
-    writePreference(preferences.reposPrFilter, { preset: "mine", author: null }, "pavilio");
+    writePreference(preferences.reposPrFilter, { preset: "mine", author: null, repo: null }, "pavilio");
     renderPrs({ prs: [], unavailable: [] });
     expect(await screen.findByText("No open pull requests.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
 
   it("empty match offers Show all", async () => {
-    writePreference(preferences.reposPrFilter, { preset: "mine", author: "bob" }, "pavilio");
+    writePreference(preferences.reposPrFilter, { preset: "mine", author: "bob", repo: null }, "pavilio");
     renderPrs();
     const empty = await screen.findByText("No open pull requests match.");
     fireEvent.click(within(empty.parentElement as HTMLElement).getByRole("button", { name: "Show all" }));
-    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "all", author: null });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "all", author: null, repo: null });
     expect(rows()).toHaveLength(6);
   });
 
@@ -435,7 +435,7 @@ describe("PrsView", () => {
   });
 
   it("an unknown login disables the personal presets instead of counting zero", async () => {
-    writePreference(preferences.reposPrFilter, { preset: "review", author: null }, "pavilio");
+    writePreference(preferences.reposPrFilter, { preset: "review", author: null, repo: null }, "pavilio");
     renderPrs({ prs: PRS.map((p) => ({ ...p, viewer: "" })), unavailable: [] });
     await waitFor(() => expect(rows()).toHaveLength(6));
     expect(screen.getByTestId("prs-identity-unknown")).toHaveTextContent("Couldn't tell who you are");
@@ -751,7 +751,7 @@ describe("PrsView", () => {
       });
 
       it("language pick is stored for the project only", async () => {
-        writePreference(preferences.reposPrFilter, { preset: "all", author: null }, "demo-app");
+        writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null }, "demo-app");
         renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "demo-app");
         await waitFor(() => expect(rows()).toHaveLength(2));
         await within(rows()[1]).findByRole("button", { name: "Explain" });
