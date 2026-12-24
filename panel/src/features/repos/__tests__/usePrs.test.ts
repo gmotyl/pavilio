@@ -39,6 +39,30 @@ describe("usePrs", () => {
     expect(result.current.counts).toEqual({ mine: 0, review: 1, all: 2 });
   });
 
+  it("review requested count ignores repo and author", async () => {
+    const prs = [
+      pr({ number: 1, repo: "shop-web", author: "anna-k", reviewers: [ME] }),
+      pr({ number: 2, repo: "shop-api", author: "anna-k", reviewers: [ME] }),
+      pr({ number: 3, repo: "shop-api", author: "bob", reviewers: [ME] }),
+      pr({ number: 4, repo: "shop-api", author: "bob" }),
+    ];
+    stubFetch({ "/api/prs": { prs, unavailable: [] } });
+    const { result, rerender } = renderHook(({ filter }: { filter: PrFilter }) => usePrs("pavilio", filter), {
+      initialProps: { filter: { preset: "review", author: null, repo: null } },
+    });
+    await waitFor(() => expect(result.current.all).toHaveLength(4));
+    expect(result.current.reviewRequested).toBe(3);
+
+    rerender({ filter: { preset: "review", author: null, repo: "shop-api" } });
+    expect(numbers(result.current.prs)).toEqual([2, 3]);
+    expect(result.current.counts).toEqual({ mine: 0, review: 2, all: 3 });
+    expect(result.current.reviewRequested).toBe(3);
+
+    rerender({ filter: { preset: "all", author: "bob", repo: "shop-api" } });
+    expect(numbers(result.current.prs)).toEqual([3, 4]);
+    expect(result.current.reviewRequested).toBe(3);
+  });
+
   describe("project switch", () => {
     const ALL: PrFilter = { preset: "all", author: null, repo: null };
     const deferred = () => {

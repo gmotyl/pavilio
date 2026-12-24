@@ -1,6 +1,6 @@
 import type { PrFilter as PrFilterValue, PrFilterPreset } from "../../preferences/declarations";
 import type { PreferenceSetter } from "../../preferences/usePreference";
-import type { PresetCounts } from "./usePrs";
+import type { PresetCounts } from "./prSearch";
 import "./Prs.css";
 
 interface Props {
