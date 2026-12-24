@@ -9,6 +9,8 @@ GitHub holds all the state, so parallel sessions read the same thing. Run `git f
 
 ## The staging branch
 
+`<staging>` is `main` → stop and tell the user that the entry is wrong.
+
 Check that it exists: `git ls-remote --exit-code origin refs/heads/<staging>`. Exit code 2 means it is missing. Create it from `main`:
 
 ```bash
@@ -32,6 +34,7 @@ Take the parts in order. Steps 1 and 2 of SKILL.md work as written, on the part'
    git worktree add --no-track -b <part-branch> <path> origin/<staging>
    ```
 
+   With native OpenSpec storage the change dir lives in this repository: if it is not on staging yet, the first part PR carries it. Later `tasks.md` edits then go in the part PRs too.
 2. **Build the part's tasks.** After each finished task, read the insertions in `git diff --shortstat origin/<staging>...HEAD`. Past the part's limit → cut the part (below).
 3. **Test locally.** Run the full suite through `pavilio-test-queue`, the build and lint, even when the PR has checks: a repository's CI may run no tests.
 4. **Open the PR** with the change id and part number at the end of the title:
@@ -52,16 +55,21 @@ Take the parts in order. Steps 1 and 2 of SKILL.md work as written, on the part'
    A new change's first part may have to wait: see the line-up below.
 
    ```bash
-   gh pr merge <pr> --squash --match-head-commit <head-sha>
+   git fetch origin &&
+     git merge-base --is-ancestor origin/<staging> <head-sha> &&
+     gh pr merge <pr> --squash --match-head-commit <head-sha>
    ```
+
+   The ancestry check fails → staging moved: merge `origin/<staging>` into the part branch, test again as in item 3, push, and start this item again.
 
 6. **Read the line-up** (below). Change not complete → start the next part at 1, from the updated staging.
 
 **Cutting a part that outgrew its limit.** The limit is 1,000 added lines, or up to 1,500 when the heading gives a reason.
 
-- At most 1,500 → the part ends with the task just finished, and its heading gets the reason.
-- Over 1,500 → the part ends one task earlier. Keep the last task's commits on a temporary branch, cherry-pick them onto the next part, then delete that branch by name, also on `origin` if you pushed it.
-- One task alone is over 1,500 → stop and ask the user.
+- Past the limit → the part ends one task earlier. Keep the last task's commits on a temporary branch, cherry-pick them onto the next part, then delete that branch by name, also on `origin` if you pushed it.
+- It may keep the last task, up to 1,500 with the reason in its heading, only when a cut there would leave the part empty, leave staging failing its tests or separate code from its tests.
+- Over 1,500 and that cut is not possible → stop and ask the user.
+- Review fixes do not reopen the cut.
 
 If tasks remain after the cut, they move, unchanged, to a new next part. Only then does `n` go up: update the headings in `tasks.md` and commit them. The title of the cut part carries the new `n` before it merges, or the change would read as complete too early. Rename an open PR, or one that merged with the old `n`:
 
@@ -69,7 +77,7 @@ If tasks remain after the cut, they move, unchanged, to a new next part. Only th
 gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -f title='<new title>'
 ```
 
-**Fix PRs.** A fix to something already on staging is a PR into `<staging>` too, under the same merge conditions. Its title has no `[<change-id> k/n]` suffix, so it never counts as a part. Conflict and revert PRs (last section) are fix PRs too.
+**Fix PRs.** A fix to something already on staging is a PR into `<staging>` too, under the same merge conditions and command. Its title has no `[<change-id> k/n]` suffix, so it never counts as a part. Conflict and revert PRs (last section) are fix PRs too.
 
 Once a fix PR has merged, remove its worktree and delete that one branch by name, from another worktree: `git worktree remove <path>`, `git branch -D <fix-branch>`, `git push origin --delete <fix-branch>`.
 
@@ -87,9 +95,10 @@ while IFS=$'\t' read -r oid rest; do
 done
 ```
 
-- **Started** — a change with at least one part in that list, by the change id in the title.
-- **Complete** — a started change whose latest merged part has `k` equal to `n`.
-- **Reverted** — a change whose latest part is followed by a `Revert <change-id>` PR, or by one starting with `Revert "` (GitHub's own button), which is not a part. It is not in the line-up and does not count as started.
+- **Counts** — a part merged after the change's last `Revert <change-id>` PR, or any part when there is none. That PR undoes every part merged before it, and re-landed work is numbered again from 1.
+- **Started** — a change with at least one part that counts, by the change id in the title. Without one it is not in the line-up.
+- **Complete** — a started change whose parts that count run from 1 to `n`.
+- **A row starting with `Revert "`** (GitHub's own button) is not a part and may undo just one part: do not guess, ask the user what it undid.
 
 The line-up is **closed** while a release PR is open, draft or not:
 
@@ -122,22 +131,23 @@ gh pr list --base main --head <staging> --state open \
    git push origin HEAD:refs/heads/<staging>
    ```
 
-   Push rejected → something merged meanwhile; fetch and start this step again. Remove the worktree afterwards.
-3. **Wait for the checks and the bot** on the new head, then fix the critical comments (next section). Every fix goes in as a fix PR and moves the head, so wait again.
+   Push rejected → something merged meanwhile; remove the worktree and start this step again. Step 3 uses the worktree; remove it afterwards.
+3. **Check the new head.** Run the full suite through `pavilio-test-queue`, the build and lint on it locally. Wait for the PR checks and the bot, then fix the critical comments (next section). Every fix goes in as a fix PR and moves the head → back to 2.
 4. **Ask for one manual check** of the whole line-up, as in Step 3 item 5: what to test as a list per change, and the offer to switch the primary clone to `<staging>`. Say that a pass ships it to `main`. On go, prepare the test environment as in Step 3 item 6, and note the commit you prepared.
 5. **The user reports a problem** → fix PR into staging, then back to 2. It does not converge → ask the user whether to revert a change (last section).
-6. **Merge only when all three hold:**
+6. **Merge only when all four hold:**
    - the user said the check passed (a go to prepare the test environment is not a pass);
    - every check is green;
-   - the bot has reviewed the head commit.
+   - the bot has reviewed the head commit;
+   - no confirmed critical comment is open. Read the comments again: one may have arrived during the user's test.
 
    ```bash
-   git fetch origin
-   git merge-base --is-ancestor origin/main <tested-sha> &&
+   git fetch origin &&
+     git merge-base --is-ancestor origin/main <tested-sha> &&
      gh pr merge <pr> --merge --match-head-commit <tested-sha>
    ```
 
-   Always a merge commit, never squash: a squash would leave every part reading as unreleased. Either command fails because `main` or staging moved since the test → tell the user what came in, go back to 2 and ask for the check again.
+   Always a merge commit, never squash: a squash would leave every part reading as unreleased. The ancestry check or the merge fails because `main` or staging moved since the test → tell the user what came in, go back to 2 and ask for the check again.
 
    **The bot has not reviewed the release PR** → do not merge, even after a pass. Report it, offer a review prompt for another agent, and let the user decide.
 7. **Fast-forward staging to `main`.** Without a force flag, git refuses anything else:
@@ -159,6 +169,6 @@ gh pr list --base main --head <staging> --state open \
 ## When something goes wrong
 
 - **The permission check denies a merge** → stop, name the PR and ask. Do not look for another way to merge it.
-- **`main` conflicts with staging** → `git merge --abort`, then create a fix branch from `origin/<staging>`, run `git merge origin/main` on it, resolve the conflict and open a fix PR with the tests run again. Merge this one PR with `gh pr merge <pr> --merge --match-head-commit <head-sha>`: a squash would drop the link to `main`, and the conflict would come back. Then start release step 2 again.
+- **`main` conflicts with staging** → `git merge --abort`, then create a fix branch from `origin/<staging>`, run `git merge origin/main` on it, resolve the conflict and open a fix PR with the tests run again. Merge this one PR as in part step 5, but with `gh pr merge <pr> --merge --match-head-commit <head-sha>`: a squash would drop the link to `main`, and the conflict would come back. Then start release step 2 again.
 - **Staging cannot fast-forward after the release** → something merged meanwhile. Merge `main` into staging as in release step 2, then go on at step 8.
-- **A started change is abandoned** → name it in the body of the draft release PR and let the user decide between waiting and a revert. A revert is a fix PR into staging titled `Revert <change-id>`. Type that title by hand: GitHub's own Revert title still contains the part suffix. After it merges, read the line-up again and update the release PR.
+- **A started change is abandoned** → name it in the body of the draft release PR and let the user decide between waiting and a revert. A revert is a fix PR into staging titled `Revert <change-id>` that undoes all merged parts of the change and related fixes. Type that title by hand: GitHub's own Revert title still contains the part suffix. After it merges, read the line-up again and update the release PR.

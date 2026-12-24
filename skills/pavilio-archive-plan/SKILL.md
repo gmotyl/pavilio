@@ -27,14 +27,15 @@ No args → resolve project + backend from the session (see [[pavilio-openspec-s
    git fetch origin
    gh pr list --base <staging> --state merged --limit 500 --json number,title,headRefName,mergedAt,mergeCommit \
      --jq 'sort_by(.mergedAt) | .[] | select(.title | contains("[<change-id> ") or test("^Revert <change-id>([^\\w-]|$)")) | [.mergeCommit.oid, .number, .mergedAt, .headRefName, .title] | @tsv'
-   gh pr list --base main --head <staging> --state merged --limit 500 --json number,mergedAt,mergeCommit \
-     --jq 'sort_by(.mergedAt) | .[] | [.mergeCommit.oid, .number, .mergedAt] | @tsv'
+   gh pr list --base main --head <staging> --state merged --limit 500 --json number,mergedAt,mergeCommit,isCrossRepository \
+     --jq 'sort_by(.mergedAt) | .[] | select(.isCrossRepository | not) | [.mergeCommit.oid, .number, .mergedAt] | @tsv'
    ```
 
    - No part PRs → the change shipped as one PR to `main`, and the check above applies.
-   - A row titled `Revert <change-id>`, or starting with `Revert "` (GitHub's own button), is a revert, not a part. It comes after the latest part → the change did not ship; stop and say so. Parts that merged after the revert put the change back: go on as usual.
-   - Part PRs exist → the change is shipped only when its latest part has `k` equal to `n` and a merged release PR contains every part: `git merge-base --is-ancestor "$part" "$release"` succeeds for each part's merge commit. The first release that does is the change's release PR.
-   - Not released → stop and name the open release PR (`gh pr list --base main --head <staging> --state open`), or say that none is open yet.
+   - Only parts merged after the last `Revert <change-id>` PR count, or all parts when there is none. That PR undoes every part merged before it, and re-landed work is numbered again from 1. None after it → the change did not ship; stop and say so.
+   - A row starting with `Revert "` (GitHub's own button) is not a part and may undo just one part: do not guess, ask the user what it undid.
+   - Part PRs exist → the change is shipped only when the parts that count run from 1 to `n` and a merged release PR contains every one of them: `git merge-base --is-ancestor "$part" "$release"` succeeds for each one's merge commit. The first release that does is the change's release PR.
+   - Not released → stop and name the open release PR (`gh pr list --base main --head <staging> --state open --json number,url,isCrossRepository --jq '.[] | select(.isCrossRepository | not)'`), or say that none is open yet.
 
 2. **Fold delta specs into living specs.** Read the change's delta specs `openspec/changes/<change-id>/specs/<capability>/spec.md`. For each requirement in the delta sections:
    - `ADDED` → append the requirement + scenarios to `openspec/specs/<capability>/spec.md` (create the file lazily; pick `<capability>` by feature domain, follow existing living-spec capability names first).
@@ -56,11 +57,12 @@ No args → resolve project + backend from the session (see [[pavilio-openspec-s
 
 7. **Retire the shipped branch and its worktree.** A merged change leaves a branch, a remote branch and usually a worktree behind. Archiving the change without them means the repo accumulates one dead branch per shipped change — they pile up silently, because nothing else ever revisits them. Only act on a branch you have *proved* shipped.
 
-   1. **Find the candidate.** The change dir records no branch, so derive it and confirm: the head branch of the merged PR from step 1 (`gh pr view <pr> --json headRefName`), or a worktree whose path matches `<repo>-<slug>` / a branch whose name carries the change slug. No candidate → say so and stop. Nothing is wrong with a change that shipped straight from `main`. For a change cut into part PRs, every part branch is a candidate: the head branches of the part PRs from step 1.
+   1. **Find the candidate.** The change dir records no branch, so derive it and confirm: the head branch of the merged PR from step 1 (`gh pr view <pr> --json headRefName`), or a worktree whose path matches `<repo>-<slug>` / a branch whose name carries the change slug. No candidate → say so and stop. Nothing is wrong with a change that shipped straight from `main`. For a change cut into part PRs, every part branch is a candidate: the head branches of the part PRs from step 1. Keep the branch of a reverted part unless all its commits are also in the head of a part PR that counts.
    2. **Prove it merged by PR state, never by ancestry.** `gh pr list --head <branch> --state merged --json number`, and the result must contain **the PR from step 1** — not just any merged PR. Branch names get reused, so a name-matched candidate can otherwise be cleared by an earlier, unrelated change's PR, or by a branch that was merged and then recreated for new work. Where the repo squash-merges, a shipped branch is **not** an ancestor of `main`, so `git merge-base --is-ancestor` calls a merged branch unmerged — judging by ancestry keeps everything and the step does nothing. Step 1's PR not among the branch's merged PRs → **keep it** and report it. Unshipped work is the one thing this step must never eat. Proof for a part branch is its own merged PR plus the merged release, both from step 1.
    3. **Check the worktree is safe to remove:** `git -C <worktree> status --porcelain` empty, and no commits beyond what shipped. Run `git fetch --prune origin` first so the ref is current, then compare against:
       - `origin/<branch>` when it exists: `git -C <worktree> log --oneline origin/<branch>..HEAD` must be empty.
       - **the merged PR's head commit when it does not** — the common case, since a merged head branch is usually deleted on the remote: `gh api 'repos/{owner}/{repo}/pulls/<pr>' --jq .head.sha` (not `gh pr view --json headRefOid`, which older `gh` lacks), then `git -C <worktree> log --oneline <head-sha>..HEAD` must be empty. A missing remote ref says nothing about unpushed work; the shipped head does. Not the merge commit: a squash merge commit is not an ancestor of the branch, so every commit would look unpushed.
+      - **a part branch**, with or without a worktree: always the merged PR's head commit, for each of the two tips that exists. Both `git log --oneline <head-sha>..<branch>` and `git log --oneline <head-sha>..origin/<branch>` must be empty. Commits on either → keep the branch.
 
       Dirty, or commits after the shipped head → leave it, say why, and carry on with the rest.
    4. **Remove**, in this order: `git worktree remove <path>` → `git branch -D <branch>` → `git push --no-verify origin --delete <branch>` (harmless when the remote branch is already gone — it deletes nothing and exits 0). Force `-D`, not `-d`: `-d` runs the same ancestry test step 2 rejects and refuses a squash-merged branch that has no upstream, leaving a half-retired branch behind. The gate is the PR-state proof in step 2, not git's ancestry heuristic.
