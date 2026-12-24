@@ -623,8 +623,9 @@ describe("PrsView", () => {
         document.removeEventListener("keydown", outer);
       }
       // The first row, even when another one was the list's tab stop.
-      rows()[2].focus();
-      field().focus();
+      act(() => rows()[2].focus());
+      act(() => field().focus());
+      expect(rows()[2]).toHaveAttribute("tabindex", "0");
       fireEvent.keyDown(field(), { key: "ArrowDown" });
       expect(rows()[0]).toHaveFocus();
     });
