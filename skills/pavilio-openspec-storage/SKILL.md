@@ -60,6 +60,8 @@ A store is just a directory tree — there is **no registered store id** and **n
 
 Persisted per linked repository in `repos.json` as an `openspec` object: `{ "mode": "native" | "store", "root"?: string }`.
 
+The `repos.json` entry may also carry `"staging": "<branch>"`, the repository's opt-in to part PRs and releases, described in [[pavilio-execute-plan]].
+
 **`root` is optional, and it is always relative — never a workspace-root path.** Omit it unless the tree genuinely sits somewhere other than the default:
 
 | mode | `root` omitted (the default) | `root` given → resolved against |

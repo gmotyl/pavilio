@@ -31,6 +31,24 @@ Before defining tasks, map which files are created/modified and each one's singl
 
 One task = one testable component or behavior: write the failing tests → see them fail → minimal implementation → see them pass → commit.
 
+## PR size (repositories with a staging branch)
+
+Applies only when the repository's `repos.json` entry has `"staging": "<branch>"`. Without the entry, write no estimate and no PR headings.
+
+Estimate the added lines per task, tests included, and add them up.
+
+- **At most 1,000** → no PR headings; the change ships as one PR to `main`.
+- **Over 1,000** → cut the change into part PRs: group the tasks under these headings. Task numbers run on across them.
+
+  ```markdown
+  ## PR k/n: <name> (~N lines)
+  ## PR k/n: <name> (~N lines; over 1,000 because <reason>)
+  ```
+
+- **Default order:** contract and server, then client, then wiring.
+- **Limit per part:** 1,000 lines. Cut a part over the limit again, splitting a task if needed. Only when a smaller cut would break the next rule may a part go up to 1,500, with the reason in its heading. Over 1,500 is never allowed.
+- **Every part stands on its own:** it leaves staging with passing tests, and code stays with its tests. An unfinished feature needs no switch there.
+
 ## Plan document header
 
 Every plan MUST start with:

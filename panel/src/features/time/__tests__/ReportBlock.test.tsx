@@ -107,6 +107,8 @@ describe("ReportBlock", () => {
 
     renderWithQuery(<ReportBlock project="northwind" projectLabel="Northwind" />);
     await flushFetch();
+    // Under load the answer lands later, and Copy takes what is on screen.
+    expect(await screen.findByText(/alpha/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("time-report-copy"));
 
