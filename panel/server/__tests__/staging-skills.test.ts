@@ -165,3 +165,26 @@ describe("pavilio-execute-plan", () => {
     expect(keep).toMatch(/\.delete_branch_on_merge/);
   });
 });
+
+describe("pavilio-archive-plan", () => {
+  const skill = () => read("skills/pavilio-archive-plan/SKILL.md");
+
+  it("archive-plan requires the merged release for a staging change", () => {
+    const step1 = flat(between(skill(), "1. **Verify shipped.**", "2. **Fold delta specs"));
+    expect(step1).toContain("[<change-id> k/n]");
+    // A change that shipped as one PR to main keeps the check above.
+    expect(step1).toMatch(/no such PRs →[^.]*one PR to `main`[^.]*check above applies/i);
+    expect(step1).toMatch(/shipped only when[^.]*latest part has `k` equal to `n`[^.]*merged release PR contains every part/i);
+    expect(step1).toContain('git merge-base --is-ancestor "$part" "$release"');
+    expect(step1).toMatch(/not released → stop[^.]*name the open release PR[^.]*say that none is open yet/i);
+    const step4 = flat(between(skill(), "4. **Move the change dir", "5. **Ingest into the wiki**"));
+    expect(step4).toMatch(/cut into part PRs[^.]*merge date is the date its release PR merged/i);
+  });
+
+  it("archive-plan never retires the staging branch", () => {
+    const step7 = flat(between(skill(), "7. **Retire the shipped branch", "## Living specs layout"));
+    expect(step7).toMatch(/\*\*Never\*\* treat the staging branch as a candidate/);
+    expect(step7).toMatch(/every part branch is a candidate/i);
+    expect(step7).toMatch(/proof for a part branch is its own merged PR plus the merged release/i);
+  });
+});
