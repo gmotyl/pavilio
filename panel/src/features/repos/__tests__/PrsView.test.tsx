@@ -596,6 +596,31 @@ describe("PrsView", () => {
       expect(url().has("pr")).toBe(false);
     });
 
+    it("Safari's Enter that commits an IME candidate opens nothing", async () => {
+      await renderShop();
+      type("244");
+      // Safari ends the composition first: only the keyCode tells.
+      fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
+      expect(url().has("pr")).toBe(false);
+    });
+
+    it("a mounted status region announces the empty state without its action", async () => {
+      setStored({ preset: "mine" });
+      await renderShop();
+      const region = () => within(screen.getByTestId("prs-view")).getByRole("status");
+      const status = region();
+      expect(status).toBeEmptyDOMElement();
+      type("244");
+      // The same element: a region inserted together with its text is not announced.
+      expect(region()).toBe(status);
+      expect(status).toHaveTextContent(/^No open pull requests match\. 2 outside this filter\.$/);
+      expect(empty()).toContainElement(status);
+      expect(within(status).queryByRole("button")).toBeNull();
+      type("251");
+      expect(region()).toBe(status);
+      expect(status).toBeEmptyDOMElement();
+    });
+
     it("Esc clears and arrow down reaches the list", async () => {
       const outer = vi.fn();
       document.addEventListener("keydown", outer);
@@ -706,6 +731,8 @@ describe("PrsView", () => {
       // The bar is its own size container, so it follows its pane or popover, not the window.
       expect(filterRow()).toHaveClass("@container");
       expect(field()).toHaveClass("h-[34px]", "text-[13.5px]", "@max-[480px]:h-10", "@max-[480px]:text-[16px]");
+      // iOS zooms in on a smaller field on focus, however wide its bar: a tablet, a phone on its side.
+      expect(field()).toHaveClass("pointer-coarse:text-[16px]");
     });
   });
 

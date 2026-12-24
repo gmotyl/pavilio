@@ -419,7 +419,7 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
   const keys = found.prs.map(prKey);
   const active = [focused, current].find((k) => k && keys.includes(k)) ?? keys[0];
 
-  let body: ReactNode;
+  let body: ReactNode = null;
   if (prs.loading && !prs.loaded) body = <p className="prs-status">Loading pull requests…</p>;
   else if (found.prs.length > 0)
     body = (
@@ -443,17 +443,6 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
         })}
       </ul>
     );
-  else
-    body = (
-      <PrsEmpty
-        open={prs.all.length}
-        text={field.text}
-        setText={field.setText}
-        outside={found.outside}
-        setFilter={setFilter}
-        inputRef={field.inputRef}
-      />
-    );
 
   return (
     <div className="prs-view" data-testid="prs-view">
@@ -470,6 +459,15 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
       />
       <PrsNotices prs={prs} />
       {body}
+      <PrsEmpty
+        shown={body === null}
+        open={prs.all.length}
+        text={field.text}
+        setText={field.setText}
+        outside={found.outside}
+        setFilter={setFilter}
+        inputRef={field.inputRef}
+      />
       {launchError && (
         <p className="prs-launch-error" role="alert" data-testid="prs-launch-error">
           Couldn't start the explain run: {launchError}

@@ -38,15 +38,17 @@ const PRESETS: { preset: PrFilterPreset; label: string }[] = [
 ];
 
 // The narrow sizes key off the bar's own width, below the 560px switcher popover's: on a phone the
-// field is a 40px target, and its 16px text keeps iOS from zooming in on focus.
+// field is a 40px target. Its 16px text keeps iOS from zooming in on focus, so any touch layout gets
+// it: a tablet's or a sideways phone's bar is wider than that.
 const INPUT =
   "block h-[34px] w-full rounded-lg border border-(--border-strong) bg-(--bg-base) pr-9 pl-8 text-[13.5px] " +
   "text-(--text-primary) placeholder:text-(--text-secondary) focus-visible:outline-2 focus-visible:outline-(--accent) " +
-  "@max-[480px]:h-10 @max-[480px]:text-[16px]";
+  "@max-[480px]:h-10 @max-[480px]:text-[16px] pointer-coarse:text-[16px]";
 
 function SearchField({ text, setText, inputRef, onEnter, onArrowDown }: PrFilterSearch) {
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    // The input method's own key. Safari ends the composition first, so there only keyCode 229 tells.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && text.trim()) {
       e.preventDefault();
       onEnter();

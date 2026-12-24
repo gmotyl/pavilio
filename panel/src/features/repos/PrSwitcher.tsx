@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PrFilter as PrFilterValue } from "../../preferences/declarations";
 import type { PreferenceSetter } from "../../preferences/usePreference";
 import type { RepoEntry } from "../projects/useProjects";
@@ -38,8 +38,8 @@ function SwitcherPopover({
   setFilter,
   currentKey,
   onPick,
-  onEscape,
-}: PopoverProps & { onEscape: () => void }) {
+  onClose,
+}: PopoverProps & { onClose: (refocus: boolean) => void }) {
   const [focused, setFocused] = useState<string | null>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const { found, query, listRef, field } = usePrSearch(project, prs, filter, onPick);
@@ -60,23 +60,28 @@ function SwitcherPopover({
     inputRef.current?.focus();
   }, [inputRef]);
 
-  // The field spends its own Esc on clearing; from anywhere else in the popover the text goes first too.
+  // The field spends its own Esc on clearing; from the rest of the switcher, or with nothing focused, the
+  // text goes first too. An Esc pressed elsewhere, such as in a diff comment, only closes the popover. The
+  // target tells, not the focus: that element's own handler may have moved it already.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
-      if (text) {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+      const { target } = e;
+      const elsewhere = target instanceof Element && target !== document.body && !target.closest(".rv-sw");
+      if (elsewhere) onClose(false);
+      else if (text) {
         setText("");
         inputRef.current?.focus();
-      } else onEscape();
+      } else onClose(true);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [text, setText, inputRef, onEscape]);
+  }, [text, setText, inputRef, onClose]);
 
   const keys = found.prs.map(prKey);
   const active = [focused, currentKey].find((k) => k && keys.includes(k)) ?? keys[0];
 
-  let list;
+  let list: ReactNode = null;
   if (prs.error)
     list = (
       <p className="prs-status" role="alert">
@@ -87,19 +92,7 @@ function SwitcherPopover({
       </p>
     );
   else if (prs.loading && !prs.loaded) list = <p className="prs-status">Loading pull requests…</p>;
-  else if (found.prs.length === 0)
-    list = (
-      <PrsEmpty
-        open={prs.all.length}
-        text={text}
-        setText={setText}
-        outside={found.outside}
-        setFilter={setFilter}
-        inputRef={inputRef}
-        testIdPrefix="pr-switcher"
-      />
-    );
-  else
+  else if (found.prs.length > 0)
     list = (
       <ul ref={listRef} className="pr-list" role="listbox" aria-label="Open pull requests" onKeyDown={moveListFocus}>
         {found.prs.map((p, i) => (
@@ -132,7 +125,19 @@ function SwitcherPopover({
         search={field}
       />
       <PrsNotices prs={prs} testIdPrefix="pr-switcher" />
-      <div className="rv-sw-list">{list}</div>
+      <div className="rv-sw-list">
+        {list}
+        <PrsEmpty
+          shown={list === null}
+          open={prs.all.length}
+          text={text}
+          setText={setText}
+          outside={found.outside}
+          setFilter={setFilter}
+          inputRef={inputRef}
+          testIdPrefix="pr-switcher"
+        />
+      </div>
     </div>
   );
 }
@@ -145,9 +150,9 @@ export default function PrSwitcher({ current, onPick, ...rest }: Props) {
   const { revalidate } = rest.prs;
 
   // Keyboard closes hand focus back to the trigger; the field or row that held it unmounts.
-  const close = useCallback(() => {
+  const close = useCallback((refocus: boolean) => {
     setOpen(false);
-    triggerRef.current?.focus();
+    if (refocus) triggerRef.current?.focus();
   }, []);
 
   useEffect(() => {
@@ -188,9 +193,9 @@ export default function PrSwitcher({ current, onPick, ...rest }: Props) {
       {open && (
         <SwitcherPopover
           {...rest}
-          onEscape={close}
+          onClose={close}
           onPick={(picked) => {
-            close();
+            close(true);
             onPick(picked);
           }}
         />

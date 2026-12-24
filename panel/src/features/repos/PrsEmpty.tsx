@@ -3,6 +3,8 @@ import type { PrFilter } from "../../preferences/declarations";
 import type { PreferenceSetter } from "../../preferences/usePreference";
 
 interface Props {
+  /** The list has no rows to show. Otherwise only the silent status region is left. */
+  shown: boolean;
   /** How many PRs the project has open, whatever the filter and text. */
   open: number;
   text: string;
@@ -15,15 +17,26 @@ interface Props {
   testIdPrefix?: string;
 }
 
-/** Why the PR list has no rows, and the one action that brings some back; shared by the PRs view and the switcher. */
-export default function PrsEmpty({ open, text, setText, outside, setFilter, inputRef, testIdPrefix = "prs" }: Props) {
+/**
+ * Why the PR list has no rows, and the one action that brings some back; shared by the PRs view and the
+ * switcher. Both keep it mounted, rows or not: a screen reader announces the sentence only when it
+ * changes inside a status region that was already there.
+ */
+export default function PrsEmpty({
+  shown,
+  open,
+  text,
+  setText,
+  outside,
+  setFilter,
+  inputRef,
+  testIdPrefix = "prs",
+}: Props) {
   const searching = text.trim() !== "";
-  if (!searching && open === 0)
-    return (
-      <p className="prs-empty" data-testid={`${testIdPrefix}-empty`}>
-        No open pull requests.
-      </p>
-    );
+  const none = !searching && open === 0;
+  const sentence = none
+    ? "No open pull requests."
+    : `No open pull requests match.${outside > 0 ? ` ${outside} outside this filter.` : ""}`;
 
   // The text stays: it is what the user is looking for.
   const showAll = () => setFilter({ preset: "all", author: null, repo: null });
@@ -33,18 +46,23 @@ export default function PrsEmpty({ open, text, setText, outside, setFilter, inpu
       ? ["show-outside", outside === 1 ? "Show it" : "Show them", showAll]
       : ["clear-search", "Clear search", () => setText("")];
   return (
-    <p className="prs-empty" data-testid={`${testIdPrefix}-empty`}>
-      No open pull requests match.{outside > 0 && ` ${outside} outside this filter.`}{" "}
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-${action}`}
-        onClick={() => {
-          run();
-          inputRef.current?.focus();
-        }}
-      >
-        {label}
-      </button>
+    <p className={shown ? "prs-empty" : undefined} data-testid={shown ? `${testIdPrefix}-empty` : undefined}>
+      <span role="status">{shown && sentence}</span>
+      {shown && !none && (
+        <>
+          {" "}
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-${action}`}
+            onClick={() => {
+              run();
+              inputRef.current?.focus();
+            }}
+          >
+            {label}
+          </button>
+        </>
+      )}
     </p>
   );
 }

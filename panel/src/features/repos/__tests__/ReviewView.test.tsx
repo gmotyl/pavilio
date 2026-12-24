@@ -1256,6 +1256,9 @@ describe("ReviewView — search in the PR switcher", () => {
     // Esc that only cancels an IME composition is neither.
     fireEvent.keyDown(field(), { key: "Escape", isComposing: true });
     expect(field()).toHaveValue("244");
+    // Safari's shape of the same press.
+    fireEvent.keyDown(field(), { key: "Escape", keyCode: 229 });
+    expect(field()).toHaveValue("244");
     pressEscape();
     expect(field()).toHaveValue("");
     expect(field()).toHaveFocus();
@@ -1275,6 +1278,50 @@ describe("ReviewView — search in the PR switcher", () => {
     expect(field()).toHaveFocus();
     pressEscape();
     expect(popover()).toBeNull();
+  });
+
+  it("Esc in the review closes the switcher and leaves focus alone", async () => {
+    await openShop({ search: "?view=review&pr=shop-api%23244" });
+    type("244");
+    const entry = await waitFor(descEntry);
+    act(() => entry.focus());
+    fireEvent.keyDown(entry, { key: "Escape" });
+    expect(popover()).toBeNull();
+    expect(entry).toHaveFocus();
+
+    // The review's own handler may move focus before the press gets to the switcher.
+    fireEvent.click(trigger());
+    type("244");
+    act(() => entry.focus());
+    const moveFocus = () => field().focus();
+    entry.addEventListener("keydown", moveFocus);
+    fireEvent.keyDown(entry, { key: "Escape" });
+    entry.removeEventListener("keydown", moveFocus);
+    expect(popover()).toBeNull();
+  });
+
+  it("Esc with nothing focused clears the switcher search before it closes", async () => {
+    await openShop();
+    type("244");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(popover()).toBeNull();
+    expect(trigger()).toHaveFocus();
+  });
+
+  it("the switcher's mounted status region announces the empty state without its action", async () => {
+    await openShop({}, { preset: "mine" });
+    const status = within(popover() as HTMLElement).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    type("244");
+    expect(within(popover() as HTMLElement).getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(/^No open pull requests match\. 2 outside this filter\.$/);
+    expect(within(status).queryByRole("button")).toBeNull();
+    type("251");
+    expect(within(popover() as HTMLElement).getByRole("status")).toBe(status);
+    expect(status).toBeEmptyDOMElement();
   });
 
   it("reopening the switcher starts with an empty search", async () => {

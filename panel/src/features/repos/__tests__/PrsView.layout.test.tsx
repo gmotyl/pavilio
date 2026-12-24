@@ -1,7 +1,7 @@
 /** The PR filter bar and rows, in the PRs view and in the Review view's switcher, measured in real Chromium against the shipped stylesheet. */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { userEvent } from "vitest/browser";
+import { cdp, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { box, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
@@ -159,4 +159,23 @@ it("real key presses drive the switcher from its field", async () => {
   expect(trigger).toHaveFocus();
   // The router applies the URL in a transition, after the popover has closed.
   await waitFor(() => expect(trigger).toHaveTextContent("#249 Faster gallery"));
+});
+
+it("a wide bar on a touch screen has 16px text in a field of the same height", async () => {
+  const session = cdp() as unknown as { send(method: string, params: object): Promise<unknown> };
+  await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    await waitFor(() => expect(matchMedia("(pointer: coarse)").matches).toBe(true));
+    const { field } = await renderPane(1100, 1100);
+    expect(getComputedStyle(field).fontSize).toBe("16px");
+    expect(box(field).height).toBe(34);
+  } finally {
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+});
+
+it("the status region takes no room while there are rows", async () => {
+  await renderPane(1100, 1100);
+  expect(box(screen.getByRole("status")).height).toBe(0);
+  expect(box(screen.getByRole("status").parentElement as HTMLElement).height).toBe(0);
 });
