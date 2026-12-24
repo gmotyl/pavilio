@@ -33,8 +33,11 @@ If no path is given, locate the **active change** — an un-archived directory u
 2. **Staleness check** — plans rot as other work lands. Verify against current HEAD: the files/symbols each task references still exist as described, and no commit since the plan was written touched the same areas in a way that invalidates a task's premise (`git log --oneline -- <paths>` since the plan's date). Anything stale → treat as a concern in 3.
 3. Review it critically — surface any questions, gaps, or concerns. If concerns exist, raise them with the user **before** starting and wait.
 4. If none, create a todo per task (checkbox `- [ ]` items in the plan map 1:1 to todos).
-5. Ensure an isolated workspace — a dedicated branch or git worktree, never `main`/`master`.
-6. **Record what is already dirty.** `git status --short` before dispatching anything, and note any uncommitted work the user had in flight. A file an agent reverts rather than commits leaves no trace in `git log`, so this snapshot is the only way to notice later that it went missing.
+5. **Read the release path** from the repository's entry in `projects/<project>/repos.json`:
+   - `"staging": "<branch>"` is set → read [STAGING.md](STAGING.md) before you create a branch.
+   - no such entry → the direct path, as described here; do not read it, even when a branch named `staging` exists.
+6. Ensure an isolated workspace — a dedicated branch or git worktree, never `main`/`master`.
+7. **Record what is already dirty.** `git status --short` before dispatching anything, and note any uncommitted work the user had in flight. A file an agent reverts rather than commits leaves no trace in `git log`, so this snapshot is the only way to notice later that it went missing.
 
 ### Step 2 — Per task: implement → review → loop (dispatch sub-agents)
 
@@ -144,6 +147,8 @@ Keep the session progress file (opened by [[pavilio-session-start]]) updated as 
 ### Step 3 — Finish (main thread)
 The run's end state is **a PR that is ready for the user's manual check**: green CI, no open reviewer comments, and only then a request to test. The user's manual check is the last gate, never the first — don't ask them to test, or to set anything up, while CI is red or a reviewer thread is still open.
 
+Items 3 to 8 describe the direct path, one PR to `main`. A change cut into part PRs follows [STAGING.md](STAGING.md) instead.
+
 After all tasks are complete and reviewed:
 1. With no other agent running, run the full test suite (through the test queue), the build and lint, and confirm they're green — paste the actual result, don't assert success without evidence.
 2. Optionally dispatch [[pavilio-code-review]] for a branch-level two-axis (Standards + Spec) review across the whole diff.
@@ -186,7 +191,7 @@ Return to Step 1 (review) when the user updates the plan based on your feedback,
 - **One heavy run at a time**, through the test queue; agents run the related tests, the full suite runs once in Step 3.
 - **Batch small neighbouring tasks** into one implementer and one reviewer, with one commit and one verdict per task.
 - **Check `git status` after each agent**, against the Step 1 snapshot — an agent's own report is the first signal something was clobbered, not the last word.
-- **Finish at a clean PR, then the manual check** — green CI and no open reviewer comments before asking the user to test; switch the primary clone only on their go, and prepare the test environment yourself.
+- **Finish at a clean PR, then the manual check** — green CI and no open reviewer comments before asking the user to test; switch the primary clone only on their go, and prepare the test environment yourself. This is the direct path; for part PRs and releases see [STAGING.md](STAGING.md).
 - Stop when blocked; bound the fix loop; never guess your way past a failure.
 
 ## Non-goals
