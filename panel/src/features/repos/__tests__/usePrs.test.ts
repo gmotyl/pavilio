@@ -12,7 +12,7 @@ describe("usePrs", () => {
   it("filter presets and author narrow the list and counts", async () => {
     const fetch = stubFetch({ "/api/prs": { prs: PRS, unavailable: [{ repo: "gone", reason: "unknown-forge" }] } });
     const { result, rerender } = renderHook(({ filter }: { filter: PrFilter }) => usePrs("pavilio", filter), {
-      initialProps: { filter: { preset: "mine", author: null } },
+      initialProps: { filter: { preset: "mine", author: null, repo: null } },
     });
     await waitFor(() => expect(result.current.all).toHaveLength(6));
     expect(fetch.mock.calls[0][0]).toBe("/api/prs?project=pavilio");
@@ -22,25 +22,49 @@ describe("usePrs", () => {
     expect(result.current.reviewRequested).toBe(3);
     expect(result.current.authors).toEqual(["anna", "bob", ME]);
 
-    rerender({ filter: { preset: "review", author: null } });
+    rerender({ filter: { preset: "review", author: null, repo: null } });
     expect(numbers(result.current.prs)).toEqual([3, 4, 5]);
 
-    rerender({ filter: { preset: "all", author: null } });
+    rerender({ filter: { preset: "all", author: null, repo: null } });
     expect(numbers(result.current.prs)).toEqual([1, 2, 3, 4, 5, 6]);
 
-    rerender({ filter: { preset: "review", author: "anna" } });
+    rerender({ filter: { preset: "review", author: "anna", repo: null } });
     expect(numbers(result.current.prs)).toEqual([3, 4]);
     expect(result.current.counts).toEqual({ mine: 0, review: 2, all: 2 });
     // The pill count ignores the author narrowing.
     expect(result.current.reviewRequested).toBe(3);
 
-    rerender({ filter: { preset: "all", author: "bob" } });
+    rerender({ filter: { preset: "all", author: "bob", repo: null } });
     expect(numbers(result.current.prs)).toEqual([5, 6]);
     expect(result.current.counts).toEqual({ mine: 0, review: 1, all: 2 });
   });
 
+  it("review requested count ignores repo and author", async () => {
+    const prs = [
+      pr({ number: 1, repo: "shop-web", author: "anna-k", reviewers: [ME] }),
+      pr({ number: 2, repo: "shop-api", author: "anna-k", reviewers: [ME] }),
+      pr({ number: 3, repo: "shop-api", author: "bob", reviewers: [ME] }),
+      pr({ number: 4, repo: "shop-api", author: "bob" }),
+    ];
+    stubFetch({ "/api/prs": { prs, unavailable: [] } });
+    const { result, rerender } = renderHook(({ filter }: { filter: PrFilter }) => usePrs("pavilio", filter), {
+      initialProps: { filter: { preset: "review", author: null, repo: null } },
+    });
+    await waitFor(() => expect(result.current.all).toHaveLength(4));
+    expect(result.current.reviewRequested).toBe(3);
+
+    rerender({ filter: { preset: "review", author: null, repo: "shop-api" } });
+    expect(numbers(result.current.prs)).toEqual([2, 3]);
+    expect(result.current.counts).toEqual({ mine: 0, review: 2, all: 3 });
+    expect(result.current.reviewRequested).toBe(3);
+
+    rerender({ filter: { preset: "all", author: "bob", repo: "shop-api" } });
+    expect(numbers(result.current.prs)).toEqual([3, 4]);
+    expect(result.current.reviewRequested).toBe(3);
+  });
+
   describe("project switch", () => {
-    const ALL: PrFilter = { preset: "all", author: null };
+    const ALL: PrFilter = { preset: "all", author: null, repo: null };
     const deferred = () => {
       let resolve!: (r: Response) => void;
       const promise = new Promise<Response>((r) => (resolve = r));
@@ -99,7 +123,7 @@ describe("usePrs", () => {
   });
 
   describe("cache", () => {
-    const ALL: PrFilter = { preset: "all", author: null };
+    const ALL: PrFilter = { preset: "all", author: null, repo: null };
 
     it("PR list reused within 15 s", async () => {
       let now = 1_000_000;
@@ -136,7 +160,7 @@ describe("usePrs", () => {
     const GL = "grzegorz.motyl";
     const load = async (prs: ReturnType<typeof pr>[], preset: PrFilter["preset"]) => {
       stubFetch({ "/api/prs": { prs, unavailable: [] } });
-      const hook = renderHook(() => usePrs("pavilio", { preset, author: null }));
+      const hook = renderHook(() => usePrs("pavilio", { preset, author: null, repo: null }));
       await waitFor(() => expect(hook.result.current.all).toHaveLength(prs.length));
       return hook.result.current;
     };

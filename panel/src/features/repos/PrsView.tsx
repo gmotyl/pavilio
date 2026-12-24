@@ -10,9 +10,11 @@ import { forgeCopy } from "./forgeCopy";
 import PrFilter from "./PrFilter";
 import { settleExplaining, startExplaining, useExplaining, type Explaining } from "./explainingStore";
 import PrRow, { moveListFocus, prKey } from "./PrRow";
+import PrsEmpty from "./PrsEmpty";
 import { StoryLanguageMenu } from "./StoryLanguageMenu";
 import { useProjectLanguage } from "../projects/useProjectLanguage";
 import type { ReposViewProps } from "./types";
+import { usePrSearch } from "./usePrSearch";
 import type { PrsState, PullRequest } from "./usePrs";
 import "./Prs.css";
 
@@ -327,10 +329,12 @@ function StoryActions({
   );
 }
 
-/** Full-width list of the project's open PRs under the remembered filter; no context switcher. */
-export default function PrsView({ project, prs, filter, setFilter, params, setParams }: ReposViewProps) {
+/** Full-width list of the project's open PRs under the remembered filter and a search text; no context switcher. */
+export default function PrsView({ project, repos, prs, filter, setFilter, params, setParams }: ReposViewProps) {
   const current = params.get("pr");
-  const showingAll = (filter.preset === "all" || prs.noViewer) && filter.author === null;
+  // file/line belong to whatever was open before; the new PR starts at its first change.
+  const open = (p: PullRequest) => setParams({ view: "review", pr: prKey(p), file: null, line: null });
+  const { found, query, listRef, field } = usePrSearch(project, prs, filter, open);
   const [focused, setFocused] = useState<string | null>(null);
   const { revalidate } = prs;
   // The tab stays mounted: entering the view is when a remote change should show up.
@@ -412,15 +416,15 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
     );
   }
 
-  const keys = prs.prs.map(prKey);
+  const keys = found.prs.map(prKey);
   const active = [focused, current].find((k) => k && keys.includes(k)) ?? keys[0];
 
-  let body: ReactNode;
+  let body: ReactNode = null;
   if (prs.loading && !prs.loaded) body = <p className="prs-status">Loading pull requests…</p>;
-  else if (prs.prs.length > 0)
+  else if (found.prs.length > 0)
     body = (
-      <ul className="pr-list" role="listbox" aria-label="Open pull requests" onKeyDown={moveListFocus}>
-        {prs.prs.map((p) => {
+      <ul ref={listRef} className="pr-list" role="listbox" aria-label="Open pull requests" onKeyDown={moveListFocus}>
+        {found.prs.map((p, i) => {
           const tabbable = prKey(p) === active;
           return (
             <PrRow
@@ -430,28 +434,14 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
               selected={prKey(p) === current}
               tabbable={tabbable}
               onFocus={() => setFocused(prKey(p))}
-              // file/line belong to whatever was open before; the new PR starts at its first change.
-              onOpen={(open) => setParams({ view: "review", pr: prKey(open), file: null, line: null })}
+              onOpen={open}
+              query={query}
+              enterTarget={query !== null && i === 0}
               actions={actionsFor(p, tabbable)}
             />
           );
         })}
       </ul>
-    );
-  else if (prs.all.length === 0) body = <p className="prs-empty">No open pull requests.</p>;
-  else
-    body = (
-      <p className="prs-empty">
-        No open pull requests match.
-        {!showingAll && (
-          <>
-            {" "}
-            <button type="button" data-testid="prs-show-all" onClick={() => setFilter({ preset: "all", author: null })}>
-              Show all
-            </button>
-          </>
-        )}
-      </p>
     );
 
   return (
@@ -461,12 +451,23 @@ export default function PrsView({ project, prs, filter, setFilter, params, setPa
         viewers={prs.viewers}
         filter={filter}
         setFilter={setFilter}
-        counts={prs.counts}
+        counts={found.counts}
         authors={prs.authors}
         identityUnknown={prs.noViewer}
+        repos={repos}
+        search={field}
       />
       <PrsNotices prs={prs} />
       {body}
+      <PrsEmpty
+        shown={body === null}
+        open={prs.all.length}
+        text={field.text}
+        setText={field.setText}
+        outside={found.outside}
+        setFilter={setFilter}
+        inputRef={field.inputRef}
+      />
       {launchError && (
         <p className="prs-launch-error" role="alert" data-testid="prs-launch-error">
           Couldn't start the explain run: {launchError}

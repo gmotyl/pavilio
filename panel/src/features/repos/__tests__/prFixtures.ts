@@ -32,3 +32,16 @@ export const PRS: PullRequest[] = [
   pr({ number: 5, author: "bob", reviewers: [ME] }),
   pr({ number: 6, author: "bob" }),
 ];
+
+export const linked = (...names: string[]) => names.map((name) => ({ name, path: `/srv/${name}`, present: true }));
+
+/** Three repos on this machine and one that is not. */
+export const SHOP_REPOS = [...linked("shop-web", "shop-api", "shop-infra"), { name: "shop-old", path: "/srv/shop-old", present: false }];
+
+/** For the search: newest update first, as the server sends them. */
+export const SHOP: PullRequest[] = [
+  pr({ repo: "shop-web", number: 251, title: "Cart keeps items after login", head: "feature/SHOP-318-cart-merge", author: ME }),
+  pr({ repo: "shop-infra", number: 87, title: "Raise error 2440 alert threshold", head: "chore/alerts", author: "tom-w" }),
+  pr({ repo: "shop-api", number: 244, title: "SHOP-318 Merge guest cart on sign-in", head: "feature/SHOP-318-guest-cart", author: "anna-k", reviewers: [ME] }),
+  pr({ repo: "shop-web", number: 249, title: "Faster product gallery on phones", head: "feature/SHOP-402-gallery", author: "tom-w", forge: "gitlab" }),
+];

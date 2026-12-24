@@ -459,7 +459,7 @@ function PrReview({ project, pr, viewer, params, setParams }: ReviewProps) {
 }
 
 /** Read-only PR review: switcher in the context slot, header, file list led by the PR description, viewer. */
-export default function ReviewView({ project, prs, filter, setFilter, params, setParams, contextSlot }: ReposViewProps) {
+export default function ReviewView({ project, repos, prs, filter, setFilter, params, setParams, contextSlot }: ReposViewProps) {
   const key = params.get("pr");
   const pr = key ? prs.all.find((p) => prKey(p) === key) : undefined;
 
@@ -498,6 +498,7 @@ export default function ReviewView({ project, prs, filter, setFilter, params, se
         createPortal(
           <PrSwitcher
             project={project}
+            repos={repos}
             prs={prs}
             filter={filter}
             setFilter={setFilter}

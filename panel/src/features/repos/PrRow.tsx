@@ -2,6 +2,7 @@ import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { ChecksState, PrState } from "../../../server/lib/prs/provider";
 import type { PullRequest } from "./usePrs";
 import { forgeCopy } from "./forgeCopy";
+import { matchPr, type MatchRange, type PrQuery } from "./prSearch";
 import "./Prs.css";
 
 interface Props {
@@ -24,6 +25,10 @@ interface Props {
    * interactive role. A click still opens it; the keyboard uses its own Review link.
    */
   standalone?: boolean;
+  /** The parsed search text: its match is marked, and the branch shown when the title has none. */
+  query?: PrQuery | null;
+  /** Enter in the search field opens this row, so it is accented. */
+  enterTarget?: boolean;
 }
 
 const keepClick = (e: MouseEvent) => e.stopPropagation();
@@ -49,6 +54,9 @@ export function moveListFocus(e: KeyboardEvent<HTMLElement>) {
   e.preventDefault();
   options[to]?.focus();
 }
+
+/** Arrow down from the search field: the list's first row, whichever one is its tab stop. */
+export const focusFirstRow = (list: HTMLElement | null) => list?.querySelector<HTMLElement>('[role="option"]')?.focus();
 
 export function updatedAgo(iso: string, now = Date.now()): string {
   const mins = Math.floor((now - new Date(iso).getTime()) / 60_000);
@@ -101,6 +109,19 @@ const IC_STATE: Partial<Record<PrState, string>> = { merged: " pr-ic-merged", cl
 /** A finished PR's review state is history: only its Merged / Closed badge speaks for it. */
 const FINISHED: readonly PrState[] = ["merged", "closed"];
 
+/** `value` with the matching fragment, if any, in a `<mark>`. */
+function marked(value: string, range: MatchRange | null | undefined): ReactNode {
+  if (!range) return value;
+  const [start, end] = range;
+  return (
+    <>
+      {value.slice(0, start)}
+      <mark className="rounded-xs bg-(--accent)/32 text-(--text-primary)">{value.slice(start, end)}</mark>
+      {value.slice(end)}
+    </>
+  );
+}
+
 export default function PrRow({
   pr,
   viewer,
@@ -112,11 +133,18 @@ export default function PrRow({
   state,
   extraBadges,
   standalone = false,
+  query = null,
+  enterTarget = false,
 }: Props) {
+  const match = query && matchPr(pr, query);
+  const number = forgeCopy(pr.forge).number(pr.number);
+  // The match is in the bare digits; the row shows them behind the forge's # or !.
+  const sign = number.length - String(pr.number).length;
+  const numberMatch: MatchRange | null = match?.number ? [match.number[0] + sign, match.number[1] + sign] : null;
   const chk = CHECKS[pr.checks];
   const b = state && FINISHED.includes(state) ? null : badge(pr, viewer);
   const shared = {
-    className: "pr-row",
+    className: `pr-row${enterTarget ? " shadow-[inset_3px_0_0_var(--accent)]" : ""}`,
     "data-testid": `pr-row-${prKey(pr)}`,
     "data-number": pr.number,
     onClick: () => onOpen(pr),
@@ -126,7 +154,7 @@ export default function PrRow({
       <span className={`pr-ic${(state && IC_STATE[state]) || (pr.isDraft ? " pr-ic-draft" : "")}`}>
         <PrIcon />
       </span>
-      <span className="pr-tt">{pr.title}</span>
+      <span className="pr-tt wrap-anywhere">{marked(pr.title, match?.title)}</span>
       <span className="pr-right">
         {chk && (
           <span className={`pr-chk pr-chk-${pr.checks}`} title={chk[1]} aria-label={chk[1]}>
@@ -142,12 +170,17 @@ export default function PrRow({
       </span>
       <span className="pr-meta">
         <span className="pr-repo">{pr.repo}</span>
-        <span>{forgeCopy(pr.forge).number(pr.number)}</span>
+        <span>{marked(number, numberMatch)}</span>
         <span className="pr-av" style={{ background: hue(pr.author) }} title={pr.author} aria-hidden="true">
           {pr.author.slice(0, 2).toUpperCase()}
         </span>
         <span>{viewer && pr.author === viewer ? "you" : pr.author}</span>
         <span title={pr.updatedAt}>updated {updatedAgo(pr.updatedAt)}</span>
+        {match?.branch && !match.title && (
+          <span className="min-w-0 font-mono text-[11.5px] wrap-anywhere text-(--text-secondary)">
+            {marked(pr.head, match.branch)}
+          </span>
+        )}
         {b && <span className={`pr-badge${b[1] ? ` ${b[1]}` : ""}`}>{b[0]}</span>}
         {extraBadges}
       </span>

@@ -3,13 +3,13 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch, type FetchHandler } from "../../../test-utils";
-import { preferences } from "../../../preferences/declarations";
-import { writePreference } from "../../../preferences/store";
+import { preferences, type PrFilter } from "../../../preferences/declarations";
+import { readPreference, writePreference } from "../../../preferences/store";
 import ReposTab from "../ReposTab";
 import { prSpeechKey } from "../PrDescription";
 import type { PullRequest } from "../usePrs";
 import type { ReviewComment } from "../../../../server/lib/prs/provider";
-import { ME, PRS, pr } from "./prFixtures";
+import { linked, ME, PRS, pr, SHOP, SHOP_REPOS } from "./prFixtures";
 import { queryDefaults } from "../../../lib/query/queryClient";
 import { renderWithQuery, testQueryClient } from "../../../test-support/queryWrapper";
 
@@ -120,6 +120,7 @@ function Search() {
 interface Setup {
   search?: string;
   prs?: typeof PRS;
+  repos?: typeof REPOS;
   open?: FetchHandler;
   changed?: FetchHandler;
   tree?: FetchHandler;
@@ -133,7 +134,7 @@ interface Setup {
 
 const GONE_DIFF = ["diff --git a/src/gone.ts b/src/gone.ts", "--- a/src/gone.ts", "+++ /dev/null", "@@ -1,3 +0,0 @@", "-one", "-two", "-three"].join("\n");
 
-function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open, changed, tree, file, list, comments, diffRef, client }: Setup = {}) {
+function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, repos = REPOS, open, changed, tree, file, list, comments, diffRef, client }: Setup = {}) {
   const fetch = stubFetch({
     // Before "/api/prs": the first matching fragment wins.
     "/api/prs/open": open ?? (() => jsonResponse({ head: HEAD, base: "b".repeat(40), body: "PR body text" })),
@@ -156,7 +157,7 @@ function renderReview({ search = "?view=review&pr=pavilio%231", prs = PRS, open,
           path="/project/:name/:section"
           element={
             <>
-              <ReposTab project="pavilio" repos={REPOS} />
+              <ReposTab project="pavilio" repos={repos} />
               <Search />
             </>
           }
@@ -187,7 +188,7 @@ beforeEach(() => {
   vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
   vi.mocked(Element.prototype.scrollTo).mockClear();
   speech.speakDocument.mockClear();
-  writePreference(preferences.reposPrFilter, { preset: "mine", author: null }, "pavilio");
+  writePreference(preferences.reposPrFilter, { preset: "mine", author: null, repo: null }, "pavilio");
 });
 
 describe("ReviewView", () => {
@@ -1122,6 +1123,255 @@ describe("ReviewView", () => {
     // right edge 860 → 592 (600 minus the 8px gutter)
     expect(pop.style.left).toBe("-268px");
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore();
+  });
+});
+
+describe("ReviewView — search in the PR switcher", () => {
+  const setStored = (filter: Partial<PrFilter>) =>
+    writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null, ...filter }, "pavilio");
+  const stored = () => readPreference(preferences.reposPrFilter, "pavilio");
+  const trigger = () => screen.getByTestId("pr-switcher");
+  const popover = () => screen.queryByRole("dialog", { name: "Pick a pull request" });
+  const bar = () => within(popover() as HTMLElement).getByRole("group", { name: "Filter pull requests" });
+  const field = () => within(bar()).getByRole("textbox", { name: "Search pull requests" });
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+  const clear = () => within(bar()).queryByRole("button", { name: "Clear search" });
+  const chip = (name: RegExp) => within(bar()).getByRole("button", { name });
+  const repoSelect = () => within(bar()).queryByRole("combobox", { name: "Repository" }) as HTMLSelectElement;
+  const rows = () => [...(popover() as HTMLElement).querySelectorAll<HTMLElement>(".pr-list [role=option]")];
+  const rowNumbers = () => rows().map((r) => r.getAttribute("data-number"));
+  const marks = (el: HTMLElement) => [...el.querySelectorAll("mark")].map((m) => m.textContent);
+  const empty = () => within(popover() as HTMLElement).getByTestId("pr-switcher-empty");
+  const pressEscape = () => fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  const openedPr = () => new URLSearchParams(screen.getByTestId("search").textContent ?? "").get("pr");
+
+  /** The shop's PRs under All, any author, any repo, with the switcher open. */
+  const openShop = async (setup: Setup = {}, filter: Partial<PrFilter> = {}) => {
+    setStored(filter);
+    renderReview({ search: "?view=review", prs: SHOP, repos: SHOP_REPOS, ...setup });
+    fireEvent.click(trigger());
+    await waitFor(() => expect(within(popover() as HTMLElement).queryByText("Loading pull requests…")).toBeNull());
+  };
+
+  it("switcher opens with an empty focused search field and the repo select", async () => {
+    await openShop();
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveAttribute("placeholder", "Number, title or branch");
+    expect(field().parentElement?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect([...bar().querySelectorAll("input, button, select")].map((c) => c.getAttribute("aria-label") ?? c.textContent)).toEqual([
+      "Search pull requests",
+      "Mine1",
+      "Review requested1",
+      "All4",
+      "Repository",
+      "Author",
+    ]);
+    expect([...repoSelect().options].map((o) => o.textContent)).toEqual(["Any repo", "shop-web", "shop-api", "shop-infra"]);
+    expect(repoSelect()).not.toHaveClass("border-(--accent)");
+
+    fireEvent.change(repoSelect(), { target: { value: "shop-web" } });
+    expect(repoSelect()).toHaveClass("border-(--accent)");
+    expect(rowNumbers()).toEqual(["251", "249"]);
+    expect(stored()).toEqual({ preset: "all", author: null, repo: "shop-web" });
+  });
+
+  it("switcher has no repo select in a project with one repo", async () => {
+    await openShop({ repos: linked("shop-web") });
+    expect(rows()).toHaveLength(4);
+    expect(repoSelect()).toBeNull();
+  });
+
+  it("switcher search narrows and marks the rows", async () => {
+    await openShop();
+    expect(clear()).toBeNull();
+    type("24");
+    expect(rowNumbers()).toEqual(["87", "244", "249"]);
+    expect(rows().map(marks)).toEqual([["24"], ["24"], ["24"]]);
+    expect(chip(/^Mine/)).toHaveTextContent("Mine0");
+    expect(chip(/^All/)).toHaveTextContent("All3");
+    // The row Enter opens is accented.
+    expect(rows().map((r) => r.classList.contains("shadow-[inset_3px_0_0_var(--accent)]"))).toEqual([true, false, false]);
+    type("244");
+    expect(rowNumbers()).toEqual(["244", "87"]);
+    type("#244");
+    expect(rowNumbers()).toEqual(["244"]);
+
+    // The branch shows only when the title has no match.
+    type("shop-318");
+    expect(rowNumbers()).toEqual(["251", "244"]);
+    expect(rows().map(marks)).toEqual([["SHOP-318"], ["SHOP-318"]]);
+    expect(rows()[0]).toHaveTextContent("feature/SHOP-318-cart-merge");
+    expect(rows()[1]).not.toHaveTextContent("feature/SHOP-318-guest-cart");
+
+    fireEvent.click(clear() as HTMLElement);
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    expect(rows()).toHaveLength(4);
+  });
+
+  it("arrow down in the switcher's field reaches the first row", async () => {
+    // The open PR, not the first row, is the list's tab stop.
+    await openShop({ search: "?view=review&pr=shop-api%23244" });
+    expect(rows().map((r) => r.tabIndex)).toEqual([-1, -1, 0, -1]);
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(rows()[0]).toHaveFocus();
+  });
+
+  it("Enter in the switcher opens the first result and closes it", async () => {
+    await openShop();
+    for (const value of ["", "   ", "9999"]) {
+      type(value);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(popover(), value).toBeInTheDocument();
+      expect(openedPr(), value).toBeNull();
+    }
+    type("244");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(popover()).toBeNull();
+    expect(openedPr()).toBe("shop-api#244");
+    expect(trigger()).toHaveFocus();
+  });
+
+  it("Enter opens nothing while an error stands in for the rows", async () => {
+    let fail = false;
+    await openShop({
+      list: () =>
+        fail ? jsonResponse({ error: "boom" }, { status: 500 }) : jsonResponse({ prs: SHOP, unavailable: [{ repo: "shop-infra", reason: "failed" }] }),
+    });
+    type("244");
+    expect(rows()).toHaveLength(2);
+    // The list keeps its cached PRs behind the error.
+    fail = true;
+    fireEvent.click(screen.getByTestId("pr-switcher-retry-shop-infra"));
+    await within(popover() as HTMLElement).findByRole("alert");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(popover()).toBeInTheDocument();
+    expect(openedPr()).toBeNull();
+  });
+
+  it("first Esc clears the switcher search, second closes it", async () => {
+    await openShop();
+    type("244");
+    // Esc that only cancels an IME composition is neither.
+    fireEvent.keyDown(field(), { key: "Escape", isComposing: true });
+    expect(field()).toHaveValue("244");
+    // Safari's shape of the same press.
+    fireEvent.keyDown(field(), { key: "Escape", keyCode: 229 });
+    expect(field()).toHaveValue("244");
+    pressEscape();
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    expect(rows()).toHaveLength(4);
+    pressEscape();
+    expect(popover()).toBeNull();
+    expect(trigger()).toHaveFocus();
+  });
+
+  it("Esc from a row clears the switcher search before it closes", async () => {
+    await openShop();
+    type("244");
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(rows()[0]).toHaveFocus();
+    pressEscape();
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    pressEscape();
+    expect(popover()).toBeNull();
+  });
+
+  it("Esc in the review closes the switcher and leaves focus alone", async () => {
+    await openShop({ search: "?view=review&pr=shop-api%23244" });
+    type("244");
+    const entry = await waitFor(descEntry);
+    act(() => entry.focus());
+    fireEvent.keyDown(entry, { key: "Escape" });
+    expect(popover()).toBeNull();
+    expect(entry).toHaveFocus();
+
+    // The review's own handler may move focus before the press gets to the switcher.
+    fireEvent.click(trigger());
+    type("244");
+    act(() => entry.focus());
+    const moveFocus = () => field().focus();
+    entry.addEventListener("keydown", moveFocus);
+    fireEvent.keyDown(entry, { key: "Escape" });
+    entry.removeEventListener("keydown", moveFocus);
+    expect(popover()).toBeNull();
+  });
+
+  it("Esc with nothing focused clears the switcher search before it closes", async () => {
+    await openShop();
+    type("244");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(popover()).toBeNull();
+    expect(trigger()).toHaveFocus();
+  });
+
+  it("the switcher's mounted status region announces the empty state without its action", async () => {
+    await openShop({}, { preset: "mine" });
+    const status = within(popover() as HTMLElement).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    type("244");
+    expect(within(popover() as HTMLElement).getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(/^No open pull requests match\. 2 outside this filter\.$/);
+    expect(within(status).queryByRole("button")).toBeNull();
+    type("251");
+    expect(within(popover() as HTMLElement).getByRole("status")).toBe(status);
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it("reopening the switcher starts with an empty search", async () => {
+    await openShop({}, { repo: "shop-api" });
+    const closes: (() => void)[] = [
+      () => fireEvent.click(trigger()),
+      () => fireEvent.mouseDown(document.body),
+      () => fireEvent.click(rows()[0]),
+      () => fireEvent.keyDown(field(), { key: "Enter" }),
+    ];
+    for (const close of closes) {
+      type("244");
+      close();
+      expect(popover()).toBeNull();
+      fireEvent.click(trigger());
+      expect(field()).toHaveValue("");
+      expect(field()).toHaveFocus();
+      // The repo is remembered, the text is not.
+      expect(repoSelect()).toHaveValue("shop-api");
+      expect(rowNumbers()).toEqual(["244"]);
+    }
+  });
+
+  it("switcher offers the matches outside the filter", async () => {
+    await openShop({}, { preset: "mine", author: ME, repo: "shop-web" });
+    type("244");
+    expect(empty()).toHaveTextContent(/^No open pull requests match\. 2 outside this filter\. Show them$/);
+    fireEvent.click(within(empty()).getByRole("button", { name: "Show them" }));
+    expect(stored()).toEqual({ preset: "all", author: null, repo: null });
+    expect(field()).toHaveValue("244");
+    expect(field()).toHaveFocus();
+    expect(rowNumbers()).toEqual(["244", "87"]);
+
+    fireEvent.click(chip(/^Mine/));
+    type("shop-402");
+    expect(empty()).toHaveTextContent(/^No open pull requests match\. 1 outside this filter\. Show it$/);
+  });
+
+  it("switcher offers Clear search and Show all", async () => {
+    await openShop({ prs: SHOP.filter((p) => p.repo !== "shop-api") }, { repo: "shop-api" });
+    expect(empty()).toHaveTextContent(/^No open pull requests match\. Show all$/);
+    type("9999");
+    expect(empty()).toHaveTextContent(/^No open pull requests match\. Clear search$/);
+    fireEvent.click(within(empty()).getByRole("button", { name: "Clear search" }));
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    fireEvent.click(within(empty()).getByRole("button", { name: "Show all" }));
+    expect(stored()).toEqual({ preset: "all", author: null, repo: null });
+    expect(popover()).toBeInTheDocument();
+    expect(rows()).toHaveLength(3);
   });
 });
 

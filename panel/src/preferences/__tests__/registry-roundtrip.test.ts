@@ -97,8 +97,8 @@ const SAMPLES: Record<string, readonly unknown[]> = {
   ],
   "shell.groupCollapsed": [{}, { Fabrikam: true, Other: false }],
   "repos.prFilter": [
-    { preset: "review", author: null },
-    { preset: "mine", author: "gmotyl" },
+    { preset: "review", author: null, repo: null },
+    { preset: "mine", author: "gmotyl", repo: "shop-web" },
   ],
   "home.actions": [
     [],

@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse, stubFetch } from "../../../test-utils";
-import { preferences, type TerminalLauncher } from "../../../preferences/declarations";
+import { preferences, type PrFilter, type TerminalLauncher } from "../../../preferences/declarations";
 import { readPreference, writePreference } from "../../../preferences/store";
 import { BLOCKED_TEXT, NO_LAUNCHER_TEXT } from "../../projects/useProjectLauncher";
 import { explainRunLine } from "../../projects/runPrompt";
@@ -15,7 +15,7 @@ import { refreshFileIndex } from "../../explorer/useFileIndex";
 import { __resetExplainingForTests, EXPLAIN_TIMEOUT_MS } from "../explainingStore";
 import ReposTab from "../ReposTab";
 import type { PrsResponse } from "../usePrs";
-import { ME, PRS, pr } from "./prFixtures";
+import { linked, ME, PRS, pr, SHOP, SHOP_REPOS } from "./prFixtures";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 
 /** The cache the latest render reads from, so a test can refresh the file index in it. */
@@ -70,6 +70,7 @@ function renderPrs(
   search = "?view=prs",
   // Read on every index fetch, so a test can add a story and call `refreshFileIndex`.
   files: (string | { relativePath: string; archived?: boolean; modified?: number })[] = [],
+  repos = REPOS,
 ) {
   stubFetch({
     "/api/prs": body,
@@ -84,7 +85,7 @@ function renderPrs(
           path="/project/:name/:section"
           element={
             <>
-              <ReposTab project={project} repos={REPOS} />
+              <ReposTab project={project} repos={repos} />
               <Search />
             </>
           }
@@ -100,7 +101,7 @@ const rows = () => within(screen.getByRole("listbox", { name: "Open pull request
 const rowNumbers = () => rows().map((r) => r.getAttribute("data-number"));
 
 beforeEach(() => {
-  writePreference(preferences.reposPrFilter, { preset: "all", author: null }, "pavilio");
+  writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null }, "pavilio");
   writePreference(preferences.terminalLaunchers, [CLAUDE]);
   writePreference(preferences.storyLanguage, "en");
   for (const p of ["pavilio", "demo-app"]) writePreference(preferences.projectLanguage, null, p);
@@ -212,13 +213,13 @@ describe("PrsView", () => {
     await waitFor(() => expect(rows()).toHaveLength(6));
 
     fireEvent.click(chip(/^Review requested/));
-    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: null });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: null, repo: null });
     expect(rowNumbers()).toEqual(["3", "4", "5"]);
 
     fireEvent.change(within(filterRow()).getByRole("combobox", { name: "Author" }), { target: { value: "anna" } });
-    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: "anna" });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "review", author: "anna", repo: null });
     expect(rowNumbers()).toEqual(["3", "4"]);
-    expect(readPreference(preferences.reposPrFilter, "other")).toEqual({ preset: "review", author: null });
+    expect(readPreference(preferences.reposPrFilter, "other")).toEqual({ preset: "review", author: null, repo: null });
   });
 
   it("opening a row switches to Review with the PR in the URL", async () => {
@@ -259,18 +260,18 @@ describe("PrsView", () => {
   });
 
   it("no open pull requests at all says so without Show all", async () => {
-    writePreference(preferences.reposPrFilter, { preset: "mine", author: null }, "pavilio");
+    writePreference(preferences.reposPrFilter, { preset: "mine", author: null, repo: null }, "pavilio");
     renderPrs({ prs: [], unavailable: [] });
     expect(await screen.findByText("No open pull requests.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
 
   it("empty match offers Show all", async () => {
-    writePreference(preferences.reposPrFilter, { preset: "mine", author: "bob" }, "pavilio");
+    writePreference(preferences.reposPrFilter, { preset: "mine", author: "bob", repo: null }, "pavilio");
     renderPrs();
     const empty = await screen.findByText("No open pull requests match.");
     fireEvent.click(within(empty.parentElement as HTMLElement).getByRole("button", { name: "Show all" }));
-    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "all", author: null });
+    expect(readPreference(preferences.reposPrFilter, "pavilio")).toEqual({ preset: "all", author: null, repo: null });
     expect(rows()).toHaveLength(6);
   });
 
@@ -435,7 +436,7 @@ describe("PrsView", () => {
   });
 
   it("an unknown login disables the personal presets instead of counting zero", async () => {
-    writePreference(preferences.reposPrFilter, { preset: "review", author: null }, "pavilio");
+    writePreference(preferences.reposPrFilter, { preset: "review", author: null, repo: null }, "pavilio");
     renderPrs({ prs: PRS.map((p) => ({ ...p, viewer: "" })), unavailable: [] });
     await waitFor(() => expect(rows()).toHaveLength(6));
     expect(screen.getByTestId("prs-identity-unknown")).toHaveTextContent("Couldn't tell who you are");
@@ -444,6 +445,295 @@ describe("PrsView", () => {
     expect(chip(/^Mine/)).toBeDisabled();
     expect(chip(/^All/)).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText("No open pull requests match.")).toBeNull();
+  });
+
+  describe("search and repo select", () => {
+    const setStored = (filter: Partial<PrFilter>) =>
+      writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null, ...filter }, "pavilio");
+    const stored = () => readPreference(preferences.reposPrFilter, "pavilio");
+    const renderShop = async (over: Partial<PrsResponse> = {}, repos = SHOP_REPOS) => {
+      const view = renderPrs({ prs: SHOP, unavailable: [], ...over }, "pavilio", "?view=prs", [], repos);
+      await waitFor(() => expect(screen.queryByText("Loading pull requests…")).toBeNull());
+      return view;
+    };
+    const field = () => within(filterRow()).getByRole("textbox", { name: "Search pull requests" });
+    const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+    const clear = () => within(filterRow()).queryByRole("button", { name: "Clear search" });
+    const repoSelect = () => within(filterRow()).queryByRole("combobox", { name: "Repository" }) as HTMLSelectElement;
+    const marks = (el: HTMLElement) => [...el.querySelectorAll("mark")].map((m) => m.textContent);
+    const url = () => new URLSearchParams(screen.getByTestId("search").textContent ?? "");
+    const empty = () => screen.getByTestId("prs-empty");
+
+    it("search field comes first, then presets, repo and author", async () => {
+      await renderShop();
+      const controls = [...filterRow().querySelectorAll("input, button, select")];
+      expect(controls.map((c) => c.getAttribute("aria-label") ?? c.textContent)).toEqual([
+        "Search pull requests",
+        "Mine1",
+        "Review requested1",
+        "All4",
+        "Repository",
+        "Author",
+      ]);
+      // On a line of its own above the rest.
+      expect(field().parentElement).toHaveClass("basis-full");
+      expect(field()).toHaveAttribute("placeholder", "Number, title or branch");
+      expect(field().parentElement?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    });
+
+    it("clear button shows only with text and keeps focus", async () => {
+      await renderShop();
+      expect(clear()).toBeNull();
+      type("244");
+      const button = clear() as HTMLElement;
+      button.focus();
+      fireEvent.click(button);
+      expect(field()).toHaveValue("");
+      expect(field()).toHaveFocus();
+      expect(clear()).toBeNull();
+      expect(rows()).toHaveLength(4);
+    });
+
+    it("repo select lists present linked repos and narrows the list", async () => {
+      await renderShop();
+      expect([...repoSelect().options].map((o) => o.textContent)).toEqual(["Any repo", "shop-web", "shop-api", "shop-infra"]);
+      expect(repoSelect()).toHaveValue("");
+      fireEvent.change(repoSelect(), { target: { value: "shop-web" } });
+      expect(rowNumbers()).toEqual(["251", "249"]);
+      expect(chip(/^All/)).toHaveTextContent("All2");
+      expect(stored()).toEqual({ preset: "all", author: null, repo: "shop-web" });
+      fireEvent.change(repoSelect(), { target: { value: "" } });
+      expect(rows()).toHaveLength(4);
+      expect(stored()).toEqual({ preset: "all", author: null, repo: null });
+    });
+
+    it("repo select marks a chosen repo", async () => {
+      await renderShop();
+      expect(repoSelect()).toHaveClass("border-(--border-subtle)");
+      fireEvent.change(repoSelect(), { target: { value: "shop-api" } });
+      expect(repoSelect()).toHaveClass("border-(--accent)");
+      expect(repoSelect()).not.toHaveClass("border-(--border-subtle)");
+    });
+
+    it("repo select is hidden with one repo", async () => {
+      // The second linked repo is not on this machine.
+      await renderShop({}, [...linked("shop-web"), { name: "shop-old", path: "/srv/shop-old", present: false }]);
+      expect(rows()).toHaveLength(4);
+      expect(repoSelect()).toBeNull();
+    });
+
+    it("a remembered repo that is gone stays selected", async () => {
+      setStored({ repo: "shop-old" });
+      await renderShop({}, linked("shop-web"));
+      expect(repoSelect()).toHaveValue("shop-old");
+      expect(repoSelect()).toHaveClass("border-(--accent)");
+      expect(screen.queryByRole("listbox", { name: "Open pull requests" })).toBeNull();
+      fireEvent.change(repoSelect(), { target: { value: "" } });
+      expect(rows()).toHaveLength(4);
+    });
+
+    it("typing a number puts the exact PR first", async () => {
+      await renderShop();
+      type("24");
+      expect(rowNumbers()).toEqual(["87", "244", "249"]);
+      expect(chip(/^Mine/)).toHaveTextContent("Mine0");
+      expect(chip(/^All/)).toHaveTextContent("All3");
+      type("244");
+      expect(rowNumbers()).toEqual(["244", "87"]);
+      type("#24");
+      expect(rowNumbers()).toEqual(["244", "249"]);
+      type("#244");
+      expect(rowNumbers()).toEqual(["244"]);
+      // The PRs pill counts my review requests whatever the search says.
+      type("gallery");
+      expect(screen.getByTestId("prs-pill-count")).toHaveTextContent(/^1$/);
+    });
+
+    it("the row Enter opens is accented while searching", async () => {
+      await renderShop();
+      const accent = "shadow-[inset_3px_0_0_var(--accent)]";
+      for (const r of rows()) expect(r).not.toHaveClass(accent);
+      type("24");
+      expect(rows().map((r) => r.classList.contains(accent))).toEqual([true, false, false]);
+    });
+
+    it("a matching fragment is marked", async () => {
+      await renderShop();
+      type("24");
+      const [infra, api, web] = rows();
+      expect(marks(infra)).toEqual(["24"]);
+      expect(within(infra).getByText("24").closest(".pr-tt")).toHaveTextContent("Raise error 2440 alert threshold");
+      // The forge's # or ! is no part of the match.
+      expect(marks(api)).toEqual(["24"]);
+      expect(within(api).getByText("24").parentElement).toHaveTextContent(/^#244$/);
+      expect(within(web).getByText("24").parentElement).toHaveTextContent(/^!249$/);
+      type(" shop-318 ");
+      expect(rowNumbers()).toEqual(["251", "244"]);
+      expect(marks(rows()[1])).toEqual(["SHOP-318"]);
+      type("");
+      expect(document.querySelector("mark")).toBeNull();
+    });
+
+    it("Enter opens the first result", async () => {
+      await renderShop();
+      type("244");
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(url().get("view")).toBe("review");
+      expect(url().get("pr")).toBe("shop-api#244");
+    });
+
+    it("Enter with blank text or no match opens nothing", async () => {
+      await renderShop();
+      for (const text of ["", "   ", "9999"]) {
+        type(text);
+        fireEvent.keyDown(field(), { key: "Enter" });
+        expect(url().get("view"), text).toBe("prs");
+        expect(url().has("pr"), text).toBe(false);
+      }
+      // Enter that only commits an IME composition is not a request to open.
+      type("244");
+      fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+      expect(url().has("pr")).toBe(false);
+    });
+
+    it("Safari's Enter that commits an IME candidate opens nothing", async () => {
+      await renderShop();
+      type("244");
+      // Safari ends the composition first: only the keyCode tells.
+      fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
+      expect(url().has("pr")).toBe(false);
+    });
+
+    it("a mounted status region announces the empty state without its action", async () => {
+      setStored({ preset: "mine" });
+      await renderShop();
+      const region = () => within(screen.getByTestId("prs-view")).getByRole("status");
+      const status = region();
+      expect(status).toBeEmptyDOMElement();
+      type("244");
+      // The same element: a region inserted together with its text is not announced.
+      expect(region()).toBe(status);
+      expect(status).toHaveTextContent(/^No open pull requests match\. 2 outside this filter\.$/);
+      expect(empty()).toContainElement(status);
+      expect(within(status).queryByRole("button")).toBeNull();
+      type("251");
+      expect(region()).toBe(status);
+      expect(status).toBeEmptyDOMElement();
+    });
+
+    it("Esc clears and arrow down reaches the list", async () => {
+      const outer = vi.fn();
+      document.addEventListener("keydown", outer);
+      try {
+        await renderShop();
+        field().focus();
+        type("24");
+        fireEvent.keyDown(field(), { key: "Escape" });
+        expect(field()).toHaveValue("");
+        expect(field()).toHaveFocus();
+        // The press that clears is spent; with nothing to clear it belongs to whatever is around the bar.
+        expect(outer).not.toHaveBeenCalled();
+        fireEvent.keyDown(field(), { key: "Escape" });
+        expect(outer).toHaveBeenCalledTimes(1);
+      } finally {
+        document.removeEventListener("keydown", outer);
+      }
+      // The first row, even when another one was the list's tab stop.
+      act(() => rows()[2].focus());
+      act(() => field().focus());
+      expect(rows()[2]).toHaveAttribute("tabindex", "0");
+      fireEvent.keyDown(field(), { key: "ArrowDown" });
+      expect(rows()[0]).toHaveFocus();
+    });
+
+    it("matches outside the filter are counted and shown on request", async () => {
+      setStored({ preset: "mine", author: ME, repo: "shop-web" });
+      await renderShop();
+      type("244");
+      expect(empty()).toHaveTextContent("No open pull requests match. 2 outside this filter. Show them");
+      fireEvent.click(within(empty()).getByRole("button", { name: "Show them" }));
+      expect(stored()).toEqual({ preset: "all", author: null, repo: null });
+      expect(field()).toHaveValue("244");
+      expect(field()).toHaveFocus();
+      expect(rowNumbers()).toEqual(["244", "87"]);
+    });
+
+    it("one match outside the filter reads Show it", async () => {
+      setStored({ preset: "mine" });
+      await renderShop();
+      type("shop-402");
+      expect(empty()).toHaveTextContent("No open pull requests match. 1 outside this filter. Show it");
+      fireEvent.click(within(empty()).getByRole("button", { name: "Show it" }));
+      expect(rowNumbers()).toEqual(["249"]);
+    });
+
+    it("no match anywhere offers Clear search", async () => {
+      setStored({ repo: "shop-web" });
+      await renderShop();
+      type("9999");
+      expect(empty()).toHaveTextContent(/^No open pull requests match\. Clear search$/);
+      fireEvent.click(within(empty()).getByRole("button", { name: "Clear search" }));
+      expect(field()).toHaveValue("");
+      expect(field()).toHaveFocus();
+      // Only the text goes: the filter is as it was.
+      expect(stored()).toEqual({ preset: "all", author: null, repo: "shop-web" });
+      expect(rowNumbers()).toEqual(["251", "249"]);
+    });
+
+    it("Show all resets the repo too", async () => {
+      // All and any author: the repo alone hides everything.
+      setStored({ repo: "shop-api" });
+      await renderShop({ prs: SHOP.filter((p) => p.repo !== "shop-api") });
+      expect(empty()).toHaveTextContent(/^No open pull requests match\. Show all$/);
+      fireEvent.click(within(empty()).getByRole("button", { name: "Show all" }));
+      expect(stored()).toEqual({ preset: "all", author: null, repo: null });
+      expect(rows()).toHaveLength(3);
+    });
+
+    it("unavailable repos stay listed during a search", async () => {
+      setStored({ repo: "shop-web" });
+      await renderShop({ unavailable: [{ repo: "shop-infra", reason: "gh-missing" }] });
+      for (const text of ["251", "9999"]) {
+        type(text);
+        const list = screen.getByRole("list", { name: "Unavailable repositories" });
+        expect(list, text).toHaveTextContent("shop-infragh is not installed");
+      }
+    });
+
+    it("search text is dropped on project switch and on return from Review", async () => {
+      setStored({ repo: "shop-api" });
+      const tab = (project: string) => (
+        <MemoryRouter initialEntries={["/project/pavilio/repos?view=prs"]}>
+          <ReposTab project={project} repos={SHOP_REPOS} />
+        </MemoryRouter>
+      );
+      stubFetch({ "/api/prs": { prs: SHOP, unavailable: [] }, "/api/files/index": () => jsonResponse([]) });
+      const view = render(tab("pavilio"));
+      await waitFor(() => expect(rowNumbers()).toEqual(["244"]));
+      type("244");
+      // The tab stays mounted across a project switch.
+      view.rerender(tab("demo-app"));
+      expect(field()).toHaveValue("");
+      view.rerender(tab("pavilio"));
+      expect(field()).toHaveValue("");
+      await waitFor(() => expect(rowNumbers()).toEqual(["244"]));
+
+      type("244");
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(screen.queryByRole("textbox", { name: "Search pull requests" })).toBeNull();
+      fireEvent.click(screen.getByTestId("repos-view-prs"));
+      expect(field()).toHaveValue("");
+      expect(repoSelect()).toHaveValue("shop-api");
+    });
+
+    it("search field carries the narrow-pane size classes", async () => {
+      await renderShop();
+      // The bar is its own size container, so it follows its pane or popover, not the window.
+      expect(filterRow()).toHaveClass("@container");
+      expect(field()).toHaveClass("h-[34px]", "text-[13.5px]", "@max-[480px]:h-10", "@max-[480px]:text-[16px]");
+      // iOS zooms in on a smaller field on focus, however wide its bar: a tablet, a phone on its side.
+      expect(field()).toHaveClass("pointer-coarse:text-[16px]");
+    });
   });
 
   describe("story controls", () => {
@@ -751,7 +1041,7 @@ describe("PrsView", () => {
       });
 
       it("language pick is stored for the project only", async () => {
-        writePreference(preferences.reposPrFilter, { preset: "all", author: null }, "demo-app");
+        writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null }, "demo-app");
         renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "demo-app");
         await waitFor(() => expect(rows()).toHaveLength(2));
         await within(rows()[1]).findByRole("button", { name: "Explain" });
