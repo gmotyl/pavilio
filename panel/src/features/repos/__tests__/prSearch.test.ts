@@ -53,6 +53,11 @@ describe("searchPrs", () => {
     }
   });
 
+  it("a # prefix does not match the same text in a title", () => {
+    const revert = pr({ repo: "shop-web", number: 300, title: "Revert #244", head: "revert-#244" });
+    expect(found([revert, api244], "#244")).toEqual(["shop-api#244"]);
+  });
+
   it("a partial number matches by prefix", () => {
     const web249 = pr({ repo: "shop-web", number: 249 });
     const web124 = pr({ repo: "shop-web", number: 124, title: "Menu", head: "feat/menu" });
@@ -115,6 +120,18 @@ describe("searchPrs", () => {
     const result = searchPrs(all, { preset: "mine", author: null, repo: "shop-api" }, "cart");
     expect(keys(result.prs)).toEqual(["shop-api#2"]);
     expect(result.outside).toBe(1);
+  });
+
+  it("one repo's unknown viewer does not turn the preset into All while another's is known", () => {
+    const all = [
+      pr({ number: 1, viewer: "", title: "Cart", repo: "shop-web" }),
+      pr({ number: 2, viewer: "", title: "Cart", repo: "shop-web" }),
+      pr({ number: 3, author: ME, title: "Cart", repo: "shop-api" }),
+      pr({ number: 4, title: "Header", repo: "shop-api" }),
+    ];
+    const result = searchPrs(all, { preset: "mine", author: null, repo: "shop-web" }, "cart");
+    expect(result.prs).toEqual([]);
+    expect(result.outside).toBe(3);
   });
 });
 
