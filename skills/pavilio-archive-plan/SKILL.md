@@ -33,7 +33,7 @@ No args → resolve project + backend from the session (see [[pavilio-openspec-s
 
    - No part PRs → the change shipped as one PR to `main`, and the check above applies.
    - Only parts merged after the last `Revert <change-id>` PR count, or all parts when there is none. That PR undoes every part merged before it, and re-landed work is numbered again from 1. None after it → the change did not ship; stop and say so.
-   - A row starting with `Revert "` (GitHub's own button) is not a part and may undo just one part: do not guess, ask the user what it undid.
+   - A row starting with `Revert "` (GitHub's own button) has not been recorded yet → stop, and first settle what it undid as `STAGING.md` says under "Release line-up".
    - Part PRs exist → the change is shipped only when the parts that count run from 1 to `n` and a merged release PR contains every one of them: `git merge-base --is-ancestor "$part" "$release"` succeeds for each one's merge commit. The first release that does is the change's release PR.
    - Not released → stop and name the open release PR (`gh pr list --base main --head <staging> --state open --json number,url,isCrossRepository --jq '.[] | select(.isCrossRepository | not)'`), or say that none is open yet.
 

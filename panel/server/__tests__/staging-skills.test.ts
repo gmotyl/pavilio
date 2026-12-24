@@ -106,6 +106,17 @@ describe("pavilio-execute-plan", () => {
     expect(parts).toMatch(/`tasks\.md` edits[^.]*part PRs/i);
   });
 
+  it("STAGING.md starts a change from a staging that has main", () => {
+    // Small changes go straight to main, so staging falls behind between releases.
+    const branch = part("## The staging branch", "**Never delete");
+    expect(branch).toMatch(/before a change's first part, unless a release PR is open[^]*git push origin origin\/main:refs\/heads\/<staging>/i);
+    expect(branch).toMatch(/refuses[^.]*unreleased work[^.]*release step 2[^.]*full suite[^.]*build[^.]*lint[^.]*before (you push|the push|pushing)/i);
+    expect(branch).toMatch(/conflict[^.]*"When something goes wrong"/i);
+    expect(branch).toMatch(/repeat the staleness check[^\n]{0,40}`origin\/<staging>`/i);
+    // A first part that waited for a release starts from the same point.
+    expect(part("- **Closed line-up:**", "- **Your change completed and no")).toMatch(/afterwards[^.]*first section/i);
+  });
+
   it("STAGING.md merges a part only when it was tested on the current staging", () => {
     const parts = part("## Part PRs", "**Cutting a part");
     expect(parts).toMatch(
@@ -149,6 +160,8 @@ describe("pavilio-execute-plan", () => {
     // A squash would drop the link to main here too.
     const conflict = flat(staging().split("\n").find((line) => /`main` conflicts with staging/.test(line)) ?? "");
     expect(conflict).toMatch(/`git merge origin\/main`.*gh pr merge <\w+> --merge/);
+    // Part step 5 brings the check against the current staging.
+    expect(conflict).toMatch(/as in part step 5, but with `gh pr merge <\w+> --merge/i);
 
     // Released is read from the merge commit's ancestry, which survives the squash into staging.
     const lineUp = part("## Release line-up", "## Release\n");
@@ -163,6 +176,7 @@ describe("pavilio-execute-plan", () => {
     const release = part("## Release\n", "## Comments on the release PR");
     expect(release).toMatch(/merge only when[^]*user said[^;]*passed[^]*checks? (is|are) green[^]*bot has reviewed[^]*no confirmed critical comment is open/i);
     expect(release).toMatch(/merge only when all four hold/i);
+    expect(release).toMatch(/no confirmed critical comment is open\. Read the comments again/i);
     expect(release).toMatch(/\bgo\b[^.;]*\bnot a pass\b/i);
     expect(release).toMatch(/bot has not reviewed[^.]*(do not|never) merge/i);
     expect(release).toMatch(/review prompt for another agent/i);
@@ -194,6 +208,10 @@ describe("pavilio-execute-plan", () => {
     expect(localRun).toBeLessThan(release.indexOf("manual check"));
     expect(release).toMatch(/every fix[^.]*moves the head[^.]*back to 2\b/i);
     expect(release).toMatch(/moved since the test →[^.]*(back|return) to (step )?2\b[^.]*check again/i);
+    // What the user tests is what step 3 checked, not whatever staging holds by then.
+    const check = between(release, "**Ask for one manual check**", "**The user reports a problem**");
+    expect(check).toMatch(/no longer the commit that passed step 3 → back to 2\b/i);
+    expect(check).toContain("git switch --detach <tested-sha>");
     expect(release).toMatch(/reports a problem[^.]*(back|return) to (step )?2\b/i);
   });
 
@@ -219,8 +237,21 @@ describe("pavilio-execute-plan", () => {
     expect(counts).toMatch(/re-landed[^.]*from 1/i);
     expect(bullet(/^\*\*Started/)).toMatch(/at least one part that counts/i);
     // GitHub's button may undo a single part, which the title does not tell.
-    expect(bullet(/^\*\*A row starting with `Revert "`/)).toMatch(/just one part[^.]*ask the user/i);
+    // The answer goes into the titles, where every session and the archive read it.
+    const button = bullet(/^\*\*A row starting with `Revert "`/);
+    expect(button).toMatch(/ask the user[^.]*record the answer in the PR titles[^.]*`gh api -X PATCH`/i);
+    expect(button).toMatch(/release and the archive (stop|wait)/i);
+    expect(button).toMatch(/whole change[^.]*→ rename the revert PR to `Revert <change-id>`/i);
+    expect(button).toMatch(/one part → remove the `\[<change-id> k\/n\]` suffix from that part's PR title[^.]*rename the revert PR/i);
+    expect(button).toMatch(/re-lands as a new part PR with the same number/i);
+    // The new title of the revert must not read as a part or as an unrecorded revert.
+    const renamed = button.match(/rename the revert PR to `([^`]*<part name>[^`]*)`/)?.[1];
+    expect(renamed, "no title for the revert of one part").toBeDefined();
+    expect(renamed).not.toMatch(/^Revert|\[<change-id>/);
     expect(flat(staging())).toMatch(/titled `Revert <change-id>` that undoes all merged parts[^.]*related fixes/i);
+    // A part that lands while the revert is under review would survive it and stop counting.
+    const abandoned = staging().split("\n").find((line) => /started change is abandoned/.test(line)) ?? "";
+    expect(abandoned).toMatch(/before (it|the revert) merges[^.]*list the change's parts again[^.]*undone/i);
     // GitHub's own title for a revert would count as a part.
     expect(flat(staging())).toMatch(/titled `Revert <change-id>`.*(by hand|manually|yourself)[^.]*suffix/i);
   });
@@ -310,7 +341,7 @@ describe("pavilio-archive-plan", () => {
     expect(step1).toMatch(/merged after the last `Revert <change-id>`[^.]*count/i);
     expect(step1).toMatch(/re-landed[^.]*from 1/i);
     expect(step1).toMatch(/none after it →[^.]*did not ship[^.]*stop/i);
-    expect(step1).toMatch(/starting with `Revert "`[^.]*just one part[^.]*ask the user/i);
+    expect(step1).toMatch(/starting with `Revert "`[^.]*→ stop[^.]*`STAGING\.md`/i);
     // The revert rule is read first, so "shipped only when" cannot win over it.
     expect(step1.search(/none after it/i)).toBeLessThan(step1.search(/shipped only when/i));
   });
