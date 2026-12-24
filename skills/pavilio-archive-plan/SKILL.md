@@ -32,7 +32,7 @@ No args → resolve project + backend from the session (see [[pavilio-openspec-s
    ```
 
    - No part PRs → the change shipped as one PR to `main`, and the check above applies.
-   - A row titled `Revert <change-id>` is a revert, not a part. It comes after the latest part → the change did not ship; stop and say so. Parts that merged after the revert put the change back: go on as usual.
+   - A row titled `Revert <change-id>`, or starting with `Revert "` (GitHub's own button), is a revert, not a part. It comes after the latest part → the change did not ship; stop and say so. Parts that merged after the revert put the change back: go on as usual.
    - Part PRs exist → the change is shipped only when its latest part has `k` equal to `n` and a merged release PR contains every part: `git merge-base --is-ancestor "$part" "$release"` succeeds for each part's merge commit. The first release that does is the change's release PR.
    - Not released → stop and name the open release PR (`gh pr list --base main --head <staging> --state open`), or say that none is open yet.
 

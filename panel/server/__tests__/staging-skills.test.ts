@@ -105,7 +105,8 @@ describe("pavilio-execute-plan", () => {
     expect(lineUp).toMatch(/git merge-base --is-ancestor "\$oid" origin\/main \|\|/);
     expect(lineUp).toMatch(/complete[^.]*latest merged part has `k` equal to `n`/i);
     expect(lineUp).toMatch(/gh pr create --draft --base main --head <staging>/);
-    expect(lineUp).toMatch(/new change[^.]*first part PR[^.]*(waits|stays open) until the release has merged/i);
+    expect(lineUp).toMatch(/new change[^.]*first part PR[^.]*(waits|stays open) until the release has merged[^.]*closed/i);
+    expect(lineUp).toMatch(/closed line-up[^.]*started changes and fixes[^.]*merge into staging/i);
   });
 
   it("STAGING.md keeps the release behind the user's go", () => {
@@ -136,8 +137,8 @@ describe("pavilio-execute-plan", () => {
     expect(mainIsIn).toBeGreaterThan(0);
     expect(mainIsIn).toBeLessThan(release.search(/gh pr merge <\w+> --merge/));
     expect(release.slice(0, mainIsIn)).toMatch(/git fetch origin\s+$/);
-    expect(release).toMatch(/moved since the test →[^.]*back to (step )?2\b[^.]*check again/i);
-    expect(release).toMatch(/reports a problem[^.]*back to (step )?2\b/i);
+    expect(release).toMatch(/moved since the test →[^.]*(back|return) to (step )?2\b[^.]*check again/i);
+    expect(release).toMatch(/reports a problem[^.]*(back|return) to (step )?2\b/i);
   });
 
   it("STAGING.md removes the branches no archive step retires", () => {
@@ -149,10 +150,18 @@ describe("pavilio-execute-plan", () => {
 
   it("STAGING.md releases only complete changes, and at least one", () => {
     const lineUp = part("## Release line-up", "## Release\n");
-    expect(lineUp).toMatch(/every started change is complete[^.]*→[^.]*run the release/i);
-    expect(lineUp).toMatch(/no change[^.]*→[^.]*close the release PR[^.]*(do not|never) ask for a (test|check)/i);
+    expect(lineUp).toMatch(/every started change is complete[^.]*at least one[^.]*→[^.]*run the release/i);
+    const bullet = (name: RegExp) => lineUp.split(/ - (?=\*\*)/).find((item) => name.test(item)) ?? "";
+    const empty = bullet(/^\*\*No change/i);
+    expect(empty).toMatch(/close the release PR/i);
+    expect(empty).toMatch(/(do not|don't|never) ask for a (test|check)/i);
+    expect(empty).toMatch(/new changes[^.]*wait/i);
+    const reverted = bullet(/^\*\*Reverted/);
+    expect(reverted).toMatch(/latest part[^.]*followed by[^.]*`Revert <change-id>`/i);
+    expect(reverted).toContain('`Revert "`');
+    expect(reverted).toMatch(/not count as started/i);
     // GitHub's own title for a revert would count as a part.
-    expect(flat(staging())).toMatch(/titled `Revert <change-id>`.*by hand[^.]*suffix/i);
+    expect(flat(staging())).toMatch(/titled `Revert <change-id>`.*(by hand|manually|yourself)[^.]*suffix/i);
   });
 
   it("no shipped skill deletes or force-pushes the staging branch", () => {
@@ -233,7 +242,7 @@ describe("pavilio-archive-plan", () => {
     expect(revert.test("fix: Revert 2026-01-02-cart")).toBe(false);
 
     const step1 = flat(raw);
-    expect(step1).toMatch(/`Revert <change-id>`[^.]*not a part/i);
+    expect(step1).toMatch(/`Revert <change-id>`[^.]*`Revert "`[^.]*not a part/i);
     expect(step1).toMatch(/after the latest part →[^.]*(did not ship|not shipped)[^.]*stop/i);
     expect(step1).toMatch(/after the revert[^.]*(as usual|normal)/i);
     // The revert rule is read first, so "shipped only when" cannot win over it.

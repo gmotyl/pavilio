@@ -89,7 +89,7 @@ done
 
 - **Started** — a change with at least one part in that list, by the change id in the title.
 - **Complete** — a started change whose latest merged part has `k` equal to `n`.
-- **Reverted** — a change whose latest part is followed by a `Revert <change-id>` PR. It is not in the line-up and does not count as started.
+- **Reverted** — a change whose latest part is followed by a `Revert <change-id>` PR, or by one starting with `Revert "` (GitHub's own button), which is not a part. It is not in the line-up and does not count as started.
 
 The line-up is **closed** while a release PR is open, draft or not:
 
@@ -98,7 +98,7 @@ gh pr list --base main --head <staging> --state open \
   --json number,url,isDraft,isCrossRepository --jq '.[] | select(.isCrossRepository | not)'
 ```
 
-- **Closed line-up:** started changes and fixes still merge into staging. A new change opens its first part PR, which stays open until the release has merged. Tell the user which release it waits for and stop there. Afterwards merge the updated `<staging>` into its branch and go on at part step 3.
+- **Closed line-up:** started changes and fixes still merge into staging. A new change opens its first part PR, which stays open until the release has merged or its PR is closed. Tell the user which release it waits for and stop there. Afterwards merge the updated `<staging>` into its branch and go on at part step 3.
 - **Your change completed and no release PR is open** → open one. The body lists every change in the line-up with its parts, and which changes are unfinished. Leave out `--draft` when every started change is complete:
 
   ```bash
@@ -106,7 +106,7 @@ gh pr list --base main --head <staging> --state open \
   ```
 
 - **Your change completed and a release PR is open** → update its body (`gh api -X PATCH`, as above, with `-F body=@<file>`).
-- **No change is left after a revert** → tell the user, offer to close the release PR if one is open, and do not ask for a test.
+- **No change is left after a revert** → tell the user, offer to close the release PR if one is open, and do not ask for a test. New changes keep waiting while that PR stays open.
 - **Every started change is complete**, and there is at least one → you run the release. Otherwise tell the user what the release waits for, and stop.
 
 ## Release
