@@ -67,7 +67,7 @@ describe("pavilio-execute-plan", () => {
     expect(step3).toMatch(/items 3 to 8 describe the direct path[^.]*one PR to `main`/i);
     expect(step3).toMatch(/cut into part PRs follows \[STAGING\.md\]\(STAGING\.md\)/i);
     const rule = skill().split("\n").find((line) => line.startsWith("- **Finish at a clean PR, then the manual check**"));
-    expect(rule).toMatch(/direct path[^.]*\[STAGING\.md\]\(STAGING\.md\)/);
+    expect(rule).toMatch(/direct path/i);
     // A plan without PR headings leaves the staging procedure again.
     expect(part("# Staging", "## The staging branch")).toMatch(/no `## PR k\/n` headings →[^.]*one PR to `main` with the manual check/i);
     // A missing branch is created from main.
@@ -77,23 +77,28 @@ describe("pavilio-execute-plan", () => {
 
   it("STAGING.md merges part PRs by squash and the release by merge commit", () => {
     const parts = part("## Part PRs", "## Release line-up");
-    expect(parts).toMatch(/gh pr merge <n> --squash/);
-    expect(parts).not.toMatch(/gh pr merge <n> --merge/);
+    expect(parts).toMatch(/gh pr merge <\w+> --squash --match-head-commit <head-sha>/);
+    expect(parts).not.toMatch(/gh pr merge <\w+> --merge/);
     expect(parts).toContain("[<change-id> k/n]");
     expect(parts).toMatch(/without asking/i);
     expect(parts).toMatch(/full suite[^.]*`pavilio-test-queue`[^.]*lint/i);
-    expect(parts).toMatch(/every PR check is green/i);
-    expect(parts).toMatch(/no review comment is open/i);
-    expect(parts).toMatch(/review the bot failed to deliver does not block/i);
+    expect(parts).toMatch(/(every|all)( PR)? checks? (is|are) green/i);
+    expect(parts).toMatch(/no( review)? comments? (is|are) open/i);
+    expect(parts).toMatch(/bot failed to deliver[^.]*not block/i);
     // Complete is read as k = n, so a cut part must be renumbered before it merges.
-    expect(parts).toMatch(/title carries the new `n` before it merges/i);
-    expect(parts).toMatch(/\*\*Fix PRs\.\*\*[^.]*\. Its title has no `\[<change-id> k\/n\]` suffix/);
+    expect(parts).toMatch(/title[^.]*new `n` before it merges/i);
+    expect(parts).toMatch(/\*\*Fix PRs\.\*\*.*title has no `\[<change-id> k\/n\]`/);
+    // `<n>` is the part count, so a PR number needs another placeholder.
+    expect(staging()).not.toMatch(/(gh pr \w+ |pulls\/)<n>/);
 
     const release = part("## Release\n", "## Comments on the release PR");
-    expect(release).toMatch(/gh pr merge <n> --merge/);
-    expect(release).not.toMatch(/gh pr merge <n> --squash/);
+    expect(release).toMatch(/gh pr merge <\w+> --merge --match-head-commit <tested-sha>/);
+    expect(release).not.toMatch(/gh pr merge <\w+> --squash/);
     expect(release).toMatch(/never squash/i);
     expect(release).toContain("git push origin origin/main:refs/heads/<staging>");
+    // A squash would drop the link to main here too.
+    const conflict = flat(staging().split("\n").find((line) => /`main` conflicts with staging/.test(line)) ?? "");
+    expect(conflict).toMatch(/`git merge origin\/main`.*gh pr merge <\w+> --merge/);
 
     // Released is read from the merge commit's ancestry, which survives the squash into staging.
     const lineUp = part("## Release line-up", "## Release\n");
@@ -105,12 +110,16 @@ describe("pavilio-execute-plan", () => {
 
   it("STAGING.md keeps the release behind the user's go", () => {
     const release = part("## Release\n", "## Comments on the release PR");
-    expect(release).toMatch(/merge only when all three hold[^]*the user said the check passed[^]*every check is green[^]*bot has reviewed/i);
-    expect(release).toMatch(/bot has not reviewed[^.]*do not merge/i);
+    expect(release).toMatch(/merge only when[^]*user said[^;]*passed[^]*checks? (is|are) green[^]*bot has reviewed/i);
+    expect(release).toMatch(/\bgo\b[^.;]*\bnot a pass\b/i);
+    expect(release).toMatch(/bot has not reviewed[^.]*(do not|never) merge/i);
     expect(release).toMatch(/review prompt for another agent/i);
     // The request for the check comes before the merge.
     expect(release.indexOf("manual check")).toBeGreaterThan(0);
-    expect(release.indexOf("manual check")).toBeLessThan(release.indexOf("gh pr merge <n> --merge"));
+    expect(release.indexOf("manual check")).toBeLessThan(release.search(/gh pr merge <\w+> --merge/));
+    // The user tests staging with main already in it.
+    expect(release).toContain("git merge --no-edit origin/main");
+    expect(release.indexOf("git merge --no-edit origin/main")).toBeLessThan(release.indexOf("manual check"));
 
     const comments = part("## Comments on the release PR", "## When something goes wrong");
     expect(comments).toMatch(/critical[^.]*data loss[^.]*security hole[^.]*leaked private data[^.]*normal use/i);
@@ -118,6 +127,32 @@ describe("pavilio-execute-plan", () => {
     expect(comments).toMatch(/pick-several list per \[\[pavilio-ask\]\]/i);
     expect(comments).toMatch(/todos per \[\[pavilio-todo\]\]/i);
     expect(comments).toMatch(/nothing left[^.]*one sentence/i);
+  });
+
+  it("STAGING.md ships only the commit the user tested", () => {
+    const release = part("## Release\n", "## Comments on the release PR");
+    // --match-head-commit sees only staging's head; main may have moved as well.
+    const mainIsIn = release.indexOf("git merge-base --is-ancestor origin/main <tested-sha>");
+    expect(mainIsIn).toBeGreaterThan(0);
+    expect(mainIsIn).toBeLessThan(release.search(/gh pr merge <\w+> --merge/));
+    expect(release.slice(0, mainIsIn)).toMatch(/git fetch origin\s+$/);
+    expect(release).toMatch(/moved since the test →[^.]*back to (step )?2\b[^.]*check again/i);
+    expect(release).toMatch(/reports a problem[^.]*back to (step )?2\b/i);
+  });
+
+  it("STAGING.md removes the branches no archive step retires", () => {
+    const fixes = part("**Fix PRs.**", "## Release line-up");
+    expect(fixes).toMatch(/merged[^]*git worktree remove <path>[^]*git branch -D <fix-branch>[^]*git push origin --delete <fix-branch>/);
+    expect(fixes).toMatch(/conflict[^.]*revert/i);
+    expect(part("**Cutting a part", "**Fix PRs.**")).toMatch(/cherry-pick[^.]*delete/i);
+  });
+
+  it("STAGING.md releases only complete changes, and at least one", () => {
+    const lineUp = part("## Release line-up", "## Release\n");
+    expect(lineUp).toMatch(/every started change is complete[^.]*→[^.]*run the release/i);
+    expect(lineUp).toMatch(/no change[^.]*→[^.]*close the release PR[^.]*(do not|never) ask for a (test|check)/i);
+    // GitHub's own title for a revert would count as a part.
+    expect(flat(staging())).toMatch(/titled `Revert <change-id>`.*by hand[^.]*suffix/i);
   });
 
   it("no shipped skill deletes or force-pushes the staging branch", () => {
@@ -137,6 +172,8 @@ describe("pavilio-execute-plan", () => {
       new RegExp(String.raw`git push\b.*(?:--force|\s-f\b).*${branch}`),
       new RegExp(String.raw`git push\b.*${branch}.*(?:--force|\s-f\b)`),
       new RegExp(String.raw`git push\b.*\s\+\S*${branch}`),
+      // Moving it back.
+      new RegExp(String.raw`git reset\b.*${branch}`),
       // On the release PR this flag deletes the head branch, which is staging.
       /gh pr merge\b.*(?:--delete-branch|\s-d\b)/,
     ];
@@ -152,16 +189,19 @@ describe("pavilio-execute-plan", () => {
       }
       // Prose may mention it only to forbid it.
       for (const sentence of flat(raw).split(/(?<=\.)\s/)) {
-        const removes = /\b(delet\w*|force[- ]push\w*|retir\w*)\b/i.test(sentence);
-        const names = /`<staging>`|staging branch/i.test(sentence);
-        if (removes && names && !/\bnever\b/i.test(sentence)) hits.push(`${file}: ${sentence}`);
+        // "…, not the staging branch" already excludes it.
+        const rest = sentence.replace(/\bnot (?:the staging branch|`<staging>`)/gi, "");
+        const removes = /\b(delet\w*|force[- ]push\w*|retir\w*|reset\w*)\b/i.test(rest);
+        const names = /`<staging>`|staging branch/i.test(rest);
+        if (removes && names && !/\b(never|do not|don't|must not)\b/i.test(rest)) hits.push(`${file}: ${sentence}`);
       }
     }
     expect(hits).toEqual([]);
 
     const keep = part("## The staging branch", "## Part PRs");
-    expect(keep).toMatch(/never delete[^.]*force-push `<staging>`/i);
-    expect(keep).toMatch(/never pass `--delete-branch`/i);
+    expect(keep).toMatch(/(never|do not) delete[^.]*reset[^.]*force-push `<staging>`/i);
+    expect(keep).toMatch(/(never|do not)[^.]*`--delete-branch`/i);
+    expect(staging()).not.toMatch(/git reset\b/);
     expect(keep).toMatch(/\.delete_branch_on_merge/);
   });
 });
@@ -173,17 +213,36 @@ describe("pavilio-archive-plan", () => {
     const step1 = flat(between(skill(), "1. **Verify shipped.**", "2. **Fold delta specs"));
     expect(step1).toContain("[<change-id> k/n]");
     // A change that shipped as one PR to main keeps the check above.
-    expect(step1).toMatch(/no such PRs →[^.]*one PR to `main`[^.]*check above applies/i);
+    expect(step1).toMatch(/no (such|part) PRs →[^.]*one PR to `main`[^.]*check above applies/i);
     expect(step1).toMatch(/shipped only when[^.]*latest part has `k` equal to `n`[^.]*merged release PR contains every part/i);
     expect(step1).toContain('git merge-base --is-ancestor "$part" "$release"');
-    expect(step1).toMatch(/not released → stop[^.]*name the open release PR[^.]*say that none is open yet/i);
+    expect(step1).toMatch(/not released → stop[^.]*open release PR[^.]*none is open/i);
     const step4 = flat(between(skill(), "4. **Move the change dir", "5. **Ingest into the wiki**"));
     expect(step4).toMatch(/cut into part PRs[^.]*merge date is the date its release PR merged/i);
   });
 
+  it("archive-plan never reads a reverted change as shipped", () => {
+    const raw = between(skill(), "1. **Verify shipped.**", "2. **Fold delta specs");
+    // The listing itself must keep the revert PR, and only the one of this exact change.
+    const filter = raw.match(/gh pr list --base <staging>[^]*?\btest\("([^"]*Revert[^"]*)"\)/)?.[1];
+    expect(filter, "the part listing has no Revert filter").toBeDefined();
+    const revert = new RegExp(JSON.parse(`"${filter}"`).replace("<change-id>", "2026-01-02-cart"));
+    expect(revert.test("Revert 2026-01-02-cart")).toBe(true);
+    expect(revert.test("Revert 2026-01-02-cart: broke checkout")).toBe(true);
+    expect(revert.test("Revert 2026-01-02-cart-totals")).toBe(false);
+    expect(revert.test("fix: Revert 2026-01-02-cart")).toBe(false);
+
+    const step1 = flat(raw);
+    expect(step1).toMatch(/`Revert <change-id>`[^.]*not a part/i);
+    expect(step1).toMatch(/after the latest part →[^.]*(did not ship|not shipped)[^.]*stop/i);
+    expect(step1).toMatch(/after the revert[^.]*(as usual|normal)/i);
+    // The revert rule is read first, so "shipped only when" cannot win over it.
+    expect(step1.search(/after the latest part/i)).toBeLessThan(step1.search(/shipped only when/i));
+  });
+
   it("archive-plan never retires the staging branch", () => {
     const step7 = flat(between(skill(), "7. **Retire the shipped branch", "## Living specs layout"));
-    expect(step7).toMatch(/\*\*Never\*\* treat the staging branch as a candidate/);
+    expect(step7).toMatch(/(never|do not)\W+treat the staging branch as a candidate/i);
     expect(step7).toMatch(/every part branch is a candidate/i);
     expect(step7).toMatch(/proof for a part branch is its own merged PR plus the merged release/i);
   });

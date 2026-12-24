@@ -191,7 +191,7 @@ Return to Step 1 (review) when the user updates the plan based on your feedback,
 - **One heavy run at a time**, through the test queue; agents run the related tests, the full suite runs once in Step 3.
 - **Batch small neighbouring tasks** into one implementer and one reviewer, with one commit and one verdict per task.
 - **Check `git status` after each agent**, against the Step 1 snapshot — an agent's own report is the first signal something was clobbered, not the last word.
-- **Finish at a clean PR, then the manual check** — green CI and no open reviewer comments before asking the user to test; switch the primary clone only on their go, and prepare the test environment yourself. This is the direct path; for part PRs and releases see [STAGING.md](STAGING.md).
+- **Finish at a clean PR, then the manual check** (direct path) — green CI and no open reviewer comments before asking the user to test; switch the primary clone only on their go, and prepare the test environment yourself.
 - Stop when blocked; bound the fix loop; never guess your way past a failure.
 
 ## Non-goals
