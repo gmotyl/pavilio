@@ -26,10 +26,9 @@ interface Props {
   authors: string[];
   /** No PR has a known viewer: the personal presets can't be counted, only All works. */
   identityUnknown?: boolean;
-  /** The project's linked repos, for the repo select; without them there is no select. */
-  repos?: RepoEntry[];
-  /** Without it there is no search field. */
-  search?: PrFilterSearch;
+  /** The project's linked repos; the repo select offers those present on this machine. */
+  repos: RepoEntry[];
+  search: PrFilterSearch;
 }
 
 const PRESETS: { preset: PrFilterPreset; label: string }[] = [
@@ -118,10 +117,10 @@ export default function PrFilter({
   repos,
   search,
 }: Props) {
-  const present = repos?.filter((r) => r.present).map((r) => r.name);
+  const present = repos.filter((r) => r.present).map((r) => r.name);
   return (
     <div className="prf @container" role="group" aria-label="Filter pull requests">
-      {search && <SearchField {...search} />}
+      <SearchField {...search} />
       {PRESETS.map(({ preset, label }) => {
         const personal = preset !== "all";
         const off = identityUnknown && personal;
@@ -141,7 +140,7 @@ export default function PrFilter({
           </button>
         );
       })}
-      {present && (present.length > 1 || filter.repo) && (
+      {(present.length > 1 || filter.repo) && (
         <select
           className={`max-w-[170px] rounded-md border bg-(--bg-base) px-1.5 py-[3px] text-[12.5px] text-(--text-primary) ${filter.repo ? "border-(--accent)" : "border-(--border-subtle)"}`}
           aria-label="Repository"

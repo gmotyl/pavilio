@@ -14,8 +14,8 @@ import { startTaskRun } from "../../projects/startTaskRun";
 import { refreshFileIndex } from "../../explorer/useFileIndex";
 import { __resetExplainingForTests, EXPLAIN_TIMEOUT_MS } from "../explainingStore";
 import ReposTab from "../ReposTab";
-import type { PrsResponse, PullRequest } from "../usePrs";
-import { ME, PRS, pr } from "./prFixtures";
+import type { PrsResponse } from "../usePrs";
+import { linked, ME, PRS, pr, SHOP, SHOP_REPOS } from "./prFixtures";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 
 /** The cache the latest render reads from, so a test can refresh the file index in it. */
@@ -448,15 +448,6 @@ describe("PrsView", () => {
   });
 
   describe("search and repo select", () => {
-    const linked = (...names: string[]) => names.map((name) => ({ name, path: `/srv/${name}`, present: true }));
-    const SHOP_REPOS = [...linked("shop-web", "shop-api", "shop-infra"), { name: "shop-old", path: "/srv/shop-old", present: false }];
-    // Newest update first, as the server sends them.
-    const SHOP: PullRequest[] = [
-      pr({ repo: "shop-web", number: 251, title: "Cart keeps items after login", head: "feature/SHOP-318-cart-merge", author: ME }),
-      pr({ repo: "shop-infra", number: 87, title: "Raise error 2440 alert threshold", head: "chore/alerts", author: "tom-w" }),
-      pr({ repo: "shop-api", number: 244, title: "SHOP-318 Merge guest cart on sign-in", head: "feature/SHOP-318-guest-cart", author: "anna-k", reviewers: [ME] }),
-      pr({ repo: "shop-web", number: 249, title: "Faster product gallery on phones", head: "feature/SHOP-402-gallery", author: "tom-w", forge: "gitlab" }),
-    ];
     const setStored = (filter: Partial<PrFilter>) =>
       writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null, ...filter }, "pavilio");
     const stored = () => readPreference(preferences.reposPrFilter, "pavilio");

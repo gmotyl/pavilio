@@ -9,12 +9,12 @@ import { launcherBlockedReason, useProjectLauncher } from "../projects/useProjec
 import { forgeCopy } from "./forgeCopy";
 import PrFilter from "./PrFilter";
 import { settleExplaining, startExplaining, useExplaining, type Explaining } from "./explainingStore";
-import PrRow, { focusFirstRow, moveListFocus, prKey } from "./PrRow";
-import { parsePrQuery, searchPrs } from "./prSearch";
+import PrRow, { moveListFocus, prKey } from "./PrRow";
 import PrsEmpty from "./PrsEmpty";
 import { StoryLanguageMenu } from "./StoryLanguageMenu";
 import { useProjectLanguage } from "../projects/useProjectLanguage";
 import type { ReposViewProps } from "./types";
+import { usePrSearch } from "./usePrSearch";
 import type { PrsState, PullRequest } from "./usePrs";
 import "./Prs.css";
 
@@ -332,17 +332,9 @@ function StoryActions({
 /** Full-width list of the project's open PRs under the remembered filter and a search text; no context switcher. */
 export default function PrsView({ project, repos, prs, filter, setFilter, params, setParams }: ReposViewProps) {
   const current = params.get("pr");
-  const [text, setText] = useState("");
-  // The tab stays mounted across a project switch. Reset during render, so the old text never narrows the new list.
-  const [textProject, setTextProject] = useState(project);
-  if (textProject !== project) {
-    setTextProject(project);
-    setText("");
-  }
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const found = useMemo(() => searchPrs(prs.all, filter, text), [prs.all, filter, text]);
-  const query = useMemo(() => parsePrQuery(text), [text]);
+  // file/line belong to whatever was open before; the new PR starts at its first change.
+  const open = (p: PullRequest) => setParams({ view: "review", pr: prKey(p), file: null, line: null });
+  const { found, query, listRef, field } = usePrSearch(project, prs, filter, open);
   const [focused, setFocused] = useState<string | null>(null);
   const { revalidate } = prs;
   // The tab stays mounted: entering the view is when a remote change should show up.
@@ -424,8 +416,6 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
     );
   }
 
-  // file/line belong to whatever was open before; the new PR starts at its first change.
-  const open = (p: PullRequest) => setParams({ view: "review", pr: prKey(p), file: null, line: null });
   const keys = found.prs.map(prKey);
   const active = [focused, current].find((k) => k && keys.includes(k)) ?? keys[0];
 
@@ -457,11 +447,11 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
     body = (
       <PrsEmpty
         open={prs.all.length}
-        text={text}
-        setText={setText}
+        text={field.text}
+        setText={field.setText}
         outside={found.outside}
         setFilter={setFilter}
-        inputRef={inputRef}
+        inputRef={field.inputRef}
       />
     );
 
@@ -476,15 +466,7 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
         authors={prs.authors}
         identityUnknown={prs.noViewer}
         repos={repos}
-        search={{
-          text,
-          setText,
-          inputRef,
-          onEnter: () => {
-            if (found.prs.length > 0) open(found.prs[0]);
-          },
-          onArrowDown: () => focusFirstRow(listRef.current),
-        }}
+        search={field}
       />
       <PrsNotices prs={prs} />
       {body}
