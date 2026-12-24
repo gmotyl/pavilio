@@ -104,6 +104,7 @@ done
 - **A row starting with `Revert "`** (GitHub's own button) is not a part, and does not tell how much it undid. Do not guess: ask the user, and record the answer in the PR titles (`gh api -X PATCH`, as above). The release and the archive stop until then.
   - The whole change → rename the revert PR to `Revert <change-id>`.
   - One part → remove the `[<change-id> k/n]` suffix from that part's PR title and rename the revert PR to `fix: undo <part name>`. The work re-lands as a new part PR with the same number. Only a fix PR was undone → just rename the revert PR.
+  - A `Revert <change-id>` PR → rename that PR to `fix: undone revert of <change-id>` and the revert PR to `fix: restore <change-id>`; the change's parts count again.
 
 The line-up is **closed** while a release PR is open, draft or not:
 
@@ -137,8 +138,8 @@ gh pr list --base main --head <staging> --state open \
    ```
 
    Push rejected → something merged meanwhile; remove the worktree and start this step again. Step 3 uses the worktree; remove it afterwards.
-3. **Check the new head.** Run the full suite through `pavilio-test-queue`, the build and lint on it locally. Wait for the PR checks and the bot, then fix the critical comments (next section). Every fix goes in as a fix PR and moves the head → back to 2.
-4. **Ask for one manual check** of the whole line-up, as in Step 3 item 5: what to test as a list per change, and the offer to switch the primary clone to `<staging>`. Say that a pass ships it to `main`. On go, fetch: `origin/<staging>` is no longer the commit that passed step 3 → back to 2. Otherwise prepare the test environment as in Step 3 item 6, from exactly that commit: `git switch --detach <tested-sha>`.
+3. **Check the new head.** Run the full suite through `pavilio-test-queue`, the build and lint on it locally. Wait for the PR checks and the bot, then fix what failed and the critical comments (next section). Every fix goes in as a fix PR and moves the head → back to 2.
+4. **Ask for one manual check** of the whole line-up, as in Step 3 item 5: what to test as a list per change, and the offer to switch the primary clone to `<staging>`. Say that a pass ships it to `main`. On go, fetch: `origin/<staging>` is no longer the commit that passed step 3, or that commit no longer contains `origin/main` → back to 2. Otherwise prepare the test environment as in Step 3 item 6, from exactly that commit: `git switch --detach <tested-sha>`.
 5. **The user reports a problem** → fix PR into staging, then back to 2. It does not converge → ask the user whether to revert a change (last section).
 6. **Merge only when all four hold:**
    - the user said the check passed (a go to prepare the test environment is not a pass);
@@ -174,6 +175,6 @@ gh pr list --base main --head <staging> --state open \
 ## When something goes wrong
 
 - **The permission check denies a merge** → stop, name the PR and ask. Do not look for another way to merge it.
-- **`main` conflicts with staging** → `git merge --abort`, then create a fix branch from `origin/<staging>`, run `git merge origin/main` on it, resolve the conflict and open a fix PR with the tests run again. Merge this one PR as in part step 5, but with `gh pr merge <pr> --merge --match-head-commit <head-sha>`: a squash would drop the link to `main`, and the conflict would come back. Then go back to the step you came from.
+- **`main` conflicts with staging, or the merged result fails its run.** Conflict → `git merge --abort`, then create a fix branch from `origin/<staging>`, run `git merge origin/main` on it and resolve the conflict. Failing run on a merge you have not pushed → create the fix branch from the merged commit and fix the failures there. Either way, open a fix PR with the tests run again. Merge this one PR as in part step 5, but with `gh pr merge <pr> --merge --match-head-commit <head-sha>`: a squash would drop the link to `main`, and the conflict would come back. Then go back to the step you came from.
 - **Staging cannot fast-forward after the release** → something merged meanwhile. Merge `main` into staging as in release step 2, then go on at step 8.
-- **A started change is abandoned** → name it in the body of the draft release PR and let the user decide between waiting and a revert. A revert is a fix PR into staging titled `Revert <change-id>` that undoes all merged parts of the change and related fixes. Type that title by hand: GitHub's own Revert title still contains the part suffix. Right before it merges, list the change's parts again: one that landed meanwhile must be undone in it too. After it merges, read the line-up again and update the release PR.
+- **A started change is abandoned** → name it in the body of the draft release PR and let the user decide between waiting and a revert. A revert is a fix PR into staging titled `Revert <change-id>` that undoes all merged parts of the change and related fixes. Type that title by hand: GitHub's own Revert title still contains the part suffix. Right before it merges, list the change's parts and related fixes again: any that landed meanwhile must be undone in it too. After it merges, read the line-up again and update the release PR.

@@ -111,7 +111,7 @@ describe("pavilio-execute-plan", () => {
     const branch = part("## The staging branch", "**Never delete");
     expect(branch).toMatch(/before a change's first part, unless a release PR is open[^]*git push origin origin\/main:refs\/heads\/<staging>/i);
     expect(branch).toMatch(/refuses[^.]*unreleased work[^.]*release step 2[^.]*full suite[^.]*build[^.]*lint[^.]*before (you push|the push|pushing)/i);
-    expect(branch).toMatch(/conflict[^.]*"When something goes wrong"/i);
+    expect(branch).toMatch(/conflict or a failing run →[^.]*"When something goes wrong"/i);
     expect(branch).toMatch(/repeat the staleness check[^\n]{0,40}`origin\/<staging>`/i);
     // A first part that waited for a release starts from the same point.
     expect(part("- **Closed line-up:**", "- **Your change completed and no")).toMatch(/afterwards[^.]*first section/i);
@@ -160,6 +160,10 @@ describe("pavilio-execute-plan", () => {
     // A squash would drop the link to main here too.
     const conflict = flat(staging().split("\n").find((line) => /`main` conflicts with staging/.test(line)) ?? "");
     expect(conflict).toMatch(/`git merge origin\/main`.*gh pr merge <\w+> --merge/);
+    // A clean merge that fails the tests has nothing to abort, and may not reach staging as it is.
+    expect(conflict).toMatch(/conflict → `git merge --abort`/i);
+    expect(conflict).toMatch(/failing run[^.]*not pushed[^.]*→[^.]*fix branch from the merged commit/i);
+    expect(conflict).toMatch(/go back to the step you came from/i);
     // Part step 5 brings the check against the current staging.
     expect(conflict).toMatch(/as in part step 5, but with `gh pr merge <\w+> --merge/i);
 
@@ -206,11 +210,14 @@ describe("pavilio-execute-plan", () => {
     const localRun = release.search(/full suite[^.]*`pavilio-test-queue`[^.]*build[^.]*lint/i);
     expect(localRun).toBeGreaterThan(release.indexOf("git merge --no-edit origin/main"));
     expect(localRun).toBeLessThan(release.indexOf("manual check"));
+    expect(release).toMatch(/fix what failed[^.]*critical comments/i);
     expect(release).toMatch(/every fix[^.]*moves the head[^.]*back to 2\b/i);
     expect(release).toMatch(/moved since the test →[^.]*(back|return) to (step )?2\b[^.]*check again/i);
     // What the user tests is what step 3 checked, not whatever staging holds by then.
     const check = between(release, "**Ask for one manual check**", "**The user reports a problem**");
-    expect(check).toMatch(/no longer the commit that passed step 3 → back to 2\b/i);
+    expect(check).toMatch(/no longer the commit that passed step 3[^.]*→ back to 2\b/i);
+    // Step 6 would refuse this one only after the user has tested.
+    expect(check).toMatch(/no longer contains `origin\/main`[^.]*→ back to 2\b/i);
     expect(check).toContain("git switch --detach <tested-sha>");
     expect(release).toMatch(/reports a problem[^.]*(back|return) to (step )?2\b/i);
   });
@@ -249,9 +256,13 @@ describe("pavilio-execute-plan", () => {
     expect(renamed, "no title for the revert of one part").toBeDefined();
     expect(renamed).not.toMatch(/^Revert|\[<change-id>/);
     expect(flat(staging())).toMatch(/titled `Revert <change-id>` that undoes all merged parts[^.]*related fixes/i);
+    // Undoing a revert brings the change back, so neither title may still read as a revert.
+    const restored = button.match(/A `Revert <change-id>` PR → rename that PR to `([^`]+)` and the revert PR to `([^`]+)`[^.]*count again/i);
+    expect(restored, "no rule for an undone revert").not.toBeNull();
+    for (const title of restored!.slice(1)) expect(title).not.toMatch(/^Revert|\[<change-id>/);
     // A part that lands while the revert is under review would survive it and stop counting.
     const abandoned = staging().split("\n").find((line) => /started change is abandoned/.test(line)) ?? "";
-    expect(abandoned).toMatch(/before (it|the revert) merges[^.]*list the change's parts again[^.]*undone/i);
+    expect(abandoned).toMatch(/before (it|the revert) merges[^.]*list the change's parts and related fixes again[^.]*undone/i);
     // GitHub's own title for a revert would count as a part.
     expect(flat(staging())).toMatch(/titled `Revert <change-id>`.*(by hand|manually|yourself)[^.]*suffix/i);
   });
