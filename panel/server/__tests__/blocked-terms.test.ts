@@ -76,6 +76,9 @@ function stub(name: string, body: string): Record<string, string> {
   return { PATH: `${bin}:${process.env.PATH}` };
 }
 
+/** An installed UTF-8 locale; macOS has no C.UTF-8. */
+const UTF8 = spawnSync("locale", ["-a"], { encoding: "utf8" }).stdout?.split("\n").find((l) => /\.utf-?8$/i.test(l));
+
 /** The indented `path:line` entries of a report. */
 function hits(stderr: string) {
   return stderr.split("\n").filter((l) => l.startsWith("  ")).map((l) => l.slice(2));
@@ -336,9 +339,9 @@ describe("blocked-terms", () => {
     expect(b.stderr).toMatch(/line\(s\) 2\b/);
   });
 
-  it("reports the line of a term beside a byte that is not UTF-8", () => {
+  it.skipIf(!UTF8)("reports the line of a term beside a byte that is not UTF-8", () => {
     const latin1 = Buffer.concat([Buffer.from("ok\ncaf"), Buffer.from([0xe9]), Buffer.from(" acme\n")]);
-    const utf8 = { ...ACME, LC_ALL: "C.UTF-8" };
+    const utf8 = { ...ACME, LC_ALL: UTF8! };
     const text = spawnSync("bash", [SCRIPT, "--text"], { cwd: repo, env: env(utf8), encoding: "utf8", input: latin1 });
     expect(text.status).toBe(1);
     expect(text.stderr).toMatch(/line\(s\) 2 /);
@@ -367,6 +370,45 @@ describe("blocked-terms", () => {
     const real = spawnSync("bash", ["-c", "command -v tr"], { encoding: "utf8" }).stdout.trim();
     const paths = run(["--staged"], { ...ACME, ...stub("tr", `[ "$1" = '\\000' ] || exit 1\nexec "${real}" "$@"`) });
     expect(paths.status).toBe(2);
+  });
+
+  it("fails closed when a temp file cannot be opened", () => {
+    const tmp = join(sandbox, "tmp");
+    const real = (name: string) => spawnSync("bash", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
+    // A directory in a file's place: that stops root too.
+    const taken = (name: string) => stub("mktemp", `mkdir -p "${tmp}/${name}" && echo "${tmp}"`);
+    // The file is gone between the write and the read.
+    const gone = (tool: string, name: string) => {
+      stub("mktemp", `mkdir "${tmp}" && echo "${tmp}"`);
+      return stub(tool, `"${real(tool)}" "$@"; rc=$?; rm -f "${tmp}/${name}"; exit $rc`);
+    };
+    commit("a.txt", "acme\n");
+    stage("b.txt", "acme\n");
+    const refuses = (name: string, args: string[], path: Record<string, string>) => {
+      const r = run(args, { ...ACME, ...path }, "acme\n");
+      expect(r.status, `${args} ${name}: ${r.stderr}`).toBe(2);
+      expect(r.stderr).toContain("blocked-terms: could not");
+      expect(r.stderr).not.toContain("acme");
+      rmSync(join(sandbox, "bin"), { recursive: true });
+    };
+    refuses("matched", ["--text"], taken("matched"));
+    refuses("matched", ["--staged"], taken("matched"));
+    refuses("hits", ["--staged"], taken("hits"));
+    refuses("added", ["--staged"], gone("awk", "added"));
+    refuses("files", [], taken("files"));
+    // Only the path holds the term.
+    git(["mv", "-f", "b.txt", "acme.txt"]);
+    stage("acme.txt", "clean\n");
+    refuses("names", ["--staged"], gone("tr", "names"));
+  });
+
+  it("masks a path when a rule matches across its newline", () => {
+    stage("acme\ncorp", "x acme corp\n");
+    stage("corp\n", "x acme corp\n");
+    const r = run(["--staged"], { PAVILIO_BLOCKED_TERMS: "acme corp\ncorp $" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("2 added path(s)");
+    expect(hits(r.stderr)).toEqual(["<blocked path>:1", "<blocked path>:1"]);
   });
 
   it("--staged reports path:line for added lines in every hunk", () => {
@@ -435,7 +477,8 @@ describe("blocked-terms", () => {
     stage("a.txt", `${"filler\n".repeat(1500)}x\0acme\nend\n`);
     // Like the awks that end a line at a NUL.
     const real = spawnSync("bash", ["-c", "command -v awk"], { encoding: "utf8" }).stdout.trim();
-    const cutting = stub("awk", `for f; do :; done\n[ -f "$f" ] && perl -pi -e 's/\\0.*//' "$f"\nexec "${real}" "$@"`);
+    const cut = 'const fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, fs.readFileSync(f, "latin1").replace(/\\0.*/g, ""), "latin1")';
+    const cutting = stub("awk", `for f; do :; done\n[ -f "$f" ] && { "${process.execPath}" -e '${cut}' "$f" || exit 1; }\nexec "${real}" "$@"`);
     for (const path of [{}, cutting]) {
       const r = run(["--staged"], { ...ACME, ...path });
       expect(r.status).toBe(1);

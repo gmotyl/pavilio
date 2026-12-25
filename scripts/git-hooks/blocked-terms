@@ -109,20 +109,30 @@ if [ $? = 2 ]; then
   exit 2
 fi
 
-# Print the numbers of the matching lines of stdin, one per line. Returns grep's
-# status: 0 a match, 1 none, 2 or more when the text could not be checked.
+# Run a grep: 0 a match, 3 none, anything else an error. Not 1 for none: bash
+# itself returns 1, running nothing, when it cannot open a redirection.
+search() {
+  "$@" 2>/dev/null
+  local rc=$?
+  [ "$rc" != 1 ] || rc=3
+  return "$rc"
+}
+
+# Print the numbers of the matching lines of stdin, one per line. Returns the
+# status of `search`.
 # -a: a stray non-UTF-8 byte would otherwise replace the numbers with a
 # "binary file matches" note. No pipeline: a failing cut must not read as "none".
 matching_lines() {
-  grep -a -n -i -E -f "$patterns" > "$tmp/matched" 2>/dev/null || return $?
+  search grep -a -n -i -E -f "$patterns" > "$tmp/matched" || return $?
   LC_ALL=C cut -d: -f1 "$tmp/matched" || return 2
 }
 
 # Print each path:line of stdin indented, masking a path that itself holds a
 # term. Git quotes a path with a control character, quote or backslash, so the
-# real name is judged beside the quoted one.
+# real name is judged beside the quoted one, a newline also as a space, as in the
+# path check.
 report_hits() {
-  local hit path name esc='\"' quote='"'
+  local hit path name joined esc='\"' quote='"'
   while IFS= read -r hit; do
     path="${hit%:*}"
     name="$path"
@@ -131,9 +141,13 @@ report_hits() {
         name="${name#?}"
         name="${name%?}"
         name=${name//"$esc"/$quote}
-        name="$(printf '%b' "$name")" ;;
+        # The dot keeps a newline at the end.
+        name="$(printf '%b.' "$name")"
+        name="${name%.}" ;;
     esac
-    printf '%s\n%s\n' "$path" "$name" | grep -a -q -i -E -f "$patterns"
+    # Outside double quotes: bash 3.2 takes $'\n' inside them literally.
+    joined=${name//$'\n'/ }
+    printf '%s\n%s\n%s\n' "$path" "$name" "$joined" | grep -a -q -i -E -f "$patterns"
     # Shown only on a certain "no match", not when grep fails.
     if [ $? = 1 ]; then
       printf '  %s\n' "$hit" >&2
@@ -160,7 +174,7 @@ if [ "$text" = 1 ]; then
       lines=${lines//$'\n'/, }
       echo "blocked-terms: blocked term in the text, line(s) $lines (not shown, to keep it out of public logs)" >&2
       exit 1 ;;
-    1) exit 0 ;;
+    3) exit 0 ;;
     *) echo "blocked-terms: could not check the text" >&2; exit 2 ;;
   esac
 fi
@@ -213,7 +227,7 @@ if [ "$staged" = 1 ]; then
       echo "blocked-terms: blocked term in staged content:" >&2
       LC_ALL=C awk 'NR == FNR { hit[$1]; next } FNR in hit' "$tmp/hits" "$tmp/where" | report_hits
       found=1 ;;
-    1) ;;
+    3) ;;
     *) unchecked ;;
   esac
 
@@ -224,7 +238,7 @@ if [ "$staged" = 1 ]; then
     0)
       echo "blocked-terms: blocked term in $(printf '%s\n' "$names" | grep -c .) added path(s)" >&2
       found=1 ;;
-    1) ;;
+    3) ;;
     *) unchecked ;;
   esac
   finish
@@ -240,7 +254,7 @@ fi
 # prefixes a path with "<commit>:"; the hash, unlike $rev, holds no colon.
 unchecked() { echo "blocked-terms: could not check the tracked content" >&2; exit 2; }
 tree_grep() {
-  git --literal-pathspecs grep --no-recurse-submodules --no-color --no-full-name -I -i -E -f "$patterns" "$@" 2>/dev/null
+  search git --literal-pathspecs grep --no-recurse-submodules --no-color --no-full-name -I -i -E -f "$patterns" "$@"
 }
 tree_grep -l -z "$commit" -- . > "$tmp/files"
 case $? in
@@ -261,7 +275,7 @@ case $? in
     # The path check below counts a masked path.
     report_hits < "$tmp/hits"
     found=1 ;;
-  1) ;;
+  3) ;;
   *) unchecked ;;
 esac
 

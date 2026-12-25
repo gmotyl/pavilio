@@ -86,7 +86,8 @@ function editor(text: string): Record<string, string> {
   writeFileSync(join(sandbox, "typed"), text);
   writeFileSync(join(sandbox, "editor"), '#!/bin/sh\ncat "$TYPED" "$1" > "$TYPED.new" && cat "$TYPED.new" > "$1"\n');
   chmodSync(join(sandbox, "editor"), 0o755);
-  return { GIT_EDITOR: join(sandbox, "editor"), TYPED: join(sandbox, "typed") };
+  // Quoted: git runs it as a shell command, and the path holds a space.
+  return { GIT_EDITOR: `"${join(sandbox, "editor")}"`, TYPED: join(sandbox, "typed") };
 }
 
 /** Installs a hook as husky does: its wrapper runs the hook with `sh -e`. */
@@ -105,7 +106,7 @@ function namedFile(output: string) {
 
 beforeEach(() => {
   // realpath: macOS's tmpdir is a symlink, and the hook prints the real path.
-  sandbox = realpathSync(mkdtempSync(join(tmpdir(), "commit-hooks-")));
+  sandbox = realpathSync(mkdtempSync(join(tmpdir(), "commit hooks-")));
   repo = join(sandbox, "repo");
   mkdirSync(join(sandbox, "home"));
   mkdirSync(repo);
@@ -224,6 +225,56 @@ describe("commit hooks", () => {
     const r = commit(["--amend"], { extra: editor("# for acme\n") });
     expect(r.status).not.toBe(0);
     expect(r.output).toMatch(/line\(s\) 1 /);
+  });
+
+  it("takes the automatic comment character only from text git wrote", () => {
+    const auto = ["core.commentChar=auto"];
+    const noStatus = [...auto, "commit.status=false"];
+    git(["checkout", "-q", "-b", "acme-topic"]);
+    stage("a.ts", "clean\n");
+    // Without a template nothing shows the character, and git keeps the line.
+    const typed = commit([], { config: noStatus, extra: editor("add a\n\n; acme\n") });
+    expect(typed.status).not.toBe(0);
+    expect(typed.output).toMatch(/line\(s\) 3 /);
+    expect(commit([], { config: noStatus, extra: editor("add a\n\n; note\n") }).status).toBe(0);
+    expect(git(["log", "-1", "--format=%B"])).toBe("add a\n\n; note");
+
+    // The branch name in the template does not count, whatever the status lists.
+    const passes = (name: string, args: string[]) => {
+      const r = commit(args, { config: auto, extra: editor(`tidy ${name}\n`) });
+      expect(r.status, `${name}: ${r.output}`).toBe(0);
+    };
+    stage("b.ts", "clean\n");
+    passes("plain", []);
+    write("c.ts", "clean\n");
+    passes("amend, untracked", ["--amend"]);
+    write("b.ts", "still clean\n");
+    passes("-a", ["-a"]);
+    git(["checkout", "-q", "-b", "side", "HEAD~1"]);
+    git(["commit", "-q", "--no-verify", "--allow-empty", "-m", "side"]);
+    git(["checkout", "-q", "acme-topic"]);
+    git(["merge", "-q", "--no-ff", "--no-commit", "-m", "join", "side"]);
+    stage("d.ts", "clean\n");
+    passes("merge", []);
+  });
+
+  it("goes on below a scissors line that git did not write", () => {
+    const dashes = "------------------------ >8 ------------------------";
+    stage("a.ts", "clean\n");
+    for (const [char, args, config] of [
+      ["#", [], []],
+      ["#", ["-v"], []],
+      ["#", [], ["core.commentChar=auto"]],
+      ["#", ["-v"], ["core.commentChar=auto"]],
+      [";", [], ["core.commentChar=;"]],
+    ] as [string, string[], string[]][]) {
+      const r = commit(args, { config, extra: editor(`add a\n\n${char} ${dashes}\nfor acme\n`) });
+      expectRefused(r);
+      expect(r.output).toMatch(/line\(s\) 4 /);
+    }
+    // To git it is a comment, and it records the text below.
+    expectMade(commit([], { extra: editor(`add a\n\n# ${dashes}\nmore\n`) }));
+    expect(git(["log", "-1", "--format=%B"])).toBe("add a\n\nmore");
   });
 
   it("does not take dashes inside a line for the scissors line", () => {
