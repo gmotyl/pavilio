@@ -1,10 +1,39 @@
 import { Router, type Response } from "express";
-import { readFileSync, realpathSync, statSync } from "fs";
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, rmdir } from "fs/promises";
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "path";
+import { realpathSync } from "fs";
+import { lstat, mkdir, mkdtemp, rename, rm, rmdir } from "fs/promises";
+import { dirname, join, resolve, sep } from "path";
 import { getConfig } from "../config.js";
 import { broadcast } from "../watcher.js";
 import { isLiveProject, readLinkedRepos, readRepos } from "../lib/discovery.js";
+import {
+  changedFiles,
+  commitDiff,
+  commitFiles,
+  commitTree,
+  diffAgainstHead,
+  getWorkingTreeDiff,
+  grepFiles,
+  isBinary,
+  listBranches,
+  listWorktrees,
+  logCommits,
+  pathDiff,
+  readRepoFile,
+  statusEntries,
+  suggestMessage,
+  workingTreeFiles,
+} from "../lib/git/read.js";
+import {
+  GitInputError,
+  RepoMissingError,
+  assertRepoDirectory,
+  currentBranch,
+  getRepoRoot,
+  mergeBase,
+  repoRelativePath,
+  repoToplevel,
+  resolveCommit,
+} from "../lib/git/repo.js";
 import { NO_TIMEOUT, gitAnsweredNo, gitExitedNonZero, hookEnv, readEnv, runGit } from "../lib/git/run.js";
 import { gitSafeEnv } from "../lib/gitEnv.js";
 import { createKeyedSerial } from "../lib/keyedSerial.js";
@@ -19,11 +48,9 @@ import {
   StageRequest,
   type BranchesResponse,
   type BranchResponse,
-  type ChangedFile,
   type ChangedResponse,
   type CheckoutResponse,
   type CloneResponse,
-  type CommitFile,
   type CommitFilesResponse,
   type CommitResponse,
   type DiffRefResponse,
@@ -31,21 +58,14 @@ import {
   type FetchResponse,
   type FileResponse,
   type GitErrorResponse,
-  type GrepMatch,
   type GrepResponse,
-  type LogCommit,
   type LogResponse,
   type PushResponse,
-  type RemoteBranch,
   type ResolveResponse,
   type StageResponse,
-  type StatusEntry,
   type StatusResponse,
   type SuggestMessageResponse,
-  type TreeEntry,
   type TreeResponse,
-  type TreeStatus,
-  type Worktree,
   type WorktreesResponse,
 } from "../../shared/api/git.js";
 
@@ -53,54 +73,6 @@ const router = Router();
 
 /** A handler's response: the route's contract type, or an error answer. */
 type Res<T> = Response<T | GitErrorResponse>;
-
-/**
- * The repository directory does not exist on this machine (e.g. a linked repo
- * registered on another host). Thrown before git is spawned, so callers never
- * see a raw `spawn git ENOENT`.
- */
-export class RepoMissingError extends Error {
-  readonly code = "repo-missing";
-  constructor(readonly path: string) {
-    super(`Repository not on this machine: ${path}`);
-    this.name = "RepoMissingError";
-  }
-}
-
-function getRepoRoot(customRepo?: string): string {
-  if (customRepo) return resolve(expandHome(customRepo));
-  const { projectsDir } = getConfig();
-  return resolve(projectsDir, "..");
-}
-
-/**
- * Throw RepoMissingError when `path` is not a directory on this machine. Only
- * "nothing there" (ENOENT, ENOTDIR, or an entry that is not a directory) counts
- * as missing; any other stat failure (EACCES, ELOOP, ...) is rethrown so it
- * surfaces as a plain 500 with its real message.
- */
-function assertRepoDirectory(path: string): void {
-  let isDir: boolean;
-  try {
-    isDir = statSync(path).isDirectory();
-  } catch (e: any) {
-    if (e?.code === "ENOENT" || e?.code === "ENOTDIR") throw new RepoMissingError(path);
-    throw e;
-  }
-  if (!isDir) throw new RepoMissingError(path);
-}
-
-/** A caller-supplied ref or path that is invalid or unsafe; answered as `status`. */
-class GitInputError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-    /** Machine-readable reason for a client that answers it differently. */
-    readonly code?: string,
-  ) {
-    super(message);
-  }
-}
 
 /** Answer a route failure: 404 repo-missing for a missing repo, else `status` with the message. */
 function sendGitError(res: Response, e: any, status = 500): void {
@@ -117,84 +89,6 @@ function sendGitError(res: Response, e: any, status = 500): void {
   res.status(status).json({ error: e?.message ?? String(e) });
 }
 
-async function getWorkingTreeDiff(file: string, repo?: string): Promise<string> {
-  const cwd = getRepoRoot(repo);
-  assertRepoDirectory(cwd);
-  const diff = (await runGit(["diff", "--no-ext-diff", "--", file], { cwd })).toString("utf-8");
-  if (diff.trim()) return diff;
-
-  const status = (await runGit(["status", "--porcelain", "--", file], { cwd }))
-    .toString("utf-8")
-    .split("\n")
-    .find(Boolean)
-    ?.slice(0, 2)
-    .trim();
-
-  if (status === "??") {
-    // Read the file directly and synthesize an add-diff. Avoids the
-    // `git diff --no-index` argument-parsing quirks and works the same
-    // whether the file is text or otherwise — the file viewer falls back
-    // gracefully for binary content. If the read fails, fall back to
-    // git diff --no-index so the user at least gets git's "Binary files
-    // differ" message rather than a 500.
-    let content: string;
-    try {
-      content = await readFile(join(cwd, file), "utf-8");
-    } catch {
-      return noIndexAddDiff(file, cwd);
-    }
-    return synthesizeAddDiff(file, content);
-  }
-
-  if (status?.includes("A")) {
-    return (await runGit(["diff", "--no-ext-diff", "--cached", "--", file], { cwd })).toString("utf-8");
-  }
-
-  return diff;
-}
-
-/** git's own diff of an untracked file. `--no-index` exits 1 when the files differ, with the diff on stdout. */
-async function noIndexAddDiff(file: string, cwd: string): Promise<string> {
-  try {
-    return (await runGit(["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", file], { cwd })).toString("utf-8");
-  } catch (e: any) {
-    if (gitAnsweredNo(e) && e.stdout?.length) return e.stdout.toString("utf-8");
-    throw e;
-  }
-}
-
-export function synthesizeAddDiff(file: string, content: string): string {
-  const lines = content.split("\n");
-  // A trailing newline produces an empty last element; don't count it in the
-  // hunk header but keep the "\ No newline at end of file" convention off —
-  // the file viewer doesn't need it and it'd just add noise.
-  const hasTrailingNewline =
-    lines.length > 0 && lines[lines.length - 1] === "";
-  const bodyLines = hasTrailingNewline ? lines.slice(0, -1) : lines;
-  const count = bodyLines.length;
-  const header =
-    `diff --git a/${file} b/${file}\n` +
-    `new file mode 100644\n` +
-    `--- /dev/null\n` +
-    `+++ b/${file}\n` +
-    `@@ -0,0 +1,${count} @@\n`;
-  return header + bodyLines.map((l) => `+${l}`).join("\n");
-}
-
-// --- Ref-based reads (argv, no shell: refs and paths come straight from the query) ---
-
-/** The repo's top-level dir; every path below is relative to it, whatever subdir `repo` named. */
-async function repoToplevel(repo?: string): Promise<string> {
-  const dir = getRepoRoot(repo);
-  assertRepoDirectory(dir);
-  try {
-    return (await runGit(["rev-parse", "--show-toplevel"], { cwd: dir })).toString("utf-8").trim();
-  } catch (e) {
-    if (!gitExitedNonZero(e)) throw e;
-    throw new GitInputError(`not a git working tree: ${dir}`);
-  }
-}
-
 function queryString(v: unknown): string | undefined {
   return typeof v === "string" && v !== "" ? v : undefined;
 }
@@ -205,73 +99,8 @@ function requireQuery(v: unknown, name: string): string {
   return s;
 }
 
-/** Resolve a ref to a commit sha; a leading `-` would be parsed as an option. */
-async function resolveCommit(ref: string, root: string): Promise<string> {
-  if (ref.startsWith("-") || ref.includes("\0")) throw new GitInputError(`invalid ref: ${ref}`);
-  try {
-    return (await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: root })).toString("utf-8").trim();
-  } catch (e) {
-    if (!gitExitedNonZero(e)) throw e;
-    throw new GitInputError(`unknown ref: ${ref}`);
-  }
-}
-
-/** base...head as an explicit merge base, so unrelated histories answer 400 rather than 500. */
-async function mergeBase(base: string, head: string, root: string): Promise<string> {
-  try {
-    return (await runGit(["merge-base", base, head], { cwd: root })).toString("utf-8").trim();
-  } catch (e: any) {
-    // Also what a shallow clone missing the shared history answers.
-    if (e?.code === 1) throw new GitInputError("base and head have no merge base", 400, "no-merge-base");
-    throw e;
-  }
-}
-
-/** Repo-relative POSIX path, or 400 when absolute, escaping the repo, or inside `.git`. */
-function repoRelativePath(raw: string): string {
-  if (raw.includes("\0") || isAbsolute(raw) || posix.isAbsolute(raw)) throw new GitInputError("path must be repo-relative");
-  // A backslash is a separator only on Windows; on POSIX it is a filename character.
-  const norm = posix.normalize(sep === "\\" ? raw.replace(/\\/g, "/") : raw);
-  if (norm === "." || norm === ".." || norm.startsWith("../")) throw new GitInputError("path escapes the repo");
-  // Case-insensitive: `.GIT` is the same dir on macOS/Windows filesystems.
-  if (norm.split("/").some((seg) => seg.toLowerCase() === ".git")) throw new GitInputError("path is inside .git");
-  return norm;
-}
-
-function splitZ(buf: Buffer): string[] {
-  const parts = buf.toString("utf-8").split("\0");
-  if (parts[parts.length - 1] === "") parts.pop();
-  return parts;
-}
-
-// Same heuristic as git: a NUL in the first 8000 bytes means binary.
-function isBinary(buf: Buffer): boolean {
-  return buf.subarray(0, 8000).includes(0);
-}
-
-// The viewer renders whole files; past this a read would stall the browser.
-const FILE_READ_MAX_BYTES = 2 * 1024 * 1024;
-
 function sendTooLarge(res: Response, size: number): void {
   res.status(413).json({ error: "file too large", tooLarge: true, size });
-}
-
-/** Realpath of an on-disk repo file, or 400 when it lands outside the repo or inside `.git`. */
-function realInRepo(root: string, path: string): string {
-  let real: string;
-  try {
-    real = realpathSync(join(root, path));
-  } catch (e: any) {
-    if (e?.code === "ENOENT") throw new GitInputError(`${path} not found`, 404);
-    throw e;
-  }
-  // A symlink inside the repo may still point outside it, or into .git.
-  const realRoot = realpathSync(root);
-  if (!real.startsWith(realRoot + sep)) throw new GitInputError("path escapes the repo");
-  if (relative(realRoot, real).split(sep).some((seg) => seg.toLowerCase() === ".git")) {
-    throw new GitInputError("path is inside .git");
-  }
-  return real;
 }
 
 function sendText(res: Response, buf: Buffer): void {
@@ -280,117 +109,6 @@ function sendText(res: Response, buf: Buffer): void {
     return;
   }
   res.type("text/plain; charset=utf-8").send(buf.toString("utf-8"));
-}
-
-function porcelainStatus(xy: string): TreeStatus {
-  if (xy === "??") return "?";
-  // Unmerged (UD/DU/AU/UA/UU/AA) keeps a copy on disk; only DD is gone from both sides.
-  if (xy === "DD") return "D";
-  if (xy.includes("U") || xy === "AA") return "M";
-  if (xy.includes("D")) return "D";
-  if (xy.includes("R")) return "R";
-  if (xy.includes("A")) return "A";
-  return xy.trim() ? "M" : null;
-}
-
-// git's well-known empty tree per object format: the base for a repo with no commits yet.
-const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
-
-async function emptyTree(root: string): Promise<string> {
-  const format = (await runGit(["rev-parse", "--show-object-format"], { cwd: root })).toString("utf-8").trim();
-  return format === "sha256" ? EMPTY_TREE_SHA256 : EMPTY_TREE_SHA1;
-}
-
-/** HEAD's commit, or the empty tree while HEAD is unborn. */
-async function headOrEmptyTree(root: string): Promise<string> {
-  try {
-    return (await runGit(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: root })).toString("utf-8").trim();
-  } catch (e) {
-    if (!gitExitedNonZero(e)) throw e;
-    return emptyTree(root);
-  }
-}
-
-type Counts = { add: number; del: number };
-
-/** `git diff -z -M --numstat` output keyed by (destination) path; binary counts as 0/0. */
-function parseNumstat(buf: Buffer): Map<string, Counts> {
-  const counts = new Map<string, Counts>();
-  const num = splitZ(buf);
-  for (let i = 0; i < num.length; ) {
-    // Only the first two tabs separate fields; the path may itself hold tabs.
-    const [, add, del, path] = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(num[i++]) ?? [];
-    // Rename: empty path field, then source and destination entries.
-    const key = path === "" ? (i++, num[i++]) : path;
-    counts.set(key, { add: Number(add) || 0, del: Number(del) || 0 });
-  }
-  return counts;
-}
-
-// Untracked files are counted from disk only when small enough to read on every listing.
-const UNTRACKED_COUNT_MAX_BYTES = 64 * 1024;
-// Per listing: a tree full of generated files must not stall the request.
-const UNTRACKED_COUNT_MAX_FILES = 500;
-const UNTRACKED_COUNT_MAX_TOTAL = 4 * 1024 * 1024;
-
-type CountBudget = { files: number; bytes: number; spent: boolean };
-
-/** Line count of an untracked file, or undefined when unreadable, too big or past the budget. */
-async function untrackedCounts(root: string, path: string, budget: CountBudget): Promise<Counts | undefined> {
-  if (budget.spent) return undefined;
-  if (budget.files >= UNTRACKED_COUNT_MAX_FILES) {
-    budget.spent = true;
-    return undefined;
-  }
-  budget.files++;
-  try {
-    const abs = join(root, path);
-    const st = await lstat(abs);
-    if (!st.isFile() || st.size > UNTRACKED_COUNT_MAX_BYTES) return undefined;
-    if (budget.bytes + st.size > UNTRACKED_COUNT_MAX_TOTAL) {
-      budget.spent = true;
-      return undefined;
-    }
-    budget.bytes += st.size;
-    const buf = await readFile(abs);
-    if (isBinary(buf)) return { add: 0, del: 0 };
-    const text = buf.toString("utf-8");
-    const lines = text.split("\n").length - (text.endsWith("\n") || text === "" ? 1 : 0);
-    return { add: lines, del: 0 };
-  } catch {
-    return undefined;
-  }
-}
-
-async function workingTreeFiles(root: string): Promise<TreeEntry[]> {
-  const status = new Map<string, TreeStatus>();
-  const entries = splitZ(await runGit(["status", "--porcelain=v1", "-z", "-uall"], { cwd: root }));
-  for (let i = 0; i < entries.length; i++) {
-    const xy = entries[i].slice(0, 2);
-    status.set(entries[i].slice(3), porcelainStatus(xy));
-    // -z renames/copies (either column) carry the source path as the next entry.
-    if (xy.includes("R") || xy.includes("C")) i++;
-  }
-  // -c keeps unstaged deletions listed; staged ones only come from status.
-  const paths = new Set(splitZ(await runGit(["ls-files", "-z", "-co", "--exclude-standard"], { cwd: root })));
-  for (const p of status.keys()) paths.add(p);
-  const counts = status.size
-    ? parseNumstat(await runGit(["diff", "-z", "-M", "--numstat", await headOrEmptyTree(root)], { cwd: root }))
-    : new Map<string, Counts>();
-  const budget: CountBudget = { files: 0, bytes: 0, spent: false };
-  const out: TreeEntry[] = [];
-  // Sequential so the budget is spent in listing order.
-  for (const path of [...paths].sort()) {
-    const st = status.get(path) ?? null;
-    if (!st) {
-      out.push({ path, status: st });
-      continue;
-    }
-    const c = st === "?" ? await untrackedCounts(root, path, budget) : (counts.get(path) ?? { add: 0, del: 0 });
-    out.push(c ? { path, status: st, ...c } : { path, status: st });
-  }
-  return out;
 }
 
 // A ref pinned to its commit sha, so a multi-read view reads one fixed version
@@ -410,11 +128,7 @@ router.get("/tree", async (req, res: Res<TreeResponse>) => {
     const ref = queryString(req.query.ref);
     if (!ref) return res.json({ files: await workingTreeFiles(root) });
     const sha = await resolveCommit(ref, root);
-    const files = splitZ(await runGit(["ls-tree", "-r", "-z", "--name-only", sha], { cwd: root })).map((path) => ({
-      path,
-      status: null,
-    }));
-    res.json({ files });
+    res.json({ files: await commitTree(root, sha) });
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -426,34 +140,9 @@ router.get("/file", async (req, res: Res<FileResponse>) => {
     const path = repoRelativePath(requireQuery(req.query.path, "path"));
     const root = await repoToplevel(queryString(req.query.repo));
     const ref = queryString(req.query.ref);
-    if (ref) {
-      const sha = await resolveCommit(ref, root);
-      const object = `${sha}:${path}`;
-      let size: number;
-      try {
-        // A tree is not a blob; size first so a huge blob is never buffered.
-        if ((await runGit(["cat-file", "-t", object], { cwd: root })).toString("utf-8").trim() !== "blob") throw new GitInputError(`${path} not found at ${ref}`, 404);
-        size = Number((await runGit(["cat-file", "-s", object], { cwd: root })).toString("utf-8").trim());
-      } catch (e) {
-        if (e instanceof GitInputError || !gitExitedNonZero(e)) throw e;
-        throw new GitInputError(`${path} not found at ${ref}`, 404);
-      }
-      if (size > FILE_READ_MAX_BYTES) return sendTooLarge(res, size);
-      // cat-file blob: raw bytes (no textconv).
-      return sendText(res, await runGit(["cat-file", "blob", object], { cwd: root }));
-    }
-    let real: string;
-    try {
-      real = realInRepo(root, path);
-    } catch (e) {
-      // Any unreadable path (dangling link, permission) reads as missing.
-      if (e instanceof GitInputError && e.status === 400) throw e;
-      throw new GitInputError(`${path} not found`, 404);
-    }
-    const st = statSync(real);
-    if (!st.isFile()) throw new GitInputError(`${path} is not a file`, 404);
-    if (st.size > FILE_READ_MAX_BYTES) return sendTooLarge(res, st.size);
-    sendText(res, readFileSync(real));
+    const file = await readRepoFile(root, path, ref);
+    if (file.tooLarge) return sendTooLarge(res, file.size);
+    sendText(res, file.buf);
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -473,35 +162,6 @@ router.get("/diff-ref", async (req, res: Res<DiffRefResponse>) => {
   }
 });
 
-/** Where `path` was renamed from in `git diff -M <revs>`, if it was. */
-async function renameSource(root: string, path: string, revs: string[]): Promise<string | undefined> {
-  const ns = splitZ(await runGit(["diff", "-z", "-M", "--name-status", ...revs], { cwd: root }));
-  for (let i = 0; i < ns.length; ) {
-    const code = ns[i++].charAt(0);
-    if (code !== "R" && code !== "C") {
-      i++;
-      continue;
-    }
-    const [src, dst] = [ns[i++], ns[i++]];
-    if (code === "R" && dst === path) return src;
-  }
-  return undefined;
-}
-
-/**
- * Unified diff of one path over `revs`. A pathspec of just the destination hides
- * a rename's source from detection, so an added file is retried with its source.
- * Context is pinned at three lines (git's and GitHub's default): a user's
- * `diff.context` must not drop the unchanged lines review comments anchor to.
- */
-async function pathDiff(root: string, path: string, revs: string[]): Promise<string> {
-  const base = ["diff", "--no-color", "--no-ext-diff", "-M", "-U3", ...revs, "--"];
-  const diff = (await runGit([...base, path], { cwd: root })).toString("utf-8");
-  if (!/^new file mode /m.test(diff)) return diff;
-  const src = await renameSource(root, path, revs);
-  return src ? (await runGit([...base, src, path], { cwd: root })).toString("utf-8") : diff;
-}
-
 // Changed files base...head with name-status and numstat (binary counts as 0/0)
 router.get("/changed", async (req, res: Res<ChangedResponse>) => {
   try {
@@ -509,20 +169,7 @@ router.get("/changed", async (req, res: Res<ChangedResponse>) => {
     const base = await resolveCommit(requireQuery(req.query.base, "base"), root);
     const head = await resolveCommit(requireQuery(req.query.head, "head"), root);
     const from = await mergeBase(base, head, root);
-
-    const files: ChangedFile[] = [];
-    const ns = splitZ(await runGit(["diff", "-z", "-M", "--name-status", from, head], { cwd: root }));
-    for (let i = 0; i < ns.length; ) {
-      const code = ns[i++].charAt(0);
-      // Rename/copy: source then destination; the row is keyed by destination.
-      const path = code === "R" || code === "C" ? (i++, ns[i++]) : ns[i++];
-      const status = code === "A" || code === "D" || code === "R" ? code : "M";
-      files.push({ path, status, add: 0, del: 0 });
-    }
-
-    const counts = parseNumstat(await runGit(["diff", "-z", "-M", "--numstat", from, head], { cwd: root }));
-    for (const f of files) Object.assign(f, counts.get(f.path));
-    res.json(files);
+    res.json(await changedFiles(root, from, head));
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -533,60 +180,11 @@ router.get("/status", async (req, res: Res<StatusResponse>) => {
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
-    // -uall expands untracked directories into their individual files;
-    // without it a new dir arrives as a single "?? dir/" entry. -z gives
-    // literal (unquoted) paths and the rename source as its own entry.
-    const entries = splitZ(await runGit(["status", "--porcelain=v1", "-z", "-uall"], { cwd }));
-    const files: StatusEntry[] = [];
-    for (let i = 0; i < entries.length; i++) {
-      const xy = entries[i].slice(0, 2);
-      const file: StatusEntry = { status: xy.trim(), path: entries[i].slice(3) };
-      if (xy.includes("R") || xy.includes("C")) file.from = entries[++i];
-      files.push(file);
-    }
-    res.json(files);
+    res.json(await statusEntries(cwd));
   } catch (e: any) {
     sendGitError(res, e);
   }
 });
-
-// Larger untracked files get a marker instead of a synthesized diff.
-const UNTRACKED_DIFF_MAX_BYTES = 1024 * 1024;
-
-/** Working tree vs HEAD (staged + unstaged); untracked files as a synthesized add. */
-async function diffAgainstHead(file: string, repo?: string): Promise<DiffResponse> {
-  const path = repoRelativePath(file);
-  const root = await repoToplevel(repo);
-  const base = await headOrEmptyTree(root);
-  const diff = await pathDiff(root, path, [base]);
-  if (diff.trim()) return { diff };
-  // -uall: listing forces it too, so status.showUntrackedFiles=no must not hide the file here.
-  const status = (await runGit(["status", "--porcelain=v1", "-z", "-uall", "--", path], { cwd: root })).toString("utf-8");
-  if (!status.startsWith("??")) return { diff };
-  const real = realInRepo(root, path);
-  const st = statSync(real);
-  if (!st.isFile()) throw new GitInputError(`${path} is not a file`, 404);
-  if (st.size > UNTRACKED_DIFF_MAX_BYTES) return { diff: "", tooLarge: true, size: st.size };
-  const buf = readFileSync(real);
-  if (isBinary(buf)) return { diff: "", binary: true };
-  return { diff: synthesizeAddDiff(path, buf.toString("utf-8")) };
-}
-
-/**
- * A commit's first parent (merges diff against it), or the empty tree for a root
- * commit. A shallow boundary has a parent that is just not here: 409, never "added everything".
- */
-async function commitParent(sha: string, root: string): Promise<string> {
-  try {
-    return (await runGit(["rev-parse", "--verify", "--quiet", `${sha}^1`], { cwd: root })).toString("utf-8").trim();
-  } catch (e) {
-    if (!gitExitedNonZero(e)) throw e;
-    const raw = (await runGit(["cat-file", "commit", sha], { cwd: root })).toString("utf-8");
-    const header = raw.slice(0, raw.indexOf("\n\n"));
-    if (/^parent /m.test(header)) throw new GitInputError(`parent of ${sha} is not in this shallow clone`, 409);
-    return emptyTree(root);
-  }
-}
 
 // Diff for a specific file (working tree or specific commit); against=HEAD includes staged changes
 router.get("/diff", async (req, res: Res<DiffResponse>) => {
@@ -604,51 +202,19 @@ router.get("/diff", async (req, res: Res<DiffResponse>) => {
     if (sha === undefined) return res.json({ diff: await getWorkingTreeDiff(file, repo) });
     const root = await repoToplevel(repo);
     const commit = await resolveCommit(sha, root);
-    // Rename-aware, like /diff-ref: a renamed file is not shown as wholly added.
-    res.json({ diff: await pathDiff(root, file, [await commitParent(commit, root), commit]) });
+    res.json({ diff: await commitDiff(root, file, commit) });
   } catch (e: any) {
     sendGitError(res, e);
   }
 });
 
 // Commit log
-/** A git repository whose HEAD names no commit yet (before the first commit). */
-async function unbornHead(cwd: string): Promise<boolean> {
-  const ok = async (args: string[]) => {
-    try {
-      await runGit(args, { cwd });
-      return true;
-    } catch (e) {
-      // A timeout or a failed spawn is no answer about HEAD.
-      if (!gitExitedNonZero(e)) throw e;
-      return false;
-    }
-  };
-  return (await ok(["rev-parse", "--git-dir"])) && !(await ok(["rev-parse", "--verify", "-q", "HEAD"]));
-}
-
 router.get("/log", async (req, res: Res<LogResponse>) => {
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
     const limit = parseInt(req.query.limit as string) || 30;
-    let raw: string;
-    try {
-      raw = (await runGit(["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ai", "-n", String(limit)], { cwd })).toString("utf-8");
-    } catch (e) {
-      // Before the first commit HEAD is unborn: that's an empty history, not a failure.
-      if (!gitExitedNonZero(e) || !(await unbornHead(cwd))) throw e;
-      raw = "";
-    }
-    const commits = raw
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line): LogCommit => {
-        const [sha, shortSha, message, author, date] = line.split("\x1f");
-        return { sha, shortSha, message, author, date };
-      });
-    res.json(commits);
+    res.json(await logCommits(cwd, limit));
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -660,12 +226,7 @@ router.get("/commit-files", async (req, res: Res<CommitFilesResponse>) => {
     const repo = req.query.repo as string | undefined;
     const root = await repoToplevel(repo);
     const sha = await resolveCommit(requireQuery(req.query.sha, "sha"), root);
-    // Against the first parent, as /diff does: a merge lists what it brought in, not nothing.
-    // -z: literal paths, not core.quotePath-escaped ones the blob/diff reads cannot open.
-    const ns = splitZ(await runGit(["diff-tree", "-z", "-r", "--name-status", await commitParent(sha, root), sha], { cwd: root }));
-    const files: CommitFile[] = [];
-    for (let i = 0; i + 1 < ns.length; i += 2) files.push({ status: ns[i].charAt(0), path: ns[i + 1] });
-    res.json(files);
+    res.json(await commitFiles(root, sha));
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -954,39 +515,7 @@ router.get("/grep", async (req, res: Res<GrepResponse>) => {
     // Top-level, like /tree and /file: hit paths must open the same file for a subdirectory link.
     const cwd = await repoToplevel(repo);
     const files = filesParam ? filesParam.split(",").filter(Boolean) : [];
-    // argv: `-e` keeps a leading `-` a pattern, `--` keeps names paths; no shell sees either.
-    // --untracked: the tree lists non-ignored untracked files, so search them too (.gitignore honoured).
-    const args = ["grep", "-rn", "-z", "--untracked", "--color=never", "-e", q, ...(files.length ? ["--", ...files] : [])];
-    let raw = "";
-    try {
-      raw = (await runGit(args, { cwd })).toString("utf-8");
-    } catch (e: any) {
-      // git grep exits 1 when nothing matches
-      if (gitExitedNonZero(e) && e.code === 1) {
-        res.json([]);
-        return;
-      }
-      throw e;
-    }
-    // -z: `path\0line\0text`, path verbatim (no quoting, colons stay literal).
-    const byFile = new Map<string, GrepMatch[]>();
-    for (const line of raw.split("\n").filter(Boolean)) {
-      const [path, lineNum, ...rest] = line.split("\0");
-      if (!path || !/^\d+$/.test(lineNum ?? "")) continue;
-      const text = rest.join("\0");
-      if (!byFile.has(path)) byFile.set(path, []);
-      const matches = byFile.get(path)!;
-      if (matches.length < 3)
-        matches.push({ line: +lineNum, text: text.trim() });
-    }
-    const results = [...byFile.entries()]
-      .slice(0, 50)
-      .map(([path, matches]) => ({
-        relativePath: path,
-        project: "",
-        matches,
-      }));
-    res.json(results);
+    res.json(await grepFiles(cwd, q, files));
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -1032,15 +561,6 @@ async function isSymref(ref: string, cwd: string): Promise<boolean> {
   }
 }
 
-/**
- * The checked-out branch's plain name, or `HEAD` when detached. Not `--abbrev-ref`:
- * that answers `heads/v1` when a tag shares the branch's name.
- */
-async function currentBranch(cwd: string): Promise<string> {
-  const full = (await runGit(["rev-parse", "--symbolic-full-name", "HEAD"], { cwd })).toString("utf-8").trim();
-  return full.startsWith("refs/heads/") ? full.slice("refs/heads/".length) : full;
-}
-
 router.post("/checkout", async (req, res: Res<CheckoutResponse>) => {
   // Rejects a leading `-` (parsed as an option, e.g. --orphan) and a NUL.
   const body = parseBody(CheckoutRequest, req, res);
@@ -1074,69 +594,18 @@ router.get("/worktrees", async (req, res: Res<WorktreesResponse>) => {
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
-    const raw = (await runGit(["worktree", "list", "--porcelain"], { cwd })).toString("utf-8");
-    // Parse porcelain output into [{path, head, branch}]
-    const worktrees: Worktree[] = [];
-    let current: Partial<Worktree> = {};
-    for (const line of raw.split("\n")) {
-      if (line.startsWith("worktree ")) {
-        if (current.path) worktrees.push({ path: current.path, head: current.head ?? "", branch: current.branch ?? null });
-        current = { path: line.slice("worktree ".length).trim() };
-      } else if (line.startsWith("HEAD ")) {
-        current.head = line.slice("HEAD ".length).trim();
-      } else if (line.startsWith("branch ")) {
-        const ref = line.slice("branch ".length).trim();
-        if (ref.startsWith("refs/heads/")) {
-          current.branch = ref.slice("refs/heads/".length);
-        } else if (ref.startsWith("refs/remotes/")) {
-          current.branch = ref.slice("refs/remotes/".length);
-        } else {
-          current.branch = ref || null;
-        }
-      } else if (line.trim() === "detached") {
-        current.branch = null;
-      }
-    }
-    if (current.path) worktrees.push({ path: current.path, head: current.head ?? "", branch: current.branch ?? null });
-    res.json(worktrees);
+    res.json(await listWorktrees(cwd));
   } catch (e: any) {
     sendGitError(res, e);
   }
 });
-
-/**
- * Local heads, and remote branches without a local twin (symbolic refs such as origin/HEAD dropped).
- * `lstrip=2`, not `short`: `short` prefixes `heads/` or `remotes/` when a tag shares the name.
- */
-async function listLocalAndRemote(cwd: string): Promise<{ local: string[]; remote: RemoteBranch[] }> {
-  const lines = async (args: string[]) => (await runGit(args, { cwd })).toString("utf-8").split("\n").filter(Boolean);
-  const local = await lines(["for-each-ref", "refs/heads", "--format=%(refname:lstrip=2)"]);
-  const localSet = new Set(local);
-  const remote: RemoteBranch[] = [];
-  for (const line of await lines(["for-each-ref", "refs/remotes", "--format=%(refname:lstrip=2)%00%(symref)"])) {
-    const [ref, symref] = line.split("\0");
-    const slash = ref.indexOf("/");
-    if (symref || slash < 0) continue;
-    const name = ref.slice(slash + 1);
-    if (!localSet.has(name)) remote.push({ ref, remote: ref.slice(0, slash), name });
-  }
-  return { local, remote };
-}
 
 // List branches
 router.get("/branches", async (req, res: Res<BranchesResponse>) => {
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
-    const raw = (await runGit(["branch", "-a", "--format=%(refname:short)"], { cwd })).toString("utf-8");
-    const branches = raw
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((b) => b.trim());
-    const current = await currentBranch(cwd);
-    const { local, remote } = await listLocalAndRemote(cwd);
-    res.json({ current, branches, local, remote });
+    res.json(await listBranches(cwd));
   } catch (e: any) {
     sendGitError(res, e);
   }
@@ -1147,44 +616,7 @@ router.get("/suggest-message", async (req, res: Res<SuggestMessageResponse>) => 
   try {
     const cwd = getRepoRoot(req.query.repo as string | undefined);
     assertRepoDirectory(cwd);
-    const status = (await runGit(["status", "--porcelain", "-uall"], { cwd })).toString("utf-8");
-    const files = status
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => l.slice(3));
-
-    // Detect projects from file paths (files are like "projects/my-project/notes/...")
-    const projects = [
-      ...new Set(
-        files
-          .filter((f) => f.startsWith("projects/"))
-          .map((f) => f.split("/")[1])
-          .filter(Boolean),
-      ),
-    ];
-
-    // Detect types
-    const types = [
-      ...new Set(
-        files.map((f) => {
-          if (f.includes("/notes/")) return "note";
-          if (f.includes("/progress/")) return "progress";
-          if (f.includes("/plans/")) return "plan";
-          if (f.includes("/memo/")) return "memo";
-          return "update";
-        }),
-      ),
-    ];
-
-    const type = types.length === 1 ? types[0] : "update";
-    const project =
-      projects.length === 1
-        ? projects[0]
-        : projects.length > 0
-          ? projects.join("+")
-          : "workspace";
-
-    res.json({ suggestion: `${type}(${project}): ` });
+    res.json({ suggestion: await suggestMessage(cwd) });
   } catch (e: any) {
     sendGitError(res, e);
   }
