@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ActivityState } from "../../terminal/useTerminalActivityChannel";
 import type { SessionMeta } from "../../terminal/useTerminalSessions";
-import { buildProjectTiles, waitedFor } from "../projectTiles";
+import { buildProjectTiles, waitedFor } from "../projectTileModel";
 
 const session = (id: string, project = "tailspin", title?: string): SessionMeta => ({
   id,
