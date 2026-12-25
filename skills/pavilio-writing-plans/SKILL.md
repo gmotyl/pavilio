@@ -186,17 +186,17 @@ These are plan failures — never write them: "handle errors appropriately"; "ad
 
 Applies only when the target repository has `scripts/git-hooks/blocked-terms`. Without the script, skip the check and do not mention it.
 
-The script matches text against a private list of names that must not be published. Implementers copy names from the plan into code, so a listed name must not be in the plan. Once `tasks.md` and the delta specs are written, and before committing them, run this over `tasks.md` and each delta spec (`specs/<capability>/spec.md`):
+The script matches text against a private list of names that must not be published. Implementers copy names from the plan into code, so a listed name must not be in the plan. Before committing `tasks.md`, run this over `tasks.md` and each delta spec (`specs/<capability>/spec.md`):
 
 ```bash
 bash <repo>/scripts/git-hooks/blocked-terms --require --text < <file>
 ```
 
 - **Exit 0** → the file is clean.
-- **Exit 1** → the output gives the line numbers. Replace the names there with neutral ones (such as `acme`) and run it again until it exits 0. The plan is not finished before that.
+- **Exit 1** → the output gives the line numbers. Replace the names there with neutral ones (such as `acme`) and run it again until it exits 0. A corrected delta spec that is already committed goes into the same commit as `tasks.md`. The plan is not finished before that.
 - **Exit 2** → the check could not run, usually because the machine has no list or a broken one. Finish the plan, and say in the closing message that it was not checked for blocked terms.
 
-`proposal.md` and `design.md` are not checked and may keep real names. Never print or copy the list.
+`proposal.md` and `design.md` are not checked here and may keep real names, unless the change dir is inside the target repository: its commit and push checks cover them like any file. Never print or copy the list.
 
 ## Plan shelf-life
 
