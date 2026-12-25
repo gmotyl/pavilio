@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Blocked-terms guard: refuse a push (or fail CI) when the tracked tree, a
-# tracked path, a commit message or a line or path a commit adds in the pushed
-# range matches a term from a private list — employer and client names,
-# internal hostnames, people's names.
+# Blocked-terms guard: refuse a commit or a push (or fail CI) when what it would
+# publish matches a term from a private list — employer and client names,
+# internal hostnames, people's names. By default it judges the tracked tree and
+# its paths; the modes below judge a pushed range, the staged changes or a text.
 #
 # The list itself never lives in this repository: a public list of the words
 # you must not publish would publish them. It comes from, in order:
@@ -13,6 +13,7 @@
 # with `#` are ignored.
 #
 #   blocked-terms [--require] [--rev <sha>] [<rev-range>]
+#   blocked-terms [--require] --staged
 #   blocked-terms [--require] --text
 #
 # --require   fail (exit 2) when no list is configured; CI passes it so a
@@ -24,27 +25,34 @@
 #             message and every line and path it adds. A term added and
 #             removed (or renamed away) again inside the range still fails —
 #             the intermediate blob and tree are published with the branch.
+# --staged    scan only the lines and paths the index adds to HEAD (everything
+#             staged, before the first commit). Text already in the tree does
+#             not count, nor does the text a renamed file brings along.
 # --text      scan stdin only (a PR title/body, a command); no tree, path or
 #             range checks.
 #
-# Matches are reported as path:line or a commit hash only, never the matched
-# text, so the report cannot leak a term into a public CI log.
+# Matches are reported as path:line, a line number of stdin, a count of paths or
+# a commit hash only, never the matched text, so the report cannot leak a term
+# into a public CI log.
 #
 # Exit: 0 clean or no list, 1 a blocked term found, 2 usage / missing or
-# invalid list.
+# invalid list / the staged changes or the text could not be checked.
 set -u
 
 require=0
 range=""
 rev=HEAD
+rev_given=0
+staged=0
 text=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --require) require=1 ;;
+    --staged) staged=1 ;;
     --text) text=1 ;;
     --rev)
       if [ $# -lt 2 ]; then echo "blocked-terms: --rev needs a commit" >&2; exit 2; fi
-      rev="$2"; shift ;;
+      rev="$2"; rev_given=1; shift ;;
     -*) echo "blocked-terms: unknown option $1" >&2; exit 2 ;;
     *) range="$1" ;;
   esac
@@ -55,8 +63,14 @@ if [ "$text" = 1 ] && { [ -n "$range" ] || [ "$rev" != HEAD ]; }; then
   exit 2
 fi
 
-patterns="$(mktemp)"
-trap 'rm -f "$patterns"' EXIT
+if [ "$staged" = 1 ] && { [ "$text" = 1 ] || [ "$rev_given" = 1 ] || [ -n "$range" ]; }; then
+  echo "blocked-terms: --staged takes no --text, --rev or range" >&2
+  exit 2
+fi
+
+tmp="$(mktemp -d)" || exit 2
+trap 'rm -rf "$tmp"' EXIT
+patterns="$tmp/patterns"
 
 file="${PAVILIO_BLOCKED_TERMS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/pavilio/blocked-terms}"
 # Drop comments, blank lines and CRs, so an empty line never matches everything.
@@ -91,13 +105,124 @@ if [ $? = 2 ]; then
   exit 2
 fi
 
-# Stdin only: the text is never echoed back.
-if [ "$text" = 1 ]; then
-  if grep -q -i -E -f "$patterns"; then
-    echo "blocked-terms: blocked term in the text (not shown, to keep it out of public logs)" >&2
+# Print the numbers of the matching lines of stdin, one per line. Returns grep's
+# status: 0 a match, 1 none, 2 or more when the text could not be checked.
+# -a: a stray non-UTF-8 byte would otherwise replace the numbers with a
+# "binary file matches" note.
+matching_lines() (
+  set -o pipefail
+  grep -a -n -i -E -f "$patterns" 2>/dev/null | LC_ALL=C cut -d: -f1
+)
+
+# Print each path:line of stdin indented, masking a path that itself holds a
+# term. Git quotes a path with a control character, quote or backslash, so the
+# real name is judged beside the quoted one.
+report_hits() {
+  local hit path name esc='\"' quote='"'
+  while IFS= read -r hit; do
+    path="${hit%:*}"
+    name="$path"
+    case "$name" in
+      '"'*'"')
+        name="${name#?}"
+        name="${name%?}"
+        name=${name//"$esc"/$quote}
+        name="$(printf '%b' "$name")" ;;
+    esac
+    printf '%s\n%s\n' "$path" "$name" | grep -a -q -i -E -f "$patterns"
+    # Shown only on a certain "no match", not when grep fails.
+    if [ $? = 1 ]; then
+      printf '  %s\n' "$hit" >&2
+    else
+      echo "  <blocked path>:${hit##*:}" >&2
+    fi
+  done
+}
+
+finish() {
+  if [ "$found" = 1 ]; then
+    echo "blocked-terms: matches are not shown, to keep them out of public logs." >&2
     exit 1
   fi
   exit 0
+}
+
+# Stdin only: the text is never echoed back.
+if [ "$text" = 1 ]; then
+  lines="$(matching_lines)"
+  case $? in
+    0)
+      # Outside double quotes: bash 3.2 takes $'\n' inside them literally.
+      lines=${lines//$'\n'/, }
+      echo "blocked-terms: blocked term in the text, line(s) $lines (not shown, to keep it out of public logs)" >&2
+      exit 1 ;;
+    1) exit 0 ;;
+    *) echo "blocked-terms: could not check the text" >&2; exit 2 ;;
+  esac
+fi
+
+found=0
+
+# Staged changes only.
+if [ "$staged" = 1 ]; then
+  unchecked() { echo "blocked-terms: could not read the staged changes" >&2; exit 2; }
+
+  # Before the first commit, compare with the empty tree.
+  base="$(git rev-parse --verify --quiet 'HEAD^{commit}')" \
+    || base="$(git hash-object -t tree /dev/null 2>/dev/null)" || unchecked
+
+  # diff-index, not `git diff`: plumbing ignores most of the user's diff config,
+  # and the options pin the rest. An empty prefix leaves the bare path after
+  # `+++ `. Each git call writes to a file so that its failure is seen.
+  staged_diff() {
+    git -c core.quotePath=false diff-index --cached --ita-invisible-in-index \
+      --no-color --no-ext-diff --no-textconv "$@" "$base" -- 2>/dev/null
+  }
+  staged_diff -p -U0 -M -l1000 --diff-algorithm=myers --indent-heuristic \
+    --src-prefix= --dst-prefix= > "$tmp/diff" || unchecked
+  staged_diff -r -z --name-only --no-renames --diff-filter=A > "$tmp/paths" || unchecked
+
+  # Split the diff into the added lines and, line for line, their path:line.
+  # The counts in the hunk header say where a hunk ends, so an added line that
+  # looks like a header stays content. NUL would cut the line in some awks.
+  : > "$tmp/where"
+  LC_ALL=C tr '\000' ' ' < "$tmp/diff" > "$tmp/text" || unchecked
+  LC_ALL=C WHERE="$tmp/where" awk '
+    function count(range,   part) { return split(range, part, ",") > 1 ? part[2] + 0 : 1 }
+    old > 0 || new > 0 {
+      mark = substr($0, 1, 1)
+      if (mark == "+") {
+        print substr($0, 2)
+        print path ":" line > ENVIRON["WHERE"]
+        new--; line++
+      } else if (mark == "-") old--
+      else if (mark != "\\") { old--; new--; line++ }
+      next
+    }
+    /^\+\+\+ / { path = substr($0, 5); sub(/\t$/, "", path); next } # git ends a path with a space by a tab
+    /^@@ / { old = count($2); new = count($3); line = substr($3, 2) + 0 }
+  ' "$tmp/text" > "$tmp/added" || unchecked
+
+  matching_lines < "$tmp/added" > "$tmp/hits"
+  case $? in
+    0)
+      echo "blocked-terms: blocked term in staged content:" >&2
+      LC_ALL=C awk 'NR == FNR { hit[$1]; next } FNR in hit' "$tmp/hits" "$tmp/where" | report_hits
+      found=1 ;;
+    1) ;;
+    *) unchecked ;;
+  esac
+
+  # One path per line, a newline inside a path aside.
+  names="$(LC_ALL=C tr '\n\000' ' \n' < "$tmp/paths" | matching_lines)"
+  case $? in
+    0)
+      echo "blocked-terms: blocked term in $(printf '%s\n' "$names" | grep -c .) added path(s)" >&2
+      found=1 ;;
+    1) ;;
+    *) unchecked ;;
+  esac
+  finish
 fi
 
 if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
@@ -105,20 +230,12 @@ if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
   exit 2
 fi
 
-found=0
-
 # Tracked content at $rev: path:line only (git grep prefixes "<rev>:").
 hits="$(git grep -I -i -n -E -f "$patterns" "$rev" -- . 2>/dev/null | cut -d: -f2,3)"
 if [ -n "$hits" ]; then
   echo "blocked-terms: blocked term in tracked content:" >&2
-  # A path that itself holds a term is masked; the path check below counts it.
-  printf '%s\n' "$hits" | while IFS= read -r hit; do
-    if printf '%s\n' "${hit%:*}" | grep -q -i -E -f "$patterns"; then
-      echo "  <blocked path>:${hit##*:}" >&2
-    else
-      echo "  $hit" >&2
-    fi
-  done
+  # The path check below counts a masked path.
+  printf '%s\n' "$hits" | report_hits
   found=1
 fi
 
@@ -162,8 +279,4 @@ if [ -n "$range" ]; then
   done
 fi
 
-if [ "$found" = 1 ]; then
-  echo "blocked-terms: matches are not shown, to keep them out of public logs." >&2
-  exit 1
-fi
-exit 0
+finish
