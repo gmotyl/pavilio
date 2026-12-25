@@ -114,21 +114,23 @@ describe("git writes run the repository's hooks", () => {
     chmodSync(path, 0o755);
   }
 
-  it("status answers while a push waits on its pre-push hook", { timeout: 30_000 }, async () => {
+  it("status answers while a push waits on its pre-push hook", async () => {
     const origin = join(tmp, "origin.git");
     execSync(`git init -q --bare "${origin}"`, { stdio: "pipe", env: gitSafeEnv() });
     sh(`remote add origin "${origin}"`);
     sh("config push.default current");
     const waiting = join(tmp, "hook-waiting");
     const release = join(tmp, "hook-release");
-    // Gives up after about 15 s, so a failed test leaves no process behind.
+    // Gives up after about 2 s, so a failed test leaves no process behind. Shorter than the
+    // wait below, and both fit the default test limit: a push that blocks the server then
+    // fails on `pushAnswered`, not on a time limit.
     hook(
       "pre-push",
       `touch "${waiting}"
 i=0
 while [ ! -e "${release}" ]; do
   i=$((i + 1))
-  [ "$i" -gt 150 ] && exit 1
+  [ "$i" -gt 20 ] && exit 1
   sleep 0.1
 done`,
     );
@@ -142,7 +144,7 @@ done`,
         return res;
       });
     try {
-      await vi.waitFor(() => expect(existsSync(waiting)).toBe(true), { timeout: 10_000 });
+      await vi.waitFor(() => expect(existsSync(waiting)).toBe(true), { timeout: 2_500 });
       const status = await request(app()).get(`/api/git/status?repo=${encodeURIComponent(repoDir)}`);
       expect(status.status).toBe(200);
       expect(pushAnswered).toBe(false);
