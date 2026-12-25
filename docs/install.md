@@ -34,7 +34,9 @@ your lockfile and none of them can be the update command here.
 
 The panel commands (`pnpm start|stop|reboot|status`) are thin wrappers around
 `./scripts/panel start|stop|restart|status`, which needs no package manager at
-all — that is what the Windows launcher calls.
+all — that is what the Windows launcher calls. They accept `--help` or `-h`,
+ignore a bare `--`, and refuse any other argument, without starting or stopping
+anything.
 
 ## What `pnpm bootstrap` does
 

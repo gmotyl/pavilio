@@ -18,8 +18,8 @@ import config from "../../vitest.config";
 const PANEL = resolve(__dirname, "../..");
 
 const SLOW_INCLUDE = [
-  "server/__tests__/{setup-sh,update-sh,pull-sh,machine-id-sh,consumer-push-guard,blocked-terms,commit-hooks,pre-push-hook,pm,panel-ctl,launcher-toolchain,setup-codex,setup-shortcut}.test.ts",
-  "server/lib/__tests__/{syncRepo,syncRole,trackedFiles,terminal-manager.close.integration}.test.ts",
+  "server/__tests__/{setup-sh,update-sh,pull-sh,machine-id-sh,consumer-push-guard,blocked-terms,commit-hooks,pre-push-hook,pm,panel-ctl,entry-args,launcher-toolchain,setup-codex,setup-shortcut}.test.ts",
+  "server/lib/__tests__/{entryArgs,syncRepo,syncRole,trackedFiles,terminal-manager.close.integration}.test.ts",
   "server/lib/push/__tests__/markIcon.runtime.test.ts",
   "server/lib/wiki/__tests__/cli-script.test.ts",
   "scripts/__tests__/{install-speech-hook,install-leak-guard,install-pocket.runtime,test-queue}.test.ts",
@@ -71,7 +71,7 @@ describe("test projects", () => {
     expect(slow.testTimeout).toBe(120_000);
     // default pool (forks): these suites chdir, mutate env and spawn children
     expect(slow.pool).toBeUndefined();
-    expect(slowFiles()).toHaveLength(28);
+    expect(slowFiles()).toHaveLength(30);
   });
 
   it("the test scripts run these projects, all but watch mode through run-tests.mjs", () => {
@@ -142,7 +142,7 @@ describe("test projects", () => {
     const missed = slowFiles().filter((f) => !slow.test(`panel/${f}`));
     expect(missed).toEqual([]);
     // and the root launchers those suites execute, extensionless ones included
-    for (const subject of ["scripts/update.sh", "scripts/pull", "scripts/pm", "scripts/panel", "scripts/setup:codex", "scripts/setup:shortcut", "scripts/machine-id", "panel/server/lib/hostname.ts", "scripts/sync-role", "scripts/git-hooks/pre-push", "panel/.husky/pre-push", "panel/.husky/pre-commit", "panel/.husky/commit-msg", "panel/server/lib/syncRole.ts", "panel/server/lib/sync-role-cli.ts", "panel/server/lib/trackedFiles.ts", "panel/server/lib/wiki/cli.ts", "panel/server/lib/push/markIcon.ts"]) {
+    for (const subject of ["scripts/update.sh", "scripts/pull", "scripts/pm", "scripts/panel", "scripts/setup:codex", "scripts/setup:shortcut", "scripts/machine-id", "panel/server/lib/hostname.ts", "panel/server/index.ts", "panel/server/dev.ts", "panel/server/lib/entryArgs.ts", "scripts/sync-role", "scripts/git-hooks/pre-push", "panel/.husky/pre-push", "panel/.husky/pre-commit", "panel/.husky/commit-msg", "panel/server/lib/syncRole.ts", "panel/server/lib/sync-role-cli.ts", "panel/server/lib/trackedFiles.ts", "panel/server/lib/wiki/cli.ts", "panel/server/lib/push/markIcon.ts"]) {
       expect(slow.test(subject), subject).toBe(true);
     }
   });
