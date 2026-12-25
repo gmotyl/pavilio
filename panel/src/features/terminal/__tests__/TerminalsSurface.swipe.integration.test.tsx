@@ -34,7 +34,7 @@ import type { GridSpeech, Utterance } from "../../speech/types";
 import { emptyUtteranceQueue, utteranceQueueReducer } from "../../speech/utteranceQueue";
 import type { SessionSwipeInputs } from "../useSessionSwipe";
 import type { TerminalHandle } from "../TerminalView";
-import { readTerminalFocus, type SessionMeta } from "../useTerminalSessions";
+import type { SessionMeta } from "../useTerminalSessions";
 import { forgetAnswerPane, setAnswerPaneOpen } from "../answerPaneState";
 import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
 
@@ -131,7 +131,7 @@ const onFocus = vi.fn();
 
 function Harness({ speech }: { speech: GridSpeech }) {
   const handles = useRef(new Map<string, TerminalHandle>());
-  const swipe: SessionSwipeInputs = { follow: true, sessions: SESSIONS, minimisedIds: [] };
+  const swipe: SessionSwipeInputs = { order: "priority", sessions: SESSIONS, minimisedIds: [] };
   return (
     <MemoryRouter>
       <TerminalsSurface
@@ -237,7 +237,6 @@ describe("TerminalsSurface swipe — real cells", () => {
     end(body, 140);
 
     expect(onFocus).toHaveBeenLastCalledWith("cell-b");
-    expect(readTerminalFocus("__all__")).toBe("cell-b");
     expect(pane.style.transform).toBe("");
   });
 
@@ -254,6 +253,5 @@ describe("TerminalsSurface swipe — real cells", () => {
 
     // A right swipe: the previous session, wrapping to the last.
     expect(onFocus).toHaveBeenLastCalledWith("cell-c");
-    expect(readTerminalFocus("__all__")).toBe("cell-c");
   });
 });

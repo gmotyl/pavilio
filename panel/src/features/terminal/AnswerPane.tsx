@@ -309,7 +309,7 @@ export function AnswerPane({
   const bodyRef = useRef<HTMLDivElement>(null);
   // The body is also a target of the surface's session swipe (mobile).
   const swipeBodyRef = useSwipeTargetRef(sessionId, "body");
-  // The root is what the answer carousel of /terminals slides.
+  // The root is what the answer carousel slides.
   const swipePaneRef = useSwipeTargetRef(sessionId, "pane");
   const setRoot = useCallback(
     (el: HTMLDivElement | null) => {

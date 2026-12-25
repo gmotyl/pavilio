@@ -9,24 +9,21 @@ interface Options {
   targets: readonly (HTMLElement | null)[];
   /** Mobile + no side panel open. Off means no listeners at all. */
   enabled: boolean;
-  /** True in /terminals (the answer carousel follows the finger); false on a project tab. */
-  follow: boolean;
   /** A gesture began that could commit (accepted single-finger touchstart off the edges). */
   onStart?: () => void;
-  /** Follow mode, after the horizontal lock: the drag so far and its direction. */
+  /** After the horizontal lock: the drag so far and its direction. */
   onDrag?: (dx: number, dir: SwipeDirection) => void;
   /** A qualifying swipe: left is `"next"`, right is `"previous"`. */
   onCommit: (dir: SwipeDirection) => void;
-  /** Follow mode: a locked drag released short of the threshold. */
+  /** A locked drag released short of the threshold. */
   onCancel?: () => void;
   /** Pixels from a screen edge where a touch belongs to the Layout edge swipe. Default 24. */
   edgePx?: number;
 }
 
-/** Release mode: the same thresholds as `useEdgeSwipe`, so the gestures agree. */
-const MIN_DELTA_PX = 60;
+/** The steepest drag still horizontal; the same as `useEdgeSwipe`, so the gestures agree. */
 const MAX_SLOPE = 0.7;
-/** Follow mode: travel before a drag is judged horizontal (locked) or vertical. */
+/** Travel before a drag is judged horizontal (locked) or vertical. */
 const LOCK_PX = 10;
 
 function sameElements(a: readonly HTMLElement[], b: readonly HTMLElement[]): boolean {
@@ -39,24 +36,19 @@ const dirOf = (dx: number): SwipeDirection => (dx < 0 ? "next" : "previous");
  * Horizontal swipe on the visible terminal cell (answer pane body + terminal
  * area) that switches sessions.
  *
- * Release mode (`follow: false`, a project tab): passive listeners, never a
- * `preventDefault`; a gesture counts when it ends mostly horizontal and far
- * enough.
- *
- * Follow mode (`follow: true`, the /terminals carousel): `touchmove` is
- * non-passive. Once the drag locks horizontal it is `preventDefault`ed (the
- * pane stops scrolling) and reported through `onDrag`; before the lock nothing
- * is prevented, and a drag judged vertical stays a scroll to the end. Release
- * commits past the `AlertHost` swipe threshold (share of the width or a
- * flick), otherwise cancels.
+ * `touchmove` is non-passive. Once the drag locks horizontal it is
+ * `preventDefault`ed (the pane stops scrolling) and reported through `onDrag`;
+ * before the lock nothing is prevented, and a drag judged vertical stays a
+ * scroll to the end. Release commits past the `AlertHost` swipe threshold
+ * (share of the width or a flick), otherwise cancels.
  *
  * A touch that starts within `edgePx` of either screen edge is left to
  * `useEdgeSwipe` in the Layout, which opens the side panels. A second finger
- * anywhere, or a `touchcancel`, aborts the gesture (`onCancel` once a follow
+ * anywhere, or a `touchcancel`, aborts the gesture (`onCancel` once the
  * drag has locked). Nested targets handle each event once.
  */
 export function useTerminalSwipe(opts: Options): void {
-  const { targets, enabled, follow, edgePx = 24 } = opts;
+  const { targets, enabled, edgePx = 24 } = opts;
 
   // Callbacks through a ref: a re-render with new closures must not reattach
   // the listeners (and drop the gesture state) mid-gesture.
@@ -77,7 +69,7 @@ export function useTerminalSwipe(opts: Options): void {
     let startT = 0;
     let width = 0;
     let active = false;
-    // Follow mode only: "pending" until the drag is judged, then locked or vertical.
+    // "pending" until the drag is judged, then locked or vertical.
     let axis: "pending" | "horizontal" | "vertical" = "pending";
     let lastDx = 0;
     // Nested targets (the answer pane inside the terminal area) see the same
@@ -89,10 +81,10 @@ export function useTerminalSwipe(opts: Options): void {
       return true;
     };
 
-    // A gesture that ends without a release: a locked follow drag has painted
-    // the carousel, so it is cancelled (put back); anything else just stops.
+    // A gesture that ends without a release: a locked drag has painted the
+    // carousel, so it is cancelled (put back); anything else just stops.
     const abort = () => {
-      if (active && follow && axis === "horizontal") callbacks.current.onCancel?.();
+      if (active && axis === "horizontal") callbacks.current.onCancel?.();
       active = false;
     };
 
@@ -149,21 +141,12 @@ export function useTerminalSwipe(opts: Options): void {
       active = false;
       const t = e.changedTouches[0];
       const dx = t ? t.clientX - startX : lastDx;
-      if (follow) {
-        if (axis !== "horizontal") return;
-        if (isPastSwipeThreshold(Math.abs(dx), Date.now() - startT, width)) {
-          callbacks.current.onCommit(dirOf(dx));
-        } else {
-          callbacks.current.onCancel?.();
-        }
-        return;
+      if (axis !== "horizontal") return;
+      if (isPastSwipeThreshold(Math.abs(dx), Date.now() - startT, width)) {
+        callbacks.current.onCommit(dirOf(dx));
+      } else {
+        callbacks.current.onCancel?.();
       }
-      if (!t) return;
-      const absDx = Math.abs(dx);
-      const absDy = Math.abs(t.clientY - startY);
-      if (absDx < MIN_DELTA_PX) return;
-      if (absDy / absDx > MAX_SLOPE) return;
-      callbacks.current.onCommit(dirOf(dx));
     };
 
     const onTouchCancel = (e: TouchEvent) => {
@@ -173,7 +156,7 @@ export function useTerminalSwipe(opts: Options): void {
 
     for (const el of elements) {
       el.addEventListener("touchstart", onTouchStart, { passive: true });
-      if (follow) el.addEventListener("touchmove", onTouchMove, { passive: false });
+      el.addEventListener("touchmove", onTouchMove, { passive: false });
       el.addEventListener("touchend", onTouchEnd, { passive: true });
       el.addEventListener("touchcancel", onTouchCancel, { passive: true });
     }
@@ -191,5 +174,5 @@ export function useTerminalSwipe(opts: Options): void {
       }
       window.removeEventListener("touchstart", onWindowTouchStart);
     };
-  }, [enabled, follow, edgePx, elements]);
+  }, [enabled, edgePx, elements]);
 }

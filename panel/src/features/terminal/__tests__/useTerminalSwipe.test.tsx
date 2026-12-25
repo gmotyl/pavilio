@@ -8,7 +8,6 @@ type Dir = "next" | "previous";
 
 interface ProbeProps {
   enabled?: boolean;
-  follow?: boolean;
   onDrag?: (dx: number, dir: Dir) => void;
   onCommit: (dir: Dir) => void;
   onCancel?: () => void;
@@ -20,11 +19,11 @@ interface ProbeProps {
 }
 
 /** Two targets, like the answer pane body and the terminal area of the visible cell. */
-function Probe({ enabled = true, follow = false, nested = false, extra = false, ...rest }: ProbeProps) {
+function Probe({ enabled = true, nested = false, extra = false, ...rest }: ProbeProps) {
   const [body, setBody] = useState<HTMLElement | null>(null);
   const [area, setArea] = useState<HTMLElement | null>(null);
   const [more, setMore] = useState<HTMLElement | null>(null);
-  useTerminalSwipe({ targets: [body, area, extra ? more : null], enabled, follow, ...rest });
+  useTerminalSwipe({ targets: [body, area, extra ? more : null], enabled, ...rest });
   if (nested) {
     return (
       <div data-testid="area" ref={setArea}>
@@ -53,6 +52,7 @@ const end = (el: Element, x: number, y: number) =>
 /** A slow swipe (1 s), so only the distance can make it count. */
 function swipe(el: Element, from: [number, number], to: [number, number]) {
   start(el, ...from);
+  move(el, ...to);
   now += 1000;
   end(el, ...to);
 }
@@ -88,7 +88,7 @@ describe("useTerminalSwipe", () => {
     return { body: r.getByTestId("body"), area: r.getByTestId("area"), r };
   };
 
-  it("release swipe commits next on a left swipe and previous on a right swipe", () => {
+  it("commits next on a left swipe and previous on a right swipe", () => {
     const { body, area } = setup();
     swipe(body, [300, 200], [150, 205]);
     expect(onCommit).toHaveBeenCalledTimes(1);
@@ -100,7 +100,7 @@ describe("useTerminalSwipe", () => {
 
   it("short or steep swipes do nothing", () => {
     const { body } = setup();
-    swipe(body, [200, 200], [150, 200]); // 50 px: below 60
+    swipe(body, [200, 200], [150, 200]); // 50 px: short of 35 % of 400
     swipe(body, [200, 100], [120, 300]); // mostly vertical
     expect(onCommit).not.toHaveBeenCalled();
   });
@@ -134,7 +134,7 @@ describe("useTerminalSwipe", () => {
 
   it("disabled hook attaches no listeners", () => {
     const spy = vi.spyOn(HTMLElement.prototype, "addEventListener");
-    const { body, area } = setup({ enabled: false, follow: true });
+    const { body, area } = setup({ enabled: false });
     const touchOnTargets = spy.mock.calls.filter(
       ([type], i) =>
         String(type).startsWith("touch") &&
@@ -145,16 +145,16 @@ describe("useTerminalSwipe", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("follow mode prevents default only after a horizontal lock", () => {
-    const { body } = setup({ follow: true });
+  it("prevents default only after a horizontal lock", () => {
+    const { body } = setup();
     start(body, 300, 200);
     expect(move(body, 295, 201)).toBe(true); // 5 px: not locked yet
     expect(move(body, 285, 202)).toBe(false); // 15 px, flat: locked
     expect(move(body, 250, 230)).toBe(false); // stays locked
   });
 
-  it("follow mode reports drag progress with direction", () => {
-    const { body, area } = setup({ follow: true });
+  it("reports drag progress with direction", () => {
+    const { body, area } = setup();
     start(body, 300, 200);
     move(body, 295, 200);
     expect(onDrag).not.toHaveBeenCalled();
@@ -171,8 +171,8 @@ describe("useTerminalSwipe", () => {
     expect(onDrag).toHaveBeenLastCalledWith(30, "previous");
   });
 
-  it("follow mode commits past the threshold and cancels short of it", () => {
-    const { body } = setup({ follow: true });
+  it("commits past the threshold and cancels short of it", () => {
+    const { body } = setup();
     // 160 px of 400 = 40 %, slowly: past the distance share.
     start(body, 300, 200);
     move(body, 200, 200);
@@ -201,8 +201,8 @@ describe("useTerminalSwipe", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it("follow mode measures the threshold on the widest target, not the innermost", () => {
-    const { body, area } = setup({ follow: true, nested: true });
+  it("measures the threshold on the widest target, not the innermost", () => {
+    const { body, area } = setup({ nested: true });
     // The answer pane body is narrower than the cell it sits in.
     vi.spyOn(body, "getBoundingClientRect").mockReturnValue({ width: 200 } as DOMRect);
     vi.spyOn(area, "getBoundingClientRect").mockReturnValue({ width: 400 } as DOMRect);
@@ -215,8 +215,8 @@ describe("useTerminalSwipe", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it("vertical drag in follow mode never prevents default", () => {
-    const { body } = setup({ follow: true });
+  it("vertical drag never prevents default", () => {
+    const { body } = setup();
     start(body, 200, 100);
     expect(move(body, 202, 120)).toBe(true);
     expect(move(body, 260, 180)).toBe(true); // drifts sideways later: still vertical
@@ -230,29 +230,8 @@ describe("useTerminalSwipe", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("release mode never prevents default", () => {
-    const spy = vi.spyOn(HTMLElement.prototype, "addEventListener");
-    const { body, area } = setup();
-    const onTargets = spy.mock.calls.filter(
-      ([type], i) =>
-        String(type).startsWith("touch") &&
-        (spy.mock.contexts[i] === body || spy.mock.contexts[i] === area),
-    );
-    expect(onTargets.length).toBeGreaterThan(0);
-    for (const [type, , options] of onTargets) {
-      expect(type).not.toBe("touchmove");
-      expect(options).toMatchObject({ passive: true });
-    }
-    start(body, 300, 200);
-    expect(move(body, 285, 201)).toBe(true); // flat and past the lock distance
-    expect(move(body, 200, 205)).toBe(true);
-    now += 1000;
-    end(body, 200, 205);
-    expect(onCommit).toHaveBeenCalledWith("next");
-  });
-
-  it("a steep first move in follow mode does not lock", () => {
-    const { body } = setup({ follow: true });
+  it("a steep first move does not lock", () => {
+    const { body } = setup();
     start(body, 200, 200);
     expect(move(body, 215, 225)).toBe(true); // dx 15 (past 10) but slope 1.67
     expect(onDrag).not.toHaveBeenCalled();
@@ -265,8 +244,8 @@ describe("useTerminalSwipe", () => {
       s.mock.calls.filter(([type]) => type === "touchstart").map(([, fn]) => fn);
 
     // enabled → false
-    const { body, r } = setup({ follow: true });
-    r.rerender(probe({ follow: true, enabled: false }));
+    const { body, r } = setup();
+    r.rerender(probe({ enabled: false }));
     expect(touchStartsOn(winRemove)).toEqual(touchStartsOn(winAdd));
     swipe(body, [300, 200], [100, 200]);
     start(body, 300, 200);
@@ -280,7 +259,7 @@ describe("useTerminalSwipe", () => {
     // unmount
     winAdd.mockClear();
     winRemove.mockClear();
-    const second = setup({ follow: true });
+    const second = setup();
     second.r.unmount();
     expect(touchStartsOn(winAdd)).toHaveLength(1);
     expect(touchStartsOn(winRemove)).toEqual(touchStartsOn(winAdd));
@@ -293,7 +272,7 @@ describe("useTerminalSwipe", () => {
   });
 
   it("nested targets handle each touch once", () => {
-    const { body } = setup({ follow: true, nested: true });
+    const { body } = setup({ nested: true });
     start(body, 300, 200);
     move(body, 280, 200);
     move(body, 140, 200);
@@ -303,7 +282,7 @@ describe("useTerminalSwipe", () => {
     expect(onDrag).toHaveBeenCalledTimes(2);
     expect(onCommit).toHaveBeenCalledTimes(1);
 
-    swipe(body, [300, 200], [290, 200]); // never locks: nothing
+    swipe(body, [300, 200], [295, 200]); // never locks: nothing
     start(body, 300, 200);
     move(body, 280, 200);
     now += 1000;
@@ -326,8 +305,8 @@ describe("useTerminalSwipe", () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
-  it("a second finger cancels a locked follow drag", () => {
-    const { body } = setup({ follow: true });
+  it("a second finger cancels a locked drag", () => {
+    const { body } = setup();
     const sibling = document.createElement("div");
     document.body.appendChild(sibling);
     const twoFingers = {
@@ -360,12 +339,12 @@ describe("useTerminalSwipe", () => {
     sibling.remove();
   });
 
-  it("targets changing mid locked follow drag cancel it", () => {
-    const { body, r } = setup({ follow: true });
+  it("targets changing mid locked drag cancel it", () => {
+    const { body, r } = setup();
     start(body, 300, 200);
     move(body, 280, 200);
     move(body, 240, 200);
-    r.rerender(probe({ follow: true, extra: true }));
+    r.rerender(probe({ extra: true }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     // The rest of the gesture is lost with the old listeners.
     now += 1000;
@@ -374,9 +353,9 @@ describe("useTerminalSwipe", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
 
     // An unlocked or finished gesture has nothing to cancel.
-    r.rerender(probe({ follow: true }));
+    r.rerender(probe());
     start(body, 300, 200);
-    r.rerender(probe({ follow: true, extra: true }));
+    r.rerender(probe({ extra: true }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

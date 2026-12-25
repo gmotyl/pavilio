@@ -22,6 +22,7 @@ vi.mock("../useTerminalSessions", async (orig) => ({
     sessions: [{ id: "s1", project: "tailspin", name: "dev" }],
     focusedId: "s1",
     setFocusedId: () => {},
+    minimisedIds: ["s2"],
     createSession: async () => {},
     deleteSession: () => {},
     updateSession: () => {},
@@ -33,7 +34,11 @@ vi.mock("../useTerminalSessions", async (orig) => ({
   }),
 }));
 vi.mock("../useAllTerminalSessions", () => ({
-  useAllTerminalSessions: () => ({ sessions: [], refresh: () => {}, filter: allFilter }),
+  useAllTerminalSessions: () => ({
+    sessions: [{ id: "n1", project: "northwind", name: "other" }],
+    minimisedIds: ["n1"],
+    refresh: () => {}, filter: allFilter,
+  }),
 }));
 vi.mock("../useTerminalMaximized", () => ({
   useTerminalMaximized: () => [false, () => {}, () => {}],
@@ -79,6 +84,22 @@ describe("ProjectTerminalsSurface", () => {
     expect(props.tiles).toEqual([{ sessionId: "s1", x: 0, y: 0, w: 12, h: 12 }]);
     expect(typeof props.onPlace).toBe("function");
     expect(typeof props.onApplyPreset).toBe("function");
+  });
+
+  it("swipes through the project's own sessions, minus those minimised in it", () => {
+    render(
+      <MemoryRouter>
+        <TerminalSpeechHost>
+          <ProjectTerminalsSurface projectName="tailspin" active />
+        </TerminalSpeechHost>
+      </MemoryRouter>,
+    );
+    const props = surfaceProps.mock.calls.at(-1)?.[0];
+    expect(props.swipe).toEqual({
+      order: "session",
+      sessions: props.sessions,
+      minimisedIds: ["s2"],
+    });
   });
 
   it("enables iterm shortcuts only when active", () => {

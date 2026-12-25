@@ -29,7 +29,7 @@ import { FLICK_MIN_PX, isPastSwipeThreshold } from "../../lib/swipeThresholds";
 const VISIBLE_CAP = 3;
 
 /** Matches the `[data-swipe="leaving"]` transition in index.css. */
-const SLIDE_OUT_MS = 160;
+const LEAVE_MS = 160;
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
@@ -250,7 +250,7 @@ function AlertCard({ entry, paused, onPausedChange, clockOf }: AlertCardProps) {
       leaving.current = setTimeout(() => {
         leaving.current = null;
         userDismissAlert(id);
-      }, SLIDE_OUT_MS);
+      }, LEAVE_MS);
     }
     reportPaused();
   };
