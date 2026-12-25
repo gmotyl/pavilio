@@ -238,17 +238,21 @@ describe("useSwipeUpHome", () => {
 
   it("leaves an overflowing text field to scroll", () => {
     const { field } = setup();
-    Object.defineProperty(field, "clientHeight", { value: 60, configurable: true });
-    Object.defineProperty(field, "scrollHeight", { value: 200, configurable: true });
-    start(field, 200, 700);
-    expect(move(field, 200, 580)).toBe(true);
-    end(field, 200, 580);
-    expectNothing();
-
-    Object.defineProperty(field, "scrollHeight", { value: 60, configurable: true });
-    start(field, 200, 700);
-    move(field, 200, 580);
-    end(field, 200, 580);
-    expect(onCommit).toHaveBeenCalledTimes(1);
+    // [scrollHeight, clientHeight, offsetHeight]
+    const measured = (sizes: [number, number, number]) => {
+      ["scrollHeight", "clientHeight", "offsetHeight"].forEach((name, i) =>
+        Object.defineProperty(field, name, { value: sizes[i], configurable: true }),
+      );
+      onCommit.mockReset();
+      start(field, 200, 700);
+      const scrolls = move(field, 200, 580);
+      end(field, 200, 580);
+      expect(onCommit).toHaveBeenCalledTimes(scrolls ? 0 : 1);
+      return scrolls;
+    };
+    expect(measured([122, 106, 108])).toBe(true); // six lines, capped
+    expect(measured([122, 108, 108])).toBe(true); // the same without a border
+    expect(measured([50, 48, 50])).toBe(false); // sized to its content, border included
+    expect(measured([50, 50, 50])).toBe(false);
   });
 });

@@ -12,9 +12,10 @@ const SIDE_EDGE_PX = 24;
 
 /** A drag in a text field that has more to show scrolls its text. */
 function startsInOverflowingField(e: TouchEvent): boolean {
-  const field = e.target instanceof Element ? e.target.closest("textarea, input") : null;
-  // Both heights are rounded, so content that fits can read 1 px taller.
-  return field !== null && field.scrollHeight > field.clientHeight + 1;
+  const field = e.target instanceof Element ? e.target.closest<HTMLElement>("textarea, input") : null;
+  // Against the outer height: the composer sizes its field to `scrollHeight`,
+  // so its border leaves the inside 2 px short of a draft that fits.
+  return field !== null && field.scrollHeight > field.offsetHeight;
 }
 
 /**

@@ -246,10 +246,19 @@ describe("TerminalsSurface swipe", () => {
     expect(onFocus).toHaveBeenLastCalledWith("c");
   });
 
+  it("a swipe in the global view steps by priority", () => {
+    // By priority: a, c, b. In session order the next one would be b.
+    activity.set("a", "attention");
+    activity.set("c", "attention");
+    render(<Harness swipe={globalView()} />);
+    swipeLeft(screen.getByTestId("body-a"));
+    expect(onFocus).toHaveBeenLastCalledWith("c");
+  });
+
   it("a project tab swipe steps through its own sessions in session order", () => {
-    // Activity ranks nothing here: neither the project's waiting session nor
-    // another project's is jumped to.
-    activity.set("t3", "attention");
+    // Activity ranks nothing here, neither the project's own nor another's:
+    // by priority the order would be t2, t1, t3.
+    activity.set("t2", "attention");
     activity.set("b", "attention");
     const r = render(<Harness swipe={projectTab()} focusedId="t1" />);
     swipeLeft(screen.getByTestId("body-t1"));
