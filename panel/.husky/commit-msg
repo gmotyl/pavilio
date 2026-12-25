@@ -1,0 +1,51 @@
+# Runs under `sh -e` (husky), from the work tree root; $1 is the message file.
+# Refuses a message that holds a blocked term. A no-op without a list.
+unchecked() {
+  echo "commit-msg: the check for blocked terms could not run (reason above); refusing the commit. Your message is not the cause." >&2
+  exit 1
+}
+
+# What starts a comment line, as git itself resolves it from the config.
+comment=$(echo | git stripspace --comment-lines) || unchecked
+[ -n "$comment" ] || unchecked
+# With `auto` git picks a character per message and does not tell which. Its
+# template ends the file, so the scissors line or the last line shows it; a
+# message without a template (`-m`) has no comments.
+case "$(git config --get-regexp '^core\.comment(char|string)$' | tail -n 1)" in
+  *" "[Aa][Uu][Tt][Oo])
+    comment=$(LC_ALL=C awk '
+      substr($0, 2) == " ------------------------ >8 ------------------------" { last = $0; exit }
+      /./ { last = $0 }
+      END { if (last ~ /^[#;@!$%^&|:]([ \t]|$)/) print substr(last, 1, 1) }
+    ' < "$1") || unchecked ;;
+esac
+
+# Judge what git records: nothing from the scissors line down, and no comments.
+# Blanked here instead of removed by `git stripspace --strip-comments`, which
+# drops the same lines, so that the reported numbers fit the message file.
+message=$(COMMENT="$comment" LC_ALL=C awk '
+  BEGIN { comment = ENVIRON["COMMENT"] }
+  comment != "" && $0 == comment " ------------------------ >8 ------------------------" { exit }
+  comment != "" && index($0, comment) == 1 { print ""; next }
+  { print }
+' < "$1") || unchecked
+
+rc=0
+printf '%s\n' "$message" | bash scripts/git-hooks/blocked-terms --text || rc=$?
+case "$rc" in
+  0) exit 0 ;;
+  1) ;;
+  *) unchecked ;;
+esac
+
+# Absolute, so that it works from a subdirectory too. The path is not shown when
+# it holds a term itself.
+case "$1" in
+  /*) file=$1 ;;
+  *) file=$(pwd)/$1 ;;
+esac
+printf '%s\n' "$file" | bash scripts/git-hooks/blocked-terms --text 2>/dev/null \
+  || file="the file that \`git rev-parse --git-path $(basename "$1")\` prints"
+echo "commit-msg: rename the term in the message line(s) reported above and commit again" >&2
+echo "commit-msg: the message, with those line numbers, is still in $file" >&2
+exit 1

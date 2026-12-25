@@ -3,7 +3,9 @@
 #
 #   bash scripts/install-git-hooks      (run by panel/package.json "prepare")
 #
-# The hooks under panel/.husky are pavilio's own development gates: pre-push
+# The hooks under panel/.husky are pavilio's own development gates: pre-commit
+# and commit-msg refuse a commit whose added lines, added paths or message hold a
+# blocked term (scripts/git-hooks/blocked-terms; a no-op without a list); pre-push
 # runs the leak guard (blocked terms, annotated tag messages, gitleaks) over each
 # pushed ref, then `pnpm lint && pnpm knip`, plus `pnpm test:slow` when the push
 # touches what the slow suites execute (the fast `pnpm test` is CI's job).
