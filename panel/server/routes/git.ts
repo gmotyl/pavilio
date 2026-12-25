@@ -720,10 +720,6 @@ router.post("/push", async (req, res: Res<PushResponse>) => {
 });
 
 const FETCH_TIMEOUT_MS = 60_000;
-let fetchTimeoutMs = FETCH_TIMEOUT_MS;
-export function _setFetchTimeoutForTests(ms = FETCH_TIMEOUT_MS): void {
-  fetchTimeoutMs = ms;
-}
 
 class FetchTimeoutError extends Error {}
 
@@ -745,11 +741,10 @@ async function fetchAll(cwd: string): Promise<number> {
       },
     ));
   const ssh = ownSsh ? [] : ["-c", "core.sshCommand=ssh -o BatchMode=yes"];
-  const timeout = fetchTimeoutMs;
   try {
-    await runGit([...ssh, "fetch", "--all", "--prune"], { cwd, timeout, env });
+    await runGit([...ssh, "fetch", "--all", "--prune"], { cwd, timeout: FETCH_TIMEOUT_MS, env });
   } catch (e: any) {
-    if (e?.killed) throw new FetchTimeoutError(`git fetch timed out after ${timeout / 1000} s`);
+    if (e?.killed) throw new FetchTimeoutError(`git fetch timed out after ${FETCH_TIMEOUT_MS / 1000} s`);
     throw e;
   }
   broadcast({ type: "git-change" });
