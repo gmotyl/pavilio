@@ -311,6 +311,8 @@ export function AnswerPane({
   const swipeBodyRef = useSwipeTargetRef(sessionId, "body");
   // The root is what the answer carousel slides.
   const swipePaneRef = useSwipeTargetRef(sessionId, "pane");
+  // The swipe up to Home starts on the composer's rows, never on the body.
+  const swipeComposerRef = useSwipeTargetRef(sessionId, "composer");
   const setRoot = useCallback(
     (el: HTMLDivElement | null) => {
       rootRef.current = el;
@@ -697,16 +699,19 @@ export function AnswerPane({
           <CopyIconButton value={answer.text} label="Copy answer as Markdown" />
         </span>
       ) : null}
-      <AnswerComposer
-        sessionId={sessionId}
-        send={send}
-        onSubmitted={onSubmitted}
-        maxRowHeight={
-          appliedHeight === null
-            ? undefined
-            : appliedHeight - ANSWER_PANE_COMPOSER_CHROME - ANSWER_PANE_BODY_FLOOR
-        }
-      />
+      {/* No box of its own: the composer's rows stay rows of the pane's column. */}
+      <div ref={swipeComposerRef} className="contents">
+        <AnswerComposer
+          sessionId={sessionId}
+          send={send}
+          onSubmitted={onSubmitted}
+          maxRowHeight={
+            appliedHeight === null
+              ? undefined
+              : appliedHeight - ANSWER_PANE_COMPOSER_CHROME - ANSWER_PANE_BODY_FLOOR
+          }
+        />
+      </div>
       {/* The pane's own bottom edge — dragged up to uncover the terminal
           without closing the pane. Its own row at the foot of the column,
           rather than a rail floating on the pane's bottom edge, for the reason

@@ -24,14 +24,22 @@ export interface SessionSwipeInputs {
   minimisedIds: readonly string[];
 }
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
 }
 
 /** Close the on-screen keyboard: blur the composer (or any text field) that holds it. */
-function blurTextInput(): void {
+export function blurTextInput(): void {
   const el = document.activeElement;
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
+}
+
+/** The mobile swipes are off on a desktop and while a side panel is open. */
+export function useSwipesEnabled(): boolean {
+  const isMobile = useIsMobile();
+  const leftOpen = useSidebarState("leftSidebar").expanded;
+  const rightOpen = useSidebarState("rightSidebar").expanded;
+  return isMobile && !leftOpen && !rightOpen;
 }
 
 type Targets = Record<string, Partial<Record<Exclude<SwipeSlot, "pane">, HTMLElement>>>;
@@ -57,13 +65,13 @@ export function useSessionSwipe(opts: {
 }): {
   /** Provide through `SwipeTargetsContext` so cells can report their elements. */
   register: RegisterSwipeTarget;
+  /** The composer rows of the visible session's answer pane, while it is open. */
+  composer: HTMLElement | null;
   /** Switch to the neighbour in `dir`; the answer carousel can call it too. */
   commit: (dir: SwipeDirection) => void;
 } {
   const { swipe, visibleId } = opts;
-  const isMobile = useIsMobile();
-  const leftOpen = useSidebarState("leftSidebar").expanded;
-  const rightOpen = useSidebarState("rightSidebar").expanded;
+  const swipesEnabled = useSwipesEnabled();
 
   // Latest inputs, read at gesture time so a re-render never reattaches listeners.
   const live = useRef(opts);
@@ -141,7 +149,7 @@ export function useSessionSwipe(opts: {
     switchTo(dir);
   };
 
-  const enabled = !!swipe && isMobile && !leftOpen && !rightOpen;
+  const enabled = !!swipe && swipesEnabled;
   // The swipe detaching mid-drag (a side panel opening, leaving mobile), the
   // visible session changing, or the surface unmounting: put the panes back
   // at once. Runs before `useTerminalSwipe`'s own detach cancel (declared
@@ -176,5 +184,5 @@ export function useSessionSwipe(opts: {
     },
   });
 
-  return { register, commit };
+  return { register, composer: visible?.composer ?? null, commit };
 }

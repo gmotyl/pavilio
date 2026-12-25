@@ -54,7 +54,21 @@ export function useSwipeUpHome(opts: {
     let lastUp = 0;
     let phase: "off" | "pending" | "locked" = "off";
 
+    // An element removed under the finger still gets the rest of its touch, but
+    // nothing bubbles to `target`: it is watched itself, or the drag would hang.
+    let touched: EventTarget | null = null;
+    const watched = ["touchmove", "touchend", "touchcancel"] as const;
+    const onTouchedGone = () => {
+      if (!target.contains(touched as Node)) abort();
+    };
+    const watch = (el: EventTarget | null) => {
+      for (const type of watched) touched?.removeEventListener(type, onTouchedGone);
+      touched = el;
+      for (const type of watched) el?.addEventListener(type, onTouchedGone, { passive: true });
+    };
+
     const abort = () => {
+      watch(null);
       const wasLocked = phase === "locked";
       phase = "off";
       if (wasLocked) callbacks.current.onCancel();
@@ -68,6 +82,7 @@ export function useSwipeUpHome(opts: {
       if (t.clientY >= window.innerHeight - HOME_BOTTOM_EDGE_PX) return;
       if (startsInOverflowingField(e)) return;
       phase = "pending";
+      watch(e.target);
       startX = t.clientX;
       startY = t.clientY;
       startT = Date.now();
@@ -98,8 +113,10 @@ export function useSwipeUpHome(opts: {
 
     const onTouchEnd = (e: TouchEvent) => {
       const wasLocked = phase === "locked";
+      watch(null);
       phase = "off";
       if (!wasLocked) return;
+      e.preventDefault(); // no click on the button the drag started on
       const t = e.changedTouches[0];
       const up = t ? startY - t.clientY : lastUp;
       if (isPastFixedThreshold(up, Date.now() - startT, HOME_SWIPE_PX)) {
@@ -111,7 +128,7 @@ export function useSwipeUpHome(opts: {
 
     target.addEventListener("touchstart", onTouchStart, { passive: true });
     target.addEventListener("touchmove", onTouchMove, { passive: false });
-    target.addEventListener("touchend", onTouchEnd, { passive: true });
+    target.addEventListener("touchend", onTouchEnd, { passive: false });
     target.addEventListener("touchcancel", abort, { passive: true });
     window.addEventListener("touchstart", onWindowTouchStart, { passive: true });
     return () => {

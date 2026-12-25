@@ -177,9 +177,10 @@ describe("send", () => {
   function regionOrder(): string[] {
     const root = screen.getByTestId("answer-pane-cell-a");
     const body = screen.getByTestId("answer-pane-body-cell-a");
-    return Array.from(root.children).map((row) =>
-      row === body ? "body" : (row.getAttribute("data-pane-row") ?? row.tagName),
-    );
+    const composer = root.querySelector('[data-pane-row="composer"]')!.parentElement!;
+    return Array.from(root.children)
+      .flatMap((row) => (row === composer ? Array.from(row.children) : [row]))
+      .map((row) => (row === body ? "body" : (row.getAttribute("data-pane-row") ?? row.tagName)));
   }
 
   /** The project every cell in this file belongs to — the composer height's scope. */

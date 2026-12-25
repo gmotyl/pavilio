@@ -1049,14 +1049,15 @@ describe("rendering", () => {
         const body = screen.getByTestId("answer-pane-body-cell-a");
         expect(body.parentElement).toBe(root);
         expect(root.firstElementChild).toBe(body);
-        // …and every other row of the pane is a sibling BELOW it, pinned to the
+        // …and every other row of the pane comes BELOW it, pinned to the
         // bottom of the terminal area by the slack the body is taking above
         // them. Which of them comes last is the next commit's business; that
         // they all come after the body is this one's.
         const rows = Array.from(root.children);
         expect(rows.length).toBeGreaterThan(1);
         expect(rows.indexOf(body)).toBe(0);
-        expect(rows).toContain(screen.getByTestId("answer-pane-hint-cell-a"));
+        const hint = screen.getByTestId("answer-pane-hint-cell-a");
+        expect(rows.findIndex((row) => row.contains(hint))).toBeGreaterThan(0);
       });
     });
   });

@@ -6,18 +6,20 @@ import { useSwipeUpHome } from "../useSwipeUpHome";
 
 interface ProbeProps {
   enabled?: boolean;
+  /** Render the key; a composer chip can go while a finger is on it. */
+  withKey?: boolean;
   onDrag: (dy: number, ready: boolean) => void;
   onCommit: () => void;
   onCancel: () => void;
 }
 
 /** A bottom bar holding a key and a text field. */
-function Probe({ enabled = true, ...rest }: ProbeProps) {
+function Probe({ enabled = true, withKey = true, ...rest }: ProbeProps) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   useSwipeUpHome({ target: bar, enabled, ...rest });
   return (
     <div data-testid="bar" ref={setBar}>
-      <button data-testid="key" />
+      {withKey && <button data-testid="key" />}
       <textarea data-testid="field" />
     </div>
   );
@@ -206,6 +208,24 @@ describe("useSwipeUpHome", () => {
     move(bar, 200, 580);
     r.unmount();
     expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("the touched element leaving mid-drag cancels once", () => {
+    // Its touch events go on to it alone and no longer bubble to the bar.
+    for (const last of ["move", "end", "cancel"]) {
+      onCancel.mockReset();
+      const { key, r } = setup();
+      start(key, 200, 700);
+      move(key, 200, 580);
+      r.rerender(probe({ withKey: false }));
+      if (last === "move") move(key, 200, 570);
+      if (last === "cancel") fireEvent.touchCancel(key);
+      end(key, 200, 570);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      r.unmount();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    }
     expect(onCommit).not.toHaveBeenCalled();
   });
 

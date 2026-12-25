@@ -80,6 +80,10 @@ Full terminal sessions (general-purpose shells) in the browser. Keyboard shortcu
 
 Note that `Ctrl+Shift+C` is **not** copy here, which is where it differs from most terminals — `Ctrl+C` took over that job.
 
+### Terminal Swipes on a Phone
+- **Left / right** on the terminal or its answer — the next or previous terminal. In a project they are the project's own terminals, in the order of the dots at the top; in the Terminals view they are all terminals, those that wait for you first. Minimised ones are skipped.
+- **Up** from the bottom bar — the key bar, or the reply box while the answer is open — goes to Home's Tiles. Let go once it reads **Release for Home**, or flick; let go earlier and nothing changes. A draft in the reply box is kept, and Back returns to the terminal.
+
 ### Terminal Fullscreen
 Every terminal surface (a project's terminal tab, the Terminals view, the `Cmd+B` drawer) can be shown fullscreen, above the panel chrome:
 - **Cell fullscreen** — one cell with its header, speech row and answer pane. Open it with the ⛶ button in the cell header or `Alt+Shift+C` (acts on the cell that last had focus; it does nothing until a cell on that surface has had focus).
