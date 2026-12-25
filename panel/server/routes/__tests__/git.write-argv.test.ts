@@ -29,6 +29,8 @@ beforeEach(() => {
   execSync(`git init -q "${repoDir}"`, { stdio: "pipe", env: gitSafeEnv() });
   sh("config user.email t@t");
   sh("config user.name t");
+  // Beats a global core.hooksPath, which would run hooks from elsewhere instead.
+  sh(`config core.hooksPath "${join(repoDir, ".git", "hooks")}"`);
   sh("symbolic-ref HEAD refs/heads/main");
   writeFileSync(join(repoDir, "a.txt"), "a\n");
   sh("add a.txt");
@@ -44,6 +46,8 @@ afterEach(() => {
 function addOrigin(): string {
   const origin = join(tmp, "origin.git");
   execSync(`git init -q --bare "${origin}"`, { stdio: "pipe", env: gitSafeEnv() });
+  // A push runs origin's receive hooks too.
+  execSync(`git config core.hooksPath "${join(origin, "hooks")}"`, { cwd: origin, stdio: "pipe", env: gitSafeEnv() });
   sh(`remote add origin "${origin}"`);
   sh("config push.default current");
   return origin;
@@ -187,6 +191,8 @@ describe("a push git refuses answers git's own error", () => {
   it("outside a git repository", async () => {
     const plain = join(tmp, "plain");
     mkdirSync(plain);
+    // Keeps git from finding a repository around the temp dir, which this would really push.
+    vi.stubEnv("GIT_CEILING_DIRECTORIES", tmp);
     const res = await push(plain);
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/^Command failed: git push\nfatal: not a git repository/);
