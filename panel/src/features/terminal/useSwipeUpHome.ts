@@ -10,12 +10,16 @@ export const HOME_BOTTOM_EDGE_PX = 8;
 /** Touches this close to a side edge belong to the Layout edge swipe. */
 const SIDE_EDGE_PX = 24;
 
-/** A drag in a text field that has more to show scrolls its text. */
-function startsInOverflowingField(e: TouchEvent): boolean {
-  const field = e.target instanceof Element ? e.target.closest<HTMLElement>("textarea, input") : null;
-  // Against the outer height: the composer sizes its field to `scrollHeight`,
-  // so its border leaves the inside 2 px short of a draft that fits.
-  return field !== null && field.scrollHeight > field.offsetHeight;
+/** Whether the touch starts in something inside `target` that scrolls vertically: a list, a long draft. */
+function startsInScroller(e: TouchEvent, target: HTMLElement): boolean {
+  let el = e.target instanceof Element ? e.target : null;
+  for (; el && el !== target; el = el.parentElement) {
+    // Against the outer height: the composer sizes its field to `scrollHeight`,
+    // so its border leaves the inside 2 px short of a draft that fits.
+    if (!(el instanceof HTMLElement) || el.scrollHeight <= el.offsetHeight) continue;
+    if (/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) return true;
+  }
+  return false;
 }
 
 /**
@@ -54,7 +58,21 @@ export function useSwipeUpHome(opts: {
     let lastUp = 0;
     let phase: "off" | "pending" | "locked" = "off";
 
+    // An element removed under the finger still gets the rest of its touch, but
+    // nothing bubbles to `target`: it is watched itself, or the drag would hang.
+    let touched: EventTarget | null = null;
+    const watched = ["touchmove", "touchend", "touchcancel"] as const;
+    const onTouchedGone = () => {
+      if (!target.contains(touched as Node)) abort();
+    };
+    const watch = (el: EventTarget | null) => {
+      for (const type of watched) touched?.removeEventListener(type, onTouchedGone);
+      touched = el;
+      for (const type of watched) el?.addEventListener(type, onTouchedGone, { passive: true });
+    };
+
     const abort = () => {
+      watch(null);
       const wasLocked = phase === "locked";
       phase = "off";
       if (wasLocked) callbacks.current.onCancel();
@@ -66,8 +84,9 @@ export function useSwipeUpHome(opts: {
       const t = e.touches[0];
       if (t.clientX <= SIDE_EDGE_PX || t.clientX >= window.innerWidth - SIDE_EDGE_PX) return;
       if (t.clientY >= window.innerHeight - HOME_BOTTOM_EDGE_PX) return;
-      if (startsInOverflowingField(e)) return;
+      if (startsInScroller(e, target)) return;
       phase = "pending";
+      watch(e.target);
       startX = t.clientX;
       startY = t.clientY;
       startT = Date.now();
@@ -98,8 +117,10 @@ export function useSwipeUpHome(opts: {
 
     const onTouchEnd = (e: TouchEvent) => {
       const wasLocked = phase === "locked";
+      watch(null);
       phase = "off";
       if (!wasLocked) return;
+      e.preventDefault(); // no click on the button the drag started on
       const t = e.changedTouches[0];
       const up = t ? startY - t.clientY : lastUp;
       if (isPastFixedThreshold(up, Date.now() - startT, HOME_SWIPE_PX)) {
@@ -111,7 +132,7 @@ export function useSwipeUpHome(opts: {
 
     target.addEventListener("touchstart", onTouchStart, { passive: true });
     target.addEventListener("touchmove", onTouchMove, { passive: false });
-    target.addEventListener("touchend", onTouchEnd, { passive: true });
+    target.addEventListener("touchend", onTouchEnd, { passive: false });
     target.addEventListener("touchcancel", abort, { passive: true });
     window.addEventListener("touchstart", onWindowTouchStart, { passive: true });
     return () => {

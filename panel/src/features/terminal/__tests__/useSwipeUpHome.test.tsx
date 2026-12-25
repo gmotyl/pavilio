@@ -6,19 +6,25 @@ import { useSwipeUpHome } from "../useSwipeUpHome";
 
 interface ProbeProps {
   enabled?: boolean;
+  /** Render the key; a composer chip can go while a finger is on it. */
+  withKey?: boolean;
   onDrag: (dy: number, ready: boolean) => void;
   onCommit: () => void;
   onCancel: () => void;
 }
 
-/** A bottom bar holding a key and a text field. */
-function Probe({ enabled = true, ...rest }: ProbeProps) {
+/** A sideways-scrolling bottom bar holding a key, a text field and a list. */
+function Probe({ enabled = true, withKey = true, ...rest }: ProbeProps) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   useSwipeUpHome({ target: bar, enabled, ...rest });
   return (
-    <div data-testid="bar" ref={setBar}>
-      <button data-testid="key" />
-      <textarea data-testid="field" />
+    <div data-testid="bar" ref={setBar} style={{ overflow: "auto hidden" }}>
+      {withKey && <button data-testid="key" />}
+      {/* `auto` is every browser's own default for a textarea; jsdom has none. */}
+      <textarea data-testid="field" style={{ overflowY: "auto" }} />
+      <div data-testid="list" style={{ overflowY: "auto" }}>
+        <span data-testid="option" />
+      </div>
     </div>
   );
 }
@@ -209,6 +215,24 @@ describe("useSwipeUpHome", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it("the touched element leaving mid-drag cancels once", () => {
+    // Its touch events go on to it alone and no longer bubble to the bar.
+    for (const last of ["move", "end", "cancel"]) {
+      onCancel.mockReset();
+      const { key, r } = setup();
+      start(key, 200, 700);
+      move(key, 200, 580);
+      r.rerender(probe({ withKey: false }));
+      if (last === "move") move(key, 200, 570);
+      if (last === "cancel") fireEvent.touchCancel(key);
+      end(key, 200, 570);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      r.unmount();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    }
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it("a commit that unmounts the bar does not cancel", () => {
     const { bar, r } = setup({
       onCommit: () => {
@@ -234,6 +258,31 @@ describe("useSwipeUpHome", () => {
     expect(latest).toHaveBeenCalledTimes(1);
     expect(onCommit).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("leaves a list that scrolls to scroll", () => {
+    const { r, bar } = setup();
+    const [list, option] = [r.getByTestId("list"), r.getByTestId("option")];
+    const height = (el: Element, scroll: number, offset: number) => {
+      Object.defineProperty(el, "scrollHeight", { value: scroll, configurable: true });
+      Object.defineProperty(el, "offsetHeight", { value: offset, configurable: true });
+    };
+    const drags = () => {
+      onCommit.mockReset();
+      start(option, 200, 700);
+      const scrolls = move(option, 200, 580);
+      end(option, 200, 580);
+      expect(onCommit).toHaveBeenCalledTimes(scrolls ? 0 : 1);
+      return !scrolls;
+    };
+    height(list, 600, 220);
+    expect(drags()).toBe(false);
+    height(list, 120, 120); // too short to scroll
+    expect(drags()).toBe(true);
+    // Neither clipped content nor the bar itself is a list to scroll.
+    height(option, 30, 20);
+    height(bar, 60, 40);
+    expect(drags()).toBe(true);
   });
 
   it("leaves an overflowing text field to scroll", () => {
