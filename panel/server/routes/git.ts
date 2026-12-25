@@ -1,12 +1,11 @@
 import { Router, type Response } from "express";
-import { execSync } from "child_process";
 import { readFileSync, realpathSync, statSync } from "fs";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, rmdir } from "fs/promises";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "path";
 import { getConfig } from "../config.js";
 import { broadcast } from "../watcher.js";
 import { isLiveProject, readLinkedRepos, readRepos } from "../lib/discovery.js";
-import { NO_TIMEOUT, gitAnsweredNo, gitExitedNonZero, readEnv, runGit } from "../lib/git/run.js";
+import { NO_TIMEOUT, gitAnsweredNo, gitExitedNonZero, hookEnv, readEnv, runGit } from "../lib/git/run.js";
 import { gitSafeEnv } from "../lib/gitEnv.js";
 import { expandHome } from "../lib/paths.js";
 import { parseBody } from "../lib/api/parse-body.js";
@@ -54,14 +53,10 @@ const router = Router();
 /** A handler's response: the route's contract type, or an error answer. */
 type Res<T> = Response<T | GitErrorResponse>;
 
-function quoteShellArg(value: string): string {
-  return `"${value.replace(/["\\$`]/g, "\\$&")}"`;
-}
-
 /**
  * The repository directory does not exist on this machine (e.g. a linked repo
  * registered on another host). Thrown before git is spawned, so callers never
- * see a raw `spawnSync /bin/sh ENOENT`.
+ * see a raw `spawn git ENOENT`.
  */
 export class RepoMissingError extends Error {
   readonly code = "repo-missing";
@@ -92,19 +87,6 @@ function assertRepoDirectory(path: string): void {
     throw e;
   }
   if (!isDir) throw new RepoMissingError(path);
-}
-
-function git(cmd: string, repoPath?: string): string {
-  const cwd = getRepoRoot(repoPath);
-  // Check before spawning: execSync with a missing cwd fails as an opaque ENOENT.
-  assertRepoDirectory(cwd);
-  return execSync(`git ${cmd}`, {
-    cwd,
-    // Without this an inherited GIT_DIR would win over cwd and these reads would
-    // describe someone else's repository. See lib/gitEnv.ts.
-    env: gitSafeEnv(),
-    encoding: "utf-8",
-  });
 }
 
 /** A caller-supplied ref or path that is invalid or unsafe; answered as `status`. */
@@ -714,7 +696,7 @@ router.post("/commit", async (req, res: Res<CommitResponse>) => {
     const { message, repo } = body;
     const cwd = getRepoRoot(repo);
     assertRepoDirectory(cwd);
-    await runGit(["commit", "-m", message], { cwd, timeout: NO_TIMEOUT });
+    await runGit(["commit", "-m", message], { cwd, env: hookEnv(), timeout: NO_TIMEOUT });
     broadcast({ type: "git-change" });
     res.json({ ok: true });
   } catch (e: any) {
@@ -723,11 +705,13 @@ router.post("/commit", async (req, res: Res<CommitResponse>) => {
 });
 
 // Push
-router.post("/push", (req, res: Res<PushResponse>) => {
+router.post("/push", async (req, res: Res<PushResponse>) => {
   try {
     const body = parseBody(PushRequest, req, res);
     if (body === null) return;
-    git("push", body?.repo);
+    const cwd = getRepoRoot(body?.repo);
+    assertRepoDirectory(cwd);
+    await runGit(["push"], { cwd, env: hookEnv(), timeout: NO_TIMEOUT });
     broadcast({ type: "git-change" });
     res.json({ ok: true });
   } catch (e: any) {
@@ -1047,7 +1031,7 @@ router.post("/checkout", async (req, res: Res<CheckoutResponse>) => {
     const cwd = getRepoRoot(repo);
     const args = await checkoutArgs(branch, track === true, cwd);
     if (!args) return res.status(400).json({ error: "unknown remote branch" });
-    const output = (await runGit(args, { cwd, timeout: NO_TIMEOUT })).toString("utf-8");
+    const output = (await runGit(args, { cwd, env: hookEnv(), timeout: NO_TIMEOUT })).toString("utf-8");
     const current = await currentBranch(cwd);
     broadcast({ type: "git-change" });
     res.json({ ok: true, branch: current, output: output.trim() });

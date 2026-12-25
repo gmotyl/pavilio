@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import request from "supertest";
 import { execSync } from "child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { configMock, makeApp } from "../../test-kit";
@@ -56,6 +56,14 @@ describe("git writes never reach a shell", () => {
     expect(sh("diff --cached --name-only").trim()).toBe("-A");
   });
 
+  it("stages only the named file when its name carries glob characters", async () => {
+    writeFileSync(join(repoDir, "b[1].ts"), "x\n");
+    writeFileSync(join(repoDir, "b1.ts"), "x\n");
+    const res = await request(app()).post("/api/git/stage").send({ files: ["b[1].ts"], repo: repoDir });
+    expect(res.status).toBe(200);
+    expect(sh("diff --cached --name-only").trim()).toBe("b[1].ts");
+  });
+
   it("commits a message with backticks and $() verbatim", async () => {
     writeFileSync(join(repoDir, "a.txt"), "b\n");
     sh("add a.txt");
@@ -95,5 +103,67 @@ describe("git writes never reach a shell", () => {
     const res = await request(app()).post("/api/git/checkout").send({ branch: "feat/x", repo: repoDir });
     expect(res.status).toBe(200);
     expect(res.body.branch).toBe("feat/x");
+  });
+});
+
+describe("git writes run the repository's hooks", () => {
+  function hook(name: string, body: string): void {
+    const path = join(repoDir, ".git", "hooks", name);
+    mkdirSync(join(repoDir, ".git", "hooks"), { recursive: true });
+    writeFileSync(path, `#!/bin/sh\n${body}\n`);
+    chmodSync(path, 0o755);
+  }
+
+  it("status answers while a push waits on its pre-push hook", { timeout: 30_000 }, async () => {
+    const origin = join(tmp, "origin.git");
+    execSync(`git init -q --bare "${origin}"`, { stdio: "pipe", env: gitSafeEnv() });
+    sh(`remote add origin "${origin}"`);
+    sh("config push.default current");
+    const waiting = join(tmp, "hook-waiting");
+    const release = join(tmp, "hook-release");
+    // Gives up after about 15 s, so a failed test leaves no process behind.
+    hook(
+      "pre-push",
+      `touch "${waiting}"
+i=0
+while [ ! -e "${release}" ]; do
+  i=$((i + 1))
+  [ "$i" -gt 150 ] && exit 1
+  sleep 0.1
+done`,
+    );
+
+    let pushAnswered = false;
+    const push = request(app())
+      .post("/api/git/push")
+      .send({ repo: repoDir })
+      .then((res) => {
+        pushAnswered = true;
+        return res;
+      });
+    try {
+      await vi.waitFor(() => expect(existsSync(waiting)).toBe(true), { timeout: 10_000 });
+      const status = await request(app()).get(`/api/git/status?repo=${encodeURIComponent(repoDir)}`);
+      expect(status.status).toBe(200);
+      expect(pushAnswered).toBe(false);
+    } finally {
+      writeFileSync(release, "");
+      await push;
+    }
+    const pushed = await push;
+    expect(pushed.status).toBe(200);
+    expect(pushed.body).toEqual({ ok: true });
+    expect(execSync("git rev-parse main", { cwd: origin, env: gitSafeEnv(), encoding: "utf-8" })).toBe(sh("rev-parse main"));
+  });
+
+  it("a pre-commit hook can use a glob pathspec", async () => {
+    const seen = join(tmp, "seen");
+    hook("pre-commit", `git diff --cached --name-only -- '*.ts' > "${seen}"`);
+    mkdirSync(join(repoDir, "src"));
+    writeFileSync(join(repoDir, "src", "a.ts"), "export {};\n");
+    sh("add src/a.ts");
+    const res = await request(app()).post("/api/git/commit").send({ message: "add a", repo: repoDir });
+    expect(res.status).toBe(200);
+    expect(readFileSync(seen, "utf-8").trim()).toBe("src/a.ts");
   });
 });
