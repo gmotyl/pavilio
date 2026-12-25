@@ -23,10 +23,10 @@ bash scripts/git-hooks/pre-push "$@" || exit 1
 # The slow project (process-driving suites, see panel/vitest.config.ts) runs only
 # when the push touches what those suites execute: shell scripts, the root
 # scripts/ launchers, the speech hooks, git sync, the shutdown flush, panel-ctl,
-# the server entries, this hook — or the test config itself.
+# the server entries, these hooks — or the test config itself.
 # server/__tests__/test-projects.contract.test.ts keeps this pattern in step with
 # the slow project's allowlist.
-SLOW='(\.sh$|^scripts/|^panel/scripts/|^panel/hooks/|^panel/\.husky/pre-push$|^panel/server/lib/(__tests__/)?(sync(Repo|Role)|trackedFiles|terminal-manager\.close\.integration)|^panel/server/lib/(hostname|machine-id-cli|sync-role-cli)\.ts$|^panel/server/(index|dev)\.ts$|^panel/server/lib/(__tests__/)?entryArgs|^panel/server/__tests__/entry-args|^panel/server/lib/(shutdown|preferences-store|__tests__/shutdown-preferences\.test)\.ts$|^panel/server/lib/push/(markIcon|__tests__/markIcon\.runtime\.test)\.ts$|^panel/server/lib/wiki/(cli|__tests__/cli-script\.test)\.ts$|panel-ctl|^panel/server/__tests__/(setup|update|pull|machine-id|consumer-push-guard|blocked-terms|pre-push-hook|pm|launcher)|^panel/vitest\.config\.ts$|^panel/test-setup\.node\.ts$)'
+SLOW='(\.sh$|^scripts/|^panel/scripts/|^panel/hooks/|^panel/\.husky/(pre-push|pre-commit|commit-msg)$|^panel/server/lib/(__tests__/)?(sync(Repo|Role)|trackedFiles|terminal-manager\.close\.integration)|^panel/server/lib/(hostname|machine-id-cli|sync-role-cli)\.ts$|^panel/server/(index|dev)\.ts$|^panel/server/lib/(__tests__/)?entryArgs|^panel/server/__tests__/entry-args|^panel/server/lib/(shutdown|preferences-store|__tests__/shutdown-preferences\.test)\.ts$|^panel/server/lib/push/(markIcon|__tests__/markIcon\.runtime\.test)\.ts$|^panel/server/lib/wiki/(cli|__tests__/cli-script\.test)\.ts$|panel-ctl|^panel/server/__tests__/(setup|update|pull|machine-id|consumer-push-guard|blocked-terms|commit-hooks|pre-push-hook|pm|launcher)|^panel/vitest\.config\.ts$|^panel/test-setup\.node\.ts$)'
 
 # The leak guard, per pushed ref (not just HEAD): blocked terms (the private
 # list in ~/.config/pavilio/blocked-terms; a no-op without one) over the ref
