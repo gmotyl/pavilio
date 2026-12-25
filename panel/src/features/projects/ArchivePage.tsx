@@ -230,7 +230,7 @@ export function ArchivePage() {
         style={{ color: "var(--text-muted)" }}
       >
         Archived projects live in projects/archived/ and are hidden from navigation. Data is preserved.{" "}
-        <Link to="/" style={{ color: "var(--text-secondary)" }}>
+        <Link to="/?tab=projects" style={{ color: "var(--text-secondary)" }}>
           Back to dashboard
         </Link>
       </p>

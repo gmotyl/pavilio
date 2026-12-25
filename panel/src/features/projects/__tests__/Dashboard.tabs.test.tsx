@@ -152,6 +152,17 @@ describe("Home tabs", () => {
     expect(tab("Tiles")).toHaveFocus();
   });
 
+  it.each(["altKey", "ctrlKey", "metaKey", "shiftKey"])("leaves an arrow with %s to the browser", (modifier) => {
+    mount();
+    tab("Tiles").focus();
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      // `fireEvent` returns false when the page prevented the default.
+      expect(fireEvent.keyDown(tab("Tiles"), { key, [modifier]: true })).toBe(true);
+    }
+    expect(at()).toBe("/");
+    expect(tab("Tiles")).toHaveFocus();
+  });
+
   it("starts the tabs past the corner menu button on a phone", () => {
     mount();
     const row = screen.getByRole("tablist").parentElement!;

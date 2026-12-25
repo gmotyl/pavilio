@@ -16,7 +16,7 @@ Also, in the Tailscale admin console:
 
 ## Pairing
 
-1. Click the **Mobile access** button in the Dashboard header on your Mac.
+1. On your Mac, open Home's **Projects** tab and click the **Mobile access** button beside the Projects heading.
 2. Click **Enable mobile access** — a QR appears.
 3. On the phone, install Tailscale (App Store / Play Store), sign in with the same account, allow the VPN profile.
 4. Scan the QR with your phone camera. The panel opens. You're paired.

@@ -24,6 +24,8 @@ export default function Dashboard() {
     if (tab.id !== selected) navigate(tab.to);
   };
   const onKeyDown = (e: KeyboardEvent) => {
+    // Alt+Left, for one, is the browser's Back.
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     // With two tabs both arrows lead to the other one.
