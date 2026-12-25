@@ -348,6 +348,21 @@ describe("ref-based git reads", () => {
     expect(res.body).toEqual([]);
   });
 
+  it("logs a commit's sha, short sha, message, author and date", async () => {
+    sh("commit -q --allow-empty --author='Ada Example <ada@example.com>' --date='2026-01-02T03:04:05+0000' -m 'second commit'");
+    const res = await get("log", { limit: "1" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      {
+        sha: sh("rev-parse HEAD").trim(),
+        shortSha: sh("rev-parse --short HEAD").trim(),
+        message: "second commit",
+        author: "Ada Example",
+        date: "2026-01-02 03:04:05 +0000",
+      },
+    ]);
+  });
+
   it("greps untracked files too, never ignored ones", async () => {
     writeFileSync(join(repoDir, "ignored.log"), "untracked\n");
     const res = await get("grep", { q: "untracked" });
@@ -582,6 +597,52 @@ describe("ref-based git reads: path and status edge cases", () => {
     const first = await get("diff", { sha: "HEAD", file: "n.txt" });
     expect(first.status).toBe(200);
     expect(first.body.diff).toContain("+new");
+  });
+});
+
+describe("working-tree diff", () => {
+  it("working-tree diff takes glob characters in a name literally", async () => {
+    writeFileSync(join(repoDir, "a[1].ts"), "bracket\n");
+    writeFileSync(join(repoDir, "a1.ts"), "plain\n");
+    sh("add -A");
+    sh("commit -q -m names");
+    writeFileSync(join(repoDir, "a[1].ts"), "bracket edited\n");
+    writeFileSync(join(repoDir, "a1.ts"), "plain edited\n");
+    const res = await get("diff", { file: "a[1].ts" });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain("+bracket edited");
+    expect(res.body.diff).not.toContain("a1.ts");
+  });
+
+  it("working-tree diff of a staged new file answers its added lines", async () => {
+    writeFileSync(join(repoDir, "new.txt"), "first\nsecond\n");
+    sh("add new.txt");
+    const res = await get("diff", { file: "new.txt" });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain("+first\n+second\n");
+  });
+
+  it("working-tree diff of a dangling untracked symlink answers git's diff", async () => {
+    symlinkSync("no-such-target", join(repoDir, "dangling"));
+    const res = await get("diff", { file: "dangling" });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain("new file mode 120000");
+    expect(res.body.diff).toContain("+no-such-target");
+  });
+
+  it.each([
+    ["a modified file", "keep.txt", "+kept"],
+    ["a staged new file", "new.txt", "+staged"],
+    ["a dangling untracked symlink", "dangling", "+no-such-target"],
+  ])("working-tree diff of %s ignores an external diff driver", async (_what, file, added) => {
+    writeFileSync(join(repoDir, "new.txt"), "staged\n");
+    sh("add new.txt");
+    symlinkSync("no-such-target", join(repoDir, "dangling"));
+    sh("config diff.external 'echo external driver'");
+    const res = await get("diff", { file });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain(added);
+    expect(res.body.diff).not.toContain("external driver");
   });
 });
 

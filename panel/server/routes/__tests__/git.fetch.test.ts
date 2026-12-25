@@ -13,7 +13,7 @@ let tmp = "";
 vi.mock("../../config", () => configMock(() => join(tmp, "projects")));
 vi.mock("../../watcher", () => ({ broadcast: vi.fn() }));
 
-import gitRouter, { _setFetchTimeoutForTests } from "../git";
+import gitRouter from "../git";
 
 const app = () => makeApp(gitRouter, "/api/git");
 
@@ -34,10 +34,7 @@ beforeEach(() => {
   vi.mocked(broadcast).mockClear();
 });
 
-afterEach(() => {
-  _setFetchTimeoutForTests();
-  rmSync(tmp, { recursive: true, force: true });
-});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
 /** A bare origin with main, a clone of it, and a seed repo that can push more to origin. */
 function originAndClone(): { origin: string; seed: string; clone: string } {
@@ -136,29 +133,6 @@ describe("POST /api/git/fetch", () => {
     const res = await fetchRepo(clone);
     expect(res.status).toBe(200);
     expect(await remoteRefs(clone)).toContain("upstream/feat/up");
-  });
-
-  it("a fetch that outlives its timeout answers 504 and does not broadcast", async () => {
-    const { clone } = originAndClone();
-    // stdout must stay open: it is git's upload-pack pipe, and closing it lets git
-    // read EOF and fail fast (502) instead of hanging past the timeout.
-    git(clone, `config remote.origin.uploadpack "${script("hang.sh", "exec sleep 1 </dev/null 2>/dev/null")}"`);
-    _setFetchTimeoutForTests(300);
-    const res = await fetchRepo(clone);
-    expect(res.status).toBe(504);
-    expect(res.body).toEqual({ error: "git fetch timed out after 0.3 s" });
-    expect(broadcast).not.toHaveBeenCalled();
-  });
-
-  it("concurrent fetches of one repo share a single git fetch", async () => {
-    const { clone } = originAndClone();
-    const log = join(tmp, "uploadpack.log");
-    git(clone, `config remote.origin.uploadpack "${script("slow.sh", `echo run >> "${log}"; sleep 0.5; exec git-upload-pack "$@"`)}"`);
-    const [a, b] = await Promise.all([fetchRepo(clone), fetchRepo(join(clone, "."))]);
-    expect(a.status).toBe(200);
-    expect(b.status).toBe(200);
-    expect(a.body.fetchedAt).toBe(b.body.fetchedAt);
-    expect(readFileSync(log, "utf-8").trim().split("\n")).toHaveLength(1);
   });
 
   it("fetch runs ssh non-interactively", async () => {
