@@ -134,23 +134,14 @@ function sendGitError(res: Response, e: any, status = 500): void {
   res.status(status).json({ error: e?.message ?? String(e) });
 }
 
-function gitDiffOutput(cmd: string, repoPath?: string): string {
-  try {
-    return git(cmd, repoPath);
-  } catch (e: any) {
-    if (e instanceof RepoMissingError) throw e;
-    const stdout = e.stdout?.toString?.() ?? "";
-    if (stdout) return stdout;
-    throw e;
-  }
-}
-
-function getWorkingTreeDiff(file: string, repo?: string): string {
-  const quotedFile = quoteShellArg(file);
-  const diff = git(`diff -- ${quotedFile}`, repo);
+async function getWorkingTreeDiff(file: string, repo?: string): Promise<string> {
+  const cwd = getRepoRoot(repo);
+  assertRepoDirectory(cwd);
+  const diff = (await runGit(["diff", "--", file], { cwd })).toString("utf-8");
   if (diff.trim()) return diff;
 
-  const status = git(`status --porcelain -- ${quotedFile}`, repo)
+  const status = (await runGit(["status", "--porcelain", "--", file], { cwd }))
+    .toString("utf-8")
     .split("\n")
     .find(Boolean)
     ?.slice(0, 2)
@@ -163,21 +154,30 @@ function getWorkingTreeDiff(file: string, repo?: string): string {
     // gracefully for binary content. If the read fails, fall back to
     // git diff --no-index so the user at least gets git's "Binary files
     // differ" message rather than a 500.
+    let content: string;
     try {
-      const abs = join(getRepoRoot(repo), file);
-      const content = readFileSync(abs, "utf-8");
-      return synthesizeAddDiff(file, content);
-    } catch (e) {
-      if (e instanceof RepoMissingError) throw e;
-      return gitDiffOutput(`diff --no-index -- /dev/null ${quotedFile}`, repo);
+      content = await readFile(join(cwd, file), "utf-8");
+    } catch {
+      return noIndexAddDiff(file, cwd);
     }
+    return synthesizeAddDiff(file, content);
   }
 
   if (status?.includes("A")) {
-    return git(`diff --cached -- ${quotedFile}`, repo);
+    return (await runGit(["diff", "--cached", "--", file], { cwd })).toString("utf-8");
   }
 
   return diff;
+}
+
+/** git's own diff of an untracked file. `--no-index` exits 1 when the files differ, with the diff on stdout. */
+async function noIndexAddDiff(file: string, cwd: string): Promise<string> {
+  try {
+    return (await runGit(["diff", "--no-index", "--", "/dev/null", file], { cwd })).toString("utf-8");
+  } catch (e: any) {
+    if (gitAnsweredNo(e) && e.stdout?.length) return e.stdout.toString("utf-8");
+    throw e;
+  }
 }
 
 export function synthesizeAddDiff(file: string, content: string): string {
@@ -618,7 +618,7 @@ router.get("/diff", async (req, res: Res<DiffResponse>) => {
       if (against !== "HEAD") throw new GitInputError("against must be HEAD");
       return res.json(await diffAgainstHead(file, repo));
     }
-    if (sha === undefined) return res.json({ diff: getWorkingTreeDiff(file, repo) });
+    if (sha === undefined) return res.json({ diff: await getWorkingTreeDiff(file, repo) });
     const root = await repoToplevel(repo);
     const commit = await resolveCommit(sha, root);
     // Rename-aware, like /diff-ref: a renamed file is not shown as wholly added.
@@ -630,28 +630,31 @@ router.get("/diff", async (req, res: Res<DiffResponse>) => {
 
 // Commit log
 /** A git repository whose HEAD names no commit yet (before the first commit). */
-function unbornHead(repo?: string): boolean {
-  const ok = (cmd: string) => {
+async function unbornHead(cwd: string): Promise<boolean> {
+  const ok = async (args: string[]) => {
     try {
-      git(cmd, repo);
+      await runGit(args, { cwd });
       return true;
-    } catch {
+    } catch (e) {
+      // A timeout or a failed spawn is no answer about HEAD.
+      if (!gitExitedNonZero(e)) throw e;
       return false;
     }
   };
-  return ok("rev-parse --git-dir") && !ok("rev-parse --verify -q HEAD");
+  return (await ok(["rev-parse", "--git-dir"])) && !(await ok(["rev-parse", "--verify", "-q", "HEAD"]));
 }
 
-router.get("/log", (req, res: Res<LogResponse>) => {
+router.get("/log", async (req, res: Res<LogResponse>) => {
   try {
-    const repo = req.query.repo as string | undefined;
+    const cwd = getRepoRoot(req.query.repo as string | undefined);
+    assertRepoDirectory(cwd);
     const limit = parseInt(req.query.limit as string) || 30;
     let raw: string;
     try {
-      raw = git(`log --format="%H%x1f%h%x1f%s%x1f%an%x1f%ai" -n ${limit}`, repo);
+      raw = (await runGit(["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ai", "-n", String(limit)], { cwd })).toString("utf-8");
     } catch (e) {
       // Before the first commit HEAD is unborn: that's an empty history, not a failure.
-      if (e instanceof RepoMissingError || !unbornHead(repo)) throw e;
+      if (!gitExitedNonZero(e) || !(await unbornHead(cwd))) throw e;
       raw = "";
     }
     const commits = raw
@@ -1057,10 +1060,11 @@ router.post("/checkout", async (req, res: Res<CheckoutResponse>) => {
 });
 
 // List worktrees
-router.get("/worktrees", (req, res: Res<WorktreesResponse>) => {
+router.get("/worktrees", async (req, res: Res<WorktreesResponse>) => {
   try {
-    const repo = req.query.repo as string | undefined;
-    const raw = git("worktree list --porcelain", repo);
+    const cwd = getRepoRoot(req.query.repo as string | undefined);
+    assertRepoDirectory(cwd);
+    const raw = (await runGit(["worktree", "list", "--porcelain"], { cwd })).toString("utf-8");
     // Parse porcelain output into [{path, head, branch}]
     const worktrees: Worktree[] = [];
     let current: Partial<Worktree> = {};
@@ -1112,14 +1116,14 @@ async function listLocalAndRemote(cwd: string): Promise<{ local: string[]; remot
 // List branches
 router.get("/branches", async (req, res: Res<BranchesResponse>) => {
   try {
-    const repo = req.query.repo as string | undefined;
-    const raw = git("branch -a --format='%(refname:short)'", repo);
+    const cwd = getRepoRoot(req.query.repo as string | undefined);
+    assertRepoDirectory(cwd);
+    const raw = (await runGit(["branch", "-a", "--format=%(refname:short)"], { cwd })).toString("utf-8");
     const branches = raw
       .trim()
       .split("\n")
       .filter(Boolean)
       .map((b) => b.trim());
-    const cwd = getRepoRoot(repo);
     const current = await currentBranch(cwd);
     const { local, remote } = await listLocalAndRemote(cwd);
     res.json({ current, branches, local, remote });
@@ -1129,10 +1133,11 @@ router.get("/branches", async (req, res: Res<BranchesResponse>) => {
 });
 
 // Suggest commit message based on changed files
-router.get("/suggest-message", (req, res: Res<SuggestMessageResponse>) => {
+router.get("/suggest-message", async (req, res: Res<SuggestMessageResponse>) => {
   try {
-    const repo = req.query.repo as string | undefined;
-    const status = git("status --porcelain -uall", repo);
+    const cwd = getRepoRoot(req.query.repo as string | undefined);
+    assertRepoDirectory(cwd);
+    const status = (await runGit(["status", "--porcelain", "-uall"], { cwd })).toString("utf-8");
     const files = status
       .split("\n")
       .filter(Boolean)

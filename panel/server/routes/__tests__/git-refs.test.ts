@@ -585,6 +585,29 @@ describe("ref-based git reads: path and status edge cases", () => {
   });
 });
 
+describe("working-tree diff", () => {
+  it("working-tree diff takes glob characters in a name literally", async () => {
+    writeFileSync(join(repoDir, "a[1].ts"), "bracket\n");
+    writeFileSync(join(repoDir, "a1.ts"), "plain\n");
+    sh("add -A");
+    sh("commit -q -m names");
+    writeFileSync(join(repoDir, "a[1].ts"), "bracket edited\n");
+    writeFileSync(join(repoDir, "a1.ts"), "plain edited\n");
+    const res = await get("diff", { file: "a[1].ts" });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain("+bracket edited");
+    expect(res.body.diff).not.toContain("a1.ts");
+  });
+
+  it("working-tree diff of a dangling untracked symlink answers git's diff", async () => {
+    symlinkSync("no-such-target", join(repoDir, "dangling"));
+    const res = await get("diff", { file: "dangling" });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain("new file mode 120000");
+    expect(res.body.diff).toContain("+no-such-target");
+  });
+});
+
 describe("GET /branches", () => {
   /** Local main + feat/a; bare origin with main, feat/b and origin/HEAD -> origin/main. */
   function withOrigin() {
