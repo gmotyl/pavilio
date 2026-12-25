@@ -149,11 +149,6 @@
       "count": 11
     }
   },
-  "src/features/projects/Dashboard.tsx": {
-    "no-restricted-syntax": {
-      "count": 8
-    }
-  },
   "src/features/projects/FileListSidebar.tsx": {
     "no-restricted-syntax": {
       "count": 10
@@ -172,6 +167,11 @@
   "src/features/projects/GroupChips.tsx": {
     "no-restricted-syntax": {
       "count": 1
+    }
+  },
+  "src/features/projects/HomeProjects.tsx": {
+    "no-restricted-syntax": {
+      "count": 8
     }
   },
   "src/features/projects/MockupFrame.tsx": {

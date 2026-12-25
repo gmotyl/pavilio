@@ -39,7 +39,7 @@ import {
 
 function mount() {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/?tab=projects"]}>
       <Dashboard />
     </MemoryRouter>,
   );

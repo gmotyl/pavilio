@@ -50,7 +50,7 @@ import { __resetPreferenceStoreForTests, readPreference, writePreference } from 
 
 function mount() {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/?tab=projects"]}>
       <Dashboard />
     </MemoryRouter>,
   );

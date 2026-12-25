@@ -35,7 +35,7 @@ function Landed() {
 
 function renderDashboard() {
   render(
-    <MemoryRouter initialEntries={["/"]}>
+    <MemoryRouter initialEntries={["/?tab=projects"]}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="*" element={<Landed />} />

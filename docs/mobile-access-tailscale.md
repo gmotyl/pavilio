@@ -216,7 +216,7 @@ Sign in with the **same Tailscale account** as the host. Allow the VPN profile w
 
 ## Pairing from the panel
 
-1. In the panel, click the **Mobile access** toggle in the left sidebar (bottom), or open the Dashboard and click the **Mobile access** button in the header.
+1. In the panel, click the **Mobile access** toggle in the left sidebar (bottom), or open Home's **Projects** tab and click the **Mobile access** button beside the Projects heading.
 2. The modal opens. Flip the toggle switch to on.
 3. The panel runs `tailscale serve --bg --https=443 http://127.0.0.1:<panel-port>` and generates a 256-bit pairing token if there is none yet.
 4. A QR code appears containing `https://<your-host>.<tailnet>.ts.net/#mt=<token>`.

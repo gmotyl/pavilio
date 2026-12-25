@@ -128,7 +128,10 @@ export function Layout({ children }: LayoutProps) {
    * terminal included; the hook skips it below `md`, where focus never applies.
    */
   const focus = useFocusLayout();
-  const hideBreadcrumbs = focus.active && isFocusablePath(location.pathname);
+  // On a phone's Home the bar would hold only the link to Home, under the hamburger; the page's tabs
+  // take that row instead.
+  const hideBreadcrumbs =
+    (focus.active && isFocusablePath(location.pathname)) || (isMobile && location.pathname === "/");
   usePanelShortcut("KeyF", focus.toggle);
 
   /**
