@@ -1,6 +1,4 @@
-import type { ProjectKind } from "../../../shared/projects/kind";
 import { terminalLabel } from "../../../src/features/notifications/notificationText";
-import { mergeSidebarOrder, type SidebarOrder } from "../../../src/features/shell/sidebarOrder";
 import type { SettledSession } from "../settledActivity";
 
 /** PhoneBox refuses a body over 64 KB. The smaller reading of that, and in bytes. */
@@ -91,29 +89,4 @@ export function buildFeed(input: {
     else tooFew = middle;
   }
   return without(enough);
-}
-
-export interface OrderedProject {
-  name: string;
-  group: string | null;
-  kind: ProjectKind;
-}
-
-/**
- * Project names as the sidebar lists them: the Projects tree in its saved order, a group's wiki
- * first in its group, then the Research section. That section sorts by last activity; here it is
- * alphabetical, so that a tile keeps its place.
- */
-export function orderProjects(projects: OrderedProject[], saved: SidebarOrder): string[] {
-  const inTree = (p: OrderedProject) => p.kind === "project" || (p.kind === "knowledge" && !!p.group);
-  const wikis = new Set(projects.filter((p) => p.kind === "knowledge").map((p) => p.name));
-  const wikisFirst = (names: string[]) => [
-    ...names.filter((name) => wikis.has(name)),
-    ...names.filter((name) => !wikis.has(name)),
-  ];
-  const tree = mergeSidebarOrder(saved, projects.filter(inTree)).flatMap((node) =>
-    node.kind === "group" ? wikisFirst(node.members) : [node.name],
-  );
-  const research = projects.filter((p) => !inTree(p)).map((p) => p.name);
-  return [...tree, ...wikisFirst(research.sort((a, b) => a.localeCompare(b)))];
 }

@@ -542,6 +542,19 @@ input[type="checkbox"] {
   }
 }
 
+/* The dots of a project tile on Home: a ring that swells, wider when a session waits. */
+@keyframes tile-dot-attention {
+  50% {
+    box-shadow: 0 0 0 5px rgba(74, 222, 128, 0.22);
+  }
+}
+
+@keyframes tile-dot-busy {
+  50% {
+    box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2);
+  }
+}
+
 .terminal-led {
   display: inline-block;
   width: 6px;

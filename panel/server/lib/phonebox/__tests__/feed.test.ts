@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SettledSession } from "../../settledActivity";
-import { buildFeed, type FeedSession, MAX_FEED_BYTES, orderProjects } from "../feed";
+import { buildFeed, type FeedSession, MAX_FEED_BYTES } from "../feed";
 
 const CREATED = "2026-01-02T03:04:05.000Z";
 const session = (id: string, project: string, more: Partial<FeedSession> = {}): FeedSession => ({
@@ -110,38 +110,5 @@ describe("PhoneBox feed", () => {
       sentAt: 1,
       projects: [],
     });
-  });
-});
-
-describe("project order", () => {
-  const project = (name: string, group: string | null = null, kind: "project" | "research" | "knowledge" = "project") => ({
-    name,
-    group,
-    kind,
-  });
-
-  it("follows the saved sidebar order, then the alphabet", () => {
-    const saved = { top: ["p:zeta", "g:tools", "p:closed"], groups: { tools: ["wrench", "hammer"] } };
-    expect(
-      orderProjects(
-        [project("alpha"), project("hammer", "tools"), project("anvil", "tools"), project("wrench", "tools"), project("zeta")],
-        saved,
-      ),
-    ).toEqual(["zeta", "wrench", "hammer", "anvil", "alpha"]);
-  });
-
-  it("puts a group's wiki first in it, and the Research section last", () => {
-    expect(
-      orderProjects(
-        [
-          project("a-study", "tools", "research"),
-          project("a-wiki", null, "knowledge"),
-          project("hammer", "tools"),
-          project("tools-wiki", "tools", "knowledge"),
-          project("zeta"),
-        ],
-        { top: [], groups: {} },
-      ),
-    ).toEqual(["tools-wiki", "hammer", "zeta", "a-wiki", "a-study"]);
   });
 });
