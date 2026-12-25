@@ -73,6 +73,17 @@ describe("runGit", () => {
 });
 
 describe("git environments", () => {
+  it.each(["GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"])(
+    "a read works with %s inherited, and hooks still get it",
+    async (name) => {
+      vi.stubEnv(name, "1");
+      writeFileSync(join(repo, "a.txt"), "one\n");
+      const out = await runGit(["ls-files", "-o", "--", "a.txt"], { cwd: repo });
+      expect(out.toString("utf-8")).toBe("a.txt\n");
+      expect(hookEnv()[name]).toBe("1");
+    },
+  );
+
   it("hookEnv adds no pathspec or lock settings", () => {
     vi.stubEnv("GIT_LITERAL_PATHSPECS", undefined);
     vi.stubEnv("GIT_OPTIONAL_LOCKS", undefined);

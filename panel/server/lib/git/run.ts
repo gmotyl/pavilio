@@ -37,8 +37,13 @@ export async function runGit(
 
 /** For commands that take paths from the caller, and for every read. */
 export function readEnv(): NodeJS.ProcessEnv {
+  const env = gitSafeEnv();
+  // git refuses glob or icase next to literal, so an inherited one would fail every read; noglob is moot.
+  delete env.GIT_GLOB_PATHSPECS;
+  delete env.GIT_NOGLOB_PATHSPECS;
+  delete env.GIT_ICASE_PATHSPECS;
   return {
-    ...gitSafeEnv(),
+    ...env,
     // Query paths are file names, never globs or `:(exclude)` magic.
     GIT_LITERAL_PATHSPECS: "1",
     // Reads must not take index.lock (status would refresh the index).
