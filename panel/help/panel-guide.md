@@ -32,7 +32,7 @@ The `Alt+Shift` shortcuts work even while a terminal has focus — the terminal 
 ### Dashboard
 Home (`/`) has two tabs, on a phone and on a desktop, and always opens on **Tiles**.
 
-**Tiles** shows one tile per project with an open terminal, in the order of the sidebar; a tile never moves when a state changes. Each tile has one dot per open terminal, minimised ones included — green and pulsing: waits for you, red and pulsing: working, hollow: idle — and a line that names the terminal that has waited longest and for how long, with "+N" for the others that wait, or reads "N working" or "idle". Tap a tile to open the project's terminals on the terminal it names, which also clears its attention; when none waits, on the last one you used.
+**Tiles** shows one tile per project with an open terminal, in the order of the sidebar; a tile never moves when a state changes. Each tile has one dot per open terminal, minimised ones included — green and pulsing: waits for you, red and pulsing: working, hollow: idle; dots that do not fit in a crowded tile are hidden — and a line that names the terminal that has waited longest and for how long, with "+N" for the others that wait, or reads "N working" or "idle". Tap a tile to open the project's terminals on the terminal it names, which also clears its attention; when none waits, on the last one you used.
 
 **Projects** (`/?tab=projects`) shows the Actions and lists all discovered projects. A project is discovered when its folder contains a `PROJECT.md` file. Each card shows the project name, badges for the sections it has (notes, progress, plans, index), and the date of its latest progress entry.
 
