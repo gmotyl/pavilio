@@ -21,10 +21,10 @@ interface Options {
   edgePx?: number;
 }
 
-/** The steepest drag still horizontal; the same as `useEdgeSwipe`, so the gestures agree. */
-const MAX_SLOPE = 0.7;
-/** Travel before a drag is judged horizontal (locked) or vertical. */
-const LOCK_PX = 10;
+/** The furthest a drag may stray off its axis; the same as `useEdgeSwipe`, so the gestures agree. */
+export const MAX_SLOPE = 0.7;
+/** Travel before a drag's axis is judged. */
+export const LOCK_PX = 10;
 
 function sameElements(a: readonly HTMLElement[], b: readonly HTMLElement[]): boolean {
   return a.length === b.length && a.every((el, i) => el === b[i]);
