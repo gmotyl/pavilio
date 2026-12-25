@@ -58,6 +58,7 @@ export default function Dashboard() {
             return (
               <button
                 key={tab.id}
+                data-testid={`home-tab-${tab.id}`}
                 ref={(el) => {
                   buttons.current[tab.id] = el;
                 }}
