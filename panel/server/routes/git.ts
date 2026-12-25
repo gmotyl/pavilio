@@ -711,15 +711,38 @@ router.post("/commit", async (req, res: Res<CommitResponse>) => {
  */
 const pushes = createKeyedSerial();
 
+/**
+ * The branch HEAD is on, unborn ones included; "" when detached or unreadable. Never
+ * rejects: whatever is wrong with the repo, push itself reports it.
+ */
+async function headBranch(cwd: string): Promise<string> {
+  try {
+    const ref = (await runGit(["symbolic-ref", "-q", "HEAD"], { cwd })).toString("utf-8").trim();
+    return ref.replace(/^refs\/heads\//, "");
+  } catch {
+    return "";
+  }
+}
+
 // Push
 router.post("/push", async (req, res: Res<PushResponse>) => {
   try {
     const body = parseBody(PushRequest, req, res);
     if (body === null) return;
-    const cwd = getRepoRoot(body?.repo);
-    assertRepoDirectory(cwd);
-    // The real path, so a symlink to the repo waits in the same line.
-    await pushes.run(realpathSync(cwd), () => runGit(["push"], { cwd, env: hookEnv(), timeout: NO_TIMEOUT }));
+    const dir = getRepoRoot(body?.repo);
+    assertRepoDirectory(dir);
+    // The real path, so a symlink to the repo waits in the same line and may be repointed meanwhile.
+    const cwd = realpathSync(dir);
+    const requested = headBranch(cwd);
+    await pushes.run(cwd, async () => {
+      // A bare push sends the current branch, which a checkout may have changed during the wait.
+      const [from, to] = [await requested, await headBranch(cwd)];
+      if (from !== to) {
+        const name = (branch: string) => branch || "no branch";
+        throw new GitInputError(`not pushed: the checkout moved from ${name(from)} to ${name(to)} while this push waited`, 409);
+      }
+      await runGit(["push"], { cwd, env: hookEnv(), timeout: NO_TIMEOUT });
+    });
     broadcast({ type: "git-change" });
     res.json({ ok: true });
   } catch (e: any) {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as childProcess from "child_process";
 import express from "express";
-import { mkdirSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import request from "supertest";
 import { configMock, makeApp, withProjectsDir } from "../../test-kit";
@@ -162,6 +162,41 @@ describe("overlapping pushes", () => {
     held.finish(Buffer.alloc(0));
     expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
     expect(callsOf("push")).toHaveLength(2);
+  });
+
+  it("a queued push answers 409 when the branch was switched while it waited", async () => {
+    // Read when each request arrives and again when its turn comes.
+    for (const branch of ["feat/a", "feat/a", "feat/a", "feat/b"]) queueResult("symbolic-ref", Buffer.from(`refs/heads/${branch}\n`));
+    const held = holdResult("push");
+    const { send, arrivals } = countedApp();
+    const first = send("push", repo);
+    await arrivals(1);
+    const second = send("push", repo);
+    await arrivals(2);
+    held.finish(Buffer.alloc(0));
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.status, a.body]).toEqual([200, { ok: true }]);
+    expect([b.status, b.body]).toEqual([409, { error: "not pushed: the checkout moved from feat/a to feat/b while this push waited" }]);
+    expect(callsOf("push")).toHaveLength(1);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queued push stays in its checkout when the symlink to it is repointed", async () => {
+    const other = join(projects.root(), "other");
+    mkdirSync(other);
+    const link = join(projects.root(), "link");
+    symlinkSync(repo, link);
+    const held = holdResult("push");
+    const { send, arrivals } = countedApp();
+    const first = send("push", repo);
+    await arrivals(1);
+    const second = send("push", link);
+    await arrivals(2);
+    rmSync(link);
+    symlinkSync(other, link);
+    held.finish(Buffer.alloc(0));
+    expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
+    expect(callsOf("push").map((c) => c.cwd)).toEqual([realpathSync(repo), realpathSync(repo)]);
   });
 
   it("a push of another repo does not wait", async () => {

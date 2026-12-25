@@ -169,3 +169,30 @@ done`,
     expect(readFileSync(seen, "utf-8").trim()).toBe("src/a.ts");
   });
 });
+
+describe("a push git refuses answers git's own error", () => {
+  const push = (repo: string) => request(app()).post("/api/git/push").send({ repo });
+
+  it("outside a git repository", async () => {
+    const plain = join(tmp, "plain");
+    mkdirSync(plain);
+    const res = await push(plain);
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^Command failed: git push\nfatal: not a git repository/);
+  });
+
+  it("with a detached HEAD", async () => {
+    sh("checkout -q --detach");
+    const res = await push(repoDir);
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^Command failed: git push\nfatal: /);
+  });
+
+  it("before the first commit", async () => {
+    const fresh = join(tmp, "fresh");
+    execSync(`git init -q "${fresh}"`, { stdio: "pipe", env: gitSafeEnv() });
+    const res = await push(fresh);
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^Command failed: git push\nfatal: /);
+  });
+});
