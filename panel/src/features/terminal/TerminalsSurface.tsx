@@ -113,8 +113,8 @@ export interface TerminalsSurfaceProps {
   railInSwipeOrder?: boolean;
 
   /**
-   * Mobile session swipe on the visible cell: the global swipe-order inputs
-   * and whether this is /terminals (`follow`). Absent, no swipe is attached.
+   * Mobile session swipe on the visible cell: the sessions it steps through
+   * and in which order. Absent, no swipe is attached.
    */
   swipe?: SessionSwipeInputs;
 }
@@ -264,12 +264,11 @@ export function TerminalsSurface({
   });
 
   // Mobile: a horizontal swipe on the visible cell switches to the next
-  // session in swipe order (see `useSessionSwipe`).
+  // session in its order (see `useSessionSwipe`).
   const sessionSwipe = useSessionSwipe({
     swipe,
     visibleId,
     onFocusHere: onFocus,
-    onNavTo,
   });
 
   // Alt+Shift+W: kill confirmation for this surface's focused session.
@@ -380,11 +379,7 @@ export function TerminalsSurface({
           </div>
           <div
             data-testid="terminals-area"
-            className={`flex-1 min-w-0 p-0 md:p-1${
-              sessionSwipe.slideDir
-                ? ` terminal-slide-out terminal-slide-out-${sessionSwipe.slideDir}`
-                : ""
-            }`}
+            className="flex-1 min-w-0 p-0 md:p-1"
           >
             <SwipeTargetsContext.Provider value={sessionSwipe.register}>
               <TerminalLayoutGrid

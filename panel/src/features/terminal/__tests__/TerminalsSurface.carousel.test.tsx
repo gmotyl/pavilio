@@ -22,7 +22,7 @@ import { TerminalsSurface } from "../TerminalsSurface";
 import type { SessionSwipeInputs } from "../useSessionSwipe";
 import { useSwipeTargetRef } from "../swipeTargets";
 import type { TerminalHandle } from "../TerminalView";
-import { readTerminalFocus, type SessionMeta } from "../useTerminalSessions";
+import type { SessionMeta } from "../useTerminalSessions";
 import {
   forgetAnswerPane,
   getAnswerPaneState,
@@ -99,13 +99,13 @@ const C = session("c", "gamma");
 
 const onFocus = vi.fn();
 
-function Harness() {
+function Harness({ order = "priority" }: { order?: SessionSwipeInputs["order"] }) {
   const handles = useRef(
     new Map<string, TerminalHandle>(
       [A, B, C].map((s) => [s.id, { focus: () => {}, send: () => true } as unknown as TerminalHandle]),
     ),
   );
-  const swipe: SessionSwipeInputs = { follow: true, sessions: [A, B, C], minimisedIds: [] };
+  const swipe: SessionSwipeInputs = { order, sessions: [A, B, C], minimisedIds: [] };
   return (
     <TerminalsSurface
       currentProject="alpha"
@@ -273,9 +273,8 @@ describe("TerminalsSurface answer carousel", () => {
     expect(screen.queryByTestId("pane-b")).toBeNull();
     expect(a.style.transform).toBe("");
     expect(a.classList).not.toContain("answer-carousel-return");
-    // Focus and route are unchanged.
+    // Focus is unchanged.
     expect(onFocus).not.toHaveBeenCalled();
-    expect(readTerminalFocus("__all__")).toBeNull();
 
     // A neighbour that was already open stays open.
     act(() => setAnswerPaneOpen("b", true));
@@ -299,10 +298,29 @@ describe("TerminalsSurface answer carousel", () => {
     end(area, 100);
 
     expect(onFocus).toHaveBeenLastCalledWith("b");
-    expect(readTerminalFocus("__all__")).toBe("b");
     expect(getAnswerPaneState("b").open).toBe(true);
     expect(transformed()).toEqual([]);
     expect(screen.getByTestId("pane-b").style.visibility).toBe("");
+  });
+
+  it("the answer carousel follows the finger on a project tab", () => {
+    const r = render(<Harness order="session" />);
+    const area = screen.getByTestId("area-a");
+    start(area, 350);
+    move(area, 300);
+    expect(screen.getByTestId("pane-a").style.transform).toBe("translateX(-50px)");
+    expect(screen.getByTestId("pane-b").style.transform).toBe("translateX(calc(100% + -50px))");
+    move(area, 100);
+    end(area, 100);
+    expect(onFocus).toHaveBeenLastCalledWith("b");
+    expect(transformed()).toEqual([]);
+    r.unmount();
+
+    setReducedMotion(true);
+    render(<Harness order="session" />);
+    start(screen.getByTestId("area-a"), 350);
+    move(screen.getByTestId("area-a"), 300);
+    expect(transformed()).toEqual([]);
   });
 
   it("reduced motion applies no drag transform", () => {

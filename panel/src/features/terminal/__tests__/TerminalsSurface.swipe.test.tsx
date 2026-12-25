@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 
 // The activity channel dials a WebSocket at import time; a socket that never
@@ -23,7 +23,8 @@ import { TerminalsSurface } from "../TerminalsSurface";
 import type { SessionSwipeInputs } from "../useSessionSwipe";
 import { useSwipeTargetRef } from "../swipeTargets";
 import type { TerminalHandle } from "../TerminalView";
-import { readTerminalFocus, type SessionMeta } from "../useTerminalSessions";
+import { readTerminalFocus, writeTerminalFocus, type SessionMeta } from "../useTerminalSessions";
+import type { ActivityState } from "../useTerminalActivityChannel";
 import { forgetAnswerPane, getAnswerPaneState, subscribeAnswerPane } from "../answerPaneState";
 import { INERT_SPEECH } from "./speech.harness";
 import { installMatchMedia } from "../../../test-utils";
@@ -31,6 +32,12 @@ import { MOBILE_QUERY } from "../../../lib/breakpoints";
 
 vi.mock("../../shell/useSidebarState", () => ({
   useSidebarState: (key: "leftSidebar" | "rightSidebar") => ({ expanded: sidebars[key] }),
+}));
+
+const activity = new Map<string, ActivityState>();
+vi.mock("../useTerminalActivityChannel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useTerminalActivityChannel")>()),
+  getActivityState: (id: string) => activity.get(id) ?? "idle",
 }));
 
 // Every commit step records itself here, so one test can assert their order.
@@ -94,18 +101,23 @@ const session = (id: string, project: string): SessionMeta =>
 const A = session("a", "alpha");
 const B = session("b", "beta");
 const C = session("c", "gamma");
+/** A project tab's own sessions, in session order. */
+const T1 = session("t1", "tailspin");
+const T2 = session("t2", "tailspin");
+const T3 = session("t3", "tailspin");
 
 const onFocus = vi.fn();
 const onNavTo = vi.fn();
 const handleFocus = vi.fn();
 
 function Harness({
-  sessions = [A, B, C],
   swipe,
+  focusedId = "a",
 }: {
-  sessions?: SessionMeta[];
   swipe: SessionSwipeInputs;
+  focusedId?: string;
 }) {
+  const { sessions, minimisedIds } = swipe;
   const handles = useRef(
     new Map<string, TerminalHandle>(
       sessions.map((s) => [s.id, { focus: handleFocus, send: () => true } as unknown as TerminalHandle]),
@@ -113,14 +125,15 @@ function Harness({
   );
   return (
     <TerminalsSurface
-      currentProject="alpha"
+      currentProject={sessions[0].project}
       repos={[]}
       sessions={sessions}
-      focusedId="a"
+      focusedId={focusedId}
       onFocus={onFocus}
       onDeleteSession={() => {}}
       onUpdateSession={() => {}}
-      allSessions={swipe.sessions}
+      allSessions={[A, B, C, T1, T2, T3]}
+      minimisedIds={[...minimisedIds]}
       maximized={false}
       onToggleMaximize={() => {}}
       drawerOpen={false}
@@ -135,20 +148,20 @@ function Harness({
 }
 
 const globalView = (over: Partial<SessionSwipeInputs> = {}): SessionSwipeInputs => ({
-  follow: true,
+  order: "priority",
   sessions: [A, B, C],
   minimisedIds: [],
   ...over,
 });
 const projectTab = (over: Partial<SessionSwipeInputs> = {}): SessionSwipeInputs => ({
-  follow: false,
-  sessions: [A, B, C],
+  order: "session",
+  sessions: [T1, T2, T3],
   minimisedIds: [],
   ...over,
 });
 
 let now = 0;
-/** A left swipe (to "next") on `el`, slow and long: commits in both modes. */
+/** A left swipe (to "next") on `el`, slow and long: past the distance threshold. */
 function swipeLeft(el: Element) {
   fireEvent.touchStart(el, { touches: [{ clientX: 350, clientY: 200 }] });
   fireEvent.touchMove(el, { touches: [{ clientX: 300, clientY: 202 }] });
@@ -187,14 +200,14 @@ describe("TerminalsSurface swipe", () => {
     reconnectOnActivate.mockReset();
     steps.length = 0;
     localStorage.clear();
-    for (const id of ["a", "b", "c"]) forgetAnswerPane(id);
+    activity.clear();
+    for (const id of ["a", "b", "c", "t1", "t2", "t3"]) forgetAnswerPane(id);
     now = 10_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     innerWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { value: 400, configurable: true });
   });
   afterEach(() => {
-    vi.useRealTimers();
     vi.restoreAllMocks();
     Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true });
   });
@@ -217,7 +230,6 @@ describe("TerminalsSurface swipe", () => {
     swipeLeft(screen.getByTestId("area-a"));
 
     expect(onFocus).toHaveBeenLastCalledWith("b");
-    expect(readTerminalFocus("__all__")).toBe("b");
     expect(onNavTo).not.toHaveBeenCalled(); // already on /terminals
     // The landing does not raise the keyboard (Task 3 keeps the xterm unfocused).
     expect(handleFocus).not.toHaveBeenCalled();
@@ -234,52 +246,81 @@ describe("TerminalsSurface swipe", () => {
     expect(onFocus).toHaveBeenLastCalledWith("c");
   });
 
-  it("a swipe on a project tab slides then navigates to /terminals", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    render(<Harness sessions={[A]} swipe={projectTab()} />);
-    const area = screen.getByTestId("terminals-area");
-
+  it("a swipe in the global view steps by priority", () => {
+    // By priority: a, c, b. In session order the next one would be b.
+    activity.set("a", "attention");
+    activity.set("c", "attention");
+    render(<Harness swipe={globalView()} />);
     swipeLeft(screen.getByTestId("body-a"));
-
-    // Focus is written first, then the area slides; navigation waits for it.
-    expect(readTerminalFocus("__all__")).toBe("b");
-    expect(area.className).toContain("terminal-slide-out");
-    expect(area.className).toContain("terminal-slide-out-next");
-    expect(onNavTo).not.toHaveBeenCalled();
-    expect(onFocus).not.toHaveBeenCalled(); // the project's own focus is untouched
-
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
-    expect(onNavTo).toHaveBeenCalledTimes(1);
-    expect(onNavTo).toHaveBeenLastCalledWith("/terminals");
-    expect(dismissAttentionOnArrival).toHaveBeenCalledWith("b");
-
-    // Under reduced motion there is no slide: navigation is immediate.
-    onNavTo.mockReset();
-    setReducedMotion(true);
-    swipeLeft(screen.getByTestId("body-a"));
-    expect(area.className).not.toContain("terminal-slide-out");
-    expect(onNavTo).toHaveBeenCalledWith("/terminals");
+    expect(onFocus).toHaveBeenLastCalledWith("c");
   });
 
-  it("a committed swipe reconnects the target in both modes", () => {
-    // /terminals mounts on the stored focus without its focus handler, so the
-    // project tab's swipe is the only activation the target gets.
+  it("a project tab swipe steps through its own sessions in session order", () => {
+    // Activity ranks nothing here, neither the project's own nor another's:
+    // by priority the order would be t2, t1, t3.
+    activity.set("t2", "attention");
+    activity.set("b", "attention");
+    const r = render(<Harness swipe={projectTab()} focusedId="t1" />);
+    swipeLeft(screen.getByTestId("body-t1"));
+    expect(onFocus).toHaveBeenLastCalledWith("t2");
+    expect(dismissAttentionOnArrival).toHaveBeenLastCalledWith("t2");
+
+    r.rerender(<Harness swipe={projectTab()} focusedId="t2" />);
+    swipeLeft(screen.getByTestId("body-t2"));
+    expect(onFocus).toHaveBeenLastCalledWith("t3");
+    expect(onFocus).toHaveBeenCalledTimes(2);
+  });
+
+  it("a project tab swipe does not navigate", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const r = render(<Harness sessions={[A]} swipe={projectTab()} />);
-    swipeLeft(screen.getByTestId("body-a"));
-    expect(reconnectOnActivate).toHaveBeenCalledWith("b");
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
+    render(<Harness swipe={projectTab()} focusedId="t1" />);
+    swipeLeft(screen.getByTestId("body-t1"));
+    vi.runAllTimers();
+    vi.useRealTimers();
+    expect(onFocus).toHaveBeenCalledWith("t2");
+    expect(onNavTo).not.toHaveBeenCalled();
+  });
+
+  it("a project tab swipe wraps and skips minimised sessions", () => {
+    const r = render(<Harness swipe={projectTab()} focusedId="t3" />);
+    swipeLeft(screen.getByTestId("body-t3"));
+    expect(onFocus).toHaveBeenLastCalledWith("t1");
+
+    r.rerender(<Harness swipe={projectTab({ minimisedIds: ["t2"] })} focusedId="t1" />);
+    swipeLeft(screen.getByTestId("body-t1"));
+    expect(onFocus).toHaveBeenLastCalledWith("t3");
+  });
+
+  it("a project with one shown session does not swipe", () => {
+    render(<Harness swipe={projectTab({ minimisedIds: ["t2", "t3"] })} focusedId="t1" />);
+    swipeLeft(screen.getByTestId("body-t1"));
+
+    expect(onNavTo).not.toHaveBeenCalled();
+    expect(onFocus).not.toHaveBeenCalled();
+    expect(dismissAttentionOnArrival).not.toHaveBeenCalled();
+  });
+
+  it("a project tab swipe leaves the global focus alone", () => {
+    writeTerminalFocus("__all__", "c");
+    steps.length = 0;
+    render(<Harness swipe={projectTab()} focusedId="t1" />);
+    swipeLeft(screen.getByTestId("body-t1"));
+
+    expect(onFocus).toHaveBeenCalledWith("t2");
+    expect(readTerminalFocus("__all__")).toBe("c");
+    expect(steps).toEqual([]);
+  });
+
+  it("a committed swipe reconnects the target in both views", () => {
+    const r = render(<Harness swipe={projectTab()} focusedId="t1" />);
+    swipeLeft(screen.getByTestId("body-t1"));
+    expect(reconnectOnActivate.mock.calls).toEqual([["t2"]]);
     r.unmount();
 
     reconnectOnActivate.mockReset();
     render(<Harness swipe={globalView()} />);
     swipeLeft(screen.getByTestId("body-a"));
-    expect(reconnectOnActivate).toHaveBeenCalledTimes(1);
-    expect(reconnectOnActivate).toHaveBeenCalledWith("b");
+    expect(reconnectOnActivate.mock.calls).toEqual([["b"]]);
   });
 
   it("a committed swipe opens the target's answer pane", () => {
@@ -297,75 +338,48 @@ describe("TerminalsSurface swipe", () => {
   });
 
   it("a committed swipe runs its steps in order", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const composer = document.createElement("textarea");
     document.body.appendChild(composer);
     composer.addEventListener("blur", () => steps.push("blur"));
     onFocus.mockImplementation((id: string) => steps.push(`focus:${id}`));
-    onNavTo.mockImplementation((path: string) => steps.push(`navigate:${path}`));
     dismissAttentionOnArrival.mockImplementation((id: string) => steps.push(`arrival:${id}`));
-    const off = subscribeAnswerPane(() => {
-      if (getAnswerPaneState("b").open && !steps.includes("pane-open:b")) steps.push("pane-open:b");
-    });
 
-    // On /terminals: the surface's own focus stands in for the navigation.
     // Under reduced motion, so the answer carousel (which opens the pane
     // already during the drag) stays out of the commit's own steps.
     setReducedMotion(true);
-    const r = render(<Harness swipe={globalView()} />);
-    composer.focus();
-    swipeLeft(screen.getByTestId("body-a"));
-    expect(steps).toEqual(["blur", "write-focus:b", "focus:b", "pane-open:b", "arrival:b"]);
-    r.unmount();
-    setReducedMotion(false);
-
-    // On a project tab: navigation follows the slide.
-    steps.length = 0;
-    forgetAnswerPane("b");
-    render(<Harness sessions={[A]} swipe={projectTab()} />);
-    composer.focus();
-    swipeLeft(screen.getByTestId("body-a"));
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
-    expect(steps).toEqual([
-      "blur",
-      "write-focus:b",
-      "navigate:/terminals",
-      "pane-open:b",
-      "arrival:b",
-    ]);
-    off();
+    for (const [swipe, from, to] of [
+      [globalView(), "a", "b"],
+      [projectTab(), "t1", "t2"],
+    ] as const) {
+      steps.length = 0;
+      const off = subscribeAnswerPane(() => {
+        const step = `pane-open:${to}`;
+        if (getAnswerPaneState(to).open && !steps.includes(step)) steps.push(step);
+      });
+      const r = render(<Harness swipe={swipe} focusedId={from} />);
+      composer.focus();
+      swipeLeft(screen.getByTestId(`body-${from}`));
+      expect(steps).toEqual(["blur", `focus:${to}`, `pane-open:${to}`, `arrival:${to}`]);
+      r.unmount();
+      off();
+    }
     composer.remove();
   });
 
-  it("a single-session order makes the swipe a no-op", () => {
-    // The others are minimised on the global surface: the order is just `a`.
-    render(<Harness sessions={[A]} swipe={projectTab({ minimisedIds: ["b", "c"] })} />);
-    swipeLeft(screen.getByTestId("body-a"));
-
-    expect(screen.getByTestId("terminals-area").className).not.toContain("terminal-slide-out");
-    expect(onNavTo).not.toHaveBeenCalled();
-    expect(onFocus).not.toHaveBeenCalled();
-    expect(dismissAttentionOnArrival).not.toHaveBeenCalled();
-    expect(readTerminalFocus("__all__")).toBeNull();
-  });
-
   it("a vanished target cancels the commit", () => {
-    const r = render(<Harness sessions={[A]} swipe={projectTab()} />);
-    const body = screen.getByTestId("body-a");
-    // The order [a, b, c] is frozen at touchstart...
+    const r = render(<Harness swipe={projectTab()} focusedId="t1" />);
+    const body = screen.getByTestId("body-t1");
+    // The order [t1, t2, t3] is frozen at touchstart...
     fireEvent.touchStart(body, { touches: [{ clientX: 350, clientY: 200 }] });
-    // ...then `b` is closed elsewhere before the release.
-    r.rerender(<Harness sessions={[A]} swipe={projectTab({ sessions: [A, C] })} />);
+    // ...then `t2` is closed elsewhere before the release.
+    r.rerender(<Harness swipe={projectTab({ sessions: [T1, T3] })} focusedId="t1" />);
+    fireEvent.touchMove(body, { touches: [{ clientX: 100, clientY: 205 }] });
     now += 1000;
     fireEvent.touchEnd(body, { changedTouches: [{ clientX: 100, clientY: 205 }], touches: [] });
 
-    expect(screen.getByTestId("terminals-area").className).not.toContain("terminal-slide-out");
-    expect(onNavTo).not.toHaveBeenCalled();
+    expect(onFocus).not.toHaveBeenCalled();
     expect(dismissAttentionOnArrival).not.toHaveBeenCalled();
-    expect(readTerminalFocus("__all__")).toBeNull();
-    expect(getAnswerPaneState("b").open).toBe(false);
+    expect(getAnswerPaneState("t2").open).toBe(false);
   });
 
   it("desktop and open side panels attach no swipe", () => {
@@ -387,6 +401,5 @@ describe("TerminalsSurface swipe", () => {
 
     expect(onFocus).not.toHaveBeenCalled();
     expect(dismissAttentionOnArrival).not.toHaveBeenCalled();
-    expect(readTerminalFocus("__all__")).toBeNull();
   });
 });

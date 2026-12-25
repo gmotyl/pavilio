@@ -107,12 +107,10 @@ export default function ProjectTerminalsSurface({
       speech={speech}
       fullscreen={fullscreen}
       fill={fill}
-      // The swipe order is the global one: every project, minus what the
-      // /terminals view has minimised. A swipe here lands there.
       swipe={{
-        follow: false,
-        sessions: allTerminals.sessions,
-        minimisedIds: allTerminals.minimisedIds,
+        order: "session",
+        sessions: terminal.sessions,
+        minimisedIds: terminal.minimisedIds,
       }}
     />
   );

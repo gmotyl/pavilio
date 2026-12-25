@@ -4,7 +4,7 @@
  * order inside each group; minimised sessions never take part.
  */
 import { describe, expect, it } from "vitest";
-import { swipeOrder, swipeTarget } from "../swipeOrder";
+import { sessionOrder, swipeOrder, swipeTarget } from "../swipeOrder";
 import type { ActivityState } from "../useTerminalActivityChannel";
 import type { SessionMeta } from "../useTerminalSessions";
 
@@ -75,6 +75,13 @@ describe("swipeOrder", () => {
     expect(
       swipeOrder({ sessions, activityOf: states, minimisedIds: [], visibleId: "gone" }),
     ).toEqual(["y", "z", "x"]);
+  });
+});
+
+describe("sessionOrder", () => {
+  it("keeps session order and drops minimised sessions", () => {
+    const sessions = [session("c", "p"), session("m", "p"), session("a", "p")];
+    expect(sessionOrder({ sessions, minimisedIds: ["m"] })).toEqual(["c", "a"]);
   });
 });
 
