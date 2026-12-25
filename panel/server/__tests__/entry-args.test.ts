@@ -8,9 +8,11 @@ import { join, resolve } from "node:path";
 /**
  * The real server entries, spawned with arguments they must refuse.
  *
- * If the check ever stops working, these cases boot a real panel, so everything
- * it would touch is a sandbox (HOME, state dir, cwd, a free port) and the child
- * is killed as soon as it listens, or at the timeout. Node runs tsx in-process
+ * If the check ever stops working, these cases boot a real panel. HOME, the state
+ * dir, the cwd and the port are the sandbox's own; the workspace root is not:
+ * panel.config.ts derives it from its own location, so that panel would run on
+ * this checkout. The child is therefore killed as soon as it listens, or at the
+ * timeout, which limits what it could do there. Node runs tsx in-process
  * here: the `tsx` binary runs the entry in a child of its own, which a kill of
  * the wrapper would leave behind.
  */

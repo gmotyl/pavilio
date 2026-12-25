@@ -500,8 +500,8 @@ describe("scripts/panel arguments", () => {
     expect(status, label).toBe(0);
   }
 
-  function expectRefusal(args: string[], named: string) {
-    const { status, stdout, stderr } = runPanel(args);
+  function expectRefusal(args: string[], named: string, extraEnv: Record<string, string> = {}) {
+    const { status, stdout, stderr } = runPanel(args, extraEnv);
     const label = `panel ${args.join(" ")}`;
     // The line above the usage: the usage itself must not be what names it.
     expect(stderr.split("\n")[0], label).toContain(named);
@@ -585,6 +585,14 @@ describe("scripts/panel arguments", () => {
   it("help works before the workspace root is resolved", () => {
     expectHelp(["--help"], { PAVILIO_CANONICAL_ROOT: "relative/workspace" });
     expectNothingStarted(["--help"]);
+  });
+
+  it("an unknown argument is refused before the workspace root is resolved", () => {
+    const invalidRoot = { PAVILIO_CANONICAL_ROOT: "relative/workspace" };
+    for (const { args, named } of [...UNKNOWN_RUNS, { args: ["bogus"], named: "bogus" }]) {
+      expectRefusal(args, named, invalidRoot);
+      expectNothingStarted(args);
+    }
   });
 
   it("no command still means start", async () => {
