@@ -174,7 +174,9 @@ describe("useDefinitionNav", () => {
     expect(screen.queryByRole("group", { name: "Definitions" })).toBeNull();
 
     fireEvent.click(sym(3, "inner")!);
-    await screen.findByRole("group", { name: "Definitions" });
+    const reopened = await screen.findByRole("group", { name: "Definitions" });
+    // The outside-click listener is attached in the same effect that sets focus.
+    await waitFor(() => expect(within(reopened).getAllByRole("button")[0]).toHaveFocus());
     fireEvent.mouseDown(screen.getByTestId("file-viewer-body"));
     expect(screen.queryByRole("group", { name: "Definitions" })).toBeNull();
     expect(search().get("file")).toBe("src/b.ts");
