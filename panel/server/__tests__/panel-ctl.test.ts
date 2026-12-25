@@ -137,12 +137,13 @@ const BUILD_FAILS = ['echo "stub pnpm build: TS2345 the bundle is broken" >&2', 
   "\n    ",
 );
 
-function runPanel(command: string, extraEnv: Record<string, string> = {}, cwd?: string) {
+/** Run the sandboxed script with one command, or with a whole argument list. */
+function runPanel(args: string | string[], extraEnv: Record<string, string> = {}, cwd?: string) {
   // The developer's own PANEL_TTS_SERVER_CTL, and the one in their real
   // ~/.panel/secrets.env, must never reach the sandbox: either would start or
   // stop the real local TTS server. The state dir is the sandbox's own.
   const { PANEL_TTS_SERVER_CTL: _ignored, ...inherited } = process.env;
-  const res = spawnSync("bash", [join(repo, "scripts", "panel"), command], {
+  const res = spawnSync("bash", [join(repo, "scripts", "panel"), ...[args].flat()], {
     cwd,
     encoding: "utf8",
     env: {
@@ -154,7 +155,12 @@ function runPanel(command: string, extraEnv: Record<string, string> = {}, cwd?: 
     },
     timeout: 60000,
   });
-  return { status: res.status, output: `${res.stdout}${res.stderr}` };
+  return {
+    status: res.status,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    output: `${res.stdout}${res.stderr}`,
+  };
 }
 
 function panelLog(): string {
@@ -467,6 +473,123 @@ describe("scripts/panel process control", () => {
     // both are the script's job now.
     expect(pkg.scripts.start).not.toContain("&");
     expect(pkg.scripts.stop).not.toContain("lsof");
+  });
+});
+
+/**
+ * Arguments are checked before anything else happens: `stop --help` used to stop
+ * the panel, and `start --port 3020` used to start one on the default port. Every
+ * case runs both with nothing up and against a running stub panel.
+ */
+describe("scripts/panel arguments", () => {
+  const COMMANDS = ["start", "stop", "restart", "status"];
+  const USAGE = /^Usage: .*\{start\|stop\|restart\|status\}/m;
+  const HELP_RUNS = ["--help", "-h"].flatMap((flag) => [
+    [flag],
+    ...COMMANDS.map((command) => [command, flag]),
+  ]);
+  const UNKNOWN_RUNS = ["--bogus", "extra"].flatMap((arg) =>
+    COMMANDS.map((command) => ({ args: [command, arg], named: arg })),
+  );
+
+  function expectHelp(args: string[], extraEnv: Record<string, string> = {}) {
+    const { status, stdout, stderr } = runPanel(args, extraEnv);
+    const label = `panel ${args.join(" ")}`;
+    expect(stdout, label).toMatch(USAGE);
+    expect(stderr, label).toBe("");
+    expect(status, label).toBe(0);
+  }
+
+  function expectRefusal(args: string[], named: string) {
+    const { status, stdout, stderr } = runPanel(args);
+    const label = `panel ${args.join(" ")}`;
+    // The line above the usage: the usage itself must not be what names it.
+    expect(stderr.split("\n")[0], label).toContain(named);
+    expect(stderr, label).toMatch(USAGE);
+    expect(stdout, label).toBe("");
+    expect(status, label).toBe(64);
+  }
+
+  function expectNothingStarted(args: string[]) {
+    const label = `panel ${args.join(" ")}`;
+    expect(portOpen(port), label).toBe(false);
+    expect(existsSync(join(repo, "panel", ".panel.log")), label).toBe(false);
+    expect(existsSync(join(repo, "panel", "dist")), label).toBe(false);
+  }
+
+  async function startStubPanel(): Promise<number> {
+    expect(runPanel("start").status).toBe(0);
+    expect(await waitUntil(() => portOpen(port))).toBe(true);
+    const pid = listenerPid(port);
+    expect(pid).toBeGreaterThan(0);
+    return pid;
+  }
+
+  it("help prints usage and starts nothing", () => {
+    for (const args of HELP_RUNS) {
+      expectHelp(args);
+      expectNothingStarted(args);
+    }
+  });
+
+  it("help leaves a running panel alone for every command", async () => {
+    const pid = await startStubPanel();
+    for (const args of HELP_RUNS) {
+      expectHelp(args);
+      expect(listenerPid(port), `panel ${args.join(" ")}`).toBe(pid);
+    }
+  });
+
+  it("an unknown argument exits 64 and starts nothing", () => {
+    for (const { args, named } of UNKNOWN_RUNS) {
+      expectRefusal(args, named);
+      expectNothingStarted(args);
+    }
+    // The first of several is the one named.
+    expectRefusal(["start", "extra", "--bogus"], "extra");
+    // An unknown command, and an empty word, which is not "no command".
+    expectRefusal(["bogus"], "bogus");
+    expectRefusal([""], "''");
+    expectRefusal(["start", ""], "''");
+    expectNothingStarted(["start", ""]);
+  });
+
+  it("an unknown argument leaves a running panel alone for every command", async () => {
+    const pid = await startStubPanel();
+    for (const { args, named } of [...UNKNOWN_RUNS, { args: ["bogus"], named: "bogus" }]) {
+      expectRefusal(args, named);
+      expect(listenerPid(port), `panel ${args.join(" ")}`).toBe(pid);
+    }
+  });
+
+  it("a bare -- is skipped and help wins over an unknown argument", async () => {
+    // pnpm 10 forwards the `--` of `pnpm stop -- --help` literally.
+    const helpRuns = COMMANDS.flatMap((command) => [
+      [command, "--", "--help"],
+      [command, "--bogus", "--help"],
+    ]);
+    for (const args of helpRuns) {
+      expectHelp(args);
+      expectNothingStarted(args);
+    }
+    expect(runPanel(["--", "status", "--"]).status).toBe(3);
+
+    const pid = await startStubPanel();
+    for (const args of helpRuns) {
+      expectHelp(args);
+      expect(listenerPid(port), `panel ${args.join(" ")}`).toBe(pid);
+    }
+    expect(runPanel(["--", "status", "--"]).stdout).toContain(`running pid=${pid}`);
+  });
+
+  it("help works before the workspace root is resolved", () => {
+    expectHelp(["--help"], { PAVILIO_CANONICAL_ROOT: "relative/workspace" });
+    expectNothingStarted(["--help"]);
+  });
+
+  it("no command still means start", async () => {
+    expect(runPanel([]).status).toBe(0);
+    expect(await waitUntil(() => portOpen(port))).toBe(true);
   });
 });
 

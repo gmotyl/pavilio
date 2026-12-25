@@ -5,6 +5,9 @@
 #   ./scripts/panel stop      # kills whatever holds the port
 #   ./scripts/panel restart   # stop + start, warning about terminal sessions
 #   ./scripts/panel status    # one line; exit 0 running, 3 stopped
+#   ./scripts/panel --help    # usage; also after any of the commands above
+#
+# No command means `start`. Any other argument is refused with exit 64.
 #
 # Root `pnpm start|stop|reboot|status` are thin wrappers around this file.
 # `reboot`, not `restart`: `pnpm restart` is a built-in lifecycle command (stop,
@@ -18,6 +21,38 @@
 # log, and the port (not a pidfile) is the single source of truth about whether
 # it is up: a pidfile goes stale the moment the panel is killed from elsewhere.
 set -u
+
+panel_usage() {
+  echo "Usage: $0 {start|stop|restart|status}"
+  echo "  --help, -h   show this help"
+  echo "Set PANEL_PORT to use a port other than 3010."
+}
+
+panel_refuse() {
+  echo "panel: unknown $1 '$2'" >&2
+  panel_usage >&2
+  exit 64
+}
+
+# Arguments are checked before anything else, so a request for help or a typo
+# never starts, stops or builds anything, and help needs no python3 or node.
+# A bare `--` is skipped: pnpm 10 forwards it literally (`pnpm stop -- --help`).
+# Help is looked for first, because it wins over an unknown argument beside it.
+for arg in "$@"; do
+  case "$arg" in
+    --help | -h) panel_usage; exit 0 ;;
+  esac
+done
+PANEL_COMMAND=""
+for arg in "$@"; do
+  [ "$arg" != "--" ] || continue
+  [ -z "$PANEL_COMMAND" ] || panel_refuse argument "$arg"
+  case "$arg" in
+    start | stop | restart | status) PANEL_COMMAND="$arg" ;;
+    *) panel_refuse command "$arg" ;;
+  esac
+done
+PANEL_COMMAND="${PANEL_COMMAND:-start}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
@@ -474,13 +509,9 @@ cmd_status() {
   return 3
 }
 
-case "${1:-start}" in
+case "$PANEL_COMMAND" in
   start) cmd_start ;;
   stop) cmd_stop ;;
   restart) cmd_restart ;;
   status) cmd_status ;;
-  *)
-    echo "Usage: $0 {start|stop|restart|status}" >&2
-    exit 64
-    ;;
 esac
