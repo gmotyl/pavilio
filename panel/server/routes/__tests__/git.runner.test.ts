@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as childProcess from "child_process";
 import express from "express";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import request from "supertest";
 import { configMock, makeApp, withProjectsDir } from "../../test-kit";
@@ -40,6 +40,40 @@ afterEach(() => {
     if (vi.isMockFunction(fn)) expect(fn).not.toHaveBeenCalled();
   }
 });
+
+/** Queue a result for `command` that stays open until the test settles it. */
+function holdResult(command: string) {
+  let finish = (_: Buffer) => {};
+  let fail = (_: Error) => {};
+  queueResult(
+    command,
+    new Promise<Buffer>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }),
+  );
+  return { finish, fail };
+}
+
+/**
+ * An app that counts requests after body parsing. The push and fetch routes start, join
+ * or queue their git in that same turn of the event loop, so once a request is counted,
+ * its git call is recorded unless the route is holding it back.
+ */
+function countedApp() {
+  let arrived = 0;
+  const counted = express();
+  counted.use(express.json(), (_req, _res, next) => {
+    arrived++;
+    next();
+  });
+  counted.use("/api/git", gitRouter);
+  return {
+    // `.then` sends it now; supertest otherwise waits for the first await.
+    send: (path: string, repo: string) => request(counted).post(`/api/git/${path}`).send({ repo }).then((res) => res),
+    arrivals: (n: number) => vi.waitFor(() => expect(arrived).toBe(n), { timeout: 4_000 }),
+  };
+}
 
 /** Run each write once and answer the call it made, by git subcommand. */
 async function runWrites() {
@@ -86,6 +120,61 @@ describe("git writes", () => {
     expect(res.body).toEqual({ error: error.message });
     expect(broadcast).not.toHaveBeenCalled();
   });
+
+  it("the reads inside a checkout keep the read environment", async () => {
+    expect((await post("checkout", { repo, branch: "feat/x" })).status).toBe(200);
+    const reads = callsOf("rev-parse");
+    expect(reads).not.toHaveLength(0);
+    for (const call of reads) expect(call.env.GIT_LITERAL_PATHSPECS, call.args.join(" ")).toBe("1");
+  });
+});
+
+describe("overlapping pushes", () => {
+  it("a second push of one repo starts after the first ends", async () => {
+    const held = holdResult("push");
+    const { send, arrivals } = countedApp();
+    const first = send("push", repo);
+    await arrivals(1);
+    const second = send("push", repo);
+    await arrivals(2);
+    expect(callsOf("push")).toHaveLength(1);
+
+    // The first one failing neither stops the second nor leaks into its answer.
+    const error = exitError(1, "error: failed to push some refs");
+    held.fail(error);
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.status, a.body]).toEqual([500, { error: error.message }]);
+    expect([b.status, b.body]).toEqual([200, { ok: true }]);
+    expect(callsOf("push")).toHaveLength(2);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it("a push through a symlink to the repo waits in the same line", async () => {
+    const link = join(projects.root(), "link");
+    symlinkSync(repo, link);
+    const held = holdResult("push");
+    const { send, arrivals } = countedApp();
+    const first = send("push", repo);
+    await arrivals(1);
+    const second = send("push", link);
+    await arrivals(2);
+    expect(callsOf("push")).toHaveLength(1);
+    held.finish(Buffer.alloc(0));
+    expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
+    expect(callsOf("push")).toHaveLength(2);
+  });
+
+  it("a push of another repo does not wait", async () => {
+    const other = join(projects.root(), "other");
+    mkdirSync(other);
+    const held = holdResult("push");
+    const { send, arrivals } = countedApp();
+    const first = send("push", repo);
+    await arrivals(1);
+    expect((await send("push", other)).status).toBe(200);
+    held.finish(Buffer.alloc(0));
+    expect((await first).status).toBe(200);
+  });
 });
 
 describe("git fetch", () => {
@@ -99,20 +188,11 @@ describe("git fetch", () => {
   });
 
   it("concurrent fetches of one repo share a single git fetch", async () => {
-    let finish = (_: Buffer) => {};
-    queueResult("fetch", new Promise<Buffer>((done) => (finish = done)));
-    // Counted after body parsing: the route joins a running fetch in the same tick.
-    let arrived = 0;
-    const counted = express();
-    counted.use(express.json(), (_req, _res, next) => {
-      arrived++;
-      next();
-    });
-    counted.use("/api/git", gitRouter);
-    const fetchRepo = (path: string) => request(counted).post("/api/git/fetch").send({ repo: path });
+    const { finish } = holdResult("fetch");
+    const { send, arrivals } = countedApp();
 
-    const both = Promise.all([fetchRepo(repo), fetchRepo(`${repo}/.`)]);
-    await vi.waitFor(() => expect(arrived).toBe(2), { timeout: 4_000 });
+    const both = Promise.all([send("fetch", repo), send("fetch", `${repo}/.`)]);
+    await arrivals(2);
     finish(Buffer.alloc(0));
     const [a, b] = await both;
     expect([a.status, b.status]).toEqual([200, 200]);

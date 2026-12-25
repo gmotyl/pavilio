@@ -7,6 +7,7 @@ import { broadcast } from "../watcher.js";
 import { isLiveProject, readLinkedRepos, readRepos } from "../lib/discovery.js";
 import { NO_TIMEOUT, gitAnsweredNo, gitExitedNonZero, hookEnv, readEnv, runGit } from "../lib/git/run.js";
 import { gitSafeEnv } from "../lib/gitEnv.js";
+import { createKeyedSerial } from "../lib/keyedSerial.js";
 import { expandHome } from "../lib/paths.js";
 import { parseBody } from "../lib/api/parse-body.js";
 import {
@@ -704,6 +705,12 @@ router.post("/commit", async (req, res: Res<CommitResponse>) => {
   }
 });
 
+/**
+ * Pushes run one at a time per repo: when two overlap, git can refuse one ("cannot lock
+ * ref"). Queued, not joined like a fetch, as the later one may carry a newer commit.
+ */
+const pushes = createKeyedSerial();
+
 // Push
 router.post("/push", async (req, res: Res<PushResponse>) => {
   try {
@@ -711,7 +718,8 @@ router.post("/push", async (req, res: Res<PushResponse>) => {
     if (body === null) return;
     const cwd = getRepoRoot(body?.repo);
     assertRepoDirectory(cwd);
-    await runGit(["push"], { cwd, env: hookEnv(), timeout: NO_TIMEOUT });
+    // The real path, so a symlink to the repo waits in the same line.
+    await pushes.run(realpathSync(cwd), () => runGit(["push"], { cwd, env: hookEnv(), timeout: NO_TIMEOUT }));
     broadcast({ type: "git-change" });
     res.json({ ok: true });
   } catch (e: any) {
