@@ -34,7 +34,7 @@ import { isApiPath } from "./server/lib/api-path";
 // here on purpose. Keep it in step with the `SLOW` subject pattern in
 // .husky/pre-push (server/__tests__/test-projects.contract.test.ts checks both).
 const SLOW_SUITES = [
-  "server/__tests__/{setup-sh,update-sh,pull-sh,machine-id-sh,consumer-push-guard,blocked-terms,pre-push-hook,pm,panel-ctl,entry-args,launcher-toolchain,setup-codex,setup-shortcut}.test.ts",
+  "server/__tests__/{setup-sh,update-sh,pull-sh,machine-id-sh,consumer-push-guard,blocked-terms,commit-hooks,pre-push-hook,pm,panel-ctl,entry-args,launcher-toolchain,setup-codex,setup-shortcut}.test.ts",
   "server/lib/__tests__/{entryArgs,syncRepo,syncRole,trackedFiles,terminal-manager.close.integration,shutdown-preferences}.test.ts",
   "server/lib/push/__tests__/markIcon.runtime.test.ts",
   "server/lib/wiki/__tests__/cli-script.test.ts",

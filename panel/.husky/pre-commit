@@ -1,0 +1,13 @@
+# Runs under `sh -e` (husky), from the work tree root. Refuses a commit whose
+# added lines or paths hold a blocked term. A no-op without a list.
+rc=0
+bash scripts/git-hooks/blocked-terms --staged || rc=$?
+case "$rc" in
+  0) ;;
+  1)
+    echo "pre-commit: rename the term in the staged lines or paths reported above, stage the change and commit again" >&2
+    exit 1 ;;
+  *)
+    echo "pre-commit: the check for blocked terms could not run (reason above); refusing the commit. What you staged is not the cause." >&2
+    exit 1 ;;
+esac
