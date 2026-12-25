@@ -9,15 +9,17 @@ unchecked() {
 comment=$(echo | git stripspace --comment-lines) || unchecked
 [ -n "$comment" ] || unchecked
 # With `auto` git picks a character per message and does not tell which. Only what
-# git wrote shows it: a scissors line with a comment below it, or the character
-# alone on the last line, which ends the status. Otherwise every line is judged.
+# git wrote shows it: a scissors line with a comment below it, or the status at
+# the end, whose last line starts with the character and which also has it alone
+# on a line. Otherwise every line is judged.
 case "$(git config --get-regexp '^core\.comment(char|string)$' | tail -n 1)" in
   *" "[Aa][Uu][Tt][Oo])
     comment=$(LC_ALL=C awk '
-      cut != "" && substr($0, 1, 1) == cut { last = cut; exit }
+      cut != "" && substr($0, 1, 1) == cut { last = cut; alone[cut] = 1; exit }
       { cut = (substr($0, 2) == " ------------------------ >8 ------------------------") ? substr($0, 1, 1) : "" }
-      /./ { last = $0 }
-      END { if (last ~ /^[#;@!$%^&|:]$/) print last }
+      /./ { last = substr($0, 1, 1) }
+      /^[#;@!$%^&|:]$/ { alone[$0] = 1 }
+      END { if (last in alone) print last }
     ' < "$1") || unchecked ;;
 esac
 

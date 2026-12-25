@@ -240,8 +240,8 @@ describe("commit hooks", () => {
     expect(git(["log", "-1", "--format=%B"])).toBe("add a\n\n; note");
 
     // The branch name in the template does not count, whatever the status lists.
-    const passes = (name: string, args: string[]) => {
-      const r = commit(args, { config: auto, extra: editor(`tidy ${name}\n`) });
+    const passes = (name: string, args: string[], config: string[] = []) => {
+      const r = commit(args, { config: [...auto, ...config], extra: editor(`tidy ${name}\n`) });
       expect(r.status, `${name}: ${r.output}`).toBe(0);
     };
     stage("b.ts", "clean\n");
@@ -256,6 +256,16 @@ describe("commit hooks", () => {
     git(["merge", "-q", "--no-ff", "--no-commit", "-m", "join", "side"]);
     stage("d.ts", "clean\n");
     passes("merge", []);
+
+    // These end the status in text instead of the character alone.
+    stage("e.ts", "clean\n");
+    passes("-uno", ["-uno"]);
+    stage("f.ts", "clean\n");
+    passes("showUntrackedFiles", [], ["status.showUntrackedFiles=no"]);
+    write("f.ts", "stashed\n");
+    git(["stash", "-q"]);
+    stage("g.ts", "clean\n");
+    passes("showStash", [], ["status.showStash=true"]);
   });
 
   it("goes on below a scissors line that git did not write", () => {
@@ -272,6 +282,17 @@ describe("commit hooks", () => {
       expectRefused(r);
       expect(r.output).toMatch(/line\(s\) 4 /);
     }
+    // Text in between ends it: a later comment does not make it git's own.
+    const later = commit([], { extra: editor(`add a\n\n# ${dashes}\nmore\n# note\nfor acme\n`) });
+    expectRefused(later);
+    expect(later.output).toMatch(/line\(s\) 6 /);
+    // Nor does it decide the automatic character: git uses # here and records line 5.
+    const other = commit([], {
+      config: ["core.commentChar=auto"],
+      extra: editor(`add a\n\n; ${dashes}\nmore\n; acme\n`),
+    });
+    expectRefused(other);
+    expect(other.output).toMatch(/line\(s\) 5 /);
     // To git it is a comment, and it records the text below.
     expectMade(commit([], { extra: editor(`add a\n\n# ${dashes}\nmore\n`) }));
     expect(git(["log", "-1", "--format=%B"])).toBe("add a\n\nmore");
