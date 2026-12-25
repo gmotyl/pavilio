@@ -161,12 +161,16 @@ describe("type gate", () => {
     expect(lenient).toEqual([]);
   });
 
-  it("CI tests job runs its matrix entry, and the push icon suite only for node", () => {
+  it("CI tests job runs its matrix entry, and the named slow suites only for node", () => {
     const { tests } = ciJobs();
     const run = stepRunning(tests, '--project "$PROJECT"');
     expect(run.run).toContain('${SHARD:+"--shard=$SHARD"}');
     expect(run.env).toEqual({ PROJECT: "${{ matrix.project }}", SHARD: "${{ matrix.shard }}" });
-    expect(stepRunning(tests, "markIcon.runtime").if).toBe("matrix.project == 'node'");
+    for (const suite of ["markIcon.runtime", "shutdown-preferences"]) {
+      const step = stepRunning(tests, suite);
+      expect(step.run).toBe(`pnpm -C panel exec vitest run --project node-slow ${suite}`);
+      expect(step.if).toBe("matrix.project == 'node'");
+    }
   });
 
   it("root lint delegates to the panel", () => {

@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import express from "express";
 import request from "supertest";
-import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -15,7 +13,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { makeApp } from "../../test-kit";
 
@@ -55,7 +53,6 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SERVER_DIR = resolve(here, "../..");
-const PANEL_DIR = resolve(SERVER_DIR, "..");
 
 /**
  * The panel mounts this router under `/api` (not `/api/preferences`): the
@@ -336,33 +333,6 @@ describe("PATCH /api/preferences", () => {
     expect(newer.status).toBe(200);
     expect(newer.body).toEqual({ ok: true, persisted: false });
   });
-
-  it("pending writes are flushed on shutdown", async () => {
-    // A real child process, a real signal, a real file on disk. The child
-    // patches a preference and immediately signals itself — well inside the
-    // 250 ms debounce, so the only thing that can put bytes on disk is the
-    // shutdown flush.
-    const withHandler = await runShutdownChild({ install: true });
-    // 143 = 128 + SIGTERM, the code the handler exits with. Not a strong
-    // signal on its own — the tsx launcher reports the same code for a child
-    // killed by SIGTERM outright — but it does rule out the 120 ms failsafe
-    // below, i.e. a handler that flushed and then never exited.
-    expect(withHandler.code, withHandler.stderr).toBe(143);
-    // The discriminating assertion: bytes on disk, before the debounce could
-    // ever have produced them.
-    expect(existsSync(withHandler.file)).toBe(true);
-    expect(JSON.parse(readFileSync(withHandler.file, "utf8"))).toEqual({
-      version: 1,
-      "shell.leftSidebar.expanded": "false",
-    });
-
-    // The control: the same child without the handler installed. SIGTERM's
-    // default action takes the process down with the write still pending, so
-    // the file never appears — which is what makes the case above meaningful.
-    const without = await runShutdownChild({ install: false });
-    expect(without.code, without.stderr).not.toBe(9);
-    expect(existsSync(without.file)).toBe(false);
-  });
 });
 
 describe("copy preferences from another machine", () => {
@@ -634,52 +604,4 @@ function startPanelEntries(): string[] {
   // testing nothing.
   expect(entries.length).toBeGreaterThanOrEqual(2);
   return entries;
-}
-
-interface ChildResult {
-  code: number | null;
-  signal: string | null;
-  stderr: string;
-  file: string;
-}
-
-/**
- * Spawn a throwaway node process that loads the preference store, optionally
- * installs the real shutdown handler, patches a preference and then sends
- * itself SIGTERM. Returns how it died and where its preferences file would be.
- */
-function runShutdownChild(opts: { install: boolean }): Promise<ChildResult> {
-  const childDir = mkdtempSync(join(tmpdir(), "pavilio-prefs-shutdown-"));
-  const file = join(childDir, "preferences.json");
-  const storeUrl = pathToFileURL(join(SERVER_DIR, "lib/preferences-store.ts")).href;
-  const shutdownUrl = pathToFileURL(join(SERVER_DIR, "lib/shutdown.ts")).href;
-  const scriptPath = join(childDir, "child.mts");
-
-  writeFileSync(
-    scriptPath,
-    [
-      `import { loadPreferences, patchPreferences } from ${JSON.stringify(storeUrl)};`,
-      `import { installPreferenceFlush } from ${JSON.stringify(shutdownUrl)};`,
-      ``,
-      `loadPreferences(${JSON.stringify(file)});`,
-      opts.install ? `installPreferenceFlush();` : `// no handler installed`,
-      `patchPreferences({ "shell.leftSidebar.expanded": "false" });`,
-      // Failsafe with a distinct code. It fires well before the store's 250 ms
-      // debounce, so a handler that never exits cannot be rescued by the
-      // debounce writing the file on its own.
-      `setTimeout(() => process.exit(9), 120);`,
-      `process.kill(process.pid, "SIGTERM");`,
-      ``,
-    ].join("\n"),
-    "utf8",
-  );
-
-  const tsx = join(PANEL_DIR, "node_modules/.bin/tsx");
-  return new Promise<ChildResult>((resolvePromise, reject) => {
-    const child = spawn(tsx, [scriptPath], { cwd: PANEL_DIR, stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
-    child.on("error", reject);
-    child.on("exit", (code, signal) => resolvePromise({ code, signal, stderr, file }));
-  });
 }
