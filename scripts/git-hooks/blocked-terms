@@ -31,16 +31,20 @@
 # --text      scan stdin only (a PR title/body, a command); no tree, path or
 #             range checks.
 #
+# Content that git treats as binary is not judged; its path is.
+#
 # Matches are reported as path:line, a line number of stdin, a count of paths or
 # a commit hash only, never the matched text, so the report cannot leak a term
 # into a public CI log.
 #
 # Exit: 0 clean or no list, 1 a blocked term found, 2 usage / missing or
-# invalid list / the staged changes or the text could not be checked.
+# invalid list / the tracked content, the staged changes or the text could not
+# be checked.
 set -u
 
 require=0
 range=""
+range_given=0
 rev=HEAD
 rev_given=0
 staged=0
@@ -54,7 +58,7 @@ while [ $# -gt 0 ]; do
       if [ $# -lt 2 ]; then echo "blocked-terms: --rev needs a commit" >&2; exit 2; fi
       rev="$2"; rev_given=1; shift ;;
     -*) echo "blocked-terms: unknown option $1" >&2; exit 2 ;;
-    *) range="$1" ;;
+    *) range="$1"; range_given=1 ;;
   esac
   shift
 done
@@ -63,7 +67,7 @@ if [ "$text" = 1 ] && { [ -n "$range" ] || [ "$rev" != HEAD ]; }; then
   exit 2
 fi
 
-if [ "$staged" = 1 ] && { [ "$text" = 1 ] || [ "$rev_given" = 1 ] || [ -n "$range" ]; }; then
+if [ "$staged" = 1 ] && { [ "$text" = 1 ] || [ "$rev_given" = 1 ] || [ "$range_given" = 1 ]; }; then
   echo "blocked-terms: --staged takes no --text, --rev or range" >&2
   exit 2
 fi
@@ -108,11 +112,11 @@ fi
 # Print the numbers of the matching lines of stdin, one per line. Returns grep's
 # status: 0 a match, 1 none, 2 or more when the text could not be checked.
 # -a: a stray non-UTF-8 byte would otherwise replace the numbers with a
-# "binary file matches" note.
-matching_lines() (
-  set -o pipefail
-  grep -a -n -i -E -f "$patterns" 2>/dev/null | LC_ALL=C cut -d: -f1
-)
+# "binary file matches" note. No pipeline: a failing cut must not read as "none".
+matching_lines() {
+  grep -a -n -i -E -f "$patterns" > "$tmp/matched" 2>/dev/null || return $?
+  LC_ALL=C cut -d: -f1 "$tmp/matched" || return 2
+}
 
 # Print each path:line of stdin indented, masking a path that itself holds a
 # term. Git quotes a path with a control character, quote or backslash, so the
@@ -168,7 +172,7 @@ if [ "$staged" = 1 ]; then
   unchecked() { echo "blocked-terms: could not read the staged changes" >&2; exit 2; }
 
   # Before the first commit, compare with the empty tree.
-  base="$(git rev-parse --verify --quiet 'HEAD^{commit}')" \
+  base="$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" \
     || base="$(git hash-object -t tree /dev/null 2>/dev/null)" || unchecked
 
   # diff-index, not `git diff`: plumbing ignores most of the user's diff config,
@@ -214,7 +218,8 @@ if [ "$staged" = 1 ]; then
   esac
 
   # One path per line, a newline inside a path aside.
-  names="$(LC_ALL=C tr '\n\000' ' \n' < "$tmp/paths" | matching_lines)"
+  LC_ALL=C tr '\n\000' ' \n' < "$tmp/paths" > "$tmp/names" || unchecked
+  names="$(matching_lines < "$tmp/names")"
   case $? in
     0)
       echo "blocked-terms: blocked term in $(printf '%s\n' "$names" | grep -c .) added path(s)" >&2
@@ -225,19 +230,40 @@ if [ "$staged" = 1 ]; then
   finish
 fi
 
-if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
+if ! commit="$(git rev-parse --verify --quiet "$rev^{commit}" 2>/dev/null)"; then
   echo "blocked-terms: bad revision $rev" >&2
   exit 2
 fi
 
-# Tracked content at $rev: path:line only (git grep prefixes "<rev>:").
-hits="$(git grep -I -i -n -E -f "$patterns" "$rev" -- . 2>/dev/null | cut -d: -f2,3)"
-if [ -n "$hits" ]; then
-  echo "blocked-terms: blocked term in tracked content:" >&2
-  # The path check below counts a masked path.
-  printf '%s\n' "$hits" | report_hits
-  found=1
-fi
+# Tracked content at $rev, as path:line. Path and text may both hold a colon, so
+# list the files first (NUL-terminated) and then ask for each one's lines. Git
+# prefixes a path with "<commit>:"; the hash, unlike $rev, holds no colon.
+unchecked() { echo "blocked-terms: could not check the tracked content" >&2; exit 2; }
+tree_grep() {
+  git --literal-pathspecs grep --no-color --no-full-name -I -i -E -f "$patterns" "$@" 2>/dev/null
+}
+tree_grep -l -z "$commit" -- . > "$tmp/files"
+case $? in
+  0)
+    while IFS= read -r -d '' path; do
+      path="${path#"$commit:"}"
+      # The path as git quotes it: `<commit>:<path>:<count>`.
+      shown="$(tree_grep -c "$commit" -- "$path")" || unchecked
+      shown="${shown#"$commit:"}"
+      shown="${shown%:*}"
+      tree_grep -h -n "$commit" -- "$path" > "$tmp/matched" || unchecked
+      LC_ALL=C cut -d: -f1 "$tmp/matched" > "$tmp/lines" || unchecked
+      while IFS= read -r line; do
+        printf '%s:%s\n' "$shown" "$line"
+      done < "$tmp/lines"
+    done < "$tmp/files" > "$tmp/hits" || unchecked
+    echo "blocked-terms: blocked term in tracked content:" >&2
+    # The path check below counts a masked path.
+    report_hits < "$tmp/hits"
+    found=1 ;;
+  1) ;;
+  *) unchecked ;;
+esac
 
 # Tracked paths.
 names="$(git ls-tree -r --name-only "$rev" | grep -i -E -f "$patterns" | wc -l)"

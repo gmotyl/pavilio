@@ -68,6 +68,14 @@ function stage(path: string, content: string) {
   git(["--literal-pathspecs", "add", "--", path]);
 }
 
+/** Put a stand-in for a command first on PATH. */
+function stub(name: string, body: string): Record<string, string> {
+  const bin = join(sandbox, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+
 /** The indented `path:line` entries of a report. */
 function hits(stderr: string) {
   return stderr.split("\n").filter((l) => l.startsWith("  ")).map((l) => l.slice(2));
@@ -141,6 +149,39 @@ describe("blocked-terms", () => {
     expect(r.stderr).toContain("<blocked path>:1");
     expect(r.stderr).toContain("1 tracked path(s)");
     expect(r.stderr.toLowerCase()).not.toContain("secretcorp");
+  });
+
+  it("reports a path with a colon in full and masks it when it holds a term", () => {
+    for (const path of ["x:y", "a:1:b.txt", "foo:acme.txt", "acme:foo.txt", "d/s:t", "n\nl:1.txt", "n\nacme:b"]) {
+      stage(path, "ok\n9:acme:8\nok\nacme");
+    }
+    git(["commit", "-q", "-m", "topic one:two"]);
+    const r = runFull([], ACME);
+    expect(r.status).toBe(1);
+    const shown = ["x:y", "a:1:b.txt", "d/s:t", '"n\\nl:1.txt"', "<blocked path>", "<blocked path>", "<blocked path>"];
+    expect(hits(r.stderr).sort()).toEqual(shown.flatMap((p) => [`${p}:2`, `${p}:4`]).sort());
+    expect((r.stdout + r.stderr).toLowerCase()).not.toContain("acme");
+    // The revision may be any expression, one with colons and slashes included.
+    git(["branch", "feat/colon"]);
+    commit("later.txt", "clean\n");
+    for (const rev of ["HEAD~1", "feat/colon", "HEAD^{/one:two}"]) {
+      expect(run(["--rev", rev], ACME), rev).toEqual({ status: 1, stderr: r.stderr });
+    }
+    // From a subdirectory the paths are relative to it, whatever the user's settings.
+    for (const [key, value] of [["color.ui", "always"], ["grep.column", "true"], ["grep.fullName", "true"]]) {
+      git(["config", key, value]);
+    }
+    expect(run([], ACME).stderr).toBe(r.stderr);
+    const sub = spawnSync("bash", [SCRIPT], { cwd: join(repo, "d"), env: env(ACME), encoding: "utf8" });
+    expect(hits(sub.stderr)).toEqual(["s:t:2", "s:t:4"]);
+  });
+
+  it("fails closed when git cannot search the tree", () => {
+    const real = spawnSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    const path = stub("git", `for a; do [ "$a" = grep ] && exit 128; done\nexec "${real}" "$@"`);
+    const r = run([], { ...ACME, ...path });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("could not check the tracked content");
   });
 
   it("scans commit messages in the range and reports the hash only", () => {
@@ -283,6 +324,39 @@ describe("blocked-terms", () => {
     expect(b.stderr).toMatch(/line\(s\) 2\b/);
   });
 
+  it("reports the line of a term beside a byte that is not UTF-8", () => {
+    const latin1 = Buffer.concat([Buffer.from("ok\ncaf"), Buffer.from([0xe9]), Buffer.from(" acme\n")]);
+    const utf8 = { ...ACME, LC_ALL: "C.UTF-8" };
+    const text = spawnSync("bash", [SCRIPT, "--text"], { cwd: repo, env: env(utf8), encoding: "utf8", input: latin1 });
+    expect(text.status).toBe(1);
+    expect(text.stderr).toMatch(/line\(s\) 2 /);
+    writeFileSync(join(repo, "a.txt"), latin1);
+    git(["add", "a.txt"]);
+    const r = run(["--staged"], utf8);
+    expect(r.status).toBe(1);
+    expect(hits(r.stderr)).toEqual(["a.txt:2"]);
+  });
+
+  it("fails closed when a helper of the match fails", () => {
+    stage("a.txt", "acme\n");
+    for (const name of ["cut", "tr"]) {
+      const r = run(["--staged"], { ...ACME, ...stub(name, "exit 1") });
+      expect(r.status, name).toBe(2);
+      expect(r.stderr).toContain("could not read the staged changes");
+      rmSync(join(sandbox, "bin"), { recursive: true });
+    }
+    const text = run(["--text"], { ...ACME, ...stub("cut", "exit 1") }, "acme\n");
+    expect(text.status).toBe(2);
+    expect(text.stderr).toContain("could not check the text");
+    // Only the call that lists the added paths fails.
+    rmSync(join(sandbox, "bin"), { recursive: true });
+    stage("a.txt", "clean\n");
+    stage("acme.txt", "clean\n");
+    const real = spawnSync("bash", ["-c", "command -v tr"], { encoding: "utf8" }).stdout.trim();
+    const paths = run(["--staged"], { ...ACME, ...stub("tr", `[ "$1" = '\\000' ] || exit 1\nexec "${real}" "$@"`) });
+    expect(paths.status).toBe(2);
+  });
+
   it("--staged reports path:line for added lines in every hunk", () => {
     const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
     commit("src/a.ts", `${lines.join("\n")}\n`);
@@ -334,6 +408,27 @@ describe("blocked-terms", () => {
     const r = run(["--staged"], ACME);
     expect(r.status).toBe(1);
     expect(hits(r.stderr)).toEqual(["a.txt:1", "a.txt:2", "a.txt:7"]);
+  });
+
+  it("--staged judges a changed last line without a newline", () => {
+    commit("a.txt", "one\nold");
+    stage("a.txt", "one\nacme");
+    const r = run(["--staged"], ACME);
+    expect(r.status).toBe(1);
+    expect(hits(r.stderr)).toEqual(["a.txt:2"]);
+  });
+
+  it("--staged judges the text after a NUL that git does not take for binary", () => {
+    // Git looks for a NUL in the first 8000 bytes only.
+    stage("a.txt", `${"filler\n".repeat(1500)}x\0acme\nend\n`);
+    // Like the awks that end a line at a NUL.
+    const real = spawnSync("bash", ["-c", "command -v awk"], { encoding: "utf8" }).stdout.trim();
+    const cutting = stub("awk", `for f; do :; done\n[ -f "$f" ] && perl -pi -e 's/\\0.*//' "$f"\nexec "${real}" "$@"`);
+    for (const path of [{}, cutting]) {
+      const r = run(["--staged"], { ...ACME, ...path });
+      expect(r.status).toBe(1);
+      expect(hits(r.stderr)).toEqual(["a.txt:1501"]);
+    }
   });
 
   it("--staged counts added and renamed paths without showing them", () => {
@@ -389,6 +484,18 @@ describe("blocked-terms", () => {
     expect(hits(r.stderr)).toEqual(["a.txt:2"]);
   });
 
+  it("--staged judges everything, without git's own message, when HEAD is unreadable", () => {
+    commit("a.txt", "acme\n");
+    const head = git(["rev-parse", "HEAD"]);
+    const object = join(repo, ".git", "objects", head.slice(0, 2), head.slice(2));
+    chmodSync(object, 0o600);
+    writeFileSync(object, "broken");
+    const r = run(["--staged"], ACME);
+    expect(r.status).toBe(1);
+    expect(hits(r.stderr)).toEqual(["a.txt:1"]);
+    expect(r.stderr.trim().split("\n").filter((l) => !/^(blocked-terms: | {2})/.test(l))).toEqual([]);
+  });
+
   it("--staged is not affected by the user's diff settings", () => {
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
     commit("d/a b.txt", `${lines.join("\n")}\n`);
@@ -429,13 +536,16 @@ describe("blocked-terms", () => {
 
   it("--staged rejects --text, --rev and a range", () => {
     stage("a.txt", "clean\n");
-    for (const extra of [["--text"], ["--rev", "HEAD"], ["HEAD..HEAD"]]) {
+    for (const extra of [["--text"], ["--rev", "HEAD"], ["HEAD..HEAD"], [""]]) {
       for (const args of [["--staged", ...extra], [...extra, "--staged"]]) {
         const r = run(args, ACME, "clean\n");
         expect(r.status, args.join(" ")).toBe(2);
         expect(r.stderr).toContain("--staged takes no");
       }
     }
+    // The other modes take an empty argument as no range.
+    expect(run([""], ACME)).toEqual({ status: 0, stderr: "" });
+    expect(run(["--text", ""], ACME, "clean\n")).toEqual({ status: 0, stderr: "" });
   });
 
   it("--staged handles a missing and a malformed list like the other modes", () => {
