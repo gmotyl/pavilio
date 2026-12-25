@@ -62,6 +62,7 @@ function holdResult(command: string) {
  */
 function countedApp() {
   let arrived = 0;
+  const sent: Promise<unknown>[] = [];
   const counted = express();
   counted.use(express.json(), (_req, _res, next) => {
     arrived++;
@@ -70,9 +71,37 @@ function countedApp() {
   counted.use("/api/git", gitRouter);
   return {
     // `.then` sends it now; supertest otherwise waits for the first await.
-    send: (path: string, repo: string) => request(counted).post(`/api/git/${path}`).send({ repo }).then((res) => res),
-    arrivals: (n: number) => vi.waitFor(() => expect(arrived).toBe(n), { timeout: 4_000 }),
+    send: (path: string, repo: string) => {
+      const answer = request(counted).post(`/api/git/${path}`).send({ repo }).then((res) => res);
+      sent.push(answer);
+      return answer;
+    },
+    arrivals: (n: number) => vi.waitFor(() => expect(arrived).toBe(n), { timeout: 1_800 }),
+    /** Every sent request is answered, or a second has passed. */
+    drained: async () => {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([Promise.allSettled(sent), new Promise((done) => (timer = setTimeout(done, 1_000)))]);
+      clearTimeout(timer);
+    },
   };
+}
+
+type Overlap = Pick<ReturnType<typeof countedApp>, "send" | "arrivals"> & { held: ReturnType<typeof holdResult> };
+
+/**
+ * Run `test` while the first `command` is held open. Whatever happens in it, the held
+ * result is released and the sent requests are answered, so a failure leaves none open.
+ * Its own waits and the drain fit the default test limit together.
+ */
+async function whileHeld(command: string, test: (overlap: Overlap) => Promise<void>) {
+  const held = holdResult(command);
+  const { send, arrivals, drained } = countedApp();
+  try {
+    await test({ held, send, arrivals });
+  } finally {
+    held.finish(Buffer.alloc(0));
+    await drained();
+  }
 }
 
 /** Run each write once and answer the call it made, by git subcommand. */
@@ -131,54 +160,56 @@ describe("git writes", () => {
 
 describe("overlapping pushes", () => {
   it("a second push of one repo starts after the first ends", async () => {
-    const held = holdResult("push");
-    const { send, arrivals } = countedApp();
-    const first = send("push", repo);
-    await arrivals(1);
-    const second = send("push", repo);
-    await arrivals(2);
-    expect(callsOf("push")).toHaveLength(1);
+    await whileHeld("push", async ({ held, send, arrivals }) => {
+      const first = send("push", repo);
+      await arrivals(1);
+      const second = send("push", repo);
+      await arrivals(2);
+      expect(callsOf("push")).toHaveLength(1);
 
-    // The first one failing neither stops the second nor leaks into its answer.
-    const error = exitError(1, "error: failed to push some refs");
-    held.fail(error);
-    const [a, b] = await Promise.all([first, second]);
-    expect([a.status, a.body]).toEqual([500, { error: error.message }]);
-    expect([b.status, b.body]).toEqual([200, { ok: true }]);
-    expect(callsOf("push")).toHaveLength(2);
-    expect(broadcast).toHaveBeenCalledTimes(1);
+      // The first one failing neither stops the second nor leaks into its answer.
+      const error = exitError(1, "error: failed to push some refs");
+      held.fail(error);
+      const [a, b] = await Promise.all([first, second]);
+      expect([a.status, a.body]).toEqual([500, { error: error.message }]);
+      expect([b.status, b.body]).toEqual([200, { ok: true }]);
+      expect(callsOf("push")).toHaveLength(2);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("a push through a symlink to the repo waits in the same line", async () => {
     const link = join(projects.root(), "link");
     symlinkSync(repo, link);
-    const held = holdResult("push");
-    const { send, arrivals } = countedApp();
-    const first = send("push", repo);
-    await arrivals(1);
-    const second = send("push", link);
-    await arrivals(2);
-    expect(callsOf("push")).toHaveLength(1);
-    held.finish(Buffer.alloc(0));
-    expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
-    expect(callsOf("push")).toHaveLength(2);
+    await whileHeld("push", async ({ held, send, arrivals }) => {
+      const first = send("push", repo);
+      await arrivals(1);
+      const second = send("push", link);
+      await arrivals(2);
+      expect(callsOf("push")).toHaveLength(1);
+      held.finish(Buffer.alloc(0));
+      expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
+      expect(callsOf("push")).toHaveLength(2);
+    });
   });
 
   it("a queued push answers 409 when the branch was switched while it waited", async () => {
     // Read when each request arrives and again when its turn comes.
     for (const branch of ["feat/a", "feat/a", "feat/a", "feat/b"]) queueResult("symbolic-ref", Buffer.from(`refs/heads/${branch}\n`));
-    const held = holdResult("push");
-    const { send, arrivals } = countedApp();
-    const first = send("push", repo);
-    await arrivals(1);
-    const second = send("push", repo);
-    await arrivals(2);
-    held.finish(Buffer.alloc(0));
-    const [a, b] = await Promise.all([first, second]);
-    expect([a.status, a.body]).toEqual([200, { ok: true }]);
-    expect([b.status, b.body]).toEqual([409, { error: "not pushed: the checkout moved from feat/a to feat/b while this push waited" }]);
-    expect(callsOf("push")).toHaveLength(1);
-    expect(broadcast).toHaveBeenCalledTimes(1);
+    await whileHeld("push", async ({ held, send, arrivals }) => {
+      const first = send("push", repo);
+      await arrivals(1);
+      const second = send("push", repo);
+      await arrivals(2);
+      // Two reads for the first push, one for the waiting second.
+      expect(callsOf("symbolic-ref")).toHaveLength(3);
+      held.finish(Buffer.alloc(0));
+      const [a, b] = await Promise.all([first, second]);
+      expect([a.status, a.body]).toEqual([200, { ok: true }]);
+      expect([b.status, b.body]).toEqual([409, { error: "not pushed: the checkout moved from feat/a to feat/b while this push waited" }]);
+      expect(callsOf("push")).toHaveLength(1);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("a queued push stays in its checkout when the symlink to it is repointed", async () => {
@@ -186,29 +217,31 @@ describe("overlapping pushes", () => {
     mkdirSync(other);
     const link = join(projects.root(), "link");
     symlinkSync(repo, link);
-    const held = holdResult("push");
-    const { send, arrivals } = countedApp();
-    const first = send("push", repo);
-    await arrivals(1);
-    const second = send("push", link);
-    await arrivals(2);
-    rmSync(link);
-    symlinkSync(other, link);
-    held.finish(Buffer.alloc(0));
-    expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
-    expect(callsOf("push").map((c) => c.cwd)).toEqual([realpathSync(repo), realpathSync(repo)]);
+    await whileHeld("push", async ({ held, send, arrivals }) => {
+      const first = send("push", repo);
+      await arrivals(1);
+      const second = send("push", link);
+      await arrivals(2);
+      rmSync(link);
+      symlinkSync(other, link);
+      held.finish(Buffer.alloc(0));
+      expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
+      expect(callsOf("push").map((c) => c.cwd)).toEqual([realpathSync(repo), realpathSync(repo)]);
+    });
   });
 
   it("a push of another repo does not wait", async () => {
     const other = join(projects.root(), "other");
     mkdirSync(other);
-    const held = holdResult("push");
-    const { send, arrivals } = countedApp();
-    const first = send("push", repo);
-    await arrivals(1);
-    expect((await send("push", other)).status).toBe(200);
-    held.finish(Buffer.alloc(0));
-    expect((await first).status).toBe(200);
+    await whileHeld("push", async ({ held, send, arrivals }) => {
+      const first = send("push", repo);
+      await arrivals(1);
+      const second = send("push", other);
+      await arrivals(2);
+      expect(callsOf("push")).toHaveLength(2);
+      held.finish(Buffer.alloc(0));
+      expect((await Promise.all([first, second])).map((res) => res.status)).toEqual([200, 200]);
+    });
   });
 });
 
@@ -223,18 +256,17 @@ describe("git fetch", () => {
   });
 
   it("concurrent fetches of one repo share a single git fetch", async () => {
-    const { finish } = holdResult("fetch");
-    const { send, arrivals } = countedApp();
-
-    const both = Promise.all([send("fetch", repo), send("fetch", `${repo}/.`)]);
-    await arrivals(2);
-    finish(Buffer.alloc(0));
-    const [a, b] = await both;
-    expect([a.status, b.status]).toEqual([200, 200]);
-    expect(a.body.fetchedAt).toEqual(expect.any(Number));
-    expect(b.body.fetchedAt).toBe(a.body.fetchedAt);
-    expect(callsOf("fetch")).toHaveLength(1);
-    expect(broadcast).toHaveBeenCalledTimes(1);
+    await whileHeld("fetch", async ({ held, send, arrivals }) => {
+      const both = Promise.all([send("fetch", repo), send("fetch", `${repo}/.`)]);
+      await arrivals(2);
+      held.finish(Buffer.alloc(0));
+      const [a, b] = await both;
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect(a.body.fetchedAt).toEqual(expect.any(Number));
+      expect(b.body.fetchedAt).toBe(a.body.fetchedAt);
+      expect(callsOf("fetch")).toHaveLength(1);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
