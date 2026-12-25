@@ -96,6 +96,7 @@ export function ProjectTiles({ onOpen, onGoToProjects }: Props) {
         <p className="text-[17px]">No open terminals</p>
         <button
           type="button"
+          data-testid="project-tiles-go-to-projects"
           onClick={onGoToProjects}
           className="rounded-full border border-(--border-strong) bg-(--bg-surface) px-4 py-2 text-(--text-primary)"
         >
