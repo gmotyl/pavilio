@@ -13,13 +13,15 @@ const LIB_DIR = resolve(__dirname, "..");
 const PANEL_DIR = resolve(LIB_DIR, "../..");
 
 let dir = "";
+let stopChild = async (): Promise<void> => {};
 const file = () => join(dir, "preferences.json");
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "pavilio-prefs-shutdown-"));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await stopChild();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -91,10 +93,23 @@ function runShutdownChild(opts: { install: boolean }): Promise<{ code: number | 
 
   const tsx = join(PANEL_DIR, "node_modules/.bin/tsx");
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(tsx, [scriptPath], { cwd: PANEL_DIR, stdio: ["ignore", "ignore", "pipe"] });
+    // Its own process group, so teardown can reach the process behind the launcher too.
+    const child = spawn(tsx, [scriptPath], { cwd: PANEL_DIR, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    let closed = false;
+    const close = new Promise<void>((done) => child.on("close", () => { closed = true; done(); }));
+    // A child stuck before its failsafe would outlive a test timeout.
+    stopChild = async () => {
+      if (closed || !child.pid) return;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // The group is already gone; only the close event is still to come.
+      }
+      await close;
+    };
     let stderr = "";
     child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
     child.on("error", reject);
-    child.on("exit", (code) => resolvePromise({ code, stderr }));
+    child.on("close", (code) => resolvePromise({ code, stderr }));
   });
 }
