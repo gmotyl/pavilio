@@ -1,3 +1,4 @@
+import "./lib/entryArgs.js"; // first: exits before the rest is evaluated
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import {
