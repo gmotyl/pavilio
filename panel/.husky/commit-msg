@@ -10,7 +10,7 @@ comment=$(echo | git stripspace --comment-lines) || unchecked
 [ -n "$comment" ] || unchecked
 # With `auto` git picks a character per message and does not tell which. Its
 # template ends the file, so the scissors line or the last line shows it; a
-# message without a template (`-m`) has no comments.
+# message without a template (`--no-status`) has no comments.
 case "$(git config --get-regexp '^core\.comment(char|string)$' | tail -n 1)" in
   *" "[Aa][Uu][Tt][Oo])
     comment=$(LC_ALL=C awk '
@@ -19,6 +19,10 @@ case "$(git config --get-regexp '^core\.comment(char|string)$' | tail -n 1)" in
       END { if (last ~ /^[#;@!$%^&|:]([ \t]|$)/) print substr(last, 1, 1) }
     ' < "$1") || unchecked ;;
 esac
+
+# Without an editor (`-m`, `-F`) git exports GIT_EDITOR=: to the hook and by
+# default records comment lines and the text below a scissors line: judge it all.
+[ "${GIT_EDITOR-}" != : ] || comment=
 
 # Judge what git records: nothing from the scissors line down, and no comments.
 # Blanked here instead of removed by `git stripspace --strip-comments`, which

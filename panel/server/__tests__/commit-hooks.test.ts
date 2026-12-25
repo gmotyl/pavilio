@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /**
  * panel/.husky/pre-commit and commit-msg — a blocked term is refused when the
@@ -89,6 +89,13 @@ function editor(text: string): Record<string, string> {
   return { GIT_EDITOR: join(sandbox, "editor"), TYPED: join(sandbox, "typed") };
 }
 
+/** Installs a hook as husky does: its wrapper runs the hook with `sh -e`. */
+function install(file: string) {
+  const hook = join(repo, ".git", "hooks", basename(file));
+  writeFileSync(hook, `#!/bin/sh\nsh -e ${file} "$@"\n`);
+  chmodSync(hook, 0o755);
+}
+
 /** The message file that the output names. */
 function namedFile(output: string) {
   const path = output.match(/still in (.+)$/m)?.[1] ?? "";
@@ -112,13 +119,8 @@ beforeEach(() => {
   write("README.md", "hello\n");
   git(["add", "."]);
   git(["commit", "-q", "-m", "start"]);
-  // Installed as husky does: its wrapper runs the hook with `sh -e`.
   mkdirSync(join(repo, ".git", "hooks"), { recursive: true });
-  for (const file of [PRE_COMMIT, COMMIT_MSG]) {
-    const hook = join(repo, ".git", "hooks", file.split("/").pop()!);
-    writeFileSync(hook, `#!/bin/sh\nsh -e ${file} "$@"\n`);
-    chmodSync(hook, 0o755);
-  }
+  for (const file of [PRE_COMMIT, COMMIT_MSG]) install(file);
 });
 
 afterEach(() => {
@@ -228,10 +230,56 @@ describe("commit hooks", () => {
     const dashes = "------------------------ >8 ------------------------";
     stage("a.ts", "clean\n");
     for (const line of [dashes, `x # ${dashes}`, `# ${dashes} x`]) {
-      const r = commit(["-m", `add a\n\n${line}\nfor acme`]);
+      const r = commit([], { extra: editor(`add a\n\n${line}\nfor acme\n`) });
       expectRefused(r);
       expect(r.output).toMatch(/line\(s\) 4 /);
     }
+  });
+
+  it("judges a line that holds the comment character but does not start with it", () => {
+    stage("a.ts", "clean\n");
+    for (const line of ["see # acme", "  # acme"]) {
+      const r = commit([], { extra: editor(`add a\n\n${line}\n`) });
+      expectRefused(r);
+      expect(r.output, line).toMatch(/line\(s\) 3 /);
+    }
+  });
+
+  it("judges comment lines and text below the scissors line when no editor is used", () => {
+    const scissors = "# ------------------------ >8 ------------------------";
+    stage("a.ts", "clean\n");
+    write(".git/msg", `add a\n\n${scissors}\nfor acme\n`);
+    for (const config of [[], ["core.commentChar=auto"]]) {
+      for (const [line, args] of [
+        [3, ["-m", "add a\n\n# acme"]],
+        [4, ["-m", `add a\n\n${scissors}\nfor acme`]],
+        [4, ["-F", ".git/msg"]],
+      ] as [number, string[]][]) {
+        const r = commit(args, { config });
+        expectRefused(r);
+        expect(r.output).toContain(`line(s) ${line} `);
+      }
+    }
+    expectMade(commit(["-m", `add a\n\n# note\n${scissors}\nmore`]));
+    // Git records those lines, which is why they are judged.
+    expect(git(["log", "-1", "--format=%B"])).toBe(`add a\n\n# note\n${scissors}\nmore`);
+    stage("a.ts", "still clean\n");
+    write(".git/msg", "change a\n\n# note\n");
+    expectMade(commit(["-F", ".git/msg"]));
+  });
+
+  it("refuses the message file of a refused -v commit when it is reused with -F", () => {
+    stage("a.ts", "acme\n");
+    git(["commit", "-q", "--no-verify", "-m", "old"]);
+    stage("a.ts", "clean\n");
+    const typed = commit(["-v"], { extra: editor("tidy\n\nfor acme\n") });
+    expect(typed.status).not.toBe(0);
+    const file = namedFile(typed.output);
+    // The typed line is fixed; the removed line in the diff still holds the term.
+    writeFileSync(file, readFileSync(file, "utf8").replace("for acme", "for example"));
+    const reused = commit(["-F", file]);
+    expectRefused(reused);
+    expect(reused.output).toContain("commit-msg: rename the term");
   });
 
   it("refuses a message it cannot read or strip", () => {
@@ -306,15 +354,17 @@ describe("commit hooks", () => {
   it("refuses on an invalid list without blaming the content", () => {
     writeFileSync(join(sandbox, "terms"), "example\nacme(\n");
     stage("a.ts", "clean\n");
-    // --no-verify skips both hooks, so commit-msg is reached by dropping pre-commit.
-    for (const hook of ["pre-commit", "commit-msg"]) {
+    // Each hook alone, so that the other one cannot refuse in its place.
+    for (const file of [PRE_COMMIT, COMMIT_MSG]) {
+      rmSync(join(repo, ".git", "hooks"), { recursive: true });
+      mkdirSync(join(repo, ".git", "hooks"));
+      install(file);
       const r = commit(["-m", "add a"]);
       expectRefused(r);
       expect(r.output).toContain("the list has an invalid pattern");
-      expect(r.output).toContain(`${hook}: the check for blocked terms could not run`);
+      expect(r.output).toContain(`${basename(file)}: the check for blocked terms could not run`);
       expect(r.output).not.toContain("rename the term");
       expect(r.output).not.toContain("example");
-      rmSync(join(repo, ".git", "hooks", "pre-commit"), { force: true });
     }
   });
 });
