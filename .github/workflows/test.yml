@@ -213,11 +213,17 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: pnpm -C panel exec vitest run --project "$PROJECT" ${SHARD:+"--shard=$SHARD"}
 
-      # One slow suite runs here too: a dependency update alone can break it, and the
-      # pre-push hook does not run the slow suites for that.
+      # Two slow suites run here too. This one: a dependency update alone can break it,
+      # and the pre-push hook does not run the slow suites for that.
       - name: Push icon in the panel's runtime
         if: matrix.project == 'node'
         run: pnpm -C panel exec vitest run --project node-slow markIcon.runtime
+
+      # And this one: losing preferences at shutdown must fail the required check, not
+      # only the pre-push hook.
+      - name: Preference flush at shutdown
+        if: matrix.project == 'node'
+        run: pnpm -C panel exec vitest run --project node-slow shutdown-preferences
 
   # The check the main ruleset requires, under the name it requires. The other jobs come and
   # go with the lane and the shard count, so only this one is a stable name to demand. It
