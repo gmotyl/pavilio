@@ -1,3 +1,4 @@
+import "./lib/entryArgs.js"; // first: exits before the rest is evaluated
 import { createServer as createViteServer } from "vite";
 import { findFreePort, startPanel } from "./panel-server.js";
 import { installCrashLog, installPreferenceFlush } from "./lib/shutdown.js";
