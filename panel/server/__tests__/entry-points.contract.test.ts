@@ -21,7 +21,8 @@ const importedModules = (source: string): string[] => {
   const specifiers: string[] = [];
   const patterns = [
     // import ... from "x"  /  export ... from "x"  /  import "x"
-    /(?:^|\n)\s*(?:import|export)\s+(?:[\s\S]*?\sfrom\s+)?["']([^"']+)["']/g,
+    // The lookahead keeps a bare `import "x"` from running on to the next `from`.
+    /(?:^|\n)\s*(?:import|export)\s+(?:(?!\s*["'])[\s\S]*?\sfrom\s+)?["']([^"']+)["']/g,
     // await import("x")
     /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
     // require("x")
@@ -60,6 +61,14 @@ describe("panel server entry points", () => {
     const source = read("index.ts");
     expect(importedModules(source)).not.toContain("vite");
     expect(importsVite(source)).toBe(false);
+  });
+
+  it("both entries import the argument check first", () => {
+    // Imports are evaluated in source order, before the entry's own body: from any
+    // other position the check would run after part of the server had been evaluated.
+    for (const entry of ["index.ts", "dev.ts"]) {
+      expect(importedModules(read(entry))[0], entry).toBe("./lib/entryArgs.js");
+    }
   });
 
   it("the shared server assembly does not import vite", () => {
