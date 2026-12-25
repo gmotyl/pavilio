@@ -266,6 +266,10 @@ describe("commit hooks", () => {
     git(["stash", "-q"]);
     stage("g.ts", "clean\n");
     passes("showStash", [], ["status.showStash=true"]);
+
+    // Here git writes a scissors line, and that alone shows the character.
+    stage("h.ts", "clean\n");
+    passes("scissors", ["--cleanup=scissors"]);
   });
 
   it("goes on below a scissors line that git did not write", () => {
