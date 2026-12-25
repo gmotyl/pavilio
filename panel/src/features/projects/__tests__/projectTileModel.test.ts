@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActivityState } from "../../terminal/useTerminalActivityChannel";
 import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import { buildProjectTiles, waitedFor } from "../projectTileModel";
@@ -30,6 +30,10 @@ function build(
 }
 
 describe("project tiles", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("names the longest-waiting session and counts the others", () => {
     const sessions = [session("a"), session("b", "tailspin", "  Fix the\nparser "), session("c")];
     const tiles = build(sessions, { a: "attention", b: "attention", c: "busy" }, { a: 200, b: 100 });
@@ -46,6 +50,11 @@ describe("project tiles", () => {
     ]);
   });
 
+  it("keeps the dots in session order when a later session waits", () => {
+    const [tile] = build([session("a"), session("b"), session("c")], { b: "busy", c: "attention" }, { c: 100 });
+    expect(tile.dots.map((dot) => dot.sessionId)).toEqual(["a", "b", "c"]);
+  });
+
   it("breaks a tie by session order", () => {
     const [tile] = build([session("b"), session("a")], { a: "attention", b: "attention" }, { a: 100, b: 100 });
     expect(tile.line).toMatchObject({ sessionId: "b", since: 100 });
@@ -55,6 +64,7 @@ describe("project tiles", () => {
     const states = { a: "attention", b: "attention" } as const;
     const sessions = [session("a"), session("b")];
     expect(build(sessions, states, { b: 100 })[0].line).toMatchObject({ sessionId: "b", since: 100, more: 1 });
+    expect(build(sessions, states, { a: 100 })[0].line).toMatchObject({ sessionId: "a", since: 100, more: 1 });
     expect(build(sessions, states)[0].line).toEqual({
       kind: "waiting",
       sessionId: "a",
@@ -109,6 +119,5 @@ describe("project tiles", () => {
       expect(waitedFor(now - wait, now)).toBe(text);
       expect(widgetWaited(now - wait)).toBe(text);
     }
-    vi.restoreAllMocks();
   });
 });
