@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as childProcess from "child_process";
 import express from "express";
-import { mkdirSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import request from "supertest";
 import { configMock, makeApp, withProjectsDir } from "../../test-kit";
@@ -120,5 +120,18 @@ describe("git fetch", () => {
     expect(b.body.fetchedAt).toBe(a.body.fetchedAt);
     expect(callsOf("fetch")).toHaveLength(1);
     expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("git clone", () => {
+  it("a clone runs with a 10 minute limit", async () => {
+    const path = join(projects.root(), "skills");
+    const project = join(projects.dir(), "alpha");
+    mkdirSync(project);
+    writeFileSync(join(project, "PROJECT.md"), "# alpha\n");
+    writeFileSync(join(project, "repos.json"), JSON.stringify([{ name: "skills", path, remote: "https://example.com/skills.git" }]));
+    const res = await post("clone", { project: "alpha", repo: "skills", path });
+    expect(res.status).toBe(200);
+    expect(callsOf("clone").map((c) => c.timeout)).toEqual([10 * 60_000]);
   });
 });

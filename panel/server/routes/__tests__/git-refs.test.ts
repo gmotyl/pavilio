@@ -348,6 +348,21 @@ describe("ref-based git reads", () => {
     expect(res.body).toEqual([]);
   });
 
+  it("logs a commit's sha, short sha, message, author and date", async () => {
+    sh("commit -q --allow-empty --author='Ada Example <ada@example.com>' --date='2026-01-02T03:04:05+0000' -m 'second commit'");
+    const res = await get("log", { limit: "1" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      {
+        sha: sh("rev-parse HEAD").trim(),
+        shortSha: sh("rev-parse --short HEAD").trim(),
+        message: "second commit",
+        author: "Ada Example",
+        date: "2026-01-02 03:04:05 +0000",
+      },
+    ]);
+  });
+
   it("greps untracked files too, never ignored ones", async () => {
     writeFileSync(join(repoDir, "ignored.log"), "untracked\n");
     const res = await get("grep", { q: "untracked" });
@@ -597,6 +612,14 @@ describe("working-tree diff", () => {
     expect(res.status).toBe(200);
     expect(res.body.diff).toContain("+bracket edited");
     expect(res.body.diff).not.toContain("a1.ts");
+  });
+
+  it("working-tree diff of a staged new file answers its added lines", async () => {
+    writeFileSync(join(repoDir, "new.txt"), "first\nsecond\n");
+    sh("add new.txt");
+    const res = await get("diff", { file: "new.txt" });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain("+first\n+second\n");
   });
 
   it("working-tree diff of a dangling untracked symlink answers git's diff", async () => {

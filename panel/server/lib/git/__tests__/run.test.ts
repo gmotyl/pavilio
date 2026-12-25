@@ -50,6 +50,11 @@ describe("runGit", () => {
     expect(gitAnsweredNo(e)).toBe(false);
   });
 
+  it("a killed git that still reports an exit code is not a non-zero exit", () => {
+    // git may catch SIGTERM and exit with 128 + 15 by itself.
+    expect(gitExitedNonZero({ killed: true, code: 143 })).toBe(false);
+  });
+
   it("ignores an inherited GIT_DIR", async () => {
     const other = join(repo, "other");
     mkdirSync(other);
