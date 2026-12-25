@@ -182,6 +182,22 @@ Mark these as a **Contract:** block inside the task. Everything else — test bo
 
 These are plan failures — never write them: "handle errors appropriately"; "add validation / edge cases" without naming them as WHEN/THEN criteria; "test the above" without test names; acceptance criteria that can't be checked against a diff; references to types/functions not defined in any task's Contract or in existing code.
 
+## Blocked terms
+
+Applies only when the target repository has `scripts/git-hooks/blocked-terms`. Without the script, skip the check and do not mention it.
+
+The script matches text against a private list of names that must not be published. Implementers copy names from the plan into code, so a listed name must not be in the plan. Once `tasks.md` and the delta specs are written, and before committing them, run this over `tasks.md` and each delta spec (`specs/<capability>/spec.md`):
+
+```bash
+bash <repo>/scripts/git-hooks/blocked-terms --require --text < <file>
+```
+
+- **Exit 0** → the file is clean.
+- **Exit 1** → the output gives the line numbers. Replace the names there with neutral ones (such as `acme`) and run it again until it exits 0. The plan is not finished before that.
+- **Exit 2** → the check could not run, usually because the machine has no list or a broken one. Finish the plan, and say in the closing message that it was not checked for blocked terms.
+
+`proposal.md` and `design.md` are not checked and may keep real names. Never print or copy the list.
+
 ## Plan shelf-life
 
 The default is that the plan is written **as soon as the design is approved** — [[pavilio-grill]] §6 invokes this skill itself, so every change dir carries a `tasks.md`. Do not skip writing the plan on shelf-life grounds; a change dir without `tasks.md` is an unfinished grill, not a deliberately parked one.
