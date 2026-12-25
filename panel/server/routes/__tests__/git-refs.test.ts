@@ -629,6 +629,21 @@ describe("working-tree diff", () => {
     expect(res.body.diff).toContain("new file mode 120000");
     expect(res.body.diff).toContain("+no-such-target");
   });
+
+  it.each([
+    ["a modified file", "keep.txt", "+kept"],
+    ["a staged new file", "new.txt", "+staged"],
+    ["a dangling untracked symlink", "dangling", "+no-such-target"],
+  ])("working-tree diff of %s ignores an external diff driver", async (_what, file, added) => {
+    writeFileSync(join(repoDir, "new.txt"), "staged\n");
+    sh("add new.txt");
+    symlinkSync("no-such-target", join(repoDir, "dangling"));
+    sh("config diff.external 'echo external driver'");
+    const res = await get("diff", { file });
+    expect(res.status).toBe(200);
+    expect(res.body.diff).toContain(added);
+    expect(res.body.diff).not.toContain("external driver");
+  });
 });
 
 describe("GET /branches", () => {

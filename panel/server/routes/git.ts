@@ -120,7 +120,7 @@ function sendGitError(res: Response, e: any, status = 500): void {
 async function getWorkingTreeDiff(file: string, repo?: string): Promise<string> {
   const cwd = getRepoRoot(repo);
   assertRepoDirectory(cwd);
-  const diff = (await runGit(["diff", "--", file], { cwd })).toString("utf-8");
+  const diff = (await runGit(["diff", "--no-ext-diff", "--", file], { cwd })).toString("utf-8");
   if (diff.trim()) return diff;
 
   const status = (await runGit(["status", "--porcelain", "--", file], { cwd }))
@@ -147,7 +147,7 @@ async function getWorkingTreeDiff(file: string, repo?: string): Promise<string> 
   }
 
   if (status?.includes("A")) {
-    return (await runGit(["diff", "--cached", "--", file], { cwd })).toString("utf-8");
+    return (await runGit(["diff", "--no-ext-diff", "--cached", "--", file], { cwd })).toString("utf-8");
   }
 
   return diff;
@@ -156,7 +156,7 @@ async function getWorkingTreeDiff(file: string, repo?: string): Promise<string> 
 /** git's own diff of an untracked file. `--no-index` exits 1 when the files differ, with the diff on stdout. */
 async function noIndexAddDiff(file: string, cwd: string): Promise<string> {
   try {
-    return (await runGit(["diff", "--no-index", "--", "/dev/null", file], { cwd })).toString("utf-8");
+    return (await runGit(["diff", "--no-ext-diff", "--no-index", "--", "/dev/null", file], { cwd })).toString("utf-8");
   } catch (e: any) {
     if (gitAnsweredNo(e) && e.stdout?.length) return e.stdout.toString("utf-8");
     throw e;
