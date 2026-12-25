@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   mergeSidebarOrder,
+  orderProjects,
   renameGroupInOrder,
   renameGroupCollapsed,
 } from "../sidebarOrder";
@@ -129,5 +130,38 @@ describe("sidebarOrder", () => {
     expect(renameGroupCollapsed({ Old: true }, "Old", "toString")).toEqual({
       toString: true,
     });
+  });
+});
+
+describe("project order", () => {
+  const project = (name: string, group: string | null = null, kind: "project" | "research" | "knowledge" = "project") => ({
+    name,
+    group,
+    kind,
+  });
+
+  it("follows the saved sidebar order, then the alphabet", () => {
+    const saved = { top: ["p:zeta", "g:tools", "p:closed"], groups: { tools: ["wrench", "hammer"] } };
+    expect(
+      orderProjects(
+        [project("alpha"), project("hammer", "tools"), project("anvil", "tools"), project("wrench", "tools"), project("zeta")],
+        saved,
+      ),
+    ).toEqual(["zeta", "wrench", "hammer", "anvil", "alpha"]);
+  });
+
+  it("puts a group's wiki first in it, and the Research section last", () => {
+    expect(
+      orderProjects(
+        [
+          project("a-study", "tools", "research"),
+          project("a-wiki", null, "knowledge"),
+          project("hammer", "tools"),
+          project("tools-wiki", "tools", "knowledge"),
+          project("zeta"),
+        ],
+        { top: [], groups: {} },
+      ),
+    ).toEqual(["tools-wiki", "hammer", "zeta", "a-wiki", "a-study"]);
   });
 });
