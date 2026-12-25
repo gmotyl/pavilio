@@ -47,6 +47,9 @@ let serverJs: string;
 /** PANEL_AUTH_STATE_DIR for every run: where scripts/panel looks for secrets.env. */
 let stateDir: string;
 let port: number;
+/** A fake local TTS server control script (see writeCtl) and the log of its calls. */
+let ctl: string;
+let ctlLog: string;
 /** Further sandbox ports a case may have put a listener on; reaped in afterEach. */
 let extraPorts: number[] = [];
 
@@ -168,12 +171,36 @@ function panelLog(): string {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
+/**
+ * Write a fake TTS server control script. It records its argument *and* whether
+ * the panel port was open at that moment.
+ */
+function writeCtl(path: string, exitCode = 0, mode = 0o755) {
+  writeFileSync(
+    path,
+    [
+      "#!/usr/bin/env bash",
+      `if (exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null; then state=up; else state=down; fi`,
+      `echo "$1 panel=$state" >> "${ctlLog}"`,
+      `exit ${exitCode}`,
+      "",
+    ].join("\n"),
+    { mode },
+  );
+}
+
+function ctlCalls(): string[] {
+  return existsSync(ctlLog) ? readFileSync(ctlLog, "utf8").split("\n").filter(Boolean) : [];
+}
+
 beforeEach(() => {
   sandbox = mkdtempSync(join(tmpdir(), "panel-ctl-"));
   repo = join(sandbox, "repo");
   stubBin = join(sandbox, "bin");
   serverJs = join(sandbox, "server.cjs");
   stateDir = join(sandbox, "state");
+  ctl = join(sandbox, "fake-ttsctl");
+  ctlLog = join(sandbox, "ttsctl.log");
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(join(repo, "scripts"), { recursive: true });
   mkdirSync(join(repo, "panel"), { recursive: true });
@@ -479,7 +506,8 @@ describe("scripts/panel process control", () => {
 /**
  * Arguments are checked before anything else happens: `stop --help` used to stop
  * the panel, and `start --port 3020` used to start one on the default port. Every
- * case runs both with nothing up and against a running stub panel.
+ * case runs both with nothing up and against a running stub panel, with a
+ * recording TTS control script configured that none of them may call.
  */
 describe("scripts/panel arguments", () => {
   const COMMANDS = ["start", "stop", "restart", "status"];
@@ -492,22 +520,26 @@ describe("scripts/panel arguments", () => {
     COMMANDS.map((command) => ({ args: [command, arg], named: arg })),
   );
 
+  beforeEach(() => writeCtl(ctl));
+
   function expectHelp(args: string[], extraEnv: Record<string, string> = {}) {
-    const { status, stdout, stderr } = runPanel(args, extraEnv);
+    const { status, stdout, stderr } = runPanel(args, { PANEL_TTS_SERVER_CTL: ctl, ...extraEnv });
     const label = `panel ${args.join(" ")}`;
     expect(stdout, label).toMatch(USAGE);
     expect(stderr, label).toBe("");
     expect(status, label).toBe(0);
+    expect(ctlCalls(), label).toEqual([]);
   }
 
   function expectRefusal(args: string[], named: string, extraEnv: Record<string, string> = {}) {
-    const { status, stdout, stderr } = runPanel(args, extraEnv);
+    const { status, stdout, stderr } = runPanel(args, { PANEL_TTS_SERVER_CTL: ctl, ...extraEnv });
     const label = `panel ${args.join(" ")}`;
     // The line above the usage: the usage itself must not be what names it.
     expect(stderr.split("\n")[0], label).toContain(named);
     expect(stderr, label).toMatch(USAGE);
     expect(stdout, label).toBe("");
     expect(status, label).toBe(64);
+    expect(ctlCalls(), label).toEqual([]);
   }
 
   function expectNothingStarted(args: string[]) {
@@ -517,6 +549,7 @@ describe("scripts/panel arguments", () => {
     expect(existsSync(join(repo, "panel", "dist")), label).toBe(false);
   }
 
+  /** Without the control script, so its log holds only calls the case itself made. */
   async function startStubPanel(): Promise<number> {
     expect(runPanel("start").status).toBe(0);
     expect(await waitUntil(() => portOpen(port))).toBe(true);
@@ -596,8 +629,10 @@ describe("scripts/panel arguments", () => {
   });
 
   it("no command still means start", async () => {
-    expect(runPanel([]).status).toBe(0);
+    expect(runPanel([], { PANEL_TTS_SERVER_CTL: ctl }).status).toBe(0);
     expect(await waitUntil(() => portOpen(port))).toBe(true);
+    // The control script does record, so its silence in the other cases means something.
+    expect(ctlCalls()).toEqual(["start panel=down"]);
   });
 });
 
@@ -610,32 +645,6 @@ describe("scripts/panel arguments", () => {
  * down" are asserted as observed state, not inferred from line order.
  */
 describe("scripts/panel local TTS server control", () => {
-  let ctl: string;
-  let ctlLog: string;
-
-  function writeCtl(path: string, exitCode = 0, mode = 0o755) {
-    writeFileSync(
-      path,
-      [
-        "#!/usr/bin/env bash",
-        `if (exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null; then state=up; else state=down; fi`,
-        `echo "$1 panel=$state" >> "${ctlLog}"`,
-        `exit ${exitCode}`,
-        "",
-      ].join("\n"),
-      { mode },
-    );
-  }
-
-  function ctlCalls(): string[] {
-    return existsSync(ctlLog) ? readFileSync(ctlLog, "utf8").split("\n").filter(Boolean) : [];
-  }
-
-  beforeEach(() => {
-    ctl = join(sandbox, "fake-ttsctl");
-    ctlLog = join(sandbox, "ttsctl.log");
-  });
-
   it("panel start and stop drive PANEL_TTS_SERVER_CTL", async () => {
     writeCtl(ctl);
     const env = { PANEL_TTS_SERVER_CTL: ctl };

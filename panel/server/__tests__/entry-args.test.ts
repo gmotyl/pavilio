@@ -8,13 +8,14 @@ import { join, resolve } from "node:path";
 /**
  * The real server entries, spawned with arguments they must refuse.
  *
- * If the check ever stops working, these cases boot a real panel. HOME, the state
- * dir, the cwd and the port are the sandbox's own; the workspace root is not:
- * panel.config.ts derives it from its own location, so that panel would run on
- * this checkout. The child is therefore killed as soon as it listens, or at the
- * timeout, which limits what it could do there. Node runs tsx in-process
- * here: the `tsx` binary runs the entry in a child of its own, which a kill of
- * the wrapper would leave behind.
+ * If the check ever stops working, an entry goes on to evaluate the server. HOME,
+ * the state dir, the cwd and the port are the sandbox's own, but the workspace
+ * root would be this checkout: panel.config.ts derives it from its own location.
+ * So PAVILIO_CANONICAL_ROOT is set to a value it rejects. It throws while it is
+ * being evaluated, before the modules that write or bind anything, and the entry
+ * exits 1. As a last resort the child is killed when it listens, or at the
+ * timeout. Node runs tsx in-process here: the `tsx` binary runs the entry in a
+ * child of its own, which a kill of the wrapper would leave behind.
  */
 const SERVER_DIR = resolve(__dirname, "..");
 const TSX = import.meta.resolve("tsx");
@@ -60,7 +61,13 @@ async function runEntry(entry: string, arg: string) {
   const port = await freePort();
   const child = spawn(process.execPath, ["--import", TSX, join(SERVER_DIR, entry), arg], {
     cwd,
-    env: { ...process.env, HOME: home, PANEL_AUTH_STATE_DIR: stateDir, PANEL_PORT: String(port) },
+    env: {
+      ...process.env,
+      HOME: home,
+      PANEL_AUTH_STATE_DIR: stateDir,
+      PANEL_PORT: String(port),
+      PAVILIO_CANONICAL_ROOT: "relative/workspace",
+    },
     stdio: ["ignore", "pipe", "pipe"],
     timeout: KILL_AFTER_MS,
     killSignal: "SIGKILL",
