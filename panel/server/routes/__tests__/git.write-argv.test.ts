@@ -22,6 +22,8 @@ function sh(cmd: string): string {
 }
 
 beforeEach(() => {
+  // Diagnostics asserted below are git's English ones.
+  vi.stubEnv("LC_ALL", "C");
   tmp = mkdtempSync(join(tmpdir(), "git-write-"));
   repoDir = join(tmp, "repo");
   execSync(`git init -q "${repoDir}"`, { stdio: "pipe", env: gitSafeEnv() });
@@ -33,7 +35,19 @@ beforeEach(() => {
   sh("commit -q -m base");
 });
 
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+/** A bare `origin` that a plain push from the repo reaches, whatever the user's push.default. */
+function addOrigin(): string {
+  const origin = join(tmp, "origin.git");
+  execSync(`git init -q --bare "${origin}"`, { stdio: "pipe", env: gitSafeEnv() });
+  sh(`remote add origin "${origin}"`);
+  sh("config push.default current");
+  return origin;
+}
 
 // Each payload would create `pwned` in the repo if it ever reached a shell.
 const pwned = () => join(repoDir, "pwned");
@@ -115,10 +129,7 @@ describe("git writes run the repository's hooks", () => {
   }
 
   it("status answers while a push waits on its pre-push hook", async () => {
-    const origin = join(tmp, "origin.git");
-    execSync(`git init -q --bare "${origin}"`, { stdio: "pipe", env: gitSafeEnv() });
-    sh(`remote add origin "${origin}"`);
-    sh("config push.default current");
+    const origin = addOrigin();
     const waiting = join(tmp, "hook-waiting");
     const release = join(tmp, "hook-release");
     // Gives up after about 2 s, so a failed test leaves no process behind. Shorter than the
@@ -182,17 +193,18 @@ describe("a push git refuses answers git's own error", () => {
   });
 
   it("with a detached HEAD", async () => {
+    addOrigin();
     sh("checkout -q --detach");
     const res = await push(repoDir);
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/^Command failed: git push\nfatal: /);
+    expect(res.body.error).toMatch(/^Command failed: git push\nfatal: You are not currently on a branch\./);
   });
 
-  it("before the first commit", async () => {
-    const fresh = join(tmp, "fresh");
-    execSync(`git init -q "${fresh}"`, { stdio: "pipe", env: gitSafeEnv() });
-    const res = await push(fresh);
+  it("on a branch without a commit", async () => {
+    addOrigin();
+    sh("symbolic-ref HEAD refs/heads/unborn");
+    const res = await push(repoDir);
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/^Command failed: git push\nfatal: /);
+    expect(res.body.error).toMatch(/^Command failed: git push\nerror: src refspec \S*unborn does not match any/);
   });
 });

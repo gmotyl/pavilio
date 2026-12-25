@@ -17,6 +17,8 @@ const failure = (run: Promise<unknown>): Promise<any> =>
   );
 
 beforeEach(() => {
+  // Diagnostics asserted below are git's English ones.
+  vi.stubEnv("LC_ALL", "C");
   repo = realpathSync(mkdtempSync(join(tmpdir(), "git-run-")));
   git(["init", "-q"]);
 });
@@ -80,13 +82,15 @@ describe("git environments", () => {
       writeFileSync(join(repo, "a.txt"), "one\n");
       const out = await runGit(["ls-files", "-o", "--", "a.txt"], { cwd: repo });
       expect(out.toString("utf-8")).toBe("a.txt\n");
+      expect(readEnv()).not.toHaveProperty(name);
       expect(hookEnv()[name]).toBe("1");
     },
   );
 
   it("hookEnv adds no pathspec or lock settings", () => {
-    vi.stubEnv("GIT_LITERAL_PATHSPECS", undefined);
-    vi.stubEnv("GIT_OPTIONAL_LOCKS", undefined);
+    for (const name of ["LITERAL_PATHSPECS", "GLOB_PATHSPECS", "NOGLOB_PATHSPECS", "ICASE_PATHSPECS", "OPTIONAL_LOCKS"]) {
+      vi.stubEnv(`GIT_${name}`, undefined);
+    }
     vi.stubEnv("GIT_DIR", "/elsewhere/.git");
     expect(hookEnv()).toEqual(gitSafeEnv());
     expect(hookEnv()).not.toHaveProperty("GIT_LITERAL_PATHSPECS");
