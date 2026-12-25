@@ -10,12 +10,16 @@ export const HOME_BOTTOM_EDGE_PX = 8;
 /** Touches this close to a side edge belong to the Layout edge swipe. */
 const SIDE_EDGE_PX = 24;
 
-/** A drag in a text field that has more to show scrolls its text. */
-function startsInOverflowingField(e: TouchEvent): boolean {
-  const field = e.target instanceof Element ? e.target.closest<HTMLElement>("textarea, input") : null;
-  // Against the outer height: the composer sizes its field to `scrollHeight`,
-  // so its border leaves the inside 2 px short of a draft that fits.
-  return field !== null && field.scrollHeight > field.offsetHeight;
+/** Whether the touch starts in something inside `target` that scrolls vertically: a list, a long draft. */
+function startsInScroller(e: TouchEvent, target: HTMLElement): boolean {
+  let el = e.target instanceof Element ? e.target : null;
+  for (; el && el !== target; el = el.parentElement) {
+    // Against the outer height: the composer sizes its field to `scrollHeight`,
+    // so its border leaves the inside 2 px short of a draft that fits.
+    if (!(el instanceof HTMLElement) || el.scrollHeight <= el.offsetHeight) continue;
+    if (/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) return true;
+  }
+  return false;
 }
 
 /**
@@ -80,7 +84,7 @@ export function useSwipeUpHome(opts: {
       const t = e.touches[0];
       if (t.clientX <= SIDE_EDGE_PX || t.clientX >= window.innerWidth - SIDE_EDGE_PX) return;
       if (t.clientY >= window.innerHeight - HOME_BOTTOM_EDGE_PX) return;
-      if (startsInOverflowingField(e)) return;
+      if (startsInScroller(e, target)) return;
       phase = "pending";
       watch(e.target);
       startX = t.clientX;

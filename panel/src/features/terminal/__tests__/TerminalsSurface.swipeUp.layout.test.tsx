@@ -3,7 +3,7 @@
  * itself does with the drag (scroll, click), and that following the finger
  * moves the surface without resizing anything in it.
  */
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +119,7 @@ describe("TerminalsSurface swipe up in the browser", () => {
   afterEach(async () => {
     await session().send("Emulation.setTouchEmulationEnabled", { enabled: false });
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   it("follows the finger without resizing the terminal, and comes back", async () => {
@@ -194,6 +195,51 @@ describe("TerminalsSurface swipe up in the browser", () => {
     expect(onNavTo).not.toHaveBeenCalled();
     expect(getComputedStyle(surface()).transform).toBe("none");
     expect(field().scrollTop).toBeGreaterThan(0);
+  });
+
+  it("the skills list scrolls, and too short to scroll it opens Home", async () => {
+    let count = 40;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          Array.from({ length: count }, (_, i) => ({
+            name: `skill-${i + 1}`,
+            description: "Does one thing",
+            path: `skills/skill-${i + 1}/SKILL.md`,
+          })),
+        ),
+      ),
+    );
+    const openList = async () => {
+      setAnswerPaneOpen(KEY, true);
+      await renderAtWidth(<Harness />, { viewport: 390 });
+      fireEvent.click(screen.getByTestId(`answer-pane-skills-chip-${KEY}`));
+      await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(count));
+      return screen.getByRole("listbox");
+    };
+
+    const long = await openList();
+    expect(long.scrollHeight).toBeGreaterThan(long.offsetHeight);
+    await dragFrom(long, 0, -100);
+    await touch("touchEnd");
+    expect(long.scrollTop).toBeGreaterThan(0);
+    expect(getComputedStyle(surface()).transform).toBe("none");
+    expect(onNavTo).not.toHaveBeenCalled();
+    cleanup();
+
+    count = 2;
+    await dragFrom(await openList(), 0, -120);
+    await touch("touchEnd");
+    expect(onNavTo.mock.calls).toEqual([["/"]]);
+  });
+
+  it("the composer's rows are laid out by the pane, not by the swipe's wrapper", async () => {
+    setAnswerPaneOpen(KEY, true);
+    await renderAtWidth(<Harness />, { viewport: 390 });
+    const wrapper = field().closest("[data-pane-row]")!.parentElement!;
+    expect(wrapper).not.toBe(screen.getByTestId(`answer-pane-${KEY}`));
+    expect(wrapper.getClientRects()).toHaveLength(0);
   });
 
   it("the bar still scrolls sideways", async () => {

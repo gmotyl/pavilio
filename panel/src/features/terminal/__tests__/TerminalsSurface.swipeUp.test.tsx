@@ -1,8 +1,8 @@
 /**
  * The swipe up to Home through both real hosts — a project tab and
- * /terminals — over the real grid, cells, answer pane, composer and shortcut
- * bar, with a router that really goes to Home and back. Only the xterm/socket
- * layer, the session lists and Home's two bodies are stand-ins.
+ * /terminals — over the real session hooks, grid, cells, answer pane, composer
+ * and shortcut bar, with a router that really goes to Home and back. Only the
+ * xterm/socket layer, the server and Home's two bodies are stand-ins.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
@@ -25,7 +25,8 @@ const sidebars = vi.hoisted(() => {
   return { leftSidebar: false, rightSidebar: false };
 });
 
-import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
+import { __resetPreferenceStoreForTests } from "../../../preferences/store";
+import { installMatchMedia, mockFetchResponses, StubResizeObserver } from "../../../test-utils";
 import { MOBILE_QUERY } from "../../../lib/breakpoints";
 import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
 import { armRetryOffer, beginRetryTicket, clearRetryTicket, RETRY_OFFER_MS } from "../answerRetry";
@@ -74,30 +75,6 @@ const SESSIONS: SessionMeta[] = ["cell-a", "cell-b"].map((id, i) => ({
   pid: i + 1,
   createdAt: `2026-01-01T00:00:0${i}Z`,
 }));
-const ordering = {
-  sessions: SESSIONS,
-  minimisedIds: [] as string[],
-  reorder: () => {},
-  tiles: undefined,
-  placeTiles: () => {},
-  applyPreset: () => {},
-  minimise: () => {},
-  restore: () => {},
-  filter: () => {},
-  refresh: async () => {},
-};
-vi.mock("../useTerminalSessions", async (importOriginal) => {
-  const { useState } = await import("react");
-  return {
-    ...(await importOriginal<typeof import("../useTerminalSessions")>()),
-    useTerminalSessions: () => {
-      const [focusedId, setFocusedId] = useState<string | null>("cell-a");
-      return { ...ordering, focusedId, setFocusedId };
-    },
-  };
-});
-vi.mock("../useAllTerminalSessions", () => ({ useAllTerminalSessions: () => ordering }));
-
 // Imported after the mocks so they pick them up.
 const { default: ProjectTerminalsSurface } = await import("../ProjectTerminalsSurface");
 const { TerminalsPage } = await import("../TerminalsPage");
@@ -165,6 +142,7 @@ const bar = () => key().parentElement!;
 const surface = () => screen.getByTestId("terminals-surface");
 const composer = (id = "cell-a") =>
   screen.getByTestId(`answer-pane-composer-${id}`) as HTMLTextAreaElement;
+const cell = (id: string) => document.querySelector<HTMLElement>(`[data-holder="${id}"]`)!;
 const label = () => screen.queryByText("Release for Home");
 const atHome = () => screen.queryByRole("tab", { name: "Tiles" }) !== null;
 const sent = () => [...inputSent.values()].flat();
@@ -189,6 +167,7 @@ describe("TerminalsSurface swipe up to Home", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.stubGlobal("ResizeObserver", StubResizeObserver);
+    mockFetchResponses({ "/api/terminal/sessions": SESSIONS });
     installMatchMedia({ mobile: true });
     sidebars.leftSidebar = false;
     sidebars.rightSidebar = false;
@@ -398,14 +377,27 @@ describe("TerminalsSurface swipe up to Home", () => {
   it("Back returns to the terminals", async () => {
     for (const path of [PROJECT, GLOBAL]) {
       const r = await open(path);
-      swipeUp(bar());
+      expect(cell("cell-a")).toBeVisible();
+      // Leave from the second session, so a fall back to the first one shows.
+      const area = cell("cell-a");
+      drag(area, [140, 700], [40, 700]);
+      release(area, [40, 700]);
+      await settle();
+      expect(cell("cell-b")).toBeVisible();
+      swipeUp(composer("cell-b"));
       expect(atHome()).toBe(true);
+
       fireEvent.click(screen.getByText("back"));
       await settle();
       expect(atHome()).toBe(false);
+      expect(cell("cell-b")).toBeVisible();
+      expect(cell("cell-a")).not.toBeVisible();
       expect(surface().style.transform).toBe("");
       expect(label()).toBeNull();
       r.unmount();
+      localStorage.clear();
+      __resetPreferenceStoreForTests();
+      for (const { id } of SESSIONS) forgetAnswerPane(id);
     }
   });
 
