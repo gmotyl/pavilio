@@ -23,6 +23,9 @@ const MINUTE_MS = 60_000;
 /** The longest the tiles wait for the project list; after it they show in the order known so far. */
 export const ORDER_WAIT_MS = 2_000;
 
+/** The most dots of full size that fit on one line of a phone's low tile. */
+const LOW_TILE_DOTS = 7;
+
 const DOT: Record<ActivityState, string> = {
   attention:
     "bg-[#4ade80] animate-[tile-dot-attention_1.6s_ease-in-out_infinite] motion-reduce:animate-none",
@@ -121,6 +124,7 @@ export function ProjectTiles({ onOpen, onGoToProjects }: Props) {
       {tiles.map((tile) => {
         const { name, rest } = lineText(tile.line, now);
         const waiting = tile.line.kind === "waiting";
+        const many = tile.dots.length > LOW_TILE_DOTS;
         return (
           // The size container lets the tile tighten when its row is low.
           <li key={tile.project} className="min-w-0 [container-type:size]">
@@ -148,19 +152,33 @@ export function ProjectTiles({ onOpen, onGoToProjects }: Props) {
                   {tile.project}
                 </span>
               </span>
-              {/* A low row has space for one line of dots, so there they shrink instead of wrapping. */}
-              <span className="mt-3.5 flex flex-wrap gap-2 [@container(max-height:125px)]:mt-2 [@container(max-height:125px)]:flex-nowrap">
+              {/* Shows as many whole lines of dots as the tile has room for and hides the rest; a low
+                  tile has room for one, with smaller dots when there are many. The padding, and the
+                  10 px between lines, keep the 5 px rings whole and those of hidden dots out of sight.
+                  The rest of a full tile takes 72 px, and a line 26 px. */}
+              <span
+                data-testid="project-tile-dots"
+                className={`-mx-[5px] mt-[9px] -mb-[5px] flex max-h-[round(down,100cqh-72px,26px)] shrink-0 flex-wrap gap-x-2 gap-y-2.5 overflow-hidden p-[5px] [@container(max-height:125px)]:mt-[3px] ${
+                  many
+                    ? "[@container(max-height:125px)]:max-h-[18px] [@container(max-height:125px)]:gap-x-1"
+                    : "[@container(max-height:125px)]:max-h-[23px]"
+                }`}
+              >
                 {tile.dots.map((dot) => (
                   <i
                     key={dot.sessionId}
                     data-state={dot.state}
-                    className={`aspect-square w-4 rounded-full [@container(max-height:125px)]:w-[13px] ${DOT[dot.state]}`}
+                    className={`aspect-square w-4 rounded-full ${
+                      many
+                        ? "[@container(max-height:125px)]:w-2"
+                        : "[@container(max-height:125px)]:w-[13px]"
+                    } ${DOT[dot.state]}`}
                   />
                 ))}
               </span>
               <span
                 data-testid="project-tile-line"
-                className={`mt-auto flex min-w-0 text-[13px] leading-4 ${
+                className={`mt-auto flex min-w-0 shrink-0 text-[13px] leading-4 ${
                   waiting ? "text-(--green)" : "text-(--text-secondary)"
                 }`}
               >

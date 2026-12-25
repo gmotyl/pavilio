@@ -3,10 +3,19 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryDefaults } from "../../../lib/query/queryClient";
 import { preferences } from "../../../preferences/declarations";
-import { __resetPreferenceStoreForTests, writePreference } from "../../../preferences/store";
+import {
+  __resetPreferenceStoreForTests,
+  readPreference,
+  writePreference,
+} from "../../../preferences/store";
 import { renderWithQuery } from "../../../test-support/queryWrapper";
 import { __resetProjectColorsForTests } from "../../terminal/useProjectColors";
-import { _resetForTests } from "../../terminal/useTerminalActivityChannel";
+import { ALL_SCOPE } from "../../terminal/allScope";
+import {
+  _activityListenerCountForTests,
+  _resetForTests,
+} from "../../terminal/useTerminalActivityChannel";
+import { getSessions } from "../../terminal/sessionStore";
 import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import type { ProjectTile } from "../projectTileModel";
 import { ORDER_WAIT_MS, ProjectTiles } from "../ProjectTiles";
@@ -162,6 +171,47 @@ describe("ProjectTiles", () => {
     expect(stateLine(el)).toBe("parser · 1 min");
     act(() => void vi.advanceTimersByTime(MIN));
     expect(stateLine(el)).toBe("parser · 2 min");
+  });
+
+  it("waits for the project list, so that no tile moves when it arrives", async () => {
+    writePreference(preferences.sidebarOrder, { top: ["p:tailspin", "p:northwind"], groups: {} });
+    let answer!: (response: Response) => void;
+    serve(SESSIONS, () => new Promise((resolve) => (answer = resolve)));
+    mount();
+    await waitFor(() => expect(getSessions()).toHaveLength(SESSIONS.length));
+    await act(async () => {});
+    expect(screen.queryByRole("button")).toBeNull();
+
+    answer(Response.json(PROJECTS));
+    await tile("tailspin");
+    expect(tileNames()).toEqual(["tailspin", "northwind"]);
+  });
+
+  it("releases its activity listeners and its clock on unmount", async () => {
+    // Mounted once before, so that the tab-wide session store has started its own timers.
+    const first = mount();
+    await tile("tailspin");
+    first.unmount();
+
+    const set = vi.spyOn(globalThis, "setInterval");
+    const clear = vi.spyOn(globalThis, "clearInterval");
+    const { unmount } = mount();
+    await tile("tailspin");
+    expect(SESSIONS.map((s) => _activityListenerCountForTests(s.id))).toEqual([1, 1, 1, 1]);
+    const clocks = set.mock.results.filter((_, i) => set.mock.calls[i][1] === MIN).map((r) => r.value);
+    expect(clocks).toHaveLength(1);
+
+    unmount();
+    expect(SESSIONS.map((s) => _activityListenerCountForTests(s.id))).toEqual([0, 0, 0, 0]);
+    expect(clear.mock.calls.map(([id]) => id)).toContain(clocks[0]);
+  });
+
+  it("leaves the stored order of the global view alone", async () => {
+    writePreference(preferences.terminalOrder, ["gone", "t2", "t1"], ALL_SCOPE);
+    mount();
+    await tile("tailspin");
+    await act(async () => {});
+    expect(readPreference(preferences.terminalOrder, ALL_SCOPE)).toEqual(["gone", "t2", "t1"]);
   });
 
   it.each([

@@ -81,6 +81,55 @@ it("fits as many columns of 240 px as a desktop has", async () => {
   expect(box(tiles[0]).width).toBeGreaterThanOrEqual(240);
 });
 
+it.each([
+  [84, 390],
+  [100, 390],
+  [128, 390],
+  [150, 390],
+  [84, 1280],
+])("keeps 25 sessions and the state line inside a %i px tile (viewport %i px)", async (row, viewport) => {
+  const ids = Array.from({ length: 25 }, (_, i) => `s${i}`);
+  serve(ids.map((id) => session(id, "tailspin")), [project("tailspin")]);
+  const { wrapper: Wrapper } = queryWrapper();
+  await renderAtWidth(
+    <Wrapper>
+      {/* 28 px is the list's own padding. */}
+      <div className="flex flex-col" style={{ height: row + 28 }}>
+        <ProjectTiles onOpen={() => {}} onGoToProjects={() => {}} />
+      </div>
+    </Wrapper>,
+    { viewport },
+  );
+  const tile = box(await screen.findByTestId("project-tile-tailspin"));
+  expect(tile.height).toBe(row);
+  publish("s0", "attention", Date.now());
+
+  const line = box(screen.getByTestId("project-tile-line"));
+  expect(line.height).toBe(16);
+  expect(line.bottom).toBeLessThanOrEqual(tile.bottom - 9);
+
+  const area = screen.getByTestId("project-tile-dots");
+  expect(getComputedStyle(area).overflow).toBe("hidden");
+  const clip = box(area);
+  expect(clip.left).toBeGreaterThanOrEqual(tile.left);
+  expect(clip.right).toBeLessThanOrEqual(tile.right);
+  // Only the 5 px kept for the rings may reach over the line.
+  expect(clip.bottom - 5).toBeLessThanOrEqual(line.top);
+
+  const dots = [...area.children].map(box);
+  const shown = dots.filter((d) => d.top < clip.bottom && d.left < clip.right);
+  expect(shown.length).toBeGreaterThan(5);
+  // A dot shows whole with its ring, or not at all.
+  for (const d of shown) {
+    expect(d.left - 5).toBeGreaterThanOrEqual(clip.left);
+    expect(d.right + 5).toBeLessThanOrEqual(clip.right);
+    expect(d.top - 5).toBeGreaterThanOrEqual(clip.top);
+    expect(d.bottom + 5).toBeLessThanOrEqual(clip.bottom);
+  }
+  // Nor does the ring of a hidden one.
+  for (const d of dots.slice(shown.length)) expect(d.top - 5).toBeGreaterThanOrEqual(clip.bottom);
+});
+
 it("cuts a long session name and keeps the time and the count in sight", async () => {
   serve(
     [session("a", "tailspin", "a very long session name that cannot fit in a tile"), session("b", "tailspin")],
