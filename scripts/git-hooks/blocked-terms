@@ -240,7 +240,7 @@ fi
 # prefixes a path with "<commit>:"; the hash, unlike $rev, holds no colon.
 unchecked() { echo "blocked-terms: could not check the tracked content" >&2; exit 2; }
 tree_grep() {
-  git --literal-pathspecs grep --no-color --no-full-name -I -i -E -f "$patterns" "$@" 2>/dev/null
+  git --literal-pathspecs grep --no-recurse-submodules --no-color --no-full-name -I -i -E -f "$patterns" "$@" 2>/dev/null
 }
 tree_grep -l -z "$commit" -- . > "$tmp/files"
 case $? in

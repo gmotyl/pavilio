@@ -152,13 +152,13 @@ describe("blocked-terms", () => {
   });
 
   it("reports a path with a colon in full and masks it when it holds a term", () => {
-    for (const path of ["x:y", "a:1:b.txt", "foo:acme.txt", "acme:foo.txt", "d/s:t", "n\nl:1.txt", "n\nacme:b"]) {
+    for (const path of ["x:y", "a:1:b.txt", "foo:acme.txt", "acme:foo.txt", "d/s:t", "n\nl:1.txt", "n\nacme:b", "*", ":!b"]) {
       stage(path, "ok\n9:acme:8\nok\nacme");
     }
     git(["commit", "-q", "-m", "topic one:two"]);
     const r = runFull([], ACME);
     expect(r.status).toBe(1);
-    const shown = ["x:y", "a:1:b.txt", "d/s:t", '"n\\nl:1.txt"', "<blocked path>", "<blocked path>", "<blocked path>"];
+    const shown = ["x:y", "a:1:b.txt", "d/s:t", "*", ":!b", '"n\\nl:1.txt"', "<blocked path>", "<blocked path>", "<blocked path>"];
     expect(hits(r.stderr).sort()).toEqual(shown.flatMap((p) => [`${p}:2`, `${p}:4`]).sort());
     expect((r.stdout + r.stderr).toLowerCase()).not.toContain("acme");
     // The revision may be any expression, one with colons and slashes included.
@@ -174,6 +174,18 @@ describe("blocked-terms", () => {
     expect(run([], ACME).stderr).toBe(r.stderr);
     const sub = spawnSync("bash", [SCRIPT], { cwd: join(repo, "d"), env: env(ACME), encoding: "utf8" });
     expect(hits(sub.stderr)).toEqual(["s:t:2", "s:t:4"]);
+  });
+
+  it("does not judge a submodule's content, whatever submodule.recurse says", () => {
+    const sub = join(sandbox, "sub");
+    git(["init", "-q", "-b", "main", sub]);
+    writeFileSync(join(sub, "a.txt"), "acme\n");
+    git(["-C", sub, "add", "a.txt"]);
+    git(["-C", sub, "commit", "-q", "-m", "a"]);
+    git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, "sub"]);
+    git(["commit", "-q", "-m", "add sub"]);
+    git(["config", "submodule.recurse", "true"]);
+    expect(run([], ACME)).toEqual({ status: 0, stderr: "" });
   });
 
   it("fails closed when git cannot search the tree", () => {
