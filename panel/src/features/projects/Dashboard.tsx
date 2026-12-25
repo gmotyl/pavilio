@@ -1,250 +1,98 @@
-import { Link, useNavigate } from "react-router-dom";
-import { useMemo } from "react";
-import { useFavorites } from "./useFavorites";
-import { usePreference } from "../../preferences/usePreference";
-import { preferences } from "../../preferences/declarations";
-import { buildSections, resolveFilter } from "./dashboardSections";
-import { GroupChips } from "./GroupChips";
-import { ActionsSection } from "./ActionsSection";
-import { useProjects, Project } from "./useProjects";
-import { MobileAccessButton } from "../mobile-access/MobileAccessButton";
-import { useFileDropTarget } from "../explorer/useFileDrag";
-import { projectHref } from "../shell/projectHref";
-import { useIsMobile } from "../shell/useIsMobile";
-import { ProjectMark } from "./ProjectMark";
-import { nameColor, usePanelTheme, type PanelTheme } from "./nameColor";
-import { useProjectColors } from "../terminal/useProjectColors";
-import {
-  FileText,
-  TrendingUp,
-  Map as MapIcon,
-  Database,
-  Star,
-  Terminal as TerminalIcon,
-} from "lucide-react";
+import { type KeyboardEvent, useRef } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import HomeProjects from "./HomeProjects";
+import { openProjectTile } from "./openProjectTile";
+import { ProjectTiles } from "./ProjectTiles";
 
-function formatDate(dateStr: string | null): string | null {
-  if (!dateStr) return null;
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
+const TABS = [
+  { id: "tiles", label: "Tiles", to: "/" },
+  { id: "projects", label: "Projects", to: "/?tab=projects" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
 
-function Badge({
-  label,
-  icon: Icon,
-}: {
-  label: string;
-  icon: typeof FileText;
-}) {
-  return (
-    <span
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded"
-      style={{ background: "var(--bg-hover)", color: "var(--text-tertiary)" }}
-    >
-      <Icon size={10} />
-      {label}
-    </span>
-  );
-}
+const PANEL_ID = "home-panel";
+const tabDomId = (id: TabId) => `home-tab-${id}`;
 
-function ProjectCard({
-  project,
-  isFav,
-  onToggleFav,
-  theme,
-}: {
-  project: Project;
-  isFav: boolean;
-  onToggleFav: () => void;
-  theme: PanelTheme;
-}) {
-  const navigate = useNavigate();
-  const isMobile = useIsMobile();
-  const formattedDate = formatDate(project.latestProgressDate);
-  const { hover, dropHandlers } = useFileDropTarget(project.name);
-  const { colorFor } = useProjectColors();
-
-  return (
-    <div
-      {...dropHandlers}
-      data-testid={`dashboard-project-card-${project.name}`}
-      className="rounded-xl p-4 cursor-pointer transition-all duration-200 group relative"
-      style={{
-        background: hover ? "var(--accent-dim, var(--bg-elevated))" : "var(--bg-surface)",
-        border: `1px solid ${hover ? "var(--accent)" : isFav ? "var(--accent-dim)" : "var(--border-subtle)"}`,
-      }}
-      // Same destination as the sidebar row: terminals on a phone, the
-      // bookmark-restoring bare route on a desktop.
-      onClick={() => navigate(projectHref(project.name, isMobile))}
-      onMouseEnter={(e) => {
-        if (hover) return;
-        e.currentTarget.style.borderColor = "var(--border-strong)";
-        e.currentTarget.style.background = "var(--bg-elevated)";
-      }}
-      onMouseLeave={(e) => {
-        if (hover) return;
-        e.currentTarget.style.borderColor = isFav
-          ? "rgba(229,168,75,0.15)"
-          : "var(--border-subtle)";
-        e.currentTarget.style.background = "var(--bg-surface)";
-      }}
-    >
-      <button
-        data-testid={`dashboard-project-favorite-${project.name}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleFav();
-        }}
-        className="absolute top-3 right-3 p-1 rounded transition-all"
-        style={{ opacity: isFav ? 1 : 0 }}
-        onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
-        onMouseLeave={(e) => {
-          if (!isFav) e.currentTarget.style.opacity = "0";
-        }}
-      >
-        <Star
-          size={14}
-          fill={isFav ? "var(--accent)" : "none"}
-          style={{ color: isFav ? "var(--accent)" : "var(--text-muted)" }}
-          className="group-hover:!opacity-100"
-        />
-      </button>
-
-      <div className="flex items-center gap-2.5 mb-3">
-        <ProjectMark project={project.name} size={28} kind={project.kind} />
-        <h2
-          className="text-[15px] font-semibold"
-          style={{ color: nameColor(colorFor(project.name), theme) }}
-        >
-          {project.name}
-        </h2>
-      </div>
-
-      <div className="flex flex-wrap gap-1 mb-3">
-        {project.hasNotes && <Badge label="Notes" icon={FileText} />}
-        {project.hasProgress && <Badge label="Progress" icon={TrendingUp} />}
-        {project.hasPlans && <Badge label="Plans" icon={MapIcon} />}
-        {project.hasIndex && <Badge label="Index" icon={Database} />}
-      </div>
-
-      {/* Active plans are no longer a project-level pointer (CURRENT.md is gone).
-          They live in un-archived OpenSpec change directories, surfaced on the
-          project's Plans tab; deriving them here would mean a plans-tree fetch
-          per card, so the dashboard no longer previews them. */}
-
-      {formattedDate && (
-        <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-          Last active {formattedDate}
-        </p>
-      )}
-    </div>
-  );
-}
-
+/** Home. The URL alone says which tab is shown, so `/` always opens on the tiles. */
 export default function Dashboard() {
-  const projects = useProjects();
-  const { toggle, isFavorite, favorites } = useFavorites();
-  const [starredOrder] = usePreference(preferences.starredOrder);
-  const [sidebarOrder] = usePreference(preferences.sidebarOrder);
-  const [filter, setFilter] = usePreference(preferences.homeGroupFilter);
-  // Read once here and passed down: the hook backs onto a MutationObserver,
-  // and one per card would mean one observer per project.
-  const theme = usePanelTheme();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const selected: TabId = params.get("tab") === "projects" ? "projects" : "tiles";
+  const buttons = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
-  const sections = useMemo(
-    () => buildSections({ projects, favorites, starredOrder, sidebarOrder }),
-    [projects, favorites, starredOrder, sidebarOrder],
-  );
-  // A stored chip that names no current section reads as All.
-  const active = resolveFilter(filter, sections);
-  const visible = active === null ? sections : sections.filter((s) => s.key === active);
-  // Every section counts, Favourites included, matching the chip row.
-  const groupCount = sections.length;
+  const select = (tab: (typeof TABS)[number]) => {
+    if (tab.id !== selected) navigate(tab.to);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    // With two tabs both arrows lead to the other one.
+    const other = TABS.find((tab) => tab.id !== selected)!;
+    select(other);
+    buttons.current[other.id]?.focus();
+  };
 
+  const tiles = selected === "tiles";
   return (
-    <div className="p-6">
-      <ActionsSection />
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold mb-1">Projects</h1>
-          <p className="text-sm" style={{ color: "var(--text-tertiary)" }}>
-            {projects.length} projects in {groupCount} groups
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link
-            to="/terminals"
-            data-testid="dashboard-terminals-link"
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm transition-all"
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = "var(--bg-hover)";
-              e.currentTarget.style.borderColor = "var(--border-strong)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = "var(--bg-surface)";
-              e.currentTarget.style.borderColor = "var(--border-subtle)";
-            }}
-            style={{
-              background: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <TerminalIcon size={14} />
-            <span>Terminals</span>
-          </Link>
-          <MobileAccessButton />
+    // The tiles share what the breadcrumb bar leaves of the page, and on a phone of the part the
+    // browser's own bars leave visible. The Projects tab scrolls with the page.
+    <div
+      className={
+        tiles
+          ? "flex h-[calc(100%-var(--breadcrumb-h,0px))] max-h-[calc(100dvh-var(--breadcrumb-h,0px))] flex-col"
+          : ""
+      }
+    >
+      {/* On a phone the left padding clears the corner menu button. */}
+      <div className="sticky top-[var(--breadcrumb-h,0px)] z-20 flex h-[52px] shrink-0 items-center bg-(--bg-base) pr-3 pl-12 md:px-6">
+        <div
+          role="tablist"
+          aria-label="Home"
+          onKeyDown={onKeyDown}
+          className="flex flex-1 gap-1 rounded-[10px] bg-(--bg-surface) p-[3px] md:max-w-xs"
+        >
+          {TABS.map((tab) => {
+            const active = tab.id === selected;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  buttons.current[tab.id] = el;
+                }}
+                type="button"
+                role="tab"
+                id={tabDomId(tab.id)}
+                aria-selected={active}
+                aria-controls={PANEL_ID}
+                tabIndex={active ? 0 : -1}
+                onClick={() => select(tab)}
+                className={`h-[34px] flex-1 rounded-lg text-sm focus-visible:outline-2 focus-visible:outline-(--accent) ${
+                  active
+                    ? "bg-(--bg-active) font-semibold text-(--text-primary)"
+                    : "text-(--text-secondary)"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
-      {projects.length === 0 ? (
-        <p style={{ color: "var(--text-muted)" }}>Loading...</p>
-      ) : (
-        <>
-          <GroupChips
-            chips={sections.map((x) => ({ key: x.key, name: x.name, count: x.projects.length }))}
-            total={projects.length}
-            selected={active}
-            onSelect={setFilter}
+      <div
+        role="tabpanel"
+        id={PANEL_ID}
+        aria-labelledby={tabDomId(selected)}
+        className={tiles ? "flex min-h-0 flex-1 flex-col" : ""}
+      >
+        {tiles ? (
+          <ProjectTiles
+            onOpen={(tile) => openProjectTile(tile, navigate)}
+            onGoToProjects={() => navigate("/?tab=projects")}
           />
-          {visible.map((section) => (
-            <section
-              key={section.key}
-              data-testid={`dashboard-section-${section.name}`}
-              className="mb-6"
-            >
-              <div
-                data-testid="dashboard-section-head"
-                className="flex items-center gap-2 mb-2 text-[13px] font-semibold uppercase tracking-wider"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                {section.name}
-                <span
-                  className="rounded-full px-2 text-[11px] font-normal"
-                  style={{ background: "var(--bg-hover)" }}
-                >
-                  {section.projects.length}
-                </span>
-                <span
-                  className="flex-1 border-t"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {section.projects.map((project) => (
-                  <ProjectCard
-                    key={project.name}
-                    project={project}
-                    isFav={isFavorite(project.name)}
-                    onToggleFav={() => toggle(project.name)}
-                    theme={theme}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </>
-      )}
+        ) : (
+          <HomeProjects />
+        )}
+      </div>
     </div>
   );
 }

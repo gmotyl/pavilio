@@ -25,12 +25,16 @@ The `Alt+Shift` shortcuts work even while a terminal has focus — the terminal 
 - **Left sidebar** — projects list, active agents, git summary
 - **Right sidebar** — file tree for current project, skills list
 - **Sidebar toggles** — collapse/expand buttons on sidebar edges
-- **Focus layout** — the focus toggle (or `Alt+Shift+F`) hides the breadcrumb row and the project title row on project pages (`/project/<name>` and its section tabs, except the time page) to give the page more room; page tabs, terminal strip and cells stay. Other pages keep both rows. The toggle sits in the breadcrumb row, and at the right end of the page-tab row while focus is on. Desktop only: on a phone focus layout is inactive, so the breadcrumb row stays — and the project title row is desktop-only anyway.
+- **Focus layout** — the focus toggle (or `Alt+Shift+F`) hides the breadcrumb row and the project title row on project pages (`/project/<name>` and its section tabs, except the time page) to give the page more room; page tabs, terminal strip and cells stay. Other pages keep both rows. The toggle sits in the breadcrumb row, and at the right end of the page-tab row while focus is on. Desktop only: on a phone focus layout is inactive, so the breadcrumb row stays (Home has none there; its tabs take the row) — and the project title row is desktop-only anyway.
 
 ## Features
 
 ### Dashboard
-Lists all discovered projects. A project is discovered when its folder contains a `PROJECT.md` file. Each card shows the project name, badges for the sections it has (notes, progress, plans, index), and the date of its latest progress entry.
+Home (`/`) has two tabs, on a phone and on a desktop, and always opens on **Tiles**.
+
+**Tiles** shows one tile per project with an open terminal, in the order of the sidebar; a tile never moves when a state changes. Each tile has one dot per open terminal, minimised ones included — green and pulsing: waits for you, red and pulsing: working, hollow: idle — and a line that names the terminal that has waited longest and for how long, with "+N" for the others that wait, or reads "N working" or "idle". Tap a tile to open the project's terminals on the terminal it names, which also clears its attention; when none waits, on the last one you used.
+
+**Projects** (`/?tab=projects`) shows the Actions and lists all discovered projects. A project is discovered when its folder contains a `PROJECT.md` file. Each card shows the project name, badges for the sections it has (notes, progress, plans, index), and the date of its latest progress entry.
 
 ### Quick Finder (Cmd+P)
 Fuzzy file search across all projects. Press `Cmd+P` anywhere in the panel, type to filter, arrow keys to navigate, Enter to open. It searches filenames; files show project badge and last modified date. For semantic search across note content, use the `?` prefix (below) or `qmd` from the terminal.
