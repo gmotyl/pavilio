@@ -411,6 +411,24 @@ describe("blocked-terms", () => {
     expect(hits(r.stderr)).toEqual(["<blocked path>:1", "<blocked path>:1"]);
   });
 
+  it("masks every path when grep fails on the path check", () => {
+    const real = spawnSync("bash", ["-c", "command -v grep"], { encoding: "utf8" }).stdout.trim();
+    // Only the path check calls grep with `-a -q`.
+    const path = stub("grep", `[ "$1 $2" = "-a -q" ] && { cat >/dev/null; exit 2; }\nexec "${real}" "$@"`);
+    stage("acme/m.txt", "ok\nacme\n");
+    // Masked only because grep fails, so it shows that the stand-in ran.
+    stage("b.txt", "acme\n");
+    const masked = (args: string[]) => {
+      const r = runFull(args, { ...ACME, ...path });
+      expect(r.status, r.stderr).toBe(1);
+      expect(hits(r.stderr)).toEqual(["<blocked path>:2", "<blocked path>:1"]);
+      expect((r.stdout + r.stderr).toLowerCase()).not.toContain("acme");
+    };
+    masked(["--staged"]);
+    git(["commit", "-q", "-m", "add"]);
+    masked([]);
+  });
+
   it("--staged reports path:line for added lines in every hunk", () => {
     const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
     commit("src/a.ts", `${lines.join("\n")}\n`);
