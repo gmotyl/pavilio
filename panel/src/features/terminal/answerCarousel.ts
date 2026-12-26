@@ -25,7 +25,7 @@ interface CarouselInputs {
 const baseOffset = (dir: SwipeDirection): string => (dir === "next" ? "100%" : "-100%");
 
 /**
- * The answer carousel of /terminals (mobile): while a horizontal drag is in
+ * The answer carousel (mobile): while a horizontal drag is in
  * progress, the visible cell's answer pane and its swipe-order neighbour's
  * pane follow the finger. Only the two pane roots are written to — inline
  * `transform` (and `visibility: visible` on the neighbour's, which sits in a

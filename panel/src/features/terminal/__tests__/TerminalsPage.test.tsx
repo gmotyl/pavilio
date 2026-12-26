@@ -40,7 +40,7 @@ import {
   subscribeStandaloneTerminalFocus,
 } from "../standaloneTerminalFocus";
 import { TerminalSpeechHost } from "../TerminalSpeechHost";
-import { writeTerminalFocus } from "../useTerminalSessions";
+import { readTerminalFocus, writeTerminalFocus } from "../useTerminalSessions";
 
 function renderPage() {
   surfaceProps.mockClear();
@@ -79,14 +79,14 @@ describe("TerminalsPage", () => {
     expect(applyPreset).toHaveBeenCalledWith(preset);
   });
 
-  // A swipe on a project tab writes its target as the global focus and then
-  // navigates here: the page must open on that session, not on none.
-  it("lands on the session stored as the global focus", () => {
+  it("opens on the stored global focus and stores the one it moves to", () => {
     localStorage.clear();
     writeTerminalFocus("__all__", "s1");
     const props = renderPage();
     expect(props.focusedId).toBe("s1");
-    expect(props.swipe).toMatchObject({ follow: true });
+    expect(props.swipe).toMatchObject({ order: "priority" });
+    act(() => (props.onFocus as (id: string) => void)("s2"));
+    expect(readTerminalFocus("__all__")).toBe("s2");
     localStorage.clear();
   });
 

@@ -56,7 +56,7 @@ describe("Dashboard card identity", () => {
 
   it("Dashboard card shows a 28px mark and a coloured name", () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/?tab=projects"]}>
         <Dashboard />
       </MemoryRouter>,
     );
@@ -79,7 +79,7 @@ describe("Dashboard card identity", () => {
   it("Dashboard card name takes the light-theme mix under data-theme=light", () => {
     document.documentElement.dataset.theme = "light";
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/?tab=projects"]}>
         <Dashboard />
       </MemoryRouter>,
     );

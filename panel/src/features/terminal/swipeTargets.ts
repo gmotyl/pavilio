@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext } from "react";
 
 /**
- * The elements of a cell the mobile session swipe uses: the two it is read on
- * (the terminal area and the answer pane body) and the one the answer carousel
- * moves (the answer pane root).
+ * The elements of a cell the mobile swipes use: the two the session swipe is
+ * read on (the terminal area and the answer pane body), the one the answer
+ * carousel moves (the answer pane root), and the one the swipe up to Home
+ * starts on (the answer pane's composer rows).
  */
-export type SwipeSlot = "area" | "body" | "pane";
+export type SwipeSlot = "area" | "body" | "pane" | "composer";
 
 export type RegisterSwipeTarget = (
   sessionId: string,
@@ -15,7 +16,7 @@ export type RegisterSwipeTarget = (
 
 /**
  * Provided by a terminals surface: where its cells report the elements the
- * session swipe listens on (the terminal area and the answer pane body). Per
+ * swipes use (see {@link SwipeSlot}). Per
  * surface, not module-wide, because the same session can be mounted by two
  * surfaces at once (a project tab and the terminal drawer).
  */

@@ -37,7 +37,7 @@ import {
 
 const mount = () =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/?tab=projects"]}>
       <Dashboard />
     </MemoryRouter>,
   );

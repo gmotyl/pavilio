@@ -3,7 +3,7 @@
 
 import { preferences } from "../../../src/preferences/declarations";
 import { normalisePhoneBox } from "../../../src/preferences/phonebox.preferences";
-import type { SidebarOrder } from "../../../src/features/shell/sidebarOrder";
+import { orderProjects, type OrderedProject, type SidebarOrder } from "../../../src/features/shell/sidebarOrder";
 import { getConfig } from "../../config.js";
 import { latestUtteranceText } from "../../routes/speech.js";
 import { getPreferences } from "../preferences-store.js";
@@ -13,7 +13,6 @@ import { stopOnShutdown } from "../shutdown.js";
 import { listSessions, onSessionsChanged } from "../terminal-manager.js";
 import { getSnapshot, subscribe } from "../terminalActivity.js";
 import { startPhoneBoxBridge, type PhoneBoxBridge } from "./bridge.js";
-import { orderProjects, type OrderedProject } from "./feed.js";
 import { postToPhoneBox } from "./phoneboxClient.js";
 
 let current: PhoneBoxBridge | null = null;

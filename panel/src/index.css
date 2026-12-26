@@ -542,6 +542,19 @@ input[type="checkbox"] {
   }
 }
 
+/* The dots of a project tile on Home: a ring that swells, wider when a session waits. */
+@keyframes tile-dot-attention {
+  50% {
+    box-shadow: 0 0 0 5px rgba(74, 222, 128, 0.22);
+  }
+}
+
+@keyframes tile-dot-busy {
+  50% {
+    box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2);
+  }
+}
+
 .terminal-led {
   display: inline-block;
   width: 6px;
@@ -1128,26 +1141,8 @@ input[type="checkbox"] {
 
 /* ── SESSION SWIPE ───────────────────────────────────────────────────────────
 
-   A committed swipe on a project tab slides the terminal area out toward the
-   gesture before the panel navigates to /terminals (`useSessionSwipe`, whose
-   `SLIDE_OUT_MS` matches the duration). Left ("next") leaves to the left. No
-   slide under `prefers-reduced-motion`: the hook skips the class and navigates
-   at once, and the query at the foot of the file drops the transition too. */
-.terminal-slide-out {
-  transition: transform 200ms ease-out;
-  pointer-events: none;
-}
-
-.terminal-slide-out-next {
-  transform: translateX(-100%);
-}
-
-.terminal-slide-out-previous {
-  transform: translateX(100%);
-}
-
-/* The answer carousel of /terminals: a drag released short of the threshold
-   animates both answer panes home (inline transforms from `AnswerCarousel`). */
+   The answer carousel: a drag released short of the threshold animates both
+   answer panes home (inline transforms from `AnswerCarousel`). */
 .answer-carousel-return {
   transition: transform 200ms ease-out;
 }
@@ -1218,7 +1213,7 @@ input[type="checkbox"] {
 /* Swipe (`data-swipe` is written by the card's pointer handlers). While the
    pointer drags, the card follows it with no transition; a short release
    eases back, a dismissing one slides off and fades before the store drops
-   it. `SLIDE_OUT_MS` in AlertHost.tsx waits out the 160ms here. */
+   it. `LEAVE_MS` in AlertHost.tsx waits out the 160ms here. */
 .alert-card[data-swipe="dragging"] {
   user-select: none;
 }
@@ -1268,11 +1263,6 @@ input[type="checkbox"] {
 
   /* A short drag jumps back; a dismissing swipe removes the card at once. */
   .alert-card[data-swipe] {
-    transition: none;
-  }
-
-  /* A session swipe swaps terminals without the slide. */
-  .terminal-slide-out {
     transition: none;
   }
 

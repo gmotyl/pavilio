@@ -263,7 +263,8 @@ describe("AnswerPane answer opacity", () => {
     // the row's padding, painted with the composer's ground.
     // The ground and gutter, measured, are `AnswerPane.surface.layout.test.tsx`'s.
     expect(row).not.toBe(pane());
-    expect(row.parentElement).toBe(pane());
+    // Its siblings are the composer's rows, in the box-less group they share.
+    expect(row.parentElement?.parentElement).toBe(pane());
     expect(row.children).toHaveLength(1);
   });
 });

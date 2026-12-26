@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { TerminalToolbar } from "./TerminalToolbar";
 import { TerminalLayoutGrid } from "./TerminalLayoutGrid";
 import { TerminalShortcutBar } from "./TerminalShortcutBar";
@@ -18,6 +18,7 @@ import { useAnyAnswerPaneOpen } from "./answerPaneState";
 import { visibleSessionId } from "./visibleSession";
 import { useSwipeOrder } from "./useSwipeOrder";
 import { useSessionSwipe, type SessionSwipeInputs } from "./useSessionSwipe";
+import { useHomeSwipe } from "./useHomeSwipe";
 import { SwipeTargetsContext } from "./swipeTargets";
 import type { TerminalHandle } from "./TerminalView";
 import type { RepoEntry } from "../projects/useProjects";
@@ -113,13 +114,19 @@ export interface TerminalsSurfaceProps {
   railInSwipeOrder?: boolean;
 
   /**
-   * Mobile session swipe on the visible cell: the global swipe-order inputs
-   * and whether this is /terminals (`follow`). Absent, no swipe is attached.
+   * Mobile session swipe on the visible cell: the sessions it steps through
+   * and in which order. Absent, no swipe is attached.
    */
   swipe?: SessionSwipeInputs;
 }
 
 const NONE: string[] = [];
+
+/** The surface while `useHomeSwipe` lifts it. `clip`, unlike `hidden`, leaves its size alone. */
+const HOME_SWIPE_CLASSES =
+  "data-home-swipe:overflow-clip data-home-swipe:rounded-b-[18px] " +
+  "data-home-swipe:shadow-[0_10px_30px_#000] " +
+  "data-[home-swipe=returning]:transition-transform data-[home-swipe=returning]:duration-200";
 
 export function TerminalsSurface({
   currentProject,
@@ -264,13 +271,26 @@ export function TerminalsSurface({
   });
 
   // Mobile: a horizontal swipe on the visible cell switches to the next
-  // session in swipe order (see `useSessionSwipe`).
+  // session in its order (see `useSessionSwipe`).
   const sessionSwipe = useSessionSwipe({
     swipe,
     visibleId,
     onFocusHere: onFocus,
-    onNavTo,
   });
+
+  // Mobile: a swipe up from the bottom bar opens Home. The bar is the shortcut
+  // bar, or the visible session's composer while its answer pane is open.
+  const [shortcutBar, setShortcutBar] = useState<HTMLElement | null>(null);
+  const homeSwipe = useHomeSwipe({ target: sessionSwipe.composer ?? shortcutBar, onNavTo });
+  const fullscreenRef = fullscreen?.surfaceRef;
+  const homeSwipeRef = homeSwipe.surfaceRef;
+  const setSurface = useCallback(
+    (el: HTMLDivElement | null) => {
+      homeSwipeRef.current = el;
+      fullscreenRef?.(el);
+    },
+    [homeSwipeRef, fullscreenRef],
+  );
 
   // Alt+Shift+W: kill confirmation for this surface's focused session.
   const closeFocused = useCloseFocusedShortcut({
@@ -301,8 +321,9 @@ export function TerminalsSurface({
   return (
     <TerminalFullscreenLayer open={terminalLayerOpen} kind="terminal">
       <div
-        ref={fullscreen?.surfaceRef}
-        className={`flex flex-col relative ${
+        ref={setSurface}
+        data-testid="terminals-surface"
+        className={`flex flex-col relative ${HOME_SWIPE_CLASSES} ${
           fillsBox
             ? "h-full"
             : standalone
@@ -380,11 +401,7 @@ export function TerminalsSurface({
           </div>
           <div
             data-testid="terminals-area"
-            className={`flex-1 min-w-0 p-0 md:p-1${
-              sessionSwipe.slideDir
-                ? ` terminal-slide-out terminal-slide-out-${sessionSwipe.slideDir}`
-                : ""
-            }`}
+            className="flex-1 min-w-0 p-0 md:p-1"
           >
             <SwipeTargetsContext.Provider value={sessionSwipe.register}>
               <TerminalLayoutGrid
@@ -437,6 +454,7 @@ export function TerminalsSurface({
         {/* Mobile shortcut bar — yields its row to an open answer pane */}
         {!shortcutBarYielded && (
           <TerminalShortcutBar
+            barRef={setShortcutBar}
             onSend={(data) => {
               if (!visibleId) return;
               const handle = terminalHandlesRef.current.get(visibleId);
@@ -449,6 +467,15 @@ export function TerminalsSurface({
               if (visibleId) terminalHandlesRef.current.get(visibleId)?.focus();
             }}
           />
+        )}
+        {homeSwipe.labelBottom !== null && (
+          <div
+            data-testid="home-swipe-label"
+            className="pointer-events-none absolute left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-(--accent) px-4 py-[7px] text-[13px] font-semibold text-(--bg-base)"
+            style={{ bottom: homeSwipe.labelBottom }}
+          >
+            Release for Home
+          </div>
         )}
       </div>
       {/* Every terminal view hosts it; the dialog itself lets only one of them show it. */}

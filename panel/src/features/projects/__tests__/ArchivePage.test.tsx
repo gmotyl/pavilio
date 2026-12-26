@@ -178,6 +178,11 @@ describe("ArchivePage", () => {
     expect(screen.getByTestId("location").textContent).toBe("/project/graph-rag-vs-kg/wiki");
   });
 
+  it("links back to Home's Projects tab", async () => {
+    await renderLoaded();
+    expect(screen.getByRole("link", { name: "Back to dashboard" })).toHaveAttribute("href", "/?tab=projects");
+  });
+
   it("Restore does not navigate", async () => {
     await renderLoaded();
     fetchMock.mockImplementation((_url: string, init?: RequestInit) =>

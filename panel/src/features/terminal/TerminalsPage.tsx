@@ -25,8 +25,8 @@ export function TerminalsPage() {
     filter,
   } = useAllTerminalSessions({ persist: true });
   const [maximized, toggleMaximized] = useTerminalMaximized("__all__");
-  // Persisted under the global scope, so a swipe on a project tab can name the
-  // session this page shows when it mounts (written before navigating here).
+  // Persisted under the global scope, so the page reopens on the session it
+  // last showed.
   const [focusedId, setFocusedId] = useState<string | null>(() =>
     readTerminalFocus(ALL_SCOPE),
   );
@@ -129,7 +129,7 @@ export function TerminalsPage() {
       speech={speech}
       fullscreen={fullscreen}
       railInSwipeOrder
-      swipe={{ follow: true, sessions: allSessions, minimisedIds }}
+      swipe={{ order: "priority", sessions: allSessions, minimisedIds }}
     />
   );
 }

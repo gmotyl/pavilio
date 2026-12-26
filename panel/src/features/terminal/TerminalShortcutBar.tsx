@@ -1,8 +1,11 @@
-import { useRef } from "react";
+import { type Ref, useRef } from "react";
+import { LOCK_PX } from "./useTerminalSwipe";
 
 interface TerminalShortcutBarProps {
   onSend: (data: string) => void;
   onToggleKeyboard?: () => void;
+  /** The bar itself, where the swipe up to Home starts. */
+  barRef?: Ref<HTMLDivElement>;
 }
 
 interface ShortcutButton {
@@ -26,30 +29,36 @@ const BUTTONS: ShortcutButton[] = [
   { key: "enter", label: "⏎", data: "\r", confirm: true },
 ];
 
-/** Further than this between press and release is a swipe, not a tap. */
-const TAP_SLOP_PX = 10;
+/** From this far off the press it is a swipe, not a tap: where the swipes lock. */
+const TAP_SLOP_PX = LOCK_PX;
 
 /**
  * Fires `run` on a completed tap only. The row scrolls sideways, so a swipe
  * often starts on a button: acting on pointerdown sent that button's key at the
  * start of every swipe. A pan the browser takes over ends in pointercancel, and
- * one it does not ends in a pointerup too far from the press — neither fires.
+ * one it does not moves too far from the press — neither fires, even when the
+ * finger is back on the button before it lifts.
  * Pointerdown still calls `preventDefault`, which keeps focus (and the
  * on-screen keyboard) on the terminal.
  */
 function useTap() {
   const press = useRef<{ id: number; x: number; y: number } | null>(null);
+  const dropIfFar = (e: React.PointerEvent) => {
+    const p = press.current;
+    if (p?.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) >= TAP_SLOP_PX) press.current = null;
+  };
   return (run: () => void) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
       press.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
     },
+    onPointerMove: dropIfFar,
     onPointerUp: (e: React.PointerEvent) => {
+      dropIfFar(e);
       const p = press.current;
       press.current = null;
-      if (!p || p.id !== e.pointerId) return;
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
-      run();
+      if (p?.id === e.pointerId) run();
     },
     onPointerCancel: () => {
       press.current = null;
@@ -60,12 +69,14 @@ function useTap() {
 export function TerminalShortcutBar({
   onSend,
   onToggleKeyboard,
+  barRef,
 }: TerminalShortcutBarProps) {
   const tap = useTap();
   return (
     // One line that scrolls sideways: wrapping grew the bar a line at a time on
     // a phone and took the height from the terminal above it.
     <div
+      ref={barRef}
       className="md:hidden flex flex-nowrap items-center gap-x-1 overflow-x-auto px-1.5 py-1 shrink-0"
       style={{
         background: "var(--bg-surface)",

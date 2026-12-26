@@ -2,12 +2,12 @@ import type { ActivityState } from "./useTerminalActivityChannel";
 import type { SessionMeta } from "./useTerminalSessions";
 
 /**
- * The swipe order: the priority list of non-minimised sessions a mobile swipe
- * steps through. Groups rank attention in the visible session's project, then
- * attention elsewhere, then busy, then idle; inside a group the global session
- * order holds. The visible session stays in the list at its ranked place, so a
- * swipe can move away from it. A null or unknown `visibleId` leaves the
- * same-project group empty.
+ * The swipe order of the global view: the priority list of non-minimised
+ * sessions a mobile swipe steps through. Groups rank attention in the visible
+ * session's project, then attention elsewhere, then busy, then idle; inside a
+ * group the global session order holds. The visible session stays in the list
+ * at its ranked place, so a swipe can move away from it. A null or unknown
+ * `visibleId` leaves the same-project group empty.
  */
 export function swipeOrder(input: {
   sessions: SessionMeta[];
@@ -29,6 +29,15 @@ export function swipeOrder(input: {
     }
   }
   return groups.flat();
+}
+
+/** The order of a project tab's swipe: its non-minimised sessions in session order. */
+export function sessionOrder(input: {
+  sessions: SessionMeta[];
+  minimisedIds: readonly string[];
+}): string[] {
+  const minimised = new Set(input.minimisedIds);
+  return input.sessions.filter((s) => !minimised.has(s.id)).map((s) => s.id);
 }
 
 /**
