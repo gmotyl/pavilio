@@ -3,7 +3,8 @@
  * and runs effects. What the effects are is the machine's business; the store
  * is driven here through the real one, with a runner that only records.
  */
-import { renderHook } from "@testing-library/react";
+import { render, renderHook } from "@testing-library/react";
+import { createElement, useLayoutEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   emitUtterance,
@@ -22,7 +23,7 @@ vi.mock("../synth", () => synthMock());
 vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
 
 import { DEFAULT_SPEECH_VOICE } from "../voices";
-import { useSpeechHost, type SpeechRunEvent } from "../useSpeechHost";
+import { useSpeechHost, type SpeechHost, type SpeechRunEvent } from "../useSpeechHost";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 import type { Effect, Event, HostView } from "../speechHostMachine";
 import { createSpeechHostStore, type SpeechHostStore } from "../speechHostStore";
@@ -153,5 +154,34 @@ describe("the host on the store", () => {
     expect(played).toHaveLength(unitsOf(response(3)).length);
     expect(result.current.stateFor("cell-a")).toBe("heard");
     expect(events).toEqual([{ type: "start", sessionId: "cell-a" }, { type: "end" }]);
+  });
+
+  const useHost = (): SpeechHost =>
+    useSpeechHost({ voiceFor: () => DEFAULT_SPEECH_VOICE, languageFor, answerWaiting: storeAnswerWaiting });
+
+  it("is connected before a child's mount effect dispatches", () => {
+    // Children's effects run before the host's own, so only an insertion effect connects in time.
+    const seen: SpeechHost["steppedSessionId"][] = [];
+    function Child({ host }: { host: SpeechHost }) {
+      useLayoutEffect(() => host.onNext("cell-a"), []);
+      return null;
+    }
+    function Host() {
+      const host = useHost();
+      seen.push(host.steppedSessionId);
+      return createElement(Child, { host });
+    }
+    render(createElement(Host));
+    expect(seen.at(-1)).toBe("cell-a");
+  });
+
+  it("a forward step makes its cell the stepped one", async () => {
+    const { result } = renderHook(useHost);
+    await emitUtterance("cell-a", "a-1", response(1));
+    await emitUtterance("cell-b", "b-1", response(1));
+    await settle(() => result.current.onPrevious("cell-b"));
+    expect(result.current.steppedSessionId).toBe("cell-b");
+    await settle(() => result.current.onNext("cell-a"));
+    expect(result.current.steppedSessionId).toBe("cell-a");
   });
 });

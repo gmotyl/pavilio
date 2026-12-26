@@ -10,7 +10,9 @@ import { EVENT_TYPES } from "../speechHostMachine";
  * The drift gate's guards for the speech-host machine (the purity gate is the
  * ESLint block in `eslint.config.js`):
  *
- * - one entry: only the store loads the machine. Anyone may name its types;
+ * - one entry: only the store loads the machine, only the machine's own files
+ *   load its regions, and the store's runtime exports are frozen, so `step` and
+ *   the handlers reach nobody else. Anyone may name their types;
  * - coverage: every event the machine handles has its own
  *   `describe("event: <type>")` in a `speechHost*.test.ts` beside this file.
  *
@@ -20,7 +22,13 @@ const TESTS = dirname(fileURLToPath(import.meta.url));
 const SPEECH = join(TESTS, "..");
 const SRC = join(SPEECH, "..", "..");
 const STORE = "features/speech/speechHostStore.ts";
-const REGION = "features/speech/speechHostRun.ts";
+/** The files holding event handlers; the later parts' regions are listed before they exist. */
+const REGIONS = ["speechHostRun", "speechHostSynthesis", "speechHostAutoplay"];
+const OWN_FILES = ["speechHostMachine", ...REGIONS, "autoplayQueue", "utteranceQueue"].map(
+  (name) => `features/speech/${name}.ts`,
+);
+/** The store's runtime exports. A new one is a deliberate edit here; `step` is never one. */
+const STORE_EXPORTS = ["createSpeechHostStore"];
 
 function productionFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -35,13 +43,25 @@ function productionFiles(dir: string): string[] {
 const rel = (file: string) => relative(SRC, file).split("\\").join("/");
 
 /**
- * Whether `source` loads the machine. Matched by module name, not by resolved
- * path, so an alias or a loader query does not hide it.
+ * Whether `source` loads one of `modules`. Matched by module name, not by
+ * resolved path, so an alias or a loader query does not hide it. Parsing all of
+ * src/ is slow, so a file is parsed only when it spells a name out or has a
+ * backslash: a specifier can hide a name from a text search only by an escape.
  */
-function loadsMachine(file: string, source: string): boolean {
-  return specifiersOf(file, source, { typeOnly: "skip" }).some((specifier) =>
-    /(^|\/)speechHostMachine(\.[jt]sx?)?(\?.*)?$/.test(specifier),
-  );
+function loads(modules: readonly string[], file: string, source: string): boolean {
+  if (!source.includes("\\") && !modules.some((name) => source.includes(name))) return false;
+  const named = new RegExp(`(^|/)(${modules.join("|")})(\\.[jt]sx?)?(\\?.*)?$`);
+  return specifiersOf(file, source, { typeOnly: "skip" }).some((specifier) => named.test(specifier));
+}
+
+const loadsMachine = (file: string, source: string) => loads(["speechHostMachine"], file, source);
+
+/** The production files under src/ that load one of `modules`. */
+function importersOf(modules: readonly string[]): string[] {
+  const files = productionFiles(SRC);
+  // A walk that missed the feature would make its check a test that can only pass.
+  expect(files.map(rel)).toEqual(expect.arrayContaining([STORE, "features/speech/speechHostRun.ts"]));
+  return files.filter((file) => loads(modules, file, readFileSync(file, "utf8"))).map(rel);
 }
 
 /** The literal first argument of every `describe(...)` call in `source`; a skipped one does not count. */
@@ -61,7 +81,7 @@ function describeNames(file: string, source: string): string[] {
 describe("speech-host machine drift gate", () => {
   it("only the store imports the speech-host machine", () => {
     // The detector first: what loads the module, and what only names its types.
-    for (const loads of [
+    for (const loading of [
       'import { step } from "./speechHostMachine";',
       'import { type Facts } from "./speechHostMachine";',
       'import "./speechHostMachine";',
@@ -70,8 +90,9 @@ describe("speech-host machine drift gate", () => {
       'const m = await import("./speechHostMachine");',
       'const m = require("./speechHostMachine");',
       'import m = require("./speechHostMachine");',
+      'import { step } from "./speechHost\\u004dachine";',
     ]) {
-      expect(loadsMachine("probe.ts", loads), loads).toBe(true);
+      expect(loadsMachine("probe.ts", loading), loading).toBe(true);
     }
     for (const harmless of [
       'import type { Facts } from "./speechHostMachine";',
@@ -85,13 +106,20 @@ describe("speech-host machine drift gate", () => {
       expect(loadsMachine("probe.ts", harmless), harmless).toBe(false);
     }
 
-    const files = productionFiles(SRC);
-    // A walk that missed the feature would make this a test that can only pass.
-    expect(files.map(rel)).toEqual(expect.arrayContaining([STORE, REGION]));
-    const importers = files.filter((file) => loadsMachine(file, readFileSync(file, "utf8"))).map(rel);
+    const importers = importersOf(["speechHostMachine"]);
     expect(importers.filter((file) => file !== STORE)).toEqual([]);
     // The store is the entry; without it the check above says nothing.
     expect(importers).toContain(STORE);
+  });
+
+  it("only the machine's own files import its regions", () => {
+    const importers = importersOf(REGIONS);
+    expect(importers.filter((file) => !OWN_FILES.includes(file))).toEqual([]);
+    expect(importers).toContain("features/speech/speechHostMachine.ts");
+  });
+
+  it("the store's export list is frozen", async () => {
+    expect(Object.keys(await import("../speechHostStore")).sort(), STORE).toEqual(STORE_EXPORTS);
   });
 
   it("every speech-host event has its own describe", () => {
