@@ -5,8 +5,9 @@
  *
  * Two things in the facts only count up, `runId` and `runEnds`, so both are
  * normalised before a state is recorded: the current run is always
- * {@link CURRENT}, any run before it {@link OLDER}, and `runEnds` is 0. The
- * machine compares run ids for equality only, so nothing is lost.
+ * {@link CURRENT}, any run before it {@link OLDER}, and `runEnds` is
+ * {@link ENDS}. The machine compares run ids for equality only, so nothing is
+ * lost.
  *
  * The facts do not say WHICH run was held, only in which cell. The search
  * carries that beside them (`Held`), which is what lets it tell a resume of the
@@ -27,6 +28,8 @@ import type { RunEvent, RunOutcome } from "../speechHostRun";
 
 const OLDER = 1;
 const CURRENT = 2;
+/** Above 1, so a machine that sets the count instead of raising it is caught. */
+const ENDS = 5;
 const SESSIONS = ["cell-a", "cell-b"] as const;
 const UTTERANCES = { "cell-a": ["a-1", "a-2"], "cell-b": ["b-1", "b-2"] } as const;
 const BOOLEANS = [false, true] as const;
@@ -90,7 +93,7 @@ function normalise(facts: Facts): Facts {
   return {
     ...facts,
     run: { ...facts.run, lastRunId: CURRENT, current: current && { ...current, runId: CURRENT } },
-    view: { ...facts.view, runEnds: 0 },
+    view: { ...facts.view, runEnds: ENDS },
   };
 }
 
@@ -171,12 +174,17 @@ const INVARIANTS: Readonly<
       count(result.effects, "markHeard") !== (empty ? 1 : 0)
     );
   },
-  /** Every end of the current run owes one report, and only silence pays it. */
+  /**
+   * Only the current run's end owes a report, and only silence pays it or a new
+   * run drops it. A run settling late, after its replacement, owes nothing.
+   */
   theEndIsReportedOnceAndNeverWhileARunExists({ facts }, event, result) {
     if (result.facts.run.endPending && result.facts.run.current) return true;
-    if (event.type === "runSettled" && event.runId === facts.run.current?.runId) {
-      if (!result.facts.run.endPending) return true;
-    }
+    const ended = event.type === "runSettled" && event.runId === facts.run.current?.runId;
+    const cleared =
+      event.type === "silenceChecked" || (event.type === "playRequested" && event.unitCount > 0);
+    const owed = ended || (facts.run.endPending && !cleared);
+    if (result.facts.run.endPending !== owed) return true;
     const due = event.type === "silenceChecked" && facts.run.endPending;
     if (reports(result.effects, "end") !== (due ? 1 : 0)) return true;
     return due && step(result.facts, event).effects.length > 0;
