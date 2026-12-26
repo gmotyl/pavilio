@@ -138,4 +138,15 @@ describe("useSpeechHost — unit lengths after a voice change", () => {
       [1, 20],
     ]);
   });
+
+  it("the same text in another cell starts measuring again", async () => {
+    await emitUtterance("cell-b", "b-1", TEXT);
+    // Both cells have played it once: only the cell measured last tells them apart.
+    await settle(() => host.onSpeak("cell-b"));
+    await settle(() => host.onSpeak("cell-a"));
+    await loads(20);
+    await settle(() => host.onSpeak("cell-b"));
+
+    expect([...host.unitDurationsFor("cell-b")]).toEqual([]);
+  });
 });
