@@ -104,5 +104,10 @@ describe("preparations", () => {
 
     preparations.forget("u1");
     expect(preparations.unitsOf("u1")).toEqual([]);
+
+    // A provisional preparation is forgotten too.
+    preparations.prepare(utterance("u2"), undefined);
+    preparations.forget("u2");
+    expect(preparations.unitsOf("u2")).toEqual([]);
   });
 });
