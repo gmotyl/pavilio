@@ -154,8 +154,20 @@ describe("event: warmingPass", () => {
   it("leaves the facts handed in as they were", () => {
     const before = working();
     const copy = structuredClone(before);
-    play(before, pass(entry("a-2")), look("cell-a"), preloaded("a-1", 1, 2, "failed"), unmounted);
-    expect(before).toEqual(copy);
+    // Each on the very same facts: in a chain, later events would run on copies.
+    for (const event of [
+      pass(entry("a-2")),
+      warmed(1),
+      preloaded("a-1", 1, 2),
+      preloaded("a-1", 1, 2, "failed"),
+      look("cell-a"),
+      released({ mode: "off" }),
+      forgotten("a-1"),
+      unmounted,
+    ]) {
+      step(before, event);
+      expect(before, event.type).toEqual(copy);
+    }
   });
 });
 
@@ -242,8 +254,12 @@ describe("event: preloadSettled", () => {
     // The newer handle lives on and its units stay promotable ...
     expect(late.effects).toEqual(NOTHING);
     expect(run(late.facts, look("cell-a"))).toEqual(["promote a-1#1", "promote a-1#2"]);
-    // ... but the unit is requested once more, on that same handle.
-    expect(run(late.facts, pass(entry("a-1")))).toEqual(["preload a-1#1 @3"]);
+    // ... but the unit is requested once more, on that same handle, and a handle
+    // given out since is not given out again.
+    const other = entry("b-1", { sessionId: "cell-b", mode: "off" });
+    expect(run(late.facts, pass(entry("a-1"), other), pageWarm("doc-1"))).toEqual([
+      "warm b-1#0 @4", "preload a-1#1 @3", "warm doc-1#0 @5",
+    ]);
   });
 });
 
@@ -316,9 +332,12 @@ describe("event: utteranceForgotten", () => {
   });
 
   it("aborts the preloads too, and leaves other utterances alone", () => {
-    const { facts } = step(working(), pageWarm("doc-1"));
-    expect(run(facts, forgotten("a-1"))).toEqual(["abort @2", "abort @1"]);
-    expect(run(facts, forgotten("a-1"), forgotten("doc-1"))).toContain("abort @3");
+    const other = pass(entry("b-1", { sessionId: "cell-b" }));
+    const { facts, effects } = play(step(working(), other).facts, forgotten("a-1"));
+    expect(lines(effects)).toEqual(["abort @2", "abort @1"]);
+    // The other cell's units stay pending, and its answer stays warmed.
+    expect(run(facts, other, look("cell-b"))).toEqual(["promote b-1#1", "promote b-1#2"]);
+    expect(run(facts, forgotten("b-1"))).toEqual(["abort @4", "abort @3"]);
   });
 
   it("an utterance never warmed changes nothing", () => {

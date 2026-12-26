@@ -107,7 +107,10 @@ export type SynthesisEvent =
       handle: number;
       result: "landed" | "failed" | "aborted";
     }
-  /** On a change of look, and after each warming pass. */
+  /**
+   * On a change of look, and when the list of warmable answers changed. A pass
+   * with the same list (a reconnect, a tab return) is not followed by a look.
+   */
   | { type: "cellLookedAt"; sessionId: string | null }
   /** The queues, heard sets or modes moved. A cell not listed holds nothing. */
   | { type: "workReleased"; cells: ReadonlyMap<string, CellWork> }
