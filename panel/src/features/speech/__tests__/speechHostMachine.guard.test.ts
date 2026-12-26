@@ -10,8 +10,8 @@ import { EVENT_TYPES } from "../speechHostMachine";
  * The drift gate's guards for the speech-host machine (the purity gate is the
  * ESLint block in `eslint.config.js`):
  *
- * - one entry: only the store loads the machine, only the machine's own files
- *   load its regions, and the store's runtime exports are frozen, so `step` and
+ * - one entry: only the store loads the machine, only the machine and its
+ *   regions load a region, and the store's runtime exports are frozen, so `step` and
  *   the handlers reach nobody else. Anyone may name their types;
  * - coverage: every event the machine handles has its own
  *   `describe("event: <type>")` in a `speechHost*.test.ts` beside this file.
@@ -22,9 +22,14 @@ const TESTS = dirname(fileURLToPath(import.meta.url));
 const SPEECH = join(TESTS, "..");
 const SRC = join(SPEECH, "..", "..");
 const STORE = "features/speech/speechHostStore.ts";
-/** The files holding event handlers; the later parts' regions are listed before they exist. */
+/** The files holding event handlers. */
 const REGIONS = ["speechHostRun", "speechHostSynthesis", "speechHostAutoplay"];
-const OWN_FILES = ["speechHostMachine", ...REGIONS, "autoplayQueue", "utteranceQueue"].map(
+/**
+ * The files that may load a region. The two queue files are the machine's own
+ * too, but the hook and the channel load them: one that re-exported a handler
+ * would hand it to anyone.
+ */
+const REGION_IMPORTERS = ["speechHostMachine", ...REGIONS].map(
   (name) => `features/speech/${name}.ts`,
 );
 /** The store's runtime exports. A new one is a deliberate edit here; `step` is never one. */
@@ -112,9 +117,9 @@ describe("speech-host machine drift gate", () => {
     expect(importers).toContain(STORE);
   });
 
-  it("only the machine's own files import its regions", () => {
+  it("only the machine and its regions import a region", () => {
     const importers = importersOf(REGIONS);
-    expect(importers.filter((file) => !OWN_FILES.includes(file))).toEqual([]);
+    expect(importers.filter((file) => !REGION_IMPORTERS.includes(file))).toEqual([]);
     expect(importers).toContain("features/speech/speechHostMachine.ts");
   });
 

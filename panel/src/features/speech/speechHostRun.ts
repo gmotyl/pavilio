@@ -72,12 +72,7 @@ export type RunEvent =
     }
   /** Asked after the autoplay queue had its turn. */
   | { type: "silenceChecked" }
-  | { type: "pausedChanged"; pausedSessionId: string | null }
-  /**
-   * The cell's transport was stepped by hand, wherever the step lands. Stands in
-   * for the autoplay region's own step events until they exist.
-   */
-  | { type: "cellStepped"; sessionId: string };
+  | { type: "pausedChanged"; pausedSessionId: string | null };
 
 export type RunEffect =
   | {
@@ -254,10 +249,5 @@ export const runHandlers: StepHandlers<RunEvent> = {
       facts: next,
       effects: continues ? [{ type: "notifyRun", event: { type: "resume" } }] : [],
     };
-  },
-
-  cellStepped(facts, { sessionId }) {
-    if (facts.view.steppedSessionId === sessionId) return same(facts);
-    return { facts: { ...facts, view: { ...facts.view, steppedSessionId: sessionId } }, effects: [] };
   },
 };
