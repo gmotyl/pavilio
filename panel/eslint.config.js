@@ -3,14 +3,15 @@ import tseslint from "typescript-eslint";
 /**
  * ESLint carries `no-restricted-syntax` only, no recommended presets, for two gates on client
  * production code:
- * - raw fetch: a migrated route family goes through its typed client in `src/lib/api/`.
- *   Migrating another family adds it to FAMILIES.
+ * - raw fetch: a migrated route family goes through its typed client in `src/lib/api/`, so no
+ *   string or template literal elsewhere may start with the family's address, whether it is
+ *   fetched there, kept in a constant or passed on. Migrating another family adds it to FAMILIES.
  * - style gate: no stylesheet import outside `main.tsx`, and no `style` object of literals only;
  *   static look is Tailwind utilities. Existing hits are frozen in eslint-suppressions.json; a fixed
  *   site must leave it via `eslint --prune-suppressions`, or `pnpm lint` fails.
- * - machine purity: the answer-pane machine takes only `import type` imports and touches no timer,
- *   clock, randomness, DOM or ambient browser-state global (`no-restricted-globals` as well, for
- *   the globals).
+ * - machine purity: the answer-pane machine takes only `import type` imports, the speech-host
+ *   machine value imports from its own files alone, and neither touches a timer, clock, randomness,
+ *   DOM or ambient browser-state global (`no-restricted-globals` as well, for the globals).
  * A later block setting the rule replaces its whole selector list, so each scope lists all of its own.
  */
 const FAMILIES = [
@@ -19,20 +20,18 @@ const FAMILIES = [
   { family: "todo", client: "todoApi" },
   { family: "push", client: "pushApi" },
   { family: "phonebox", client: "phoneboxApi" },
+  { family: "terminal", client: "terminalApi" },
+  { family: "agent-settings", client: "agentSettingsApi" },
 ];
 
 // esquery regex literals end at the first `/`, so the slashes in the URL are written `\x2F`.
 const startsWith = (family) => `/^\\x2Fapi\\x2F${family}(\\x2F|\\?|$)/`;
 
 const rawFetch = FAMILIES.flatMap(({ family, client }) => {
-  const message = `Use ${client} from src/lib/api/ instead of a raw fetch to /api/${family}.`;
-  const call = 'CallExpression[callee.name="fetch"]';
+  const message = `Use ${client} from src/lib/api/ instead of writing the /api/${family} address by hand.`;
   return [
-    { selector: `${call}[arguments.0.type="Literal"][arguments.0.value=${startsWith(family)}]`, message },
-    {
-      selector: `${call}[arguments.0.type="TemplateLiteral"][arguments.0.quasis.0.value.cooked=${startsWith(family)}]`,
-      message,
-    },
+    { selector: `Literal[value=${startsWith(family)}]`, message },
+    { selector: `TemplateLiteral[quasis.0.value.cooked=${startsWith(family)}]`, message },
   ];
 });
 
@@ -74,6 +73,34 @@ const machineImports = [
   "ImportExpression",
   'CallExpression[callee.name="require"]',
 ].map((selector) => ({ selector, message: PURITY_MSG }));
+
+// The speech-host machine is one pure function too, written as one file per region plus the two
+// queues, so its files may load each other and nothing else. The list names regions before their
+// files exist: they are covered from the day they appear. A target is allowed only spelled
+// `./<file>`; an alias, a package or another folder's file of the same name is not. Loading at run
+// time is barred whatever the target.
+const SPEECH_MACHINE = [
+  "speechHostMachine",
+  "speechHostRun",
+  "speechHostSynthesis",
+  "speechHostAutoplay",
+  "autoplayQueue",
+  "utteranceQueue",
+];
+const ownFile = `[source.value=/^\\.\\x2F(${SPEECH_MACHINE.join("|")})(\\.ts)?$/]`;
+const speechMachineImports = [
+  `ImportDeclaration[importKind!="type"]:not(${ownFile})`,
+  'TSImportEqualsDeclaration[importKind!="type"]',
+  `ExportNamedDeclaration[source][exportKind!="type"]:not(${ownFile})`,
+  `ExportAllDeclaration[exportKind!="type"]:not(${ownFile})`,
+  "ImportExpression",
+  'CallExpression[callee.name="require"]',
+].map((selector) => ({
+  selector,
+  message:
+    "The speech-host machine is pure: value imports only from its own files, everything else by `import type`.",
+}));
+
 // Math.random by any spelling: computed access (`Math["random"]`) reaches it as surely as the
 // dotted form, and so does Math itself handed anywhere whole — destructured, bound to an alias,
 // passed as an argument or packed into an object (`const m = Math; m.random()`). So Math is read
@@ -83,7 +110,7 @@ const machineRandom = [
   'MemberExpression[object.name="Math"][computed=true]',
   'Identifier[name="Math"]:not(MemberExpression > Identifier.object, ' +
     "MemberExpression[computed=false] > Identifier.property, Property > Identifier.key)",
-].map((selector) => ({ selector, message: "The answer-pane machine is pure: no Math.random." }));
+].map((selector) => ({ selector, message: "A state machine is pure: no Math.random." }));
 // A global only: a local binding of the same name (the machine's `window` parameter) is not one.
 const machineGlobals = [
   "setTimeout",
@@ -115,7 +142,7 @@ const machineGlobals = [
   "getComputedStyle",
 ].map((name) => ({
   name,
-  message: "The answer-pane machine is pure: timers, the clock, the DOM and browser state belong to answerWaiting.ts.",
+  message: "A state machine is pure: timers, the clock, the DOM and browser state belong to the store that runs it.",
 }));
 
 const TESTS = ["**/__tests__/**", "**/*.test.*"];
@@ -151,6 +178,13 @@ export default [
     files: [MACHINE],
     rules: {
       ...restrict(rawFetch, cssImport, staticStyle, machineImports, machineRandom),
+      "no-restricted-globals": ["error", ...machineGlobals],
+    },
+  },
+  {
+    files: SPEECH_MACHINE.map((name) => `src/features/speech/${name}.ts`),
+    rules: {
+      ...restrict(rawFetch, cssImport, staticStyle, speechMachineImports, machineRandom),
       "no-restricted-globals": ["error", ...machineGlobals],
     },
   },

@@ -16,36 +16,9 @@ import { PhoneBoxSection } from "../settings/PhoneBoxSection";
 import { preferences } from "../../preferences/declarations";
 import { AnswerLanguageToggle } from "../repos/AnswerLanguageToggle";
 import { usePreference } from "../../preferences/usePreference";
-
-interface SettingsFile {
-  name: string;
-  path: string;
-  exists: boolean;
-  size?: number;
-  modified?: number;
-  editable?: boolean;
-}
-
-interface AgentConfig {
-  agent: string;
-  icon: string;
-  files: SettingsFile[];
-}
-
-/**
- * One Workspace Action, exactly as `GET /api/agent-settings/actions` sends it.
- *
- * The server owns the catalogue — which actions exist, what they are called and
- * what they do — and offers only the ones this workspace's own package.json
- * actually defines. Nothing about an action is described here, or the page
- * would once again show buttons a fresh clone cannot run.
- */
-interface WorkspaceAction {
-  id: string;
-  script: string;
-  label: string;
-  description: string;
-}
+import { agentSettingsApi } from "../../lib/api/agentSettings";
+import { ApiError } from "../../lib/api/client";
+import type { AgentConfig, SettingsFile, WorkspaceAction } from "../../../shared/api/agent-settings";
 
 /**
  * Which actions get the destructive treatment: a red button and an extra
@@ -223,6 +196,19 @@ function commandFor(action: WorkspaceAction): string {
   return `pm_in . ${action.script}`;
 }
 
+/**
+ * What the dialog shows for a run that did not answer 2xx: the action's own output when the
+ * server sent one, else the error's message (the server's `error`, `HTTP <status>`, or the
+ * network failure).
+ */
+function failureOutput(e: unknown): string {
+  const body = e instanceof ApiError ? e.body : null;
+  if (body !== null && typeof body === "object" && "output" in body && typeof body.output === "string") {
+    return body.output;
+  }
+  return e instanceof Error ? e.message : "Network error";
+}
+
 type ModalState =
   | { status: "confirm"; action: WorkspaceAction }
   | { status: "running"; action: WorkspaceAction }
@@ -382,16 +368,11 @@ function FileViewer({ file }: { file: SettingsFile }) {
   const fetchContent = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/agent-settings/read?path=${encodeURIComponent(file.path)}`);
-      if (res.ok) {
-        const data = await res.json();
-        setContent(data.content);
-        setDraft(data.content);
-      } else {
-        setContent(`Error: ${res.status}`);
-      }
-    } catch {
-      setContent("Failed to load file");
+      const data = await agentSettingsApi.read(file.path);
+      setContent(data.content);
+      setDraft(data.content);
+    } catch (e) {
+      setContent(e instanceof ApiError ? `Error: ${e.status}` : "Failed to load file");
     }
     setLoading(false);
   }, [file.path]);
@@ -426,19 +407,11 @@ function FileViewer({ file }: { file: SettingsFile }) {
     setSaving(true);
     setSaveStatus("idle");
     try {
-      const res = await fetch("/api/agent-settings/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: file.path, content: draft }),
-      });
-      if (res.ok) {
-        setContent(draft);
-        setEditing(false);
-        setSaveStatus("saved");
-        setTimeout(() => setSaveStatus("idle"), 2000);
-      } else {
-        setSaveStatus("error");
-      }
+      await agentSettingsApi.write(file.path, draft);
+      setContent(draft);
+      setEditing(false);
+      setSaveStatus("saved");
+      setTimeout(() => setSaveStatus("idle"), 2000);
     } catch {
       setSaveStatus("error");
     }
@@ -585,8 +558,8 @@ export default function AgentSettings() {
   const [modal, setModal] = useState<ModalState | null>(null);
 
   useEffect(() => {
-    fetch("/api/agent-settings")
-      .then((r) => r.json())
+    agentSettingsApi
+      .list()
       .then(setAgents)
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -597,22 +570,18 @@ export default function AgentSettings() {
   // different thing entirely, and swallowing the error made the two look
   // identical: an empty page with nothing to say why.
   useEffect(() => {
-    fetch("/api/agent-settings/actions")
-      .then((r) =>
-        r.ok
-          ? r.json()
-          : Promise.reject(Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })),
-      )
+    agentSettingsApi
+      .actions()
       .then((list) => {
         setActions(Array.isArray(list) ? list : []);
         setActionsUnavailable(null);
       })
-      .catch((err: { status?: number }) => {
+      .catch((err: unknown) => {
         setActions([]);
-        // A thrown fetch has no status; a rejected response carries the one the
+        // A thrown fetch has no status; an `ApiError` carries the one the
         // server answered with. Collapsing them lost the only detail that tells
         // the reader which of two unrelated problems they have.
-        setActionsUnavailable({ status: typeof err?.status === "number" ? err.status : null });
+        setActionsUnavailable({ status: err instanceof ApiError ? err.status : null });
       });
   }, []);
 
@@ -627,15 +596,10 @@ export default function AgentSettings() {
     const { action } = modal;
     setModal({ status: "running", action });
     try {
-      const res = await fetch("/api/agent-settings/run-action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: action.id }),
-      });
-      const data = await res.json();
-      setModal({ status: "done", action, ok: data.ok ?? res.ok, output: data.output ?? data.error ?? "" });
+      const { ok, output } = await agentSettingsApi.runAction(action.id);
+      setModal({ status: "done", action, ok, output });
     } catch (e: unknown) {
-      setModal({ status: "done", action, ok: false, output: e instanceof Error ? e.message : "Network error" });
+      setModal({ status: "done", action, ok: false, output: failureOutput(e) });
     }
   };
 

@@ -176,6 +176,124 @@ describe("eslint style gate", () => {
     );
   });
 
+  describe("speech-host machine", () => {
+    // The regions of later parts are listed before they exist: covered from the day they appear.
+    const SPEECH_MACHINE = [
+      "speechHostMachine",
+      "speechHostRun",
+      "speechHostSynthesis",
+      "speechHostAutoplay",
+      "autoplayQueue",
+      "utteranceQueue",
+    ];
+    const PURITY_MSG =
+      "The speech-host machine is pure: value imports only from its own files, everything else by `import type`.";
+
+    it("the speech-host machine may import values only from its own files", async () => {
+      const offending = [
+        'import { a } from "./voices";',
+        // Type-only means the whole declaration, as in the answer-pane machine.
+        'import { type B } from "./types";',
+        'import "./c";',
+        'export { d } from "./d";',
+        'export * from "./e";',
+        'import { useRef } from "react";',
+        // The hook and the store sit outside the list, however close their names are.
+        'import { f } from "./useSpeechHost";',
+        'import { g } from "./speechHostStore";',
+        'import { h } from "./speechHostTypes";',
+        'import { i } from "./speechHostRunner";',
+        // Same name, other place: an alias, a package, another folder, a loader query.
+        'import { j } from "@/features/speech/speechHostRun";',
+        'import { k } from "speechHostRun";',
+        'import { l } from "../terminal/utteranceQueue";',
+        'import m from "./speechHostRun?raw";',
+        // Loading at run time is barred whatever the target.
+        'export const n = () => import("./speechHostRun");',
+        "export const o = (name: string) => import(name);",
+        'export const p = require("./speechHostRun");',
+        'import q = require("./speechHostRun");',
+      ];
+      const allowed = [
+        ...SPEECH_MACHINE.flatMap((name) => [
+          `import { a } from "./${name}";`,
+          `export { b } from "./${name}";`,
+          `export * from "./${name}";`,
+        ]),
+        'import type { C } from "./types";',
+        'import type { D } from "react";',
+        'export type { E } from "./speechHostTypes";',
+        "export const f = 1;",
+      ];
+      for (const name of SPEECH_MACHINE) {
+        const file = `src/features/speech/${name}.ts`;
+        const messages = await lint(`${offending.join("\n")}\n`, file);
+        expect(messages.map((m) => m.line), name).toEqual(offending.map((_, index) => index + 1));
+        expect(new Set(messages.map((m) => `${m.ruleId}: ${m.message}`)), name).toEqual(
+          new Set([`no-restricted-syntax: ${PURITY_MSG}`]),
+        );
+        expect(await lint(`${allowed.join("\n")}\n`, file), name).toEqual([]);
+        // The block replaces the general one, so it carries that one's restrictions too.
+        const general = `import type S from "./x.css";\nexport const r = fetch("/api/git/status");\n`;
+        const kept = await lint(general, file);
+        expect(kept.filter((m) => m.ruleId === "no-restricted-syntax").map((m) => m.line), name).toEqual([1, 2]);
+      }
+      // The block covers the machine alone.
+      expect(await lint('import { a } from "./voices";\n', "src/features/speech/speechHostStore.ts")).toEqual([]);
+    });
+
+    it("the speech-host machine may not reach timers, the clock or the browser", async () => {
+      const globals = [
+        "setTimeout(() => {}, 1);",
+        "setInterval(() => {}, 1);",
+        "clearTimeout(1);",
+        "clearInterval(1);",
+        "queueMicrotask(() => {});",
+        "requestAnimationFrame(() => {});",
+        "cancelAnimationFrame(1);",
+        "export const a = Date.now();",
+        "export const b = performance.now();",
+        "export const c = window.innerWidth;",
+        "export const d = document.body;",
+        "globalThis.setTimeout(() => {}, 1);",
+        "self.setTimeout(() => {}, 1);",
+        "export const e = navigator.language;",
+        "export const f = location.href;",
+        "history.back();",
+        'export const g = localStorage.getItem("g");',
+        'export const h = sessionStorage.getItem("h");',
+        'export const i = fetch("/i");',
+        "export const j = crypto.randomUUID();",
+        'export const k = indexedDB.open("k");',
+        "export const l = new XMLHttpRequest();",
+        'export const m = new WebSocket("ws://m");',
+        'export const n = matchMedia("(min-width: 1px)");',
+        "export const o = getComputedStyle;",
+      ];
+      const random = [
+        "export const p = Math.random();",
+        'export const q = Math["random"]();',
+        "export const { random } = Math;",
+        "export const r = Math;",
+      ];
+      const code = `${[...globals, ...random].join("\n")}\n`;
+      for (const name of SPEECH_MACHINE) {
+        const file = `src/features/speech/${name}.ts`;
+        const messages = await lint(code, file);
+        expect(messages.map((m) => m.line), name).toEqual([...globals, ...random].map((_, index) => index + 1));
+        expect(messages.map((m) => m.ruleId), name).toEqual([
+          ...globals.map(() => "no-restricted-globals"),
+          ...random.map(() => "no-restricted-syntax"),
+        ]);
+        expect(await lint("export const top = Math.max(1, 2);\n", file), name).toEqual([]);
+      }
+      // The store runs the effects, so it keeps them.
+      expect(
+        await lint("export const t = setTimeout(() => {}, 1);\n", "src/features/speech/speechHostStore.ts"),
+      ).toEqual([]);
+    });
+  });
+
   describe("suppressions", () => {
     const dir = mkdtempSync(join(tmpdir(), "style-gate-"));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
