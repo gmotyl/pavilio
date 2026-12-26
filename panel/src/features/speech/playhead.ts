@@ -18,7 +18,10 @@ import type { SpeechProgress } from "./useSpeechPlayer";
 /** Shared: a cell whose utterance was not measured has no durations. */
 const NO_DURATIONS: ReadonlyMap<number, number> = new Map<number, number>();
 
-/** What the host mirrors in, all read in the same render. */
+/**
+ * What the host mirrors in. All of it comes from one render except
+ * `utteranceId`, which is read from a ref when the mirroring effect runs.
+ */
 export interface PlayheadReading {
   readonly progress: SpeechProgress | null;
   readonly unitDurations: ReadonlyMap<number, number>;

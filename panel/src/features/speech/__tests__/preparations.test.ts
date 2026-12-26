@@ -41,6 +41,14 @@ describe("preparations", () => {
     expect(real.language).toBe("pl");
     expect(preparations.held("u1")).toBe(real);
     expect(preparations.prepare(utterance("u1"), undefined)).toBe(real);
+
+    // The provisional one is gone, not merely shadowed: nothing is left to drop.
+    const asked: string[] = [];
+    preparations.dropProvisional((_sessionId, id) => {
+      asked.push(id);
+      return true;
+    });
+    expect(asked).not.toContain("u1");
   });
 
   it("a page key is prepared block by block", () => {
