@@ -52,6 +52,6 @@ Agent guidance for the `panel/` app. Read this before making panel-specific chan
 ## Validation Checklist
 
 - Update imports after any file move.
-- Run `pnpm lint` from `panel/` after structural refactors — it is the type check (client and server) plus ESLint, which blocks any hand-written address of a migrated API family outside `src/lib/api/`, not only in a `fetch` call (use the family's client from there; `FAMILIES` in `eslint.config.js` lists them); `pnpm build` is `vite build` only and does not typecheck.
+- Run `pnpm lint` from `panel/` after structural refactors — it is the type check (client and server) plus ESLint, which blocks any hand-written address of a migrated API family, not only in a `fetch` call, in production TypeScript under `src/` (`src/**/*.{ts,tsx}`, tests exempt) outside `src/lib/api/` (use the family's client from there; `FAMILIES` in `eslint.config.js` lists them); `pnpm build` is `vite build` only and does not typecheck.
 - Prefer targeted tests for touched features.
 - If test infrastructure failures appear unrelated, report them clearly instead of masking them.

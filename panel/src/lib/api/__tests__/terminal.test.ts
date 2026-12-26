@@ -48,10 +48,18 @@ it("terminalApi sends a pasted image without a Content-Type header", async () =>
   expect(fetchMock.mock.calls).toEqual([["/api/terminal/paste-image", { method: "POST", body: form }]]);
 });
 
-it("updating and closing succeed on any 2xx, whatever its body, and reject on a refusal", async () => {
-  fetchMock.mockImplementation(async () => new Response("not json"));
+it("updating, closing and logging succeed on any 2xx, whatever its body, and reject on a refusal", async () => {
+  const answers: Response[] = [];
+  fetchMock.mockImplementation(async () => {
+    const answer = new Response("not json");
+    answers.push(answer);
+    return answer;
+  });
   await expect(terminalApi.updateSession("s1", { name: "api" })).resolves.toBeUndefined();
   await expect(terminalApi.closeSession("s1")).resolves.toBeUndefined();
+  await expect(terminalApi.logReconnect({ sessionId: "s1" })).resolves.toBeUndefined();
+  // Not even read and thrown away.
+  expect(answers.map((answer) => answer.bodyUsed)).toEqual([false, false, false]);
   fetchMock.mockImplementation(async () => new Response('{"error":"Session not found"}', { status: 404 }));
   const refused = await terminalApi.closeSession("s1").catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(ApiError);
