@@ -14,26 +14,18 @@
  * channel on every render, and calls `markHeard` itself. That is the whole
  * reason this file exists.
  *
- * It is also where **warming** lives, for the same reason: warming needs the
- * channel's arrivals and the player's voice and cache, and neither of those two
- * may reach across to the other. The channel stays pure text work; this module
- * reads `warmableUtterances`, fills the synthesis cache, and reports which
- * cells are still waiting on it — {@link SpeechHost.preparingSessionIds}, the
- * red the control shows before anyone has clicked anything. It is also where
- * that work is ranked and called off, for the third time for the same reason:
- * the channel cannot see the synthesizer and the player cannot see the other
- * cells. Unit 0 of an arrival goes out on anytts' `warm` tier and an armed
- * cell's remainder on `preload`, both behind the player's `run`; the library's
- * scheduler bounds and orders them. What only this module knows is when an
- * utterance stops being wanted — heard, out of the queue, its cell disarmed —
- * so it holds two `AbortController`s per utterance and aborts them then: one
- * for unit 0's warm, which only heard, out of the queue and unmount call off —
- * an off cell still warms unit 0 — and one for the armed remainder, which a
- * disarm or a failed preload calls off as well.
+ * It is also where **warming** is asked for, for the same reason: warming needs
+ * the channel's arrivals and the player's voice and cache, and neither of those
+ * two may reach across to the other. The channel stays pure text work; this
+ * module reads `warmableUtterances` and hands the channel back the cells still
+ * waiting for their audio — {@link SpeechHost.preparingSessionIds}, the red the
+ * control shows before anyone has clicked anything.
  *
  * What a run is, how it ends and which ending counts as heard are decided by
- * the speech-host machine (`speechHostRun.ts`): this hook builds its events
- * and runs its effects, through `speechHostStore.ts`.
+ * the speech-host machine (`speechHostRun.ts`), and so is what is synthesized
+ * ahead of a click, in which order, and when it is called off
+ * (`speechHostSynthesis.ts`): this hook builds their events and runs the
+ * effects the store (`speechHostStore.ts`) does not run itself.
  */
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
@@ -44,8 +36,8 @@ import { createPlayhead, type Playhead } from "./playhead";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
 import { pageSpeechText } from "./pageText";
 import { loadPageList, prunePage } from "./pageCache";
-import { unitAudio } from "./unitAudio";
 import type { Effect, HostView } from "./speechHostMachine";
+import type { CellWork } from "./speechHostSynthesis";
 import { createSpeechHostStore, type SpeechHostStore } from "./speechHostStore";
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
@@ -97,54 +89,6 @@ function rememberAutoplayed(remembered: Set<string>, utteranceId: string): void 
   }
 }
 
-/** anytts rejects an aborted caller, queued or in flight, with an `AbortError`. */
-function isAbortError(error: unknown): boolean {
-  return (error as { name?: unknown } | null)?.name === "AbortError";
-}
-
-/**
- * One utterance's claim on the synthesizer, as two signals.
- *
- * `warm` is unit 0's, and it is NOT the preloads'. An off cell still warms unit
- * 0 ("The first unit is warmed before it is asked for"), so a disarm — or a
- * preload that failed — must not call it off: with one shared controller it
- * did, the cell went green, and unit 0 was never warmed again. Only an
- * utterance that is heard, leaves the queue, or outlives its host loses it.
- *
- * `preload` is the armed remainder's, created on its first preload unit and
- * dropped (`null`) when a disarm or a failure calls it off, so the next pass
- * requests the units again on a fresh one.
- */
-interface UtteranceSynthesis {
-  readonly sessionId: string;
-  warm: AbortController | null;
-  preload: AbortController | null;
-}
-
-/** Shared so a panel with nothing warming does not allocate a Set per render. */
-const NOTHING_PREPARING: ReadonlySet<string> = new Set<string>();
-
-/**
- * A preload unit requested and not yet settled — queued with anytts or in
- * flight. Only these can be promoted: a unit in hand needs nothing, and one the
- * LRU evicted after it landed is Play's to fetch again, never a preload's.
- */
-interface PendingPreload {
-  readonly sessionId: string;
-  readonly unit: SpeechUnit;
-  /**
-   * The voice and language the preload was requested with. A promotion asks
-   * with exactly these, so it lands on the same anytts key and joins the queued
-   * job even if the cell's voice has changed since.
-   */
-  readonly voice: string;
-  readonly lang: SpeechUnit["lang"];
-  /** The utterance's preload signal the unit was requested on. */
-  readonly signal: AbortSignal;
-  /** Already requested again on `warm`, so a second look joins nothing twice. */
-  promoted: boolean;
-}
-
 /**
  * A page utterance's id: the FNV-1a hash of its key and its text, so pressing
  * Play on an unchanged page lands the same utterance — and finds its
@@ -184,8 +128,8 @@ export function useSpeechHost({
     onRunChangeRef.current = onRunChange;
   }, [onRunChange]);
   /**
-   * `voiceFor`, mirrored for the same reason: the warm and the preload read it,
-   * and their identities must not follow the caller's callback.
+   * `voiceFor`, mirrored for the same reason: the store reads it at each warm
+   * and preload, and outlives the render that handed the callback in.
    */
   const voiceForRef = useRef(voiceFor);
   useEffect(() => {
@@ -234,23 +178,29 @@ export function useSpeechHost({
   useEffect(() => {
     answerWaitingRef.current = answerWaiting;
   }, [answerWaiting]);
+  /** What has been prepared, per utterance: see `preparations.ts`. */
+  const [preparations] = useState<Preparations>(createPreparations);
   /**
-   * The runs and their rules, outside React; see `speechHostStore.ts`. State
-   * rather than a ref, so a development double mount keeps the one store.
+   * The runs, the syntheses and their rules, outside React; see
+   * `speechHostStore.ts`. State rather than a ref, so a development double
+   * mount keeps the one store. It reads the voice through the mirror and the
+   * units from the preparations, so it never holds on to one render's values.
    */
-  const [store] = useState<SpeechHostStore>(createSpeechHostStore);
-  /** What React shows of the store's facts; set only when it changed. */
-  const [{ lastSpokenSessionId, steppedSessionId, runEnds }, setView] = useState<HostView>(
-    () => store.facts().view,
+  const [store] = useState<SpeechHostStore>(() =>
+    createSpeechHostStore({
+      voiceFor: (sessionId) => voiceForRef.current(sessionId),
+      unitsOf: preparations.unitsOf,
+    }),
   );
+  /** What React shows of the store's facts; set only when it changed. */
+  const [{ lastSpokenSessionId, preparingSessionIds, steppedSessionId, runEnds }, setView] =
+    useState<HostView>(() => store.facts().view);
   /**
    * The utterance the player was last handed. Not the store's current run, which
    * is gone the moment it ends: the measurements outlive the run, and this is
    * what says whose they are.
    */
   const playingUtteranceRef = useRef<string | null>(null);
-  /** What has been prepared, per utterance: see `preparations.ts`. */
-  const [preparations] = useState<Preparations>(createPreparations);
   /**
    * Each autoplay cell's utterances that autoplay is done with, so none is
    * played twice. One record per cell in autoplay — keyed by session, created
@@ -267,69 +217,12 @@ export function useSpeechHost({
    * question asked per utterance. Bounded by {@link MAX_AUTOPLAYED}.
    */
   const autoplayedRef = useRef<Map<string, Set<string>>>(new Map());
-  /** Utterance ids whose first unit has been warmed, so none is warmed twice. */
-  const warmedRef = useRef<Set<string>>(new Set());
-  /**
-   * The warm each session is CURRENTLY waiting on, by the signal it carries, so
-   * a warm that a newer utterance superseded cannot report the cell ready when
-   * it lands — the click would play the newer unit, which is still in flight.
-   * The signal rather than the utterance id: a remount warms the same utterance
-   * again on a fresh controller, and the aborted first warm landing late must
-   * not clear the red the second one set.
-   */
-  const warmingRef = useRef<Map<string, AbortSignal>>(new Map());
-  /**
-   * The controllers of every utterance with a warm or preload out, keyed by
-   * utterance id (see {@link UtteranceSynthesis}). anytts queues at call time,
-   * so "is this still wanted?" is no longer asked when a job starts but
-   * answered for the utterance's whole lifetime: both controllers are aborted
-   * when the utterance is heard, leaves the queue, and on unmount; the preload
-   * one alone when its cell is disarmed or a preload unit fails. A queued job
-   * with no caller left is dropped without touching the network; one in flight
-   * is closed once nobody holds it (the player's run may still).
-   *
-   * Per host, and that is panel-wide: this hook is hosted exactly once per
-   * panel (`SpeechHostProvider`).
-   */
-  const synthesesRef = useRef<Map<string, UtteranceSynthesis>>(new Map());
-  /**
-   * Preload units already requested, as `utteranceId#index`, so a re-render
-   * does not request the same unit twice. A unit whose utterance was called
-   * off, or whose request failed, is taken back out, so arming the cell again
-   * or the retry reaches it. A unit that landed stays in even once the synth
-   * LRU has evicted it: it is preloaded once per page session, and Play is
-   * what fetches it again (from the server's answer audio cache within 24 h).
-   * A reload starts the record afresh.
-   */
-  const preloadedRef = useRef<Set<string>>(new Set());
-  /**
-   * The preload units requested and not yet settled, keyed like
-   * {@link preloadedRef} and in request order — what a look at the cell can
-   * promote (see {@link PendingPreload}). An entry leaves when its request
-   * settles, or when its utterance's preloads are called off.
-   */
-  const pendingPreloadsRef = useRef<Map<string, PendingPreload>>(new Map());
-  /**
-   * Utterances whose preload a failed unit stopped, per session. A ref rather
-   * than a local of `preloadRemainder`, because that function runs again on
-   * every arrival anywhere in the grid and on every mode change: a stop held
-   * only for one call would walk a down synthesizer through the rest of the
-   * answer the next time any cell spoke. Cleared at the start of each
-   * warming-effect run — an arrival, a mode change, a catch-up, a realtime
-   * reconnect (even one that surfaced nothing new) or the tab coming back into
-   * view is the next opportunity, and the one retry — and bounded per cell
-   * like the autoplay record, for the same reason: an older answer than that
-   * is out of the queue's reach.
-   */
-  const preloadFailedRef = useRef<Map<string, Set<string>>>(new Map());
   /**
    * The answers autoplay cells are owed, across the grid, in arrival order —
-   * see `autoplayQueue.ts`. Per host for the same reason as the controllers: there
-   * is one host per panel, and one element for it to speak through.
+   * see `autoplayQueue.ts`. Per host, and that is panel-wide: there is one host
+   * per panel (`SpeechHostProvider`), and one element for it to speak through.
    */
   const [autoplayQueue] = useState<AutoplayQueue>(createAutoplayQueue);
-  const [preparingSessionIds, setPreparingSessionIds] =
-    useState<ReadonlySet<string>>(NOTHING_PREPARING);
   /**
    * Times the tab came back into view since mount: a warming opportunity. A
    * socket that stayed OPEN while the tab was hidden publishes no reconnect
@@ -342,17 +235,6 @@ export function useSpeechHost({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, []);
-
-  const setPreparing = useCallback((sessionId: string, preparing: boolean): void => {
-    setPreparingSessionIds((current) => {
-      if (current.has(sessionId) === preparing) return current;
-
-      const next = new Set(current);
-      if (preparing) next.add(sessionId);
-      else next.delete(sessionId);
-      return next;
-    });
   }, []);
 
   const onError = useCallback(
@@ -537,397 +419,94 @@ export function useSpeechHost({
   const pageUtterancesRef = useRef<Map<string, string>>(new Map());
 
   /**
-   * What a preload asks before it is requested — is the cell still armed, is the
-   * answer still unheard — read through mirrors, so `preloadRemainder` stays
-   * stable. Mirrors rather than effect dependencies: `heardFor` moves on every
-   * `markHeard`, and the warming effect must not re-run for that. What changes
-   * after the request is the release effect's business.
+   * Which answers are heard, read through a mirror by the warming effect rather
+   * than as its dependency: `heardFor` moves on every `markHeard`, and warming
+   * must not re-run for that. What changes after a request is the release
+   * effect's business.
    */
-  const speechModeOfRef = useRef(speechModeOf);
   const heardForRef = useRef(heardFor);
   useEffect(() => {
-    speechModeOfRef.current = speechModeOf;
     heardForRef.current = heardFor;
-  }, [heardFor, speechModeOf]);
+  }, [heardFor]);
 
-  /** The utterance's record, created on its first warm or preload. */
-  const synthesisFor = useCallback((utterance: Utterance): UtteranceSynthesis => {
-    const existing = synthesesRef.current.get(utterance.id);
-    if (existing) return existing;
-
-    const created: UtteranceSynthesis = {
-      sessionId: utterance.sessionId,
-      warm: null,
-      preload: null,
-    };
-    synthesesRef.current.set(utterance.id, created);
-    return created;
-  }, []);
-
-  /**
-   * Calls an utterance's PRELOADS off, and only those: every remainder unit it
-   * still has queued or in flight rejects `AbortError`, and is forgotten so a
-   * later opportunity — arming the cell again, the retry after a failure —
-   * requests it on a fresh controller. Unit 0's warm is left running: a cell
-   * that is disarmed, or whose synthesizer dropped one unit, still wants its
-   * first unit in hand.
-   */
-  const abortPreloads = useCallback((utteranceId: string): void => {
-    const synthesis = synthesesRef.current.get(utteranceId);
-    if (!synthesis) return;
-
-    const prefix = `${utteranceId}#`;
-    for (const key of preloadedRef.current) {
-      if (key.startsWith(prefix)) preloadedRef.current.delete(key);
-    }
-    for (const key of pendingPreloadsRef.current.keys()) {
-      if (key.startsWith(prefix)) pendingPreloadsRef.current.delete(key);
-    }
-    const { preload } = synthesis;
-    synthesis.preload = null;
-    if (!synthesis.warm) synthesesRef.current.delete(utteranceId);
-    preload?.abort();
-  }, []);
-
-  /**
-   * Calls an utterance off entirely — heard, out of the queue, or its host
-   * gone: its preloads as {@link abortPreloads} does, and its unit-0 warm with
-   * them. The warm is NOT forgotten: once called off, no further unit of it is
-   * requested until it is preloaded again.
-   */
-  const abortUtterance = useCallback(
-    (utteranceId: string): void => {
-      const synthesis = synthesesRef.current.get(utteranceId);
-      if (!synthesis) return;
-
-      abortPreloads(utteranceId);
-      synthesesRef.current.delete(utteranceId);
-      const { warm } = synthesis;
-      synthesis.warm = null;
-      warm?.abort();
-    },
-    [abortPreloads],
-  );
-
-  /**
-   * Unit 0 of an arriving utterance, on anytts' `warm` tier, once — or, for a
-   * page run started mid-page, the unit it starts at (`start`, already
-   * clamped into the units): that is the one the click waits on.
-   */
-  const warmFirstUnit = useCallback(
-    (utterance: Utterance, units: readonly SpeechUnit[], start = 0): void => {
-      if (warmedRef.current.has(utterance.id)) return;
-      // Marked before the synthesis, not after: a second render must not start
-      // a second warm of the same utterance while the first is in flight.
-      warmedRef.current.add(utterance.id);
-
-      const first = units[start];
-      if (!first) return;
-
-      // Its own controller, never the preloads': see `UtteranceSynthesis`.
-      const warm = new AbortController();
-      synthesisFor(utterance).warm = warm;
-      const { signal } = warm;
-      warmingRef.current.set(utterance.sessionId, signal);
-      // Red from the moment it is asked for, whether the library starts it now
-      // or queues it behind the playing run and the warms ahead of it: a cell
-      // waiting in a queue is a cell waiting for its audio.
-      setPreparing(utterance.sessionId, true);
-
-      // `unitAudio` (a `synthesizeSpeech` underneath) rather than
-      // `prefetchSpeech`: the promise is the whole point here — it is what says
-      // when the cell stops being red — and a fire-and-forget warm cannot be
-      // reported on. The failure is swallowed exactly as `prefetchSpeech`
-      // swallows it.
-      //
-      // The voice is the one the click will use — the session's, through its
-      // project, from the same `voiceFor` `useSpeechPlayer` reads. The
-      // cache keys on voice + text, so warming with any other one is a
-      // synthesis nobody ever plays.
-      //
-      // A page's unit 0 goes through its audio cache (`unitAudio`), so one on
-      // disk is fetched rather than synthesized.
-      unitAudio(utterance.sessionId, first, {
-        voice: voiceForRef.current(utterance.sessionId),
-        lang: first.lang,
-        tier: "warm",
-        signal,
-      })
-        .catch(() => {
-          // A warm that failed — or was called off — must never strand a cell
-          // red: the cell is reported ready anyway, and the click pays for the
-          // synthesis itself, which is also how the user gets a retry.
-        })
-        .then(() => {
-          // A newer warm took the cell over while this was out. It owns the
-          // cell's colour now, so this landing says nothing.
-          if (warmingRef.current.get(utterance.sessionId) !== signal) return;
-          warmingRef.current.delete(utterance.sessionId);
-          setPreparing(utterance.sessionId, false);
-        });
-    },
-    [setPreparing, synthesisFor],
-  );
-
-  /**
-   * Units 1..n of an armed cell's unheard utterance, on anytts' `preload` tier,
-   * in the order they are handed in. Unit 0 is the warm's.
-   *
-   * All of them are requested now — the library queues them behind the run and
-   * the warms — on the utterance's preload signal, so a cell disarmed or an
-   * answer heard while they wait calls them off in one abort (see the release
-   * effect). Called off is not failed: an `AbortError` is never counted below.
-   *
-   * A failed unit stops the rest of that utterance's preload too — by aborting
-   * its preload controller, which drops the units still queued but leaves unit
-   * 0's warm running — and it stays stopped
-   * until the next warming-effect run (`preloadFailedRef`): a synthesizer that
-   * is down must not be walked through a twelve-unit answer nobody has asked
-   * for yet. The run, if one starts, reports the failure. The next pass — an
-   * arrival, a mode change, a catch-up, a reconnect or a tab return — requests
-   * the units again on a fresh controller.
-   */
-  const preloadRemainder = useCallback(
-    (utterance: Utterance, units: readonly SpeechUnit[]): void => {
-      const { id, sessionId } = utterance;
-      const unwanted = (): boolean =>
-        preloadFailedRef.current.get(sessionId)?.has(id) === true ||
-        speechModeOfRef.current(sessionId) === "off" ||
-        heardForRef.current(sessionId).has(id);
-      // Heard answers are never preloaded: a replay is a click away and pays
-      // for itself, and an armed history must not cost the panel a backlog.
-      if (unwanted()) return;
-
-      for (let index = 1; index < units.length; index += 1) {
-        const key = `${id}#${index}`;
-        const unit = units[index];
-        const { lang } = unit;
-        // Requested once is done, even if the synth LRU has evicted it since:
-        // re-preloading on every opportunity turned eviction into a synthesis
-        // carousel. Play fetches an evicted unit on the run tier.
-        if (preloadedRef.current.has(key)) continue;
-        preloadedRef.current.add(key);
-
-        const synthesis = synthesisFor(utterance);
-        synthesis.preload ??= new AbortController();
-        const { signal } = synthesis.preload;
-        // The session's voice, for the same reasons the warm uses it.
-        const voice = voiceForRef.current(sessionId);
-        const pending: PendingPreload = {
-          sessionId,
-          unit,
-          voice,
-          lang,
-          signal,
-          promoted: false,
-        };
-        pendingPreloadsRef.current.set(key, pending);
-        // Settled — landed, failed or called off — is no longer promotable.
-        // By identity, so a late settle of a called-off request leaves the
-        // fresh request's entry alone.
-        const settled = (): void => {
-          if (pendingPreloadsRef.current.get(key) === pending) pendingPreloadsRef.current.delete(key);
-        };
-        unitAudio(sessionId, unit, { voice, lang, tier: "preload", signal }).then(
-          settled,
-          (error: unknown) => {
-            settled();
-            // Called off: whoever aborted already forgot the unit, and a late
-            // rejection must not touch a fresh controller's bookkeeping.
-            if (isAbortError(error)) return;
-            // Best-effort, like every warm: the click synthesizes it for real.
-            // The unit is forgotten so a retry reaches it, and the answer's
-            // preloads are marked and called off so nothing after it is
-            // synthesized until that retry. Its unit-0 warm is not a preload,
-            // and keeps going.
-            preloadedRef.current.delete(key);
-            const failed = preloadFailedRef.current.get(sessionId) ?? new Set<string>();
-            rememberAutoplayed(failed, id);
-            preloadFailedRef.current.set(sessionId, failed);
-            if (synthesesRef.current.get(id)?.preload?.signal === signal) abortPreloads(id);
-          },
-        );
-      }
-    },
-    [abortPreloads, synthesisFor],
-  );
-
-  /**
-   * Puts a looked-at cell's preloads ahead of every other cell's (design D6):
-   * each of its units still queued or in flight is requested again on `warm`,
-   * on the utterance's own preload signal. anytts joins the flight and
-   * promotes the queued job — the mechanism a Play uses on `run` — so nothing
-   * is synthesized twice, and the run tier stays above it. A unit already in
-   * hand, or evicted after it landed, is not pending and is left alone; so is
-   * one promoted before. The original preload request owns failure handling,
-   * so this join's own rejection is swallowed.
-   */
-  const promotePreloads = useCallback((sessionId: string | null): void => {
-    if (sessionId === null) return;
-    for (const pending of pendingPreloadsRef.current.values()) {
-      if (pending.sessionId !== sessionId || pending.promoted || pending.signal.aborted) continue;
-      pending.promoted = true;
-      // The original request's voice and lang, never re-read: a different key
-      // would start a fresh synthesis instead of joining the queued job.
-      const { unit, voice, lang, signal } = pending;
-      unitAudio(sessionId, unit, { voice, lang, tier: "warm", signal }).catch(() => {});
-    }
-  }, []);
-
-  // The release effect: an utterance's controllers are aborted the moment it
-  // stops being wanted. Heard — a replay is a click away and pays for itself.
-  // Out of the queue (`MAX_PENDING` / `MAX_PREVIOUS`) — nothing can reach it
-  // any more. Both of those call off unit 0's warm too. Its cell disarmed while
-  // it was preloading calls off the PRELOADS alone — the remainder was only
-  // ever for an armed cell, but an off cell still warms unit 0. `heardFor` and
-  // `queueFor` move with every channel update and `speechModeOf` with every
-  // mode change, which is exactly when one of those can have become true.
-  // Superseded — a newer answer arrived in its cell — calls off the preloads
-  // alone too: an armed cell preloads its newest answer only, and the older
-  // one keeps its unit-0 warm and plays on demand. `warmableUtterances` moves
-  // with every arrival, which is when that can have become true. The answer
-  // the live run is speaking is exempt from that rule: a newer one queueing
-  // behind it does not make it any less heard-right-now, and its preloads are
-  // the run's lookahead.
+  // The release effect: tells the machine what each cell with work out still
+  // holds, and it calls off what is no longer wanted. `heardFor` and `queueFor`
+  // move with every channel update, `speechModeOf` with every mode change and
+  // `warmableUtterances` with every arrival, which is exactly when an answer can
+  // have been heard, evicted, disarmed or superseded.
   useEffect(() => {
-    const isQueued = (sessionId: string, id: string): boolean => {
-      const queue = queueFor(sessionId);
-      return (
-        queue.current?.id === id ||
-        queue.previous.some((utterance) => utterance.id === id) ||
-        queue.pending.some((utterance) => utterance.id === id)
-      );
+    const queuedIn = (sessionId: string): string[] => {
+      const { current, previous, pending } = queueFor(sessionId);
+      return [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
     };
-    preparations.dropProvisional(isQueued);
-    const newestIds = new Set(
-      warmableUtterances.filter((entry) => entry.newest).map((entry) => entry.utterance.id),
-    );
-    const playingId = store.facts().run.current?.utteranceId;
-    for (const [id, { sessionId, preload }] of [...synthesesRef.current]) {
-      if (!isQueued(sessionId, id) || heardFor(sessionId).has(id)) abortUtterance(id);
-      else if (
-        preload &&
-        (speechModeOf(sessionId) === "off" || (!newestIds.has(id) && id !== playingId))
-      ) {
-        abortPreloads(id);
-      }
+    preparations.dropProvisional((sessionId, id) => queuedIn(sessionId).includes(id));
+    // Every session with work out, pages included: one left out reads as empty.
+    const cells = new Map<string, CellWork>();
+    for (const { sessionId } of store.facts().synthesis.work.values()) {
+      cells.set(sessionId, {
+        queuedIds: queuedIn(sessionId),
+        heardIds: heardFor(sessionId),
+        mode: speechModeOf(sessionId),
+        newestIds: warmableUtterances
+          .filter(({ newest, utterance }) => newest && utterance.sessionId === sessionId)
+          .map(({ utterance }) => utterance.id),
+      });
     }
-  }, [
-    abortPreloads,
-    abortUtterance,
-    heardFor,
-    preparations,
-    queueFor,
-    speechModeOf,
-    store,
-    warmableUtterances,
-  ]);
+    store.dispatch({ type: "workReleased", cells });
+  }, [heardFor, preparations, queueFor, speechModeOf, store, warmableUtterances]);
 
   // A host that unmounts calls off everything it still has out: queued warms
   // and preloads must not go on firing syntheses for a panel nobody is looking
-  // at. Everything warmed or preloaded is forgotten with it, so React's
-  // development double-mount — which runs this cleanup and then mounts the
-  // SAME instance again — warms afresh on new controllers instead of being left
-  // with dead ones.
-  useEffect(() => {
-    const syntheses = synthesesRef.current;
-    const warmed = warmedRef.current;
-    const warming = warmingRef.current;
-    return () => {
-      for (const id of [...syntheses.keys()]) abortUtterance(id);
-      warmed.clear();
-      warming.clear();
-    };
-  }, [abortUtterance]);
+  // at. React's development double mount runs this cleanup and then mounts the
+  // SAME instance, store included, again: it warms afresh.
+  useEffect(() => () => store.dispatch({ type: "unmounted" }), [store]);
 
+  // The warming effect: every answer the transport can reach is offered to the
+  // machine, which warms and preloads what it has not asked for yet.
+  //
+  // EVERY session is offered, not only the autoplay ones (Greg: "arm all, I
+  // will use TTS most of the time"). Without a warm the first click pays for
+  // loading the synthesis engine, a DRM token and a fresh WebSocket handshake —
+  // seconds of nothing, which reads as a dead button. The cost is one small
+  // synthesis per arriving response, and unit 0 is deliberately its heading or
+  // first sentence.
+  //
+  // Each run is also the "next opportunity" for a preload a failed unit
+  // stopped: an arrival, a mode change, a catch-up that surfaced something, a
+  // realtime reconnect even when it surfaced nothing new (`reconnects`), the
+  // tab coming back into view (`visibleReturns` — a socket that stayed OPEN
+  // publishes no reconnect frame), or a new `languageFor` port (`portChanges` —
+  // it may now place a session it could not, whose answer was left out). Those
+  // three are read by nothing in the body: they are listed only so each
+  // opportunity re-runs it, and a run that finds nothing new requests nothing.
   useEffect(() => {
-    // A lit control has to be ready to speak. Without this the first click pays
-    // for loading the synthesis engine, a DRM token and a
-    // fresh WebSocket handshake — seconds of nothing, which reads as a dead
-    // button. So unit 0 is synthesized the moment an utterance arrives.
-    //
-    // EVERY session is warmed, not only the autoplay ones (Greg: "arm all, I will
-    // use TTS most of the time"). The cost is one small synthesis per arriving
-    // response, bounded by the number of terminals, and unit 0 is deliberately
-    // the response's heading or first sentence.
-    //
-    // Warming is silent but deliberately VISIBLE. Silent: it fills the
-    // synthesis cache and never touches the player, so a warmed cell that is
-    // not in autoplay makes no sound however it is coloured. Visible: the cell is
-    // reported preparing until the audio is actually in hand, because a green
-    // control that might still be synthesizing is exactly the ambiguity the
-    // red state exists to remove.
-    //
-    // An ARMED (or autoplay) cell goes further: every unit of its unheard
-    // answer is preloaded, so the click that follows plays to the end without
-    // a red underrun. Preloads are anytts' lowest tier — behind the playing
-    // run and behind every unit-0 warm — and silent and invisible: the
-    // scrubber's segments already show them landing, and the control's red is
-    // about unit 0 alone.
-    //
-    // This run IS the "next opportunity" for a preload a failed unit stopped:
-    // an arrival, a mode change, a catch-up that surfaced something, a
-    // realtime reconnect even when it surfaced nothing new (`reconnects`), or
-    // the tab coming back into view (`visibleReturns` — a socket that stayed
-    // OPEN publishes no reconnect frame), or a new `languageFor` port
-    // (`portChanges` — it may now place a session it could not, whose answer
-    // was skipped below). The stop only holds within one pass,
-    // so a synthesizer that is down is walked once per opportunity rather than
-    // through the whole answer, and a transient failure no longer leaves an
-    // armed cell cold until its mode is cycled. The body is idempotent —
-    // `warmedRef` dedupes unit 0 and `preloadedRef` skips every unit already
-    // requested, even one the synth LRU has evicted since — so the extra runs
-    // re-request only what failed or was called off.
-    preloadFailedRef.current.clear();
-    // An utterance whose language the port does not know yet is not warmed
-    // or preloaded: both are marked done by id, so a warm of the provisional
-    // units — in the provisional voice, too — would be the only one it ever
-    // got. It is warmed at the next opportunity after the port answers.
-    for (const { utterance } of warmableUtterances) {
+    const entries = warmableUtterances.flatMap(({ utterance, mode, newest }) => {
+      // Left out while the port does not know the language: see `warmingPass`.
       const language = languageOf(utterance);
-      if (language === undefined) continue;
-      warmFirstUnit(utterance, preparations.prepare(utterance, language).units);
-    }
-    // Only the cell's newest answer is preloaded whole, however old it is; an
-    // older one the transport may still reach plays on demand. Newest arrival
-    // first (design D6): anytts serves a tier FIFO by enqueue order, so the
-    // order they are requested in is the order they land in. The warms above
-    // keep the list's order — their tier is ahead of every preload anyway, and
-    // the last warm of a cell is the one that owns its red. The looked-at
-    // cell's preloads are promoted past these by the effect below.
-    const preloads = warmableUtterances
-      .filter(({ mode, newest }) => mode !== "off" && newest)
-      .sort((a, b) => b.utterance.at - a.utterance.at);
-    for (const { utterance } of preloads) {
-      const language = languageOf(utterance);
-      if (language === undefined) continue;
-      preloadRemainder(utterance, preparations.prepare(utterance, language).units);
-    }
-    // Warming reads nothing from the player any more: the supersession that
-    // used to ride along inside this loop is its own effect below, because it
-    // is about the QUEUE rather than about the cache, and a loop over every
-    // speakable utterance in the panel was never the honest place to ask "is
-    // this one cell's held run stale".
-    // `reconnects`, `visibleReturns` and `portChanges` are read by nothing in
-    // the body: they are listed only so each opportunity re-runs it.
+      if (language === undefined) return [];
+      const { id: utteranceId, sessionId, at } = utterance;
+      const heard = heardForRef.current(sessionId).has(utteranceId);
+      const unitCount = preparations.prepare(utterance, language).units.length;
+      return [{ utteranceId, sessionId, at, mode, newest, heard, unitCount }];
+    });
+    store.dispatch({ type: "warmingPass", entries });
   }, [
     languageOf,
     portChanges,
     preparations,
-    preloadRemainder,
     reconnects,
+    store,
     visibleReturns,
-    warmFirstUnit,
     warmableUtterances,
   ]);
 
-  // The looked-at cell goes first (design D6): on a change of look, and after
-  // each warming pass — an arrival in the looked-at cell is preloaded on the
-  // `preload` tier above and promoted here, so it is not left behind other
-  // cells' queued preloads. After the warming effect, so its requests exist.
+  // The looked-at cell goes first (design D6): on a change of look, and when the
+  // warmable answers changed — an arrival in the looked-at cell is preloaded by
+  // the pass above and promoted here, so it is not left behind other cells'
+  // queued preloads. After the warming effect, so its requests exist.
   useEffect(() => {
-    promotePreloads(lookedAtSessionId);
-  }, [lookedAtSessionId, promotePreloads, warmableUtterances]);
+    store.dispatch({ type: "cellLookedAt", sessionId: lookedAtSessionId });
+  }, [lookedAtSessionId, store, warmableUtterances]);
 
   // Asked when the pause is taken and again on every move of the paused cell's
   // queue, the machine's own `moveQueue` included.
@@ -996,16 +575,16 @@ export function useSpeechHost({
   );
 
   /**
-   * Drops what the host keeps per page utterance: its warm mark and its
-   * preparation. Only ever called with a page id (`pageUtteranceId`),
+   * Calls a page utterance's work off, and drops what is kept of it: its warm
+   * mark and its preparation. Only ever called with a page id (`pageUtteranceId`),
    * which no cell utterance shares, so answers keep their caches.
    */
   const forgetPageUtterance = useCallback(
     (id: string): void => {
-      warmedRef.current.delete(id);
+      store.dispatch({ type: "utteranceForgotten", utteranceId: id });
       preparations.forget(id);
     },
-    [preparations],
+    [preparations, store],
   );
 
   const speakDocument = useCallback(
@@ -1023,7 +602,6 @@ export function useSpeechHost({
       // old one rather than queueing behind it.
       const previousId = pageUtterancesRef.current.get(key);
       if (previousId !== undefined && previousId !== utterance.id) {
-        abortUtterance(previousId);
         // Everything kept per page utterance goes with it, as `stopDocument`
         // forgets it: the old text coming back must warm (and show red) afresh,
         // and an edited page must not leave its old preparation behind.
@@ -1037,7 +615,6 @@ export function useSpeechHost({
       const language = languageOf(utterance);
       const held = preparations.held(utterance.id);
       if (held && held.language !== language) {
-        abortUtterance(utterance.id);
         forgetPageUtterance(utterance.id);
       }
       pageUtterancesRef.current.set(key, utterance.id);
@@ -1084,11 +661,16 @@ export function useSpeechHost({
       // A local utterance is never warmed on arrival, so the unit the run
       // starts at is warmed here — the same warm the click then finds in
       // flight, and the same red until it lands.
-      warmFirstUnit(utterance, units, start);
+      store.dispatch({
+        type: "pageWarmRequested",
+        utteranceId: utterance.id,
+        sessionId: key,
+        unit: start,
+        unitCount: units.length,
+      });
       speakUtterance(key, utterance, start);
     },
     [
-      abortUtterance,
       arriveLocal,
       dropKey,
       forgetPageUtterance,
@@ -1097,7 +679,6 @@ export function useSpeechHost({
       speakUtterance,
       store,
       unlock,
-      warmFirstUnit,
     ],
   );
 
@@ -1106,17 +687,13 @@ export function useSpeechHost({
       store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
       const id = pageUtterancesRef.current.get(key);
       pageUtterancesRef.current.delete(key);
-      if (id !== undefined) {
-        abortUtterance(id);
-        // Forgotten, so the next Play warms (and shows red) afresh rather than
-        // trusting a warm this stop called off.
-        forgetPageUtterance(id);
-      }
-      warmingRef.current.delete(key);
-      setPreparing(key, false);
+      // Its work is called off and its warm mark forgotten, so the next Play warms
+      // (and shows red) afresh rather than trusting a warm this stop called off.
+      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
+      if (id !== undefined) preparations.forget(id);
       dropKey(key);
     },
-    [abortUtterance, dropKey, forgetPageUtterance, setPreparing, store],
+    [dropKey, preparations, store],
   );
 
   const onPause = useCallback(

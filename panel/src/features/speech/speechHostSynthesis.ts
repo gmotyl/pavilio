@@ -17,7 +17,10 @@
 import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
 import type { SpeechMode } from "./types";
 
-/** An answer worth warming. The list order is the warm order. */
+/**
+ * An answer worth warming. The list order is the warm order, and it matters: a
+ * cell's last warm is the one that owns its red.
+ */
 export interface WarmEntry {
   readonly utteranceId: string;
   readonly sessionId: string;
