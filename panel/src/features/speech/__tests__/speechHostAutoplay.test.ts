@@ -248,6 +248,31 @@ describe("event: autoplayTurn", () => {
     expect(queued(facts)).toEqual([]);
   });
 
+  it("steps the cell onto an answer waiting behind the cursor, one step per answer", () => {
+    // `a-1` was cut short: it is still under the cursor, and has no turn left.
+    const owed = cell("cell-a", [["a-1", 1], ["a-2", 2], ["a-3", 3]]);
+    const next: Effect = { type: "moveQueue", sessionId: "cell-a", command: "next" };
+    const onSecond = play(listening("cell-a"), turn(A1), turn(owed));
+    expect(onSecond.effects).toEqual([speak("cell-a", "a-1"), next, speak("cell-a", "a-2")]);
+    expect(queued(onSecond.facts)).toEqual(["a-3"]);
+
+    // `a-2` was recovered by a catch-up: shown, never spoken, and no obstacle.
+    const past = play(listening("cell-a"), turn(A1), recorded("cell-a", "a-2"), turn(owed));
+    expect(past.effects).toEqual([speak("cell-a", "a-1"), next, next, speak("cell-a", "a-3")]);
+  });
+
+  it("leaves an answer behind one that has a turn of its own", () => {
+    // `a-3` landed in the idle cell, over the `a-2` that still waits behind it.
+    const { facts, effects } = play(
+      withRun(listening("cell-a")),
+      turn(cell("cell-a", [["a-1", 1], ["a-2", 2]])),
+      turn(cell("cell-a", [["a-3", 3], ["a-2", 2]])),
+    );
+    expect(effects).toEqual(NOTHING);
+    const after = step(settle(facts), turn(cell("cell-a", [["a-3", 3], ["a-2", 2]])));
+    expect(after.effects).toEqual([speak("cell-a", "a-3")]);
+  });
+
   it("with only stale heads, speaks nothing and leaves the queue empty", () => {
     const { facts, effects } = step(settle(waiting()), turn());
     expect(effects).toEqual(NOTHING);

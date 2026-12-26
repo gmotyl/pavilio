@@ -159,6 +159,26 @@ function takeArrivals(facts: Facts, cells: readonly AutoplayCell[], unlocked: bo
   return withAutoplay(facts, { records, queue });
 }
 
+/**
+ * How many steps forward bring a queued answer under its cell's cursor, or null
+ * when its turn is spent: the cursor was moved off it, or a newer answer with a
+ * turn of its own took the cursor over it.
+ *
+ * Above zero after a run that was cut short, which leaves its cell's queue
+ * where it was: the answers waiting behind that run keep their turns.
+ */
+function stepsTo(
+  { underId, owed }: AutoplayCell,
+  utteranceId: string,
+  waiting: readonly QueuedAnswer[],
+): number | null {
+  if (underId === utteranceId) return 0;
+  // The first one owed is under the cursor, the rest wait behind it in step order.
+  const behind = owed.slice(1).findIndex(({ id }) => id === utteranceId);
+  if (behind < 0 || waiting.some((queued) => queued.utteranceId === underId)) return null;
+  return behind + 1;
+}
+
 export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
   autoplayCellsChanged(facts, { cells }) {
     const before = facts.autoplay;
@@ -184,14 +204,22 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
     if (taken.run.current) return same(taken);
 
     const { queue: waiting } = taken.autoplay;
-    const { turn, queue } = next(waiting, ({ sessionId, utteranceId }) => {
-      // Dropped, as a locked arrival is: the browser would refuse it.
-      if (!unlocked) return false;
+    const stepsFor = ({ sessionId, utteranceId }: QueuedAnswer): number | null => {
       const cell = cells.find((other) => other.sessionId === sessionId);
-      return cell?.underId === utteranceId && !cell.heardIds.has(utteranceId);
-    });
+      if (!cell || cell.heardIds.has(utteranceId)) return null;
+      return stepsTo(cell, utteranceId, waiting);
+    };
+    // Dropped while locked, as a locked arrival is: the browser would refuse it.
+    const { turn, queue } = next(waiting, (queued) => unlocked && stepsFor(queued) !== null);
     const after = queue === waiting ? taken : withAutoplay(taken, { queue });
-    return { facts: after, effects: turn ? [{ type: "speak", ...turn }] : [] };
+    if (!turn) return same(after);
+    const { sessionId } = turn;
+    const steps = Array.from({ length: stepsFor(turn) ?? 0 }, () => ({
+      type: "moveQueue" as const,
+      sessionId,
+      command: "next" as const,
+    }));
+    return { facts: after, effects: [...steps, { type: "speak", ...turn }] };
   },
 
   // Never touches the view: the channel's catch-up reports it, and recording

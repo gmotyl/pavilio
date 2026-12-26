@@ -99,6 +99,13 @@ export const emptyUtteranceQueue: UtteranceQueue = Object.freeze({
 export const utteranceUnderCursor = (state: UtteranceQueue): Utterance | null =>
   state.cursor === 0 ? state.current : (state.previous[state.cursor - 1] ?? null);
 
+/** The answer with this id, wherever in the queue it is; null when the cell let go of it. */
+export const utteranceInQueue = (
+  { current, previous, pending }: UtteranceQueue,
+  id: string,
+): Utterance | null =>
+  [current, ...pending, ...previous].find((utterance) => utterance?.id === id) ?? null;
+
 /**
  * The id of the newest answer the cell HOLDS — a different question from
  * {@link utteranceUnderCursor}, and the one every store that has to recognise

@@ -33,7 +33,7 @@ import { useSynthesisAhead } from "./useSynthesisAhead";
 import { useTransportControls } from "./useTransportControls";
 import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
-import { utteranceUnderCursor } from "./utteranceQueue";
+import { utteranceInQueue, utteranceUnderCursor } from "./utteranceQueue";
 
 export type {
   AnswerWaitingPort,
@@ -219,9 +219,12 @@ export function useSpeechHost({
       case "moveQueue":
         dispatchQueue(effect.sessionId, { type: effect.command });
         return;
-      case "speak":
-        speak(effect.sessionId);
+      case "speak": {
+        // By name: a step just taken onto it is not in this render's cursor yet.
+        const utterance = utteranceInQueue(queueFor(effect.sessionId), effect.utteranceId);
+        if (utterance) speakUtterance(effect.sessionId, utterance);
         return;
+      }
       case "unlock":
         unlock();
         return;
