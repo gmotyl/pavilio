@@ -58,7 +58,7 @@ export function useSynthesisAhead({
       const { current, previous, pending } = queueFor(sessionId);
       return [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
     };
-    preparations.dropProvisional((sessionId, id) => queuedIn(sessionId).includes(id));
+    preparations.dropUnqueued((sessionId, id) => queuedIn(sessionId).includes(id));
     // Every session with work out, pages included: one left out reads as empty.
     const cells = new Map<string, CellWork>();
     for (const { sessionId } of store.facts().synthesis.work.values()) {
