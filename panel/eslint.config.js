@@ -20,6 +20,7 @@ const FAMILIES = [
   { family: "todo", client: "todoApi" },
   { family: "push", client: "pushApi" },
   { family: "phonebox", client: "phoneboxApi" },
+  { family: "terminal", client: "terminalApi" },
 ];
 
 // esquery regex literals end at the first `/`, so the slashes in the URL are written `\x2F`.

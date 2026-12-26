@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from "react";
-
-const OS_USERS_URL = "/api/terminal/os-users";
+import type { OsUser } from "../../../shared/api/terminal";
+import { terminalApi } from "../../lib/api/terminal";
 
 // Not `Object.freeze`d (unlike `useProjectColors.ts`'s `EMPTY`): a frozen
 // array literal narrows to `readonly never[]`, which cannot be widened back
-// to a mutable `{ username: string }[]` without an `unknown` cast. The
+// to a mutable `OsUser[]` without an `unknown` cast. The
 // module never mutates this constant in place — only `publish` ever
 // *replaces* the store's array — so the immutability freeze would buy stays
 // a convention here, not a runtime guarantee.
-const EMPTY: { username: string }[] = [];
+const EMPTY: OsUser[] = [];
 
 /**
  * Module-level store, not per-component state.
@@ -20,7 +20,7 @@ const EMPTY: { username: string }[] = [];
  * subscription and fans the result out through `useSyncExternalStore`, the
  * same idiom `useProjectColors.ts` uses.
  */
-let users: { username: string }[] = EMPTY;
+let users: OsUser[] = EMPTY;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -30,23 +30,21 @@ const listeners = new Set<() => void>();
  * warns ("The result of getSnapshot should be cached") if a fresh array
  * comes back from an unchanged store.
  */
-function publish(next: { username: string }[]): void {
+function publish(next: OsUser[]): void {
   users = next;
   for (const l of listeners) l();
 }
 
-function getSnapshot(): { username: string }[] {
+function getSnapshot(): OsUser[] {
   return users;
 }
 
 async function load(): Promise<void> {
   try {
-    const res = await fetch(OS_USERS_URL);
-    if (!res.ok) return;
-    const body = (await res.json()) as { username: string }[];
+    const body = await terminalApi.osUsers();
     publish(Array.isArray(body) ? body : EMPTY);
   } catch {
-    // Offline or a dead server: an empty list is a fine resting state, and
+    // Offline, a dead server or a refusal: an empty list is a fine resting state, and
     // the next reload retries. No polling, no retry loop.
   }
 }
@@ -82,7 +80,7 @@ export function __resetOsUsersForTests(): void {
  * so there is no client-side setter — a new account requires a panel
  * restart to appear.
  */
-export function useOsUsers(): { users: { username: string }[] } {
+export function useOsUsers(): { users: OsUser[] } {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return { users: snapshot };
 }

@@ -83,4 +83,16 @@ describe("eslint raw-fetch rule", () => {
     // A look-alike family is not the address either, wherever it is written.
     expect(await lint(`export const URL = "/api/gitx/status";\n`, PROD)).toEqual([]);
   });
+
+  it("lint names terminalApi for a terminal address", async () => {
+    for (const code of [
+      `const URL = "/api/terminal/os-users";\nexport const r = () => fetch(URL);\n`,
+      `export const r = apiGet("/api/terminal/restorable");\n`,
+      "export const r = (id: string) => fetch(`/api/terminal/sessions/${id}`, { method: \"DELETE\" });\n",
+    ]) {
+      const messages = await lint(code, PROD);
+      expect(messages, code).toHaveLength(1);
+      expect(messages[0].message).toContain("terminalApi");
+    }
+  });
 });

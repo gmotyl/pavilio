@@ -1,10 +1,10 @@
 import { QueryObserver } from "@tanstack/react-query";
+import { ApiError } from "../../lib/api/client";
+import { terminalApi } from "../../lib/api/terminal";
 import { TERMINAL_SESSIONS_KEY } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
 import { REALTIME_RECONNECT_FRAME, subscribeRealtime } from "../realtime/channel";
 import type { SessionMeta } from "./useTerminalSessions";
-
-const ENDPOINT = "/api/terminal/sessions";
 
 /** The one cache key of the tab-wide session list (named in `lib/query/keys`). */
 export { TERMINAL_SESSIONS_KEY };
@@ -20,9 +20,6 @@ const SAFETY_REFETCH_MS = 60_000;
 
 type Listener = (sessions: SessionMeta[]) => void;
 
-/** A non-OK answer: already logged where it was thrown, so the catch below skips it. */
-class SessionListHttpError extends Error {}
-
 /**
  * GET the list. Failures throw so the query keeps its last good data; each is
  * logged here once, because nothing else reports them. The query's `signal`
@@ -31,15 +28,12 @@ class SessionListHttpError extends Error {}
 async function fetchSessionList({ signal }: { signal?: AbortSignal } = {}): Promise<SessionMeta[]> {
   let next: unknown;
   try {
-    const res = await fetch(ENDPOINT, { signal });
-    if (!res.ok) {
-      console.warn(`[terminal] session store got ${res.status} from server`);
-      throw new SessionListHttpError(`GET ${ENDPOINT} returned ${res.status}`);
-    }
-    next = await res.json();
+    next = await terminalApi.sessions({ signal });
   } catch (err) {
-    // A cancelled GET is superseded, not failed.
-    if (!(err instanceof SessionListHttpError) && !signal?.aborted) {
+    if (err instanceof ApiError) {
+      console.warn(`[terminal] session store got ${err.status} from server`);
+    } else if (!signal?.aborted) {
+      // A cancelled GET is superseded, not failed.
       console.warn("[terminal] session store fetch failed:", err);
     }
     throw err;
@@ -49,7 +43,7 @@ async function fetchSessionList({ signal }: { signal?: AbortSignal } = {}): Prom
   // `sessions.map(...)` at once.
   if (!Array.isArray(next)) {
     console.warn("[terminal] session store got a non-array list from server");
-    throw new Error(`GET ${ENDPOINT} returned a non-array list`);
+    throw new Error("GET /api/terminal/sessions returned a non-array list");
   }
   return next as SessionMeta[];
 }
