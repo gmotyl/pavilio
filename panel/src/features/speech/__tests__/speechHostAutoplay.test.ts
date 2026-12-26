@@ -346,6 +346,10 @@ describe("a run cut by another cell's", () => {
     ["was stopped", [{ type: "stopRequested", sessionId: "cell-a", onlyOwnRun: false }, playIn("cell-z", "z-1")]],
     ["failed", [{ type: "playbackFailed", sessionId: "cell-a", kind: "synthesis" }, playIn("cell-z", "z-1")]],
     ["was refused", [{ type: "playbackFailed", sessionId: "cell-a", kind: "refused" }, playIn("cell-z", "z-1")]],
+    ["was replayed in its own cell, and that run failed", [
+      playIn("cell-a", "a-1"),
+      { type: "playbackFailed", sessionId: "cell-a", kind: "synthesis" },
+    ]],
     ["was held", [{ type: "pausedChanged", pausedSessionId: "cell-a" }, playIn("cell-z", "z-1")]],
   ])("never starts for a run that %s", (_label, events) => {
     expect(effectsAfter(play(speaking(), ...events).facts, A2)).toEqual(NOTHING);

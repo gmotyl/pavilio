@@ -5,6 +5,7 @@
  * cursor itself. It may in that case only: any other step is the user's.
  */
 import { act, renderHook } from "@testing-library/react";
+import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   drain,
@@ -50,6 +51,9 @@ const PAGE = docSpeechKey("p/wiki/page.md");
 /** What the element is given for a one-unit answer of this word. */
 const audioOf = (word: string): string => `blob:${unitsOf(response(1, word))[0]}`;
 
+/** Runs after the host's own effects of a commit, so before the step they took has rendered. */
+const afterCommit: { current: ((host: SpeechHost) => void) | null } = { current: null };
+
 /** A reconnect whose catch-up finds this answer. */
 async function recover(sessionId: string, id: string, word: string, at: number): Promise<void> {
   const utterances = [{ id, sessionId, text: response(1, word), at }];
@@ -66,6 +70,7 @@ describe("useSpeechHost — an answer waiting behind its own cell's cut run", ()
   beforeEach(() => {
     resetSpeechHarness();
     listeners.clear();
+    afterCommit.current = null;
     __resetAlertsForTests();
   });
 
@@ -73,14 +78,16 @@ describe("useSpeechHost — an answer waiting behind its own cell's cut run", ()
     ...sessionIds: string[]
   ): Promise<{ host: () => SpeechHost; events: SpeechRunEvent[] }> {
     const events: SpeechRunEvent[] = [];
-    const { result } = renderHook(() =>
-      useSpeechHost({
+    const { result } = renderHook(() => {
+      const speech = useSpeechHost({
         voiceFor: () => DEFAULT_SPEECH_VOICE,
         languageFor,
         answerWaiting: storeAnswerWaiting,
         onRunChange: (event) => events.push(event),
-      }),
-    );
+      });
+      useEffect(() => afterCommit.current?.(speech));
+      return speech;
+    });
     for (const sessionId of sessionIds) {
       await settle(() => {
         result.current.cycleSpeechMode(sessionId); // armed
@@ -166,7 +173,38 @@ describe("useSpeechHost — an answer waiting behind its own cell's cut run", ()
     expect(underId(host(), "cell-a")).toBe("a-3");
   });
 
+  it("the voice's end is reported once when the stepped cell leaves autoplay before it speaks", async () => {
+    const { host, events } = await mountAutoplay("cell-a");
+    await answer("cell-c", "c-1", "Manual", 1);
+    await answer("cell-a", "a-1", "First", 2);
+    await answer("cell-a", "a-2", "Second", 3);
+    await settle(() => host().onSpeak("cell-c"));
+    afterCommit.current = (committed) => {
+      if (committed.speakingSessionId !== null) return;
+      afterCommit.current = null;
+      committed.cycleSpeechMode("cell-a");
+    };
+    await endRun();
+
+    expect(afterCommit.current).toBeNull();
+    // The step went out, and no run followed it.
+    expect(underId(host(), "cell-a")).toBe("a-2");
+    expect(played).toEqual(["First", "Manual"].map(audioOf));
+    expect(events.map(({ type }) => type)).toEqual(["start", "start", "end"]);
+  });
+
   describe("drops the turn, as before, when", () => {
+    it("the cut run was replayed in its own cell, and the browser refused that", async () => {
+      const { host } = await mountAutoplay("cell-a");
+      await answer("cell-a", "a-1", "First", 1);
+      await answer("cell-a", "a-2", "Second", 2);
+      vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error("refused"));
+      await settle(() => host().onSpeak("cell-a"));
+
+      expect(played).toEqual([audioOf("First")]);
+      expect(underId(host(), "cell-a")).toBe("a-1");
+    });
+
     it("the user stepped away from the cut run: Next speaks nothing", async () => {
       const { host } = await mountAutoplay("cell-a");
       await answer("cell-c", "c-1", "Manual", 1);
