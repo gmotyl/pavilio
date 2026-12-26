@@ -1,0 +1,250 @@
+/**
+ * The run region of the speech-host machine: runs, how they end, the end of
+ * the voice, and superseding a held run.
+ *
+ * ## Why a run has an outcome
+ *
+ * The player's `play()` resolves the same way for every ending: the last unit
+ * finished, another cell barged in, the user hit stop, the browser refused, the
+ * synthesizer gave up. Only the first one means the answer was heard. So the
+ * outcome is not read off the promise: a run starts `pending`, whoever ends it
+ * early stamps it, and only a run still `pending` when its playback settles is
+ * a natural end. Every other ending leaves the cell `ready`. The stamps stay
+ * distinct although they share a destination, to show that the endings were
+ * told apart deliberately.
+ */
+import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
+import type { SpeechRunEvent } from "./speechHostTypes";
+import type { SpeechPlaybackError } from "./useSpeechPlayer";
+
+/**
+ * How a playback ended; `pending` until something ends it early. `failed` is
+ * the run the synthesizer killed, `refused` the one the browser declined.
+ */
+export type RunOutcome = "pending" | "superseded" | "stopped" | "refused" | "failed";
+
+interface Run {
+  readonly runId: number;
+  readonly sessionId: string;
+  /**
+   * The utterance being spoken. It tells a pause on the cell's current answer
+   * from a pause on one that a newer answer has replaced.
+   */
+  readonly utteranceId: string;
+  readonly outcome: RunOutcome;
+}
+
+export interface RunFacts {
+  /**
+   * The run holding the element, paused or not, until its playback settles.
+   * One slot, so a new run replaces the old one: that is what supersedes it.
+   */
+  readonly current: Run | null;
+  /** The id given to the newest run; ids only count up. */
+  readonly lastRunId: number;
+  /** The voice's end is still to be reported: the autoplay queue has its turn first. */
+  readonly endPending: boolean;
+  /** The cell last seen paused. */
+  readonly heldSessionId: string | null;
+}
+
+export type RunEvent =
+  /** Speak one utterance, prepared to `unitCount` units, from `fromUnit`. */
+  | {
+      type: "playRequested";
+      sessionId: string;
+      utteranceId: string;
+      unitCount: number;
+      fromUnit: number;
+    }
+  /** The playback started for `runId` is over, whatever ended it. */
+  | { type: "runSettled"; runId: number }
+  | { type: "playbackFailed"; sessionId: string; kind: SpeechPlaybackError["kind"] }
+  /** `onlyOwnRun`: leave a run in another cell alone. */
+  | { type: "stopRequested"; sessionId: string; onlyOwnRun: boolean }
+  /** The paused cell's queue, whenever the pause or the queue moved. */
+  | {
+      type: "heldRunChecked";
+      pausedSessionId: string | null;
+      underId: string | null;
+      cursor: number;
+      pendingCount: number;
+    }
+  /** Asked after the autoplay queue had its turn. */
+  | { type: "silenceChecked" }
+  | { type: "pausedChanged"; pausedSessionId: string | null };
+
+export type RunEffect =
+  | {
+      type: "startPlayback";
+      runId: number;
+      sessionId: string;
+      utteranceId: string;
+      fromUnit: number;
+    }
+  | { type: "stopPlayback" }
+  /** The answer was heard: mark it, and move its queue on. */
+  | { type: "finishUtterance"; sessionId: string }
+  | { type: "markHeard"; sessionId: string }
+  | { type: "moveQueue"; sessionId: string; command: "previous" | "next" }
+  | { type: "notifyRun"; event: SpeechRunEvent };
+
+export const initialRunFacts: RunFacts = {
+  current: null,
+  lastRunId: 0,
+  endPending: false,
+  heldSessionId: null,
+};
+
+/** Nothing happened: the very facts handed in, and nothing to run. */
+function same(facts: Facts): StepResult {
+  return { facts, effects: [] };
+}
+
+function withRun(facts: Facts, patch: Partial<RunFacts>): Facts {
+  return { ...facts, run: { ...facts.run, ...patch } };
+}
+
+/**
+ * The current run stamped with how it is ending. It stays current until its
+ * playback settles, and a later stamp overwrites an earlier one.
+ */
+function stamp(facts: Facts, run: Run, outcome: RunOutcome): Facts {
+  return run.outcome === outcome ? facts : withRun(facts, { current: { ...run, outcome } });
+}
+
+function countEnd(view: HostView): HostView {
+  return { ...view, runEnds: view.runEnds + 1 };
+}
+
+/** A run is the transport's focus from its start on; a step by hand has been spent. */
+function spokenIn(view: HostView, sessionId: string): HostView {
+  if (view.lastSpokenSessionId === sessionId && view.steppedSessionId === null) return view;
+  return { ...view, lastSpokenSessionId: sessionId, steppedSessionId: null };
+}
+
+export const runHandlers: StepHandlers<RunEvent> = {
+  playRequested(facts, { sessionId, utteranceId, unitCount, fromUnit }) {
+    if (unitCount === 0) {
+      // Defence in depth: the channel never announces an answer that prepares
+      // to nothing. One that gets here is marked heard, so the cell does not
+      // pulse for ever, and counts as an ended run, so an autoplay queue that
+      // reached it is not left waiting for an ending that never comes.
+      return {
+        facts: { ...facts, view: countEnd(facts.view) },
+        effects: [{ type: "markHeard", sessionId }],
+      };
+    }
+    const runId = facts.run.lastRunId + 1;
+    return {
+      facts: {
+        run: {
+          ...facts.run,
+          current: { runId, sessionId, utteranceId, outcome: "pending" },
+          lastRunId: runId,
+          // The voice goes on, in this cell: whatever ended before is not an end.
+          endPending: false,
+        },
+        view: spokenIn(facts.view, sessionId),
+      },
+      effects: [
+        { type: "notifyRun", event: { type: "start", sessionId } },
+        {
+          type: "startPlayback",
+          runId,
+          sessionId,
+          utteranceId,
+          // Clamped: the index comes off a rendered scrubber, and a stale
+          // render can name a unit a newer, shorter utterance does not have.
+          fromUnit: Math.min(Math.max(0, fromUnit), unitCount - 1),
+        },
+      ],
+    };
+  },
+
+  runSettled(facts, { runId }) {
+    // Whatever the ending, the autoplay queue gets to ask whether it is its turn.
+    const view = countEnd(facts.view);
+    const { current } = facts.run;
+    // Another run holds the element: this one was superseded, and only the run
+    // holding the element ends the voice.
+    if (current?.runId !== runId) return { facts: { ...facts, view }, effects: [] };
+    return {
+      facts: { ...withRun(facts, { current: null, endPending: true }), view },
+      effects:
+        current.outcome === "pending"
+          ? [{ type: "finishUtterance", sessionId: current.sessionId }]
+          : [],
+    };
+  },
+
+  playbackFailed(facts, { sessionId, kind }) {
+    const { current } = facts.run;
+    if (current?.sessionId !== sessionId) return same(facts);
+    // Neither kind is a natural end, however much was spoken first: the cell
+    // stays `ready`, which keeps inviting the retry.
+    return same(stamp(facts, current, kind === "refused" ? "refused" : "failed"));
+  },
+
+  stopRequested(facts, { sessionId, onlyOwnRun }) {
+    const { current } = facts.run;
+    if (current?.sessionId !== sessionId) {
+      // A page left behind by a cell that barged in must not silence that cell.
+      return { facts, effects: onlyOwnRun ? [] : [{ type: "stopPlayback" }] };
+    }
+    // A run the user cut short was not listened to.
+    return { facts: stamp(facts, current, "stopped"), effects: [{ type: "stopPlayback" }] };
+  },
+
+  heldRunChecked(facts, { pausedSessionId, underId, cursor, pendingCount }) {
+    // A paused cell does not hold the next answer hostage. Paused ONLY: a run
+    // still speaking is being listened to, and is never cut short by an arrival.
+    const { current } = facts.run;
+    if (!current || pausedSessionId !== current.sessionId || underId === null) return same(facts);
+
+    if (underId === current.utteranceId) {
+      // The answers landed while the cell was still speaking, so the pause
+      // releases them: ONE. The guard is the utterance under the cursor, never
+      // the pending count alone, because the check comes round again on its own
+      // queue move, and would skip every answer up to the newest. The next
+      // round finds the cursor moved on, and stops the held run below.
+      //
+      // TODO(follow-up): a pause taken during a history replay (cursor > 0)
+      // releases nothing, so the answers waiting behind the replay sit there
+      // until the user presses next twice.
+      if (cursor !== 0 || pendingCount === 0) return same(facts);
+      return {
+        facts,
+        effects: [{ type: "moveQueue", sessionId: current.sessionId, command: "next" }],
+      };
+    }
+    // The cell has moved on, and the held run is playing something stale. A
+    // held history replay is not: the cursor follows its utterance.
+    return { facts: stamp(facts, current, "superseded"), effects: [{ type: "stopPlayback" }] };
+  },
+
+  silenceChecked(facts) {
+    if (!facts.run.endPending || facts.run.current) return same(facts);
+    return {
+      facts: withRun(facts, { endPending: false }),
+      effects: [{ type: "notifyRun", event: { type: "end" } }],
+    };
+  },
+
+  pausedChanged(facts, { pausedSessionId }) {
+    const { current, heldSessionId } = facts.run;
+    if (pausedSessionId === heldSessionId) return same(facts);
+    const next = withRun(facts, { heldSessionId: pausedSessionId });
+    if (pausedSessionId !== null) {
+      return { facts: next, effects: [{ type: "notifyRun", event: { type: "pause" } }] };
+    }
+    // A run that ended while held clears the pause too, and that is no resume.
+    // The cell is compared and not the run, so playing again in the held cell
+    // reports a resume after its start: kept as it was, and pinned by a test.
+    const continues = current?.sessionId === heldSessionId && current?.outcome === "pending";
+    return {
+      facts: next,
+      effects: continues ? [{ type: "notifyRun", event: { type: "resume" } }] : [],
+    };
+  },
+};
