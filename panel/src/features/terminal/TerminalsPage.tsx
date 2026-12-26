@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { ApiError } from "../../lib/api/client";
+import { terminalApi } from "../../lib/api/terminal";
 import { useAllTerminalSessions } from "./useAllTerminalSessions";
 import { ALL_SCOPE } from "./allScope";
 import { readTerminalFocus, writeTerminalFocus } from "./useTerminalSessions";
@@ -54,21 +56,17 @@ export function TerminalsPage() {
   const handleDelete = useCallback(
     async (id: string) => {
       try {
-        const res = await fetch(`/api/terminal/sessions/${id}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
-          console.warn(
-            `[terminals-page] DELETE session ${id} returned ${res.status}`,
-          );
-          return false;
-        }
+        await terminalApi.closeSession(id);
         destroyTerminal(id);
         if (focusedId === id) setFocusedId(null);
         await refresh();
         return true;
       } catch (err) {
-        console.warn(`[terminals-page] delete session ${id} failed:`, err);
+        if (err instanceof ApiError) {
+          console.warn(`[terminals-page] DELETE session ${id} returned ${err.status}`);
+        } else {
+          console.warn(`[terminals-page] delete session ${id} failed:`, err);
+        }
         return false;
       }
     },
@@ -79,20 +77,14 @@ export function TerminalsPage() {
   const handleUpdate = useCallback(
     async (id: string, patch: { name?: string }) => {
       try {
-        const res = await fetch(`/api/terminal/sessions/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
-        });
-        if (!res.ok) {
-          console.warn(
-            `[terminals-page] PATCH session ${id} returned ${res.status}`,
-          );
-          return;
-        }
+        await terminalApi.updateSession(id, patch);
         await refresh();
       } catch (err) {
-        console.warn(`[terminals-page] update session ${id} failed:`, err);
+        if (err instanceof ApiError) {
+          console.warn(`[terminals-page] PATCH session ${id} returned ${err.status}`);
+        } else {
+          console.warn(`[terminals-page] update session ${id} failed:`, err);
+        }
       }
     },
     [refresh],

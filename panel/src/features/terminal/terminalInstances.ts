@@ -2,6 +2,8 @@ import { Terminal, type IDisposable } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
+import type { ReconnectTrigger } from "../../../shared/api/terminal";
+import { terminalApi } from "../../lib/api/terminal";
 import {
   imageFromClipboardItems,
   readClipboardImage,
@@ -63,30 +65,6 @@ type WsListener = (ws: WebSocket) => void;
  * mounted in this tab) and must never read as a fault.
  */
 export type ConnectionState = "connected" | "disconnected" | "unattached";
-
-/**
- * What produced a reconnect-log record. Mirrors the server-side enum in
- * `server/lib/reconnect-log.ts`; the endpoint coerces anything else to
- * "manual", so an out-of-sync client cannot widen the column.
- *
- * - `manual` — one deliberate reconnect: the disconnected badge, or the
- *   Reconnect control while nothing was disconnected.
- * - `manual-all` — one session inside a Reconnect-control fan-out.
- * - `auto-activate` — reconnected because the user focused the session.
- * - `disconnect` — an attached session's socket died on its own.
- * - `auto-blank` — a blank-gated path reopened the session unasked.
- * - `auto-return` — the user returned to the application and found a socket
- *   that was CLOSED, or no socket at all, so it was reopened unasked (ADR
- *   0017). Narrower than "not OPEN": a return that finds a CONNECTING socket
- *   over a blank viewport still records `auto-blank`.
- */
-export type ReconnectTrigger =
-  | "manual"
-  | "manual-all"
-  | "auto-activate"
-  | "disconnect"
-  | "auto-blank"
-  | "auto-return";
 
 type ConnectionListener = (state: ConnectionState) => void;
 
@@ -192,8 +170,8 @@ function buildReconnectMetric(
 
 /**
  * Append one line to the reconnect log. Strictly fire-and-forget: never
- * awaited, and every failure mode — a throwing metric read, a synchronous
- * fetch throw, a rejected promise — is swallowed here so that no caller's real
+ * awaited, and every failure mode — a throwing metric read, a rejected
+ * request — is swallowed here so that no caller's real
  * work (a reconnect, a socket close) can be blocked by diagnostics.
  */
 function logReconnectMetric(
@@ -201,11 +179,7 @@ function logReconnectMetric(
   trigger: ReconnectTrigger,
 ): void {
   try {
-    void fetch("/api/terminal/reconnect-log", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildReconnectMetric(inst, trigger)),
-    }).catch(() => {});
+    void terminalApi.logReconnect(buildReconnectMetric(inst, trigger)).catch(() => {});
   } catch {
     // Logging must never block the caller.
   }

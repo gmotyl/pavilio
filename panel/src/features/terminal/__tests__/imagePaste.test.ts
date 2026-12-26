@@ -1,5 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { imageFromClipboardItems, uploadPastedImage } from "../imagePaste";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function fakeItem(kind: string, type: string, file: File | null): DataTransferItem {
   return { kind, type, getAsFile: () => file } as unknown as DataTransferItem;
@@ -32,9 +36,10 @@ describe("uploadPastedImage", () => {
       ok: true,
       json: async () => ({ path: "/tmp/pavilio-pastes/paste-1.png" }),
     });
+    vi.stubGlobal("fetch", fetchFn);
     const img = new File(["x"], "shot.png", { type: "image/png" });
 
-    const path = await uploadPastedImage(img, "sess-1", fetchFn as unknown as typeof fetch);
+    const path = await uploadPastedImage(img, "sess-1");
 
     expect(path).toBe("/tmp/pavilio-pastes/paste-1.png");
     const [url, init] = fetchFn.mock.calls[0];
@@ -46,9 +51,11 @@ describe("uploadPastedImage", () => {
   it("returns null on server error or network failure", async () => {
     const img = new File(["x"], "shot.png", { type: "image/png" });
     const bad = vi.fn().mockResolvedValue({ ok: false });
-    expect(await uploadPastedImage(img, "sess-1", bad as unknown as typeof fetch)).toBeNull();
+    vi.stubGlobal("fetch", bad);
+    expect(await uploadPastedImage(img, "sess-1")).toBeNull();
     const boom = vi.fn().mockRejectedValue(new Error("net"));
-    expect(await uploadPastedImage(img, "sess-1", boom as unknown as typeof fetch)).toBeNull();
+    vi.stubGlobal("fetch", boom);
+    expect(await uploadPastedImage(img, "sess-1")).toBeNull();
   });
 });
 
@@ -58,9 +65,10 @@ describe("uploadPastedImage session attribution", () => {
       ok: true,
       json: async () => ({ path: "/tmp/pavilio-pastes/paste-1.png" }),
     });
+    vi.stubGlobal("fetch", fetchFn);
     const img = new File(["x"], "shot.png", { type: "image/png" });
 
-    await uploadPastedImage(img, "sess-42", fetchFn as unknown as typeof fetch);
+    await uploadPastedImage(img, "sess-42");
 
     const [, init] = fetchFn.mock.calls[0];
     const form = init.body as FormData;

@@ -55,7 +55,11 @@ async function handle<T>(res: Response, as: "json" | "text" = "json"): Promise<T
     if (res.status === 204) return undefined as T;
     return (as === "text" ? await res.text() : await res.json()) as T;
   }
-  throw new ApiError(res.status, ...(await errorBody(res)));
+  throw await refusal(res);
+}
+
+async function refusal(res: Response): Promise<ApiError> {
+  return new ApiError(res.status, ...(await errorBody(res)));
 }
 
 /** The error body (parsed JSON, else the text) and the message it carries. */
@@ -94,11 +98,9 @@ export async function apiGetText(url: string, init?: { signal?: AbortSignal }): 
   return handle<string>(await get(url, init), "text");
 }
 
-export async function apiPost<T>(
-  url: string,
-  body?: unknown | FormData,
-  init?: { method?: Method; signal?: AbortSignal },
-): Promise<T> {
+type WriteInit = { method?: Method; signal?: AbortSignal };
+
+function write(url: string, body: unknown | FormData, init: WriteInit | undefined): Promise<Response> {
   const request: RequestInit = { method: init?.method ?? "POST" };
   if (init?.signal) request.signal = init.signal;
   if (body instanceof FormData) {
@@ -108,5 +110,15 @@ export async function apiPost<T>(
     request.headers = { "Content-Type": "application/json" };
     request.body = JSON.stringify(body);
   }
-  return handle<T>(await fetch(url, request));
+  return fetch(url, request);
+}
+
+export async function apiPost<T>(url: string, body?: unknown | FormData, init?: WriteInit): Promise<T> {
+  return handle<T>(await write(url, body, init));
+}
+
+/** `apiPost` for a caller that needs only the outcome: any 2xx resolves, its body unread. */
+export async function apiSend(url: string, body?: unknown | FormData, init?: WriteInit): Promise<void> {
+  const res = await write(url, body, init);
+  if (!res.ok) throw await refusal(res);
 }

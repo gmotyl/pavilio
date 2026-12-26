@@ -4,6 +4,8 @@
 // grab the image from the paste event, upload it to the panel server, and
 // paste the saved file's path into the terminal for the CLI to pick up.
 
+import { terminalApi } from "../../lib/api/terminal";
+
 /** First image file in a paste event's clipboardData.items, if any. */
 export function imageFromClipboardItems(
   items: DataTransferItemList | null | undefined,
@@ -38,23 +40,14 @@ export async function readClipboardImage(): Promise<Blob | null> {
  * server has to know whose file this is before it can chown the saved image
  * to the account that will actually read it.
  */
-export async function uploadPastedImage(
-  image: Blob,
-  sessionId: string,
-  fetchFn: typeof fetch = fetch,
-): Promise<string | null> {
+export async function uploadPastedImage(image: Blob, sessionId: string): Promise<string | null> {
   const form = new FormData();
   const name = image instanceof File && image.name ? image.name : "paste.png";
   form.append("image", image, name);
   form.append("sessionId", sessionId);
   try {
-    const res = await fetchFn("/api/terminal/paste-image", {
-      method: "POST",
-      body: form,
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return typeof data.path === "string" ? data.path : null;
+    const { path } = await terminalApi.pasteImage(form);
+    return typeof path === "string" ? path : null;
   } catch {
     return null;
   }
