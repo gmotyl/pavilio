@@ -59,6 +59,10 @@ function notConnected(): never {
   throw new Error("speech-host store: dispatched before connect");
 }
 
+function noSource(): never {
+  throw new Error("speech-host store: a synthesis was requested, but the store has no source");
+}
+
 /** anytts rejects an aborted caller, queued or in flight, with an `AbortError`. */
 function isAbortError(error: unknown): boolean {
   return (error as { name?: unknown } | null)?.name === "AbortError";
@@ -69,7 +73,7 @@ function request({ sessionId, unit, voice, signal }: UnitRequest, tier: "warm" |
 }
 
 export function createSpeechHostStore(
-  source: SynthesisSource = { voiceFor: notConnected, unitsOf: notConnected },
+  source: SynthesisSource = { voiceFor: noSource, unitsOf: noSource },
 ): SpeechHostStore {
   let facts = initialFacts;
   let runEffect: EffectRunner = notConnected;
@@ -95,7 +99,6 @@ export function createSpeechHostStore(
       signal: signalOf(handle),
     };
     if (tier === "warm") {
-      // However it ended: a failed warm must not strand its cell red either.
       void request(made, tier)
         .catch(() => {})
         .then(() => dispatch({ type: "warmSettled", sessionId, handle }));

@@ -324,4 +324,49 @@ describe("the host on the store", () => {
     await emitUtterance("cell-a", "a-1", response(1));
     expect(tieredSynth.callsFor(first).find(({ tier }) => tier === "warm")?.signal?.aborted).toBe(false);
   });
+
+  it("a request takes the voice of the port handed in last", async () => {
+    selectSynth("tiered");
+    const { rerender } = renderHook(
+      ({ voice }) =>
+        useSpeechHost({ voiceFor: () => voice, languageFor, answerWaiting: storeAnswerWaiting }),
+      { initialProps: { voice: "voice-old" } },
+    );
+    rerender({ voice: "voice-new" });
+    await emitUtterance("cell-a", "a-1", response(1));
+    const [only] = unitsOf(response(1));
+    expect(tieredSynth.callsFor(only).map(({ voice }) => voice)).toEqual(["voice-new"]);
+  });
+
+  it("an arrival in the looked-at cell is preloaded, then promoted, with no new look", async () => {
+    selectSynth("tiered");
+    const { result } = renderHook(() =>
+      useSpeechHost({
+        voiceFor: () => DEFAULT_SPEECH_VOICE,
+        languageFor,
+        answerWaiting: storeAnswerWaiting,
+        lookedAtSessionId: "cell-a",
+      }),
+    );
+    await settle(() => result.current.cycleSpeechMode("cell-a")); // armed
+    const [, second] = unitsOf(response(2));
+    tieredSynth.hold(second);
+    await emitUtterance("cell-a", "a-1", response(2));
+    expect(tieredSynth.callsFor(second).map(({ tier }) => tier)).toEqual(["preload", "warm"]);
+  });
+
+  it("stopping a page aborts its warm, and the next play warms afresh", async () => {
+    selectSynth("tiered");
+    const text = response(3, "Page");
+    const [first] = unitsOf(text);
+    tieredSynth.hold(first);
+    const { result } = renderHook(useHost);
+    const warms = () => tieredSynth.callsFor(first).filter(({ tier }) => tier === "warm");
+    const page = { key: "doc:notes/a.md", text };
+    await settle(() => result.current.speakDocument(page));
+    await settle(() => result.current.stopDocument(page.key));
+    expect(warms().map(({ signal }) => signal?.aborted)).toEqual([true]);
+    await settle(() => result.current.speakDocument(page));
+    expect(warms().map(({ signal }) => signal?.aborted)).toEqual([true, false]);
+  });
 });
