@@ -14,85 +14,66 @@
  * This queue only orders turns BETWEEN runs; it never moves a cell's cursor.
  *
  * Pure and React-free on purpose, so the ordering rules are testable on their
- * own. Whether an entry is still worth speaking is the host's question — it
- * alone can see the cell's cursor, its heard set and its mode — so `next`
- * takes it as a predicate rather than reading any of that itself.
+ * own. Whether an entry is still worth speaking takes the cell's cursor, its
+ * heard set and its mode, so `next` is handed a predicate rather than reading
+ * any of that itself.
+ *
+ * Functions over a read-only list, in turn order: the list handed in is never
+ * written to, and comes back as it is when nothing changed.
  */
 
 export interface QueuedAnswer {
-  sessionId: string;
-  utteranceId: string;
+  readonly sessionId: string;
+  readonly utteranceId: string;
 }
 
-export interface AutoplayQueue {
-  /**
-   * Appends an answer. A second entry for an utterance already queued is
-   * ignored. With `isOwed`, an entry of the SAME cell that the cell no longer
-   * owes — a newer answer replaced it under an idle cell's cursor — is taken
-   * over in place instead: the newest answer keeps the cell's turn rather than
-   * queuing behind cells that answered after the first one.
-   */
-  enqueue(entry: QueuedAnswer, isOwed?: (queued: QueuedAnswer) => boolean): void;
-  /**
-   * Removes and returns the oldest entry that `isUnheard` still accepts,
-   * dropping every stale entry ahead of it on the way; `null` when none is left.
-   */
-  next(isUnheard: (entry: QueuedAnswer) => boolean): QueuedAnswer | null;
-  /** Drops every entry for one cell — the cell has left autoplay. */
-  dropSession(sessionId: string): void;
-  /**
-   * Drops every entry `isUnheard` no longer accepts, wherever it sits, without
-   * dequeuing anything. Keeps a long wait from holding answers that were heard
-   * by hand in the meantime.
-   */
-  dropStale(isUnheard: (entry: QueuedAnswer) => boolean): void;
-  /** The entries in turn order. For tests and diagnostics. */
-  entries(): readonly QueuedAnswer[];
+/**
+ * Appends an answer. A second entry for an utterance already queued is
+ * ignored. With `isOwed`, an entry of the SAME cell that the cell no longer
+ * owes — a newer answer replaced it under an idle cell's cursor — is taken
+ * over in place instead: the newest answer keeps the cell's turn rather than
+ * queuing behind cells that answered after the first one.
+ */
+export function enqueue(
+  queue: readonly QueuedAnswer[],
+  { sessionId, utteranceId }: QueuedAnswer,
+  isOwed: (queued: QueuedAnswer) => boolean = () => true,
+): readonly QueuedAnswer[] {
+  // Keyed on the utterance alone: an id names one answer from one cell, and
+  // seeing it twice (a re-render, a re-broadcast) is the same arrival.
+  if (queue.some((queued) => queued.utteranceId === utteranceId)) return queue;
+  const isSuperseded = (queued: QueuedAnswer): boolean =>
+    queued.sessionId === sessionId && !isOwed(queued);
+  const fresh = { sessionId, utteranceId };
+  const place = queue.findIndex(isSuperseded);
+  if (place < 0) return [...queue, fresh];
+  // The first superseded entry's slot is the cell's turn; any later ones of
+  // the same cell are just as stale and would only be dropped at their turn.
+  return [
+    ...queue.slice(0, place),
+    fresh,
+    ...queue.slice(place + 1).filter((queued) => !isSuperseded(queued)),
+  ];
 }
 
-export function createAutoplayQueue(): AutoplayQueue {
-  let queue: QueuedAnswer[] = [];
+/**
+ * The oldest entry that `isUnheard` still accepts, or `null` when none is
+ * left, and the queue without it and without every stale entry ahead of it.
+ */
+export function next(
+  queue: readonly QueuedAnswer[],
+  isUnheard: (entry: QueuedAnswer) => boolean,
+): { readonly turn: QueuedAnswer | null; readonly queue: readonly QueuedAnswer[] } {
+  if (queue.length === 0) return { turn: null, queue };
+  const place = queue.findIndex(isUnheard);
+  return place < 0 ? { turn: null, queue: [] } : { turn: queue[place], queue: queue.slice(place + 1) };
+}
 
-  return {
-    enqueue(entry, isOwed) {
-      // Keyed on the utterance alone: an id names one answer from one cell, and
-      // seeing it twice (a re-render, a re-broadcast) is the same arrival.
-      if (queue.some((queued) => queued.utteranceId === entry.utteranceId)) return;
-      const fresh = { sessionId: entry.sessionId, utteranceId: entry.utteranceId };
-      const superseded = isOwed
-        ? queue.findIndex((queued) => queued.sessionId === entry.sessionId && !isOwed(queued))
-        : -1;
-      if (superseded < 0) {
-        queue.push(fresh);
-        return;
-      }
-      // The first superseded entry's slot is the cell's turn; any later ones of
-      // the same cell are just as stale and would only be dropped at their turn.
-      queue = queue.filter(
-        (queued, index) =>
-          index <= superseded || queued.sessionId !== entry.sessionId || isOwed?.(queued),
-      );
-      queue[superseded] = fresh;
-    },
-
-    next(isUnheard) {
-      while (queue.length > 0) {
-        const head = queue.shift() as QueuedAnswer;
-        if (isUnheard(head)) return head;
-      }
-      return null;
-    },
-
-    dropSession(sessionId) {
-      queue = queue.filter((queued) => queued.sessionId !== sessionId);
-    },
-
-    dropStale(isUnheard) {
-      queue = queue.filter(isUnheard);
-    },
-
-    entries() {
-      return queue.slice();
-    },
-  };
+/** The queue without one cell's entries — the cell has left autoplay. */
+export function dropSession(
+  queue: readonly QueuedAnswer[],
+  sessionId: string,
+): readonly QueuedAnswer[] {
+  const kept = queue.filter((queued) => queued.sessionId !== sessionId);
+  return kept.length === queue.length ? queue : kept;
 }

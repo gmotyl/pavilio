@@ -133,7 +133,7 @@ interface AnswerWaitingView {
  * - `moved` — the press is the cursor's to move, if there is anywhere to go.
  * - `none` — a backward press with nothing behind the cursor.
  */
-type TransportStep = "offWave" | "ontoWave" | "moved" | "none";
+export type TransportStep = "offWave" | "ontoWave" | "moved" | "none";
 
 /**
  * The answer-waiting store, as the host reaches it. The store lives with the

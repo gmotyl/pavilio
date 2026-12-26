@@ -75,7 +75,7 @@ export type RunEvent =
   | { type: "pausedChanged"; pausedSessionId: string | null }
   /**
    * The cell's transport was stepped by hand, wherever the step lands. Stands in
-   * for the autoplay region's own step events until they exist.
+   * for the autoplay region's own step events until the hook reports those.
    */
   | { type: "cellStepped"; sessionId: string };
 

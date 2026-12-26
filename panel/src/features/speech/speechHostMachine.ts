@@ -9,6 +9,8 @@
  * effects in the order they are listed: a barge-in must have replaced the old
  * run before the new playback stops it.
  */
+import { autoplayHandlers, initialAutoplayFacts } from "./speechHostAutoplay";
+import type { AutoplayEffect, AutoplayEvent, AutoplayFacts } from "./speechHostAutoplay";
 import { initialRunFacts, runHandlers } from "./speechHostRun";
 import type { RunEffect, RunEvent, RunFacts } from "./speechHostRun";
 import { initialSynthesisFacts, synthesisHandlers } from "./speechHostSynthesis";
@@ -40,13 +42,14 @@ export interface HostView {
 export interface Facts {
   readonly run: RunFacts;
   readonly synthesis: SynthesisFacts;
+  readonly autoplay: AutoplayFacts;
   /** Replaced only when something in it changed; the grid's identity rests on that. */
   readonly view: HostView;
 }
 
 /** The events and effects of every region. */
-export type Event = RunEvent | SynthesisEvent;
-export type Effect = RunEffect | SynthesisEffect;
+export type Event = RunEvent | SynthesisEvent | AutoplayEvent;
+export type Effect = RunEffect | SynthesisEffect | AutoplayEffect;
 
 export interface StepResult {
   readonly facts: Facts;
@@ -62,6 +65,7 @@ export type StepHandlers<E extends Event> = {
 export const initialFacts: Facts = {
   run: initialRunFacts,
   synthesis: initialSynthesisFacts,
+  autoplay: initialAutoplayFacts,
   view: {
     lastSpokenSessionId: null,
     steppedSessionId: null,
@@ -70,7 +74,11 @@ export const initialFacts: Facts = {
   },
 };
 
-const stepHandlers: StepHandlers<Event> = { ...runHandlers, ...synthesisHandlers };
+const stepHandlers: StepHandlers<Event> = {
+  ...runHandlers,
+  ...synthesisHandlers,
+  ...autoplayHandlers,
+};
 
 /** Every event type the machine handles, read off the handler record (the drift gate's list). */
 export const EVENT_TYPES = Object.keys(stepHandlers) as readonly Event["type"][];

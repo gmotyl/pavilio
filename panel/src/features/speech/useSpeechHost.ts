@@ -29,7 +29,7 @@
  */
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
-import { createAutoplayQueue, type AutoplayQueue } from "./autoplayQueue";
+import { dropSession, enqueue, next, type QueuedAnswer } from "./autoplayQueue";
 import { isDocSpeechKey } from "./docKey";
 import { speechFailureAlert } from "./failureAlert";
 import { createPlayhead, type Playhead } from "./playhead";
@@ -222,7 +222,7 @@ export function useSpeechHost({
    * see `autoplayQueue.ts`. Per host, and that is panel-wide: there is one host
    * per panel (`SpeechHostProvider`), and one element for it to speak through.
    */
-  const [autoplayQueue] = useState<AutoplayQueue>(createAutoplayQueue);
+  const autoplayQueueRef = useRef<readonly QueuedAnswer[]>([]);
   /**
    * Times the tab came back into view since mount: a warming opportunity. A
    * socket that stayed OPEN while the tab was hidden publishes no reconnect
@@ -1102,7 +1102,8 @@ export function useSpeechHost({
     // A cell that left autoplay gives up its turns: its answers stay unheard,
     // waiting for a click like any other cell's.
     for (const sessionId of before.keys()) {
-      if (!after.has(sessionId)) autoplayQueue.dropSession(sessionId);
+      if (after.has(sessionId)) continue;
+      autoplayQueueRef.current = dropSession(autoplayQueueRef.current, sessionId);
     }
     autoplayedRef.current = after;
     // `autoplayOwed` deliberately not a dependency: this must run when the set
@@ -1138,8 +1139,10 @@ export function useSpeechHost({
     // the two. The speaking cell's backlog is still owed, so its next answer
     // keeps its own arrival place.
     for (const { sessionId, id } of arrived) {
-      autoplayQueue.enqueue({ sessionId, utteranceId: id }, (queued) =>
-        owedIds.has(queued.utteranceId),
+      autoplayQueueRef.current = enqueue(
+        autoplayQueueRef.current,
+        { sessionId, utteranceId: id },
+        (queued) => owedIds.has(queued.utteranceId),
       );
     }
 
@@ -1153,7 +1156,7 @@ export function useSpeechHost({
       // No gesture: the head is absorbed exactly as an arrival is — recorded
       // already, and no audio. Unreachable while `unlocked` only ever goes
       // false → true, but the gate is the browser's, not this queue's.
-      while (autoplayQueue.next(() => true));
+      autoplayQueueRef.current = [];
       return;
     }
 
@@ -1161,12 +1164,14 @@ export function useSpeechHost({
     // answer still under the cell's cursor (a newer arrival or a transport
     // press moved it on), and not heard by hand in the meantime. Anything else
     // is stale and dropped on the way.
-    const turn = autoplayQueue.next(
+    const { turn, queue } = next(
+      autoplayQueueRef.current,
       ({ sessionId, utteranceId }) =>
         speechModeOf(sessionId) === "autoplay" &&
         utteranceFor(sessionId)?.id === utteranceId &&
         !heardFor(sessionId).has(utteranceId),
     );
+    autoplayQueueRef.current = queue;
     if (!turn) return;
     const utterance = utteranceFor(turn.sessionId);
     if (utterance) speakUtterance(turn.sessionId, utterance);
