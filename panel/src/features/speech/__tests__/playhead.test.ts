@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from "vitest";
+import { createPlayhead, type PlayheadReading } from "../playhead";
+
+const PROGRESS = { unitIndex: 1, unitTime: 2, unitDuration: 5 };
+const DURATIONS: ReadonlyMap<number, number> = new Map([[0, 3]]);
+
+/** Cell `a` speaking utterance `a1`, one unit measured, inside the second. */
+const speaking = (over: Partial<PlayheadReading> = {}): PlayheadReading => ({
+  progress: PROGRESS,
+  unitDurations: DURATIONS,
+  speakingSessionId: "a",
+  utteranceId: "a1",
+  ...over,
+});
+
+describe("playhead", () => {
+  it("progress is null for a cell that is not speaking", () => {
+    const playhead = createPlayhead();
+    expect(playhead.progressFor("a", "a1")).toBeNull();
+
+    playhead.mirror(speaking());
+    expect(playhead.progressFor("a", "a1")).toBe(PROGRESS);
+    expect(playhead.progressFor("b", "b1")).toBeNull();
+    // Not even one whose cursor names the very utterance being spoken.
+    expect(playhead.progressFor("b", "a1")).toBeNull();
+  });
+
+  it("progress is null when the cursor is on another utterance", () => {
+    const playhead = createPlayhead();
+    playhead.mirror(speaking());
+
+    expect(playhead.progressFor("a", "a2")).toBeNull();
+    // A cell with nothing under its cursor has no other utterance to be on.
+    expect(playhead.progressFor("a", null)).toBe(PROGRESS);
+  });
+
+  it("durations outlive the run they were measured in", () => {
+    const playhead = createPlayhead();
+    playhead.mirror(speaking());
+    expect(playhead.durationsFor("a1")).toBe(DURATIONS);
+
+    playhead.mirror(speaking({ progress: null, speakingSessionId: null }));
+    expect(playhead.progressFor("a", "a1")).toBeNull();
+    expect(playhead.durationsFor("a1")).toBe(DURATIONS);
+
+    // Handed over but not speaking yet: the measurements are still a1's.
+    playhead.mirror(speaking({ progress: null, speakingSessionId: null, utteranceId: "a2" }));
+    expect(playhead.durationsFor("a1")).toBe(DURATIONS);
+    expect(playhead.durationsFor("a2").size).toBe(0);
+  });
+
+  it("durations of another utterance read as the shared empty map", () => {
+    const playhead = createPlayhead();
+    const unmeasured = playhead.durationsFor("a1");
+    expect(unmeasured.size).toBe(0);
+
+    playhead.mirror(speaking());
+    expect(playhead.durationsFor("a2")).toBe(unmeasured);
+    expect(playhead.durationsFor(null)).toBe(unmeasured);
+  });
+
+  it("an unsubscribed listener is not told", () => {
+    const playhead = createPlayhead();
+    const seen: unknown[] = [];
+    const kept = vi.fn(() => seen.push(playhead.progressFor("a", "a1")));
+    const dropped = vi.fn();
+    playhead.subscribe(kept);
+    const unsubscribe = playhead.subscribe(dropped);
+
+    playhead.mirror(speaking());
+    unsubscribe();
+    const later = { ...PROGRESS, unitTime: 3 };
+    playhead.mirror(speaking({ progress: later }));
+
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(kept).toHaveBeenCalledTimes(2);
+    // Told after the new reading is in place, never before.
+    expect(seen).toEqual([PROGRESS, later]);
+  });
+});
