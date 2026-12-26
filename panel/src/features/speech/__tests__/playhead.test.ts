@@ -4,18 +4,24 @@ import { createPlayhead, type PlayheadReading } from "../playhead";
 const PROGRESS = { unitIndex: 1, unitTime: 2, unitDuration: 5 };
 const DURATIONS: ReadonlyMap<number, number> = new Map([[0, 3]]);
 
-/** Cell `a` speaking utterance `a1`, one unit measured, inside the second. */
+/** Cell `a` speaking, one unit measured, inside the second. */
 const speaking = (over: Partial<PlayheadReading> = {}): PlayheadReading => ({
   progress: PROGRESS,
   unitDurations: DURATIONS,
   speakingSessionId: "a",
-  utteranceId: "a1",
   ...over,
 });
 
+/** A playhead whose player was handed utterance `a1`. */
+function handedA1() {
+  const playhead = createPlayhead();
+  playhead.handOver("a1");
+  return playhead;
+}
+
 describe("playhead", () => {
   it("progress is null for a cell that is not speaking", () => {
-    const playhead = createPlayhead();
+    const playhead = handedA1();
     expect(playhead.progressFor("a", "a1")).toBeNull();
 
     playhead.mirror(speaking());
@@ -26,7 +32,7 @@ describe("playhead", () => {
   });
 
   it("progress is null when the cursor is on another utterance", () => {
-    const playhead = createPlayhead();
+    const playhead = handedA1();
     playhead.mirror(speaking());
 
     expect(playhead.progressFor("a", "a2")).toBeNull();
@@ -35,7 +41,7 @@ describe("playhead", () => {
   });
 
   it("durations outlive the run they were measured in", () => {
-    const playhead = createPlayhead();
+    const playhead = handedA1();
     playhead.mirror(speaking());
     expect(playhead.durationsFor("a1")).toBe(DURATIONS);
 
@@ -44,13 +50,14 @@ describe("playhead", () => {
     expect(playhead.durationsFor("a1")).toBe(DURATIONS);
 
     // Handed over but not speaking yet: the measurements are still a1's.
-    playhead.mirror(speaking({ progress: null, speakingSessionId: null, utteranceId: "a2" }));
+    playhead.handOver("a2");
+    playhead.mirror(speaking({ progress: null, speakingSessionId: null }));
     expect(playhead.durationsFor("a1")).toBe(DURATIONS);
     expect(playhead.durationsFor("a2").size).toBe(0);
   });
 
   it("durations of another utterance read as the shared empty map", () => {
-    const playhead = createPlayhead();
+    const playhead = handedA1();
     const unmeasured = playhead.durationsFor("a1");
     expect(unmeasured.size).toBe(0);
 
@@ -60,7 +67,7 @@ describe("playhead", () => {
   });
 
   it("an unsubscribed listener is not told", () => {
-    const playhead = createPlayhead();
+    const playhead = handedA1();
     const seen: unknown[] = [];
     const kept = vi.fn(() => seen.push(playhead.progressFor("a", "a1")));
     const dropped = vi.fn();

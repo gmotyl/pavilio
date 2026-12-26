@@ -336,7 +336,7 @@ export function SpeechControlBar({
   // What is left here is presentation, and it has to MIRROR the host's rule:
   // an end that disagrees either offers a press that does nothing or refuses
   // one that would have worked, and the type checker sees neither. The two
-  // rules are `onPrevious`/`onNext` in `useSpeechHost.ts`.
+  // rules are `onPrevious`/`onNext` in `useTransportControls.ts`.
   // Asked of `utteranceUnderCursor` rather than of `current`, for the reason
   // the ends themselves are: the cursor's meaning lives in the file that owns
   // it. A cell that has never spoken has nothing under the cursor, so the wave
