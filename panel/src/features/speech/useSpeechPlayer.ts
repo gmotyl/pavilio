@@ -174,7 +174,7 @@ export interface SpeechPlayer {
    *
    * Kept across a stop and across seeks within the same utterance: the
    * measurements belong to the audio, not to one run of it. A different
-   * utterance — or the same one in a different cell — starts over.
+   * utterance — or the same one in a different cell or voice — starts over.
    */
   unitDurations: ReadonlyMap<number, number>;
   /**
@@ -513,8 +513,8 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
    * utterance. Bounded by the cells that have spoken in this tab.
    */
   const unitsRef = useRef(new Map<string, readonly SpeechUnit[]>());
-  /** Which session the durations map was measured for. */
-  const measuredRef = useRef<string | null>(null);
+  /** Which session, and in which voice, the durations map was measured for. */
+  const measuredRef = useRef<{ sessionId: string; voice: string } | null>(null);
   const elementRef = useRef<HTMLAudioElement | null>(null);
   const runRef = useRef<PlaybackRun | null>(null);
   const onErrorRef = useRef<SpeechPlayerOptions["onError"]>(undefined);
@@ -708,22 +708,28 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       const remembered = unitsRef.current.get(sessionId);
       const sameUtterance = sameUnits(remembered, units);
       if (!sameUtterance) unitsRef.current.set(sessionId, units);
+      // The session's voice — its project's own, else the default — resolved
+      // once, when the run starts. The cache keys on voice + text, so this has
+      // to be the voice the host warmed and preloaded with.
+      const voice = voiceForRef.current(sessionId);
       // Durations are measurements of THIS utterance's audio: a new utterance,
-      // or the same one in another cell, starts measuring again. A jump, a
-      // replay and a seek all keep them, which is what stops the scrubber
-      // losing its corrected widths every time the user touches it.
-      if (!sameUtterance || measuredRef.current !== sessionId) {
-        measuredRef.current = sessionId;
+      // or the same one in another cell or voice, starts measuring again. A
+      // jump, a replay and a seek all keep them, which is what stops the
+      // scrubber losing its corrected widths every time the user touches it.
+      const measured = measuredRef.current;
+      const sameAudio =
+        sameUtterance && measured?.sessionId === sessionId && measured.voice === voice;
+      // A seek's landing point was measured in the audio before: in any other
+      // audio, the unit's start is the only honest one.
+      const landAt = sameAudio ? startAt : 0;
+      if (!sameAudio) {
+        measuredRef.current = { sessionId, voice };
         if (durationsRef.current.size > 0) {
           durationsRef.current = NO_UNIT_DURATIONS;
           setUnitDurations(NO_UNIT_DURATIONS);
         }
       }
-      publishUnit(start, startAt);
-      // The session's voice — its project's own, else the default — resolved
-      // once, when the run starts. The cache keys on voice + text, so this has
-      // to be the voice the host warmed and preloaded with.
-      const voice = voiceForRef.current(sessionId);
+      publishUnit(start, landAt);
       const run: PlaybackRun = {
         sessionId,
         projectFor: projectForRef.current,
@@ -828,7 +834,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
 
         // Only the unit the run STARTED on carries the seek: a run that had to
         // skip a failed unit lands on the next one at its beginning.
-        const seekTo = loaded.index === start ? startAt : 0;
+        const seekTo = loaded.index === start ? landAt : 0;
         publishUnit(loaded.index, seekTo);
 
         try {
