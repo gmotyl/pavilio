@@ -185,6 +185,7 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
 
     const { queue: waiting } = taken.autoplay;
     const { turn, queue } = next(waiting, ({ sessionId, utteranceId }) => {
+      // Dropped, as a locked arrival is: the browser would refuse it.
       if (!unlocked) return false;
       const cell = cells.find((other) => other.sessionId === sessionId);
       return cell?.underId === utteranceId && !cell.heardIds.has(utteranceId);
@@ -201,7 +202,8 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
 
   steppedBack(facts, { sessionId, step, targetId }) {
     const stepped = pressed(facts, sessionId);
-    // Off the wave and onto the answer under the cursor: nothing to move.
+    // Off the wave and onto the answer under the cursor: nothing to move, but the
+    // gesture is spent all the same.
     if (step === "offWave") return { facts: stepped, effects: [{ type: "unlock" }] };
     if (step === "none" || targetId === null) return same(stepped);
     return move(stepped, sessionId, "previous", targetId);

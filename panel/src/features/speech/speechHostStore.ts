@@ -18,11 +18,13 @@ import {
   step,
   view,
 } from "./speechHostMachine";
+import type { SynthesisEffect } from "./speechHostSynthesis";
 import type { SpeechUnit } from "./types";
 import { unitAudio } from "./unitAudio";
 
-/** Runs the effects the store does not run itself: every one but synthesis. */
-export type EffectRunner = (effect: Effect) => void;
+/** The effects the store does not run itself: every one but synthesis. */
+export type HostEffect = Exclude<Effect, SynthesisEffect>;
+export type EffectRunner = (effect: HostEffect) => void;
 
 /** What a synthesis request is made of, asked at the moment of the request. */
 export interface SynthesisSource {

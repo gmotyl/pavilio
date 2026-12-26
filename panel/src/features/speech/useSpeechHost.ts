@@ -24,27 +24,28 @@
  * What a run is, how it ends and which ending counts as heard are decided by
  * the speech-host machine (`speechHostRun.ts`), and so is what is synthesized
  * ahead of a click, in which order, and when it is called off
- * (`speechHostSynthesis.ts`): this hook builds their events and runs the
- * effects the store (`speechHostStore.ts`) does not run itself.
+ * (`speechHostSynthesis.ts`), and which answers speak by themselves
+ * (`speechHostAutoplay.ts`): this hook builds their events and runs the effects
+ * the store (`speechHostStore.ts`) does not run itself.
  */
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
-import { dropSession, enqueue, next, type QueuedAnswer } from "./autoplayQueue";
 import { isDocSpeechKey } from "./docKey";
 import { speechFailureAlert } from "./failureAlert";
 import { createPlayhead, type Playhead } from "./playhead";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
 import { pageSpeechText } from "./pageText";
 import { loadPageList, prunePage } from "./pageCache";
-import type { Effect, HostView } from "./speechHostMachine";
+import type { AutoplayCell } from "./speechHostAutoplay";
+import type { HostView } from "./speechHostMachine";
 import type { CellWork } from "./speechHostSynthesis";
-import { createSpeechHostStore, type SpeechHostStore } from "./speechHostStore";
+import { createSpeechHostStore, type HostEffect, type SpeechHostStore } from "./speechHostStore";
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
 import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
 import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
-import { MAX_PENDING, MAX_PREVIOUS, utteranceUnderCursor } from "./utteranceQueue";
+import { utteranceUnderCursor } from "./utteranceQueue";
 import { notePlayPress } from "./playPresses";
 
 export type {
@@ -54,40 +55,6 @@ export type {
   SpeechHostOptions,
   SpeechRunEvent,
 } from "./speechHostTypes";
-
-/**
- * How many utterances an autoplay cell's record keeps.
- *
- * The record is only ever asked about the utterance UNDER THE CURSOR, and the
- * cursor can only ever land on an utterance the queue holds — its history, the
- * answer it is on, and the ones waiting behind it. That is
- * `MAX_PREVIOUS + 1 + MAX_PENDING` at its very widest, so an id older than the
- * newest eleven recorded has fallen out of the queue's reach and can never be
- * asked about again. The same argument bounds the channel's `heard` set, and
- * for the same reason: unbounded, this would grow for as long as one cell
- * stays in autoplay.
- *
- * Derived from the queue's own constants rather than written as `11`, so a
- * deeper history cannot silently make the record too short.
- */
-const MAX_AUTOPLAYED = MAX_PREVIOUS + 1 + MAX_PENDING;
-
-/**
- * Records that autoplay has no further business with this utterance, dropping
- * the oldest record once the bound is reached.
- *
- * Re-recording moves an id to the newest end: a `Set` keeps insertion order,
- * and an utterance the transport has just landed on again is the last one that
- * should be forgotten.
- */
-function rememberAutoplayed(remembered: Set<string>, utteranceId: string): void {
-  remembered.delete(utteranceId);
-  remembered.add(utteranceId);
-  for (const oldest of remembered) {
-    if (remembered.size <= MAX_AUTOPLAYED) break;
-    remembered.delete(oldest);
-  }
-}
 
 /**
  * A page utterance's id: the FNV-1a hash of its key and its text, so pressing
@@ -202,28 +169,6 @@ export function useSpeechHost({
    */
   const playingUtteranceRef = useRef<string | null>(null);
   /**
-   * Each autoplay cell's utterances that autoplay is done with, so none is
-   * played twice. One record per cell in autoplay — keyed by session, created
-   * when the cell enters autoplay and dropped when it leaves.
-   *
-   * A SET rather than the one slot it used to be, because the records are no
-   * longer all about the utterance under the cursor. A catch-up records the
-   * answer it RECOVERED, which a speaking or paused cell queues behind the live
-   * run and which a cursor parked in the history is not on — so a single slot
-   * was overwritten with an id the guard never compares against, leaving the
-   * cursor's own utterance unrecorded and the effect free to start it again:
-   * the live run restarted from unit 0, and a silent step back spoke the answer
-   * it had stepped onto. One record per utterance is the honest shape for a
-   * question asked per utterance. Bounded by {@link MAX_AUTOPLAYED}.
-   */
-  const autoplayedRef = useRef<Map<string, Set<string>>>(new Map());
-  /**
-   * The answers autoplay cells are owed, across the grid, in arrival order —
-   * see `autoplayQueue.ts`. Per host, and that is panel-wide: there is one host
-   * per panel (`SpeechHostProvider`), and one element for it to speak through.
-   */
-  const autoplayQueueRef = useRef<readonly QueuedAnswer[]>([]);
-  /**
    * Times the tab came back into view since mount: a warming opportunity. A
    * socket that stayed OPEN while the tab was hidden publishes no reconnect
    * frame, so the channel's `reconnects` alone would miss the return.
@@ -290,44 +235,12 @@ export function useSpeechHost({
     unlocked,
     waitingForSynthesis,
   } = player;
-  /**
-   * The cursor moved under an autoplay cell, and whatever that move is owed has
-   * been settled HERE — so the utterance it landed on is recorded as already
-   * autoplayed, and the autoplay effect does not act on it a second time.
-   *
-   * Three callers, for what read as three different reasons and are really one.
-   * In `onNext` the move IS played there, so without this record the effect
-   * would see "the autoplay cell's utterance changed" and start the same answer
-   * twice. In `onPrevious` the move is deliberately NOT played — and the record
-   * is what makes that stick, because the effect watches the utterance under
-   * the cursor and a backward step changes it exactly as an arrival would. Drop
-   * the call there and the autoplay cell speaks the answer the user stepped back
-   * to read, through the autoplay path rather than the transport's; the press
-   * is silent everywhere except the one state Greg actually listens in. And the
-   * channel's catch-up calls it for an answer recovered after a reconnect,
-   * where the effect would otherwise ABSORB the arrival — returning to the
-   * application is no gesture — and lose its spoken form for good (ADR 0017).
-   *
-   * Those three callers name the utterance the cursor LANDED on; the catch-up
-   * names one that may be queued behind a live run or sitting in front of a
-   * cursor parked in the history. That is why the record is a set: it has to
-   * hold what the cursor is on and what was recovered at the same time.
-   *
-   * So this is not "mark it played". Nothing about `heard`, the unplayed count
-   * or the pips passes through here — those are `markHeard` / `finishUtterance`
-   * — and a silent step leaves every one of them alone. It is narrower than its
-   * name: *autoplay has no further business with this utterance*. Only the
-   * autoplay cell has such a record to corrupt.
-   *
-   * Declared above the channel, which is where the autoplay cells come from, so
-   * it reads the per-cell records rather than the modes — and is stable for the
-   * whole life of the host, which is what keeps the channel's catch-up effect
-   * off it.
-   */
-  const recordAutoplayed = useCallback((sessionId: string, utteranceId: string): void => {
-    const record = autoplayedRef.current.get(sessionId);
-    if (record) rememberAutoplayed(record, utteranceId);
-  }, []);
+  /** Stable for the life of the host: the channel's catch-up effect holds on to it. */
+  const recordAutoplayed = useCallback(
+    (sessionId: string, utteranceId: string): void =>
+      store.dispatch({ type: "autoplayRecorded", sessionId, utteranceId }),
+    [store],
+  );
 
   // The channel never observes playback or synthesis, so everything it needs to
   // know about either has to be handed to it on every render. Forgetting one of
@@ -362,7 +275,7 @@ export function useSpeechHost({
   } = channel;
 
   /** Runs one effect of the machine; a playback that settles comes back as an event. */
-  const runEffect = (effect: Effect): void => {
+  const runEffect = (effect: HostEffect): void => {
     switch (effect.type) {
       case "notifyRun":
         onRunChangeRef.current?.(effect.event);
@@ -391,6 +304,15 @@ export function useSpeechHost({
       case "moveQueue":
         dispatchQueue(effect.sessionId, { type: effect.command });
         return;
+      case "speak":
+        speak(effect.sessionId);
+        return;
+      case "unlock":
+        unlock();
+        return;
+      default:
+        // An effect without a case here does not compile.
+        effect satisfies never;
     }
   };
   // On every commit, so the runner is always the committed render's and never
@@ -724,193 +646,43 @@ export function useSpeechHost({
     [pausedSessionId, resumePlayback],
   );
 
+  // The two transport steps. Three surfaces raise them: the row's control, the
+  // `Ctrl+Shift+Arrow` chord (`useSpeechKeys`) and the OS media keys
+  // (`useMediaSessionTransport`). So the wave step is asked for here, where all
+  // three meet, or they would be different transports. The port decides it in the
+  // one question, whether or not there is anywhere to go, and marks the press;
+  // the machine takes the port's answer and the target, read off the queue
+  // before the step moves it.
   const onPrevious = useCallback(
     (sessionId: string): void => {
       const queue = queueFor(sessionId);
-
-      // THE WAVE IS A POSITION, and the step is taken HERE rather than in the bar.
-      //
-      // Three surfaces raise this callback — the row's control, the
-      // `Ctrl+Shift+Arrow` chord (`useSpeechKeys`) and the OS media keys
-      // (`useMediaSessionTransport`) — and they agreed about every other
-      // transport rule before the wave existed. A wave step implemented in the
-      // row alone is two transports: the chord would be a no-op on the very
-      // cell a reload strands, and would step PAST the newest answer wherever
-      // history exists. So the step lives where all three meet.
-      //
-      // What it is: the wave — the body handed over while the agent works — is
-      // one position ABOVE the newest answer the cell holds, not a lid over it.
-      // A backward press taken from there lands on the answer under the cursor
-      // and moves the cursor no step. Without that, the first press back both
-      // holds and steps, so the newest answer — the one the unread count is
-      // about — is the single answer a backward walk never lands on. Invisible
-      // on a cell with history; total on a reloaded tab, where the server's one
-      // retained utterance is the only answer there is.
-      //
-      // The store decides it, not this file: the press is reported with what
-      // only the host knows — whether an answer is under the cursor and whether
-      // one lies behind it — and the store marks the transport, takes the hold
-      // and answers where the press lands. Asking it in ONE event is also what
-      // keeps the order right: the step is read off the state BEFORE the press
-      // marks the send (a mark-only send no longer owns the body, so asked
-      // afterwards "sent a draft, pressed Previous to re-read" would hold AND
-      // step, skipping the newest answer).
-      //
-      // What lands on the cursor one step further back is read off the queue
-      // as it stands now, because the dispatch below has not been applied to
-      // this value yet. Asking `utteranceUnderCursor` rather than indexing
-      // `previous` keeps the cursor's meaning in the file that owns it — and
-      // reading `previous[0]` instead would quietly replay the newest step of
-      // history however deep the listener had walked.
       const target = utteranceUnderCursor({ ...queue, cursor: queue.cursor + 1 });
-      // The send wait's own rule rides on the same event: a transport press
-      // gives the body back and leaves the mark on the play button. It lives
-      // here rather than in the row for the same reason the step does — the
-      // chord and the media keys are transport presses too.
-      //
-      // The hold is taken only by a press that goes somewhere (the store's
-      // rule). The chord and the media keys ask no button whether it is
-      // enabled, so a `Ctrl+Shift+←` on a cell with no history must not set a
-      // hold that nothing in that run clears: `derive` answers a standing hold
-      // with `SETTLED`, and the pane would stop handing over to the wave.
       const step = answerWaitingRef.current.transportBack(sessionId, {
         hasAnswerUnderCursor: utteranceUnderCursor(queue) !== null,
         hasOlderAnswer: target !== null,
       });
-      // The transport is on this cell now, whatever the press turns out to
-      // move: the idle play that follows stays here (`idleTransportTarget`).
-      store.dispatch({ type: "cellStepped", sessionId });
-
-      if (step === "offWave") {
-        // A backward press is the user saying *I want the text*; the store
-        // took the hold for this real move. The grant is spent even though the
-        // cursor did not move — see the note on `unlock()` below. This branch
-        // is the one that most needs it: on the reloaded cell it and the
-        // forward step back onto the wave are the whole round trip, so
-        // skipping it here leaves a tab that has interacted plenty and is
-        // still locked.
-        unlock();
-        return;
-      }
-
-      // Nothing behind the cursor is a press with nowhere to go: the cursor is
-      // already on the oldest answer the cell holds, or the cell has no
-      // history at all. The reducer says the same; asking here is what keeps a
-      // refused press from making a sound anyway.
-      if (step === "none" || !target) return;
-
-      // And the press is SILENT: the cursor moves and nothing else happens.
-      //
-      // Stepping back used to speak what it landed on, which made the backward
-      // control the one transport press you could not use to *look* at
-      // something. The case it fails is the ordinary one — walking the answers
-      // a cell is holding to find which of them matters. Every step talked over
-      // the last, so reading an older answer quietly meant not reaching it at
-      // all. The play control is how the answer under the cursor is heard now,
-      // which is exactly what it already did.
-      //
-      // `unlock()` STAYS, although this press no longer makes a sound, and the
-      // reason is that it is not about this press. The browser hands out the
-      // autoplay permission only from inside a gesture handler, and it attaches
-      // to the element for good; spending it here costs nothing, because
-      // `unlock` is guarded to run once per element and that once happens on a
-      // source-less element on purpose. What it buys is the next thing that
-      // wants to speak. A tab whose only interaction so far was stepping back
-      // is not unlocked, and the autoplay effect below does not merely defer an
-      // arrival in that state — it ABSORBS it, marking the utterance autoplayed
-      // so the cell stays quiet ever after. Skimming the backlog and then
-      // arming would silently eat the next answer. A free gesture is the
-      // cheaper side of that trade by some distance.
-      //
-      // `recordAutoplayed` stays for a related reason, and see its own comment:
-      // the autoplay effect watches the utterance under the cursor, so a
-      // backward step looks to it exactly like an arrival. Without the record
-      // an autoplay cell would speak the answer the user stepped back to read —
-      // the press silenced everywhere except the state it is listened to in.
-      // It records nothing about `heard`, so the unplayed count is untouched.
-      unlock();
-      dispatchQueue(sessionId, { type: "previous" });
-      recordAutoplayed(sessionId, target.id);
+      store.dispatch({ type: "steppedBack", sessionId, step, targetId: target?.id ?? null });
     },
-    [dispatchQueue, queueFor, recordAutoplayed, store, unlock],
+    [queueFor, store],
   );
 
   const onNext = useCallback(
     (sessionId: string): void => {
       const queue = queueFor(sessionId);
-
-      // THE LAST STEP BACK ONTO THE WAVE — the mirror of `onPrevious`'s, and
-      // here for the same reason: every surface must take it.
-      //
-      // The gate is "nothing ahead of the cursor", NOT "the cursor is on
-      // `current`". With a backlog the newest answer the cell holds is
-      // `pending.at(-1)`, which is what the row's own unread mark counts, so
-      // the wave sits above the BACKLOG and forward from `current` steps into
-      // it. Releasing here on a queued cell would spend the hold without
-      // moving, and cost a second press to go one place.
-      //
-      // As going back, the store decides it from what the host reports — the
-      // cursor on `current`, and nothing queued ahead of it — and marks the
-      // transport (the send wait's rule) in the same event, reading the step
-      // before the mark. Onto the wave, it spends the hold too.
+      // Out of history, one step towards the newest answer; from the newest,
+      // into what is waiting behind it.
+      const target =
+        queue.cursor > 0
+          ? utteranceUnderCursor({ ...queue, cursor: queue.cursor - 1 })
+          : (queue.pending[0] ?? null);
+      // Onto the wave only with nothing ahead: it sits above the backlog.
       const step = answerWaitingRef.current.transportForward(sessionId, {
         atNewest: queue.cursor === 0,
         pendingEmpty: queue.pending.length === 0,
       });
-      // As on the backward press: the idle play that follows stays here.
-      store.dispatch({ type: "cellStepped", sessionId });
-
-      if (step === "ontoWave") {
-        unlock();
-        return;
-      }
-
-      // From history, next means "come back" — one step towards the newest
-      // answer, which is the step in between rather than `current` whenever
-      // the listener has walked further than one back. Otherwise it means
-      // "skip ahead" into what is waiting. Either way the hold SURVIVES: it
-      // stands for exactly as long as the cursor is below the wave, and is
-      // spent above, by the branch this one falls through from.
-      const returning = queue.cursor > 0;
-      const target = returning
-        ? utteranceUnderCursor({ ...queue, cursor: queue.cursor - 1 })
-        : (queue.pending[0] ?? null);
-      if (!returning && !target) return;
-
-      // And the press is SILENT, exactly as `onPrevious` is — see its comment
-      // for the reasoning, which holds in both directions and is only repeated
-      // here in outline.
-      //
-      // Forward used to speak what it landed on, and the asymmetry was written
-      // down as deliberate: forward was "the way into what is waiting". It is
-      // no longer only that. The unread count says an answer is waiting and the
-      // play control speaks it, while forward is also the one way back to the
-      // wave — so the carve-out made the gesture that RETURNS to the waiting
-      // state the loudest control on the row. Navigation moves the cursor;
-      // audio starts from the arm switch or the play button, and from nothing
-      // else.
-      //
-      // `unlock()` STAYS, although this press no longer makes a sound: it is
-      // the browser's autoplay grant, handed out only from inside a gesture
-      // handler and attached to the element for good. A tab whose only
-      // interaction was navigating is a tab the autoplay effect ABSORBS the
-      // next answer in — marking it autoplayed and staying quiet ever after —
-      // so skimming and then arming would silently eat an answer.
-      //
-      // `recordAutoplayed` STAYS for the same reason it does on the backward
-      // press, and it is what makes this silent on the ARMED cell too: the
-      // autoplay effect watches the utterance under the cursor, so a step looks
-      // exactly like an arrival to it. Without the record an autoplay cell would
-      // speak the answer the user merely stepped onto — the press silenced
-      // everywhere except the state it is listened to in. It records nothing
-      // about `heard`, so the unplayed count is untouched.
-      unlock();
-      dispatchQueue(sessionId, { type: "next" });
-      if (!target) return;
-
-      recordAutoplayed(sessionId, target.id);
+      store.dispatch({ type: "steppedForward", sessionId, step, targetId: target?.id ?? null });
     },
-    [dispatchQueue, queueFor, recordAutoplayed, store, unlock],
+    [queueFor, store],
   );
 
   /**
@@ -1051,137 +823,42 @@ export function useSpeechHost({
     [cycleChannelSpeechMode, unlock],
   );
 
+  /** The cells in autoplay as this render has them; see `AutoplayCell`. */
+  const autoplayCells = autoplaySessionIds.map((sessionId): AutoplayCell => {
+    const queue = queueFor(sessionId);
+    const under = utteranceUnderCursor(queue);
+    const behind = queue.cursor === 0 ? queue.pending : [];
+    return {
+      sessionId,
+      owed: under ? [under, ...behind] : [],
+      underId: under?.id ?? null,
+      heardIds: heardFor(sessionId),
+    };
+  });
   /**
-   * What each autoplay cell is owed by autoplay: the utterance under its cursor
-   * and, while the cursor is on `current`, the answers waiting behind it — in
-   * the order the cell would play them. The backlog is in here so that an
-   * answer arriving for the SPEAKING cell takes its turn in the autoplay queue
-   * at the moment it arrived, not at the moment its own run ended: otherwise an
-   * answer from another cell that landed later would be spoken first.
+   * Each autoplay cell with what it is owed, as one string so the turn below is
+   * asked for when any of them moves and not on every render.
    */
-  const autoplayOwed = useCallback(
-    (sessionId: string): Utterance[] => {
-      const queue = queueFor(sessionId);
-      const under = utteranceUnderCursor(queue);
-      if (!under) return [];
-      return queue.cursor === 0 ? [under, ...queue.pending] : [under];
-    },
-    [queueFor],
-  );
-
-  /**
-   * Each autoplay cell with what it is owed, as one string so the effect below
-   * runs when any of them moves and not on every render.
-   */
-  const autoplayKey = autoplaySessionIds
-    .map(
-      (sessionId) =>
-        `${sessionId}\u0000${autoplayOwed(sessionId)
-          .map((utterance) => utterance.id)
-          .join("\u0000")}`,
-    )
+  const autoplayKey = autoplayCells
+    .map(({ sessionId, owed }) => [sessionId, ...owed.map(({ id }) => id)].join("\u0000"))
     .join("\u0001");
 
   useEffect(() => {
-    // Entering autoplay does not speak what is already sitting in the cell:
-    // autoplay is for utterances that ARRIVE while the cell is in it. A fresh
-    // record per cell that just entered, because records belong to a cell and
-    // say nothing about another; a cell still in autoplay keeps its own.
-    const before = autoplayedRef.current;
-    const after = new Map<string, Set<string>>();
-    for (const sessionId of autoplaySessionIds) {
-      const kept = before.get(sessionId);
-      if (kept) {
-        after.set(sessionId, kept);
-        continue;
-      }
-      const remembered = new Set<string>();
-      for (const owed of autoplayOwed(sessionId)) remembered.add(owed.id);
-      after.set(sessionId, remembered);
-    }
-    // A cell that left autoplay gives up its turns: its answers stay unheard,
-    // waiting for a click like any other cell's.
-    for (const sessionId of before.keys()) {
-      if (after.has(sessionId)) continue;
-      autoplayQueueRef.current = dropSession(autoplayQueueRef.current, sessionId);
-    }
-    autoplayedRef.current = after;
-    // `autoplayOwed` deliberately not a dependency: this must run when the set
-    // of autoplay cells changes, and only then.
+    store.dispatch({ type: "autoplayCellsChanged", cells: autoplayCells });
+    // Only when the set of autoplay cells changes; `autoplayCells` is this render's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoplaySessionIds]);
 
+  // After the effect above, so a cell that just entered has its record.
   useEffect(() => {
-    // 1. Enqueue. Every utterance an autoplay cell is owed that autoplay has
-    //    not dealt with yet is recorded, and — with a gesture in hand — queued
-    //    for its turn, oldest first across the cells. With no gesture yet it is
-    //    ABSORBED instead: the browser would refuse anyway, and a tab that has
-    //    just hydrated `/api/speech/latest` must not start talking on its own.
-    //    A catch-up's recovered answers never get this far: the channel has
-    //    already recorded them (ADR 0017), so they are shown, never queued.
-    const arrived: Utterance[] = [];
-    const owedIds = new Set<string>();
-    for (const sessionId of autoplaySessionIds) {
-      const record = autoplayedRef.current.get(sessionId);
-      if (!record) continue;
-      for (const owed of autoplayOwed(sessionId)) {
-        owedIds.add(owed.id);
-        if (record.has(owed.id)) continue;
-        rememberAutoplayed(record, owed.id);
-        if (unlocked) arrived.push(owed);
-      }
-    }
-    // Stable, so answers that share a stamp keep the order they were found in.
-    arrived.sort((left, right) => left.at - right.at);
-    // An idle cell's newer answer replaces the older one under its cursor, so
-    // the older one's queued turn is no longer owed: the newer answer takes
-    // that turn over rather than queuing behind cells that answered between
-    // the two. The speaking cell's backlog is still owed, so its next answer
-    // keeps its own arrival place.
-    for (const { sessionId, id } of arrived) {
-      autoplayQueueRef.current = enqueue(
-        autoplayQueueRef.current,
-        { sessionId, utteranceId: id },
-        (queued) => owedIds.has(queued.utteranceId),
-      );
-    }
-
-    // 2. Dequeue — only between runs. A run that is still going, PAUSED
-    //    included (a pause does not end it), keeps the element; the queue
-    //    waits until it ends or a click replaces it. That is also what makes a
-    //    manual play a barge-in rather than a queue jump: it holds the element
-    //    until its own end, and only then does the queue resume.
-    if (store.facts().run.current) return;
-    if (!unlocked) {
-      // No gesture: the head is absorbed exactly as an arrival is — recorded
-      // already, and no audio. Unreachable while `unlocked` only ever goes
-      // false → true, but the gate is the browser's, not this queue's.
-      autoplayQueueRef.current = [];
-      return;
-    }
-
-    // The oldest entry still worth speaking: its cell still in autoplay, the
-    // answer still under the cell's cursor (a newer arrival or a transport
-    // press moved it on), and not heard by hand in the meantime. Anything else
-    // is stale and dropped on the way.
-    const { turn, queue } = next(
-      autoplayQueueRef.current,
-      ({ sessionId, utteranceId }) =>
-        speechModeOf(sessionId) === "autoplay" &&
-        utteranceFor(sessionId)?.id === utteranceId &&
-        !heardFor(sessionId).has(utteranceId),
-    );
-    autoplayQueueRef.current = queue;
-    if (!turn) return;
-    const utterance = utteranceFor(turn.sessionId);
-    if (utterance) speakUtterance(turn.sessionId, utterance);
-    // Keyed on `autoplayKey`, which already folds in what every autoplay cell
-    // is owed, and on `runEnds`, which is the queue's turn signal. The reads
-    // above are this render's, which is the render either of them moved in.
+    store.dispatch({ type: "autoplayTurn", cells: autoplayCells, unlocked });
+    // Keyed on `autoplayKey`, which folds in what every autoplay cell is owed,
+    // and on `runEnds`, the queue's turn signal. The cells are this render's,
+    // which is the render either of them moved in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoplayKey, runEnds, speakUtterance, store, unlocked]);
 
-  // Whether the voice fell silent — asked AFTER the autoplay effect above,
+  // Whether the voice fell silent — asked AFTER the autoplay turn above,
   // which is declared first and so runs first in the same commit: a queued
   // answer it started has already reported its `start`, and the alert following
   // the voice moves on rather than leaving and coming back.
