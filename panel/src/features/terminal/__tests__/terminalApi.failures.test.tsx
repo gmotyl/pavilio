@@ -26,9 +26,14 @@ vi.mock("../TerminalsSurface", () => ({
 }));
 vi.mock("../../speech/SpeechHostProvider", () => ({ usePanelSpeech: () => null }));
 
+import { uploadPastedImage } from "../imagePaste";
+import { isRestorePending } from "../restorePending";
+import { __resetRestoreDialogForTests, RestoreSessionsDialog } from "../RestoreSessionsDialog";
 import { useSessionContextMenu } from "../SessionContextMenu";
 import { acquireTerminal, destroyTerminal, reconnectSession, __setWebSocketCtorForTests } from "../terminalInstances";
 import { TerminalsPage } from "../TerminalsPage";
+import { __resetSessionStoreForTests, loadSessionList } from "../sessionStore";
+import { __resetOsUsersForTests, useOsUsers } from "../useOsUsers";
 import { useTerminalSessions } from "../useTerminalSessions";
 
 const session = { id: "s1", name: "acme-1", project: "acme", cwd: "/tmp", pid: 1, createdAt: "2026-12-26T00:00:00Z" };
@@ -176,6 +181,42 @@ it("a refused create is logged with the server's answer", async () => {
   expect(warn).toHaveBeenCalledWith(
     '[terminal] POST /api/terminal/sessions failed: 503 {"error":"Panel is shutting down"}',
   );
+});
+
+describe("a 2xx answer of the wrong shape", () => {
+  it("a restorable answer without sessions offers nothing and is not asked again", async () => {
+    __resetSessionStoreForTests();
+    __resetRestoreDialogForTests();
+    fetchMock.mockImplementation(async (url: string) => Response.json(url.endsWith("/restorable") ? {} : []));
+    render(<RestoreSessionsDialog />);
+    expect(isRestorePending()).toBe(true);
+    await act(async () => {
+      await loadSessionList(true);
+    });
+    await waitFor(() => expect(isRestorePending()).toBe(false));
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/terminal/restorable")).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    __resetRestoreDialogForTests();
+    __resetSessionStoreForTests();
+  });
+
+  it("an account list that is not an array counts as empty", async () => {
+    __resetOsUsersForTests();
+    const body = vi.fn(async () => ({ error: "nope" }));
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: body });
+    const { result } = renderHook(() => useOsUsers());
+    await act(async () => {
+      await waitFor(() => expect(body).toHaveBeenCalled());
+    });
+    expect(result.current.users).toEqual([]);
+    __resetOsUsersForTests();
+  });
+
+  it("a pasted image whose path is not a string yields null", async () => {
+    fetchMock.mockResolvedValue(Response.json({ path: 5 }));
+    expect(await uploadPastedImage(new Blob(["x"]), "s1")).toBeNull();
+  });
 });
 
 describe("reconnect logging", () => {

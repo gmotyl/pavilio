@@ -129,7 +129,8 @@ export type RestoreBody = z.infer<typeof restoreBody>;
  * - `auto-blank` — a blank-gated path reopened the session without being asked.
  * - `auto-return` — reopened because the user returned to the application
  *   (`visibilitychange`/`pageshow`/`online`) and found a CLOSED socket or none
- *   (ADR 0017); one still CONNECTING over a blank viewport is `auto-blank`. Kept apart from `manual` because returns used to be paid for with a
+ *   (ADR 0017); one still CONNECTING over a blank viewport is `auto-blank`.
+ *   Kept apart from `manual` because returns used to be paid for with a
  *   Reconnect tap, and folding them back in would hide exactly the gesture
  *   this change removes.
  */
