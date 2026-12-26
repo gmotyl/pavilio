@@ -5,7 +5,7 @@ import {
   CONVERSATION_ID_MAX,
   CONVERSATION_ID_RE,
   type AgentBinding,
-  type RestoreIssue,
+  type RestoreResult,
 } from "../../shared/api/terminal.js";
 import { isDirectoryOnThisMachine } from "./discovery";
 import { listOsUsers } from "./os-users";
@@ -17,6 +17,8 @@ import {
   setSessionAgent,
   type TerminalSessionMeta,
 } from "./terminal-manager";
+
+export type { RestoreResult } from "../../shared/api/terminal.js";
 
 /**
  * Session restore: recreates sessions from the session snapshot with their
@@ -123,14 +125,6 @@ function typeWhenReady(id: string, command: string, fallbackMs: number): void {
   const fallback = setTimeout(fire, fallbackMs);
   // A pending resume must never keep the process (or a test run) alive.
   fallback.unref?.();
-}
-
-export interface RestoreResult {
-  sessions: TerminalSessionMeta[];
-  /** Ids that were not recreated, each with why. */
-  skipped: RestoreIssue[];
-  /** Recreated sessions whose agent was not resumed, each with why. */
-  notes: RestoreIssue[];
 }
 
 /**
