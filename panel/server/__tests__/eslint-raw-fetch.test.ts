@@ -95,4 +95,10 @@ describe("eslint raw-fetch rule", () => {
       expect(messages[0].message).toContain("terminalApi");
     }
   });
+
+  it("flags a migrated address in the answer-pane machine, whose scope lists its own selectors", async () => {
+    const messages = await lint(`export const URL = "/api/git/status";\n`, "src/features/terminal/answerPaneMachine.ts");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].message).toContain("gitApi");
+  });
 });
