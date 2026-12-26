@@ -96,6 +96,18 @@ describe("eslint raw-fetch rule", () => {
     }
   });
 
+  it("lint names agentSettingsApi for an agent-settings address", async () => {
+    for (const code of [
+      `const URL = "/api/agent-settings";\nexport const r = () => fetch(URL);\n`,
+      `export const r = apiGet("/api/agent-settings/actions");\n`,
+      "export const r = (p: string) => fetch(`/api/agent-settings/read?path=${p}`);\n",
+    ]) {
+      const messages = await lint(code, PROD);
+      expect(messages, code).toHaveLength(1);
+      expect(messages[0].message).toContain("agentSettingsApi");
+    }
+  });
+
   it("flags a migrated address in the answer-pane machine, whose scope lists its own selectors", async () => {
     const messages = await lint(`export const URL = "/api/git/status";\n`, "src/features/terminal/answerPaneMachine.ts");
     expect(messages).toHaveLength(1);
