@@ -10,7 +10,9 @@
  *
  * The facts do not say WHICH run was held, only in which cell. The search
  * carries that beside them (`Held`), which is what lets it tell a resume of the
- * held run from the pinned one, where the held cell was played again.
+ * held run from the pinned one, where the held cell was played again. It keeps
+ * its own record of the cell last paused too (`pausedIn`), so a machine that
+ * loses that fact does not change what is expected of it.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -37,6 +39,7 @@ type Held = "held" | "replayed" | "neither";
 interface State {
   readonly facts: Facts;
   readonly held: Held;
+  readonly pausedIn: string | null;
 }
 
 const EVENTS: readonly RunEvent[] = [
@@ -91,12 +94,12 @@ function normalise(facts: Facts): Facts {
   };
 }
 
-function heldAfter({ facts, held }: State, event: RunEvent): Held {
+function heldAfter({ facts, held, pausedIn }: State, event: RunEvent): Held {
   if (event.type === "playRequested" && event.unitCount > 0) {
-    return facts.run.heldSessionId === event.sessionId ? "replayed" : "neither";
+    return pausedIn === event.sessionId ? "replayed" : "neither";
   }
   if (event.type === "runSettled" && event.runId === facts.run.current?.runId) return "neither";
-  if (event.type === "pausedChanged" && event.pausedSessionId !== facts.run.heldSessionId) {
+  if (event.type === "pausedChanged" && event.pausedSessionId !== pausedIn) {
     const own = facts.run.current?.sessionId === event.pausedSessionId;
     return own ? "held" : "neither";
   }
@@ -107,20 +110,24 @@ function heldAfter({ facts, held }: State, event: RunEvent): Held {
 function explore(): readonly State[] {
   const seen = new Map<string, State>();
   const queue: State[] = [];
-  const visit = (facts: Facts, held: Held): void => {
-    const state = { facts: normalise(facts), held };
+  const visit = (facts: Facts, held: Held, pausedIn: string | null): void => {
+    const state = { facts: normalise(facts), held, pausedIn };
     const key = JSON.stringify(state);
     if (seen.has(key)) return;
     seen.set(key, state);
     queue.push(state);
   };
-  visit(initialFacts, "neither");
+  visit(initialFacts, "neither", null);
   visit(
     { ...initialFacts, view: { ...initialFacts.view, steppedSessionId: "cell-a" } },
     "neither",
+    null,
   );
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    for (const event of EVENTS) visit(step(next.facts, event).facts, heldAfter(next, event));
+    for (const event of EVENTS) {
+      const pausedIn = event.type === "pausedChanged" ? event.pausedSessionId : next.pausedIn;
+      visit(step(next.facts, event).facts, heldAfter(next, event), pausedIn);
+    }
   }
   return [...seen.values()];
 }
@@ -146,6 +153,10 @@ const INVARIANTS: Readonly<
     if (!old) return false;
     const late = step(result.facts, { type: "runSettled", runId: old.runId });
     return late.effects.length > 0 || late.facts.run.current !== result.facts.run.current;
+  },
+  aStartedRunIsPending(_before, _event, result) {
+    const started = count(result.effects, "startPlayback") > 0;
+    return started && result.facts.run.current?.outcome !== "pending";
   },
   /** An empty play has nothing to hear; it is the one other way to `markHeard`. */
   onlyAPendingRunThatSettlesIsHeard({ facts }, event, result) {

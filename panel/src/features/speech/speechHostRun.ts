@@ -138,6 +138,7 @@ export const runHandlers: StepHandlers<RunEvent> = {
     const runId = facts.run.lastRunId + 1;
     return {
       facts: {
+        ...facts,
         run: {
           ...facts.run,
           current: { runId, sessionId, utteranceId, outcome: "pending" },
@@ -166,8 +167,8 @@ export const runHandlers: StepHandlers<RunEvent> = {
     // Whatever the ending, the autoplay queue gets to ask whether it is its turn.
     const view = countEnd(facts.view);
     const { current } = facts.run;
-    // Another run holds the element: this one was superseded, and only the run
-    // holding the element ends the voice.
+    // Not the current run: a newer one superseded it, and may itself have ended
+    // since. Only the run holding the element ends the voice.
     if (current?.runId !== runId) return { facts: { ...facts, view }, effects: [] };
     return {
       facts: { ...withRun(facts, { current: null, endPending: true }), view },

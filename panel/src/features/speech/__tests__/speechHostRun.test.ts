@@ -114,6 +114,11 @@ describe("event: playRequested", () => {
     expect(settled.facts.run).toEqual(after.run);
   });
 
+  it.each(OUTCOMES)("starts pending over a run already stamped %s", (outcome) => {
+    const { facts } = step(stamped(outcome), playRequested("cell-a", "a-2"));
+    expect(facts.run.current).toMatchObject({ utteranceId: "a-2", outcome: "pending" });
+  });
+
   it("clears the stepped cell", () => {
     const before = stepped(speaking(), "cell-b");
     expect(view(step(before, playRequested("cell-a", "a-1")).facts).steppedSessionId).toBeNull();
@@ -248,6 +253,18 @@ describe("event: heldRunChecked", () => {
     expect(step(facts, settle(facts)).effects).toEqual(NOTHING);
   });
 
+  it("releases the only answer waiting", () => {
+    expect(step(speaking(), held({ pendingCount: 1 })).effects).toEqual([
+      { type: "moveQueue", sessionId: "cell-a", command: "next" },
+    ]);
+  });
+
+  it("supersedes a held run the listener stepped back from", () => {
+    const { facts, effects } = step(speaking(), held({ underId: "a-0", cursor: 1 }));
+    expect(effects).toEqual([{ type: "stopPlayback" }]);
+    expect(facts.run.current?.outcome).toBe("superseded");
+  });
+
   it.each([
     ["the ordinary pause, nothing waiting", {}],
     ["nothing under the cursor", { underId: null, pendingCount: 2 }],
@@ -317,6 +334,17 @@ describe("event: pausedChanged", () => {
   it("[PINNED] replaying in the held cell reports a resume after the start", () => {
     const { facts } = play(speaking(), paused("cell-a"));
     const { effects } = play(facts, playRequested("cell-a", "a-1"), paused(null));
+    expect(effects.filter((effect) => effect.type === "notifyRun")).toEqual([
+      { type: "notifyRun", event: { type: "start", sessionId: "cell-a" } },
+      RESUME,
+    ]);
+  });
+
+  it("[PINNED] a held run that settles before its cell plays again still leaves a resume", () => {
+    const stale = play(speaking(), paused("cell-a"), held({ underId: "a-2" }));
+    expect(stale.effects).toEqual([PAUSE, { type: "stopPlayback" }]);
+    const settled = step(stale.facts, settle(stale.facts)).facts;
+    const { effects } = play(settled, playRequested("cell-a", "a-2"), paused(null));
     expect(effects.filter((effect) => effect.type === "notifyRun")).toEqual([
       { type: "notifyRun", event: { type: "start", sessionId: "cell-a" } },
       RESUME,
