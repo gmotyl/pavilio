@@ -61,17 +61,26 @@ import { alerts } from "../alerts/store";
 import { createAutoplayQueue, type AutoplayQueue } from "./autoplayQueue";
 import { isDocSpeechKey } from "./docKey";
 import { speechFailureAlert } from "./failureAlert";
-import { prepare } from "./prepare";
-import { pageSpeechText, preparePageText } from "./pageText";
+import { createPlayhead, type Playhead } from "./playhead";
+import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
+import { pageSpeechText } from "./pageText";
 import { loadPageList, prunePage } from "./pageCache";
 import { unitAudio } from "./unitAudio";
-import type { GridSpeech, PreparedSpeech, SpeechUnit, Utterance } from "./types";
-import type { MediaSessionTransportTarget } from "./useMediaSessionTransport";
+import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
+import type { SpeechUnit, Utterance } from "./types";
 import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
 import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
 import { MAX_PENDING, MAX_PREVIOUS, utteranceUnderCursor } from "./utteranceQueue";
 import { notePlayPress } from "./playPresses";
+
+export type {
+  AnswerWaitingPort,
+  PageSpeech,
+  SpeechHost,
+  SpeechHostOptions,
+  SpeechRunEvent,
+} from "./speechHostTypes";
 
 /**
  * How many utterances an autoplay cell's record keeps.
@@ -143,65 +152,8 @@ interface UtteranceSynthesis {
  */
 type RunOutcome = "pending" | "superseded" | "stopped" | "refused" | "failed";
 
-/**
- * What the host adds to {@link GridSpeech}: which cells are still *getting*
- * their audio, and the run-level readings the OS transport needs. The
- * grid-facing contract in `./types` stays as it is — it is consumed by
- * hand-built stubs all over the terminal suites — so the extra channels live
- * here, on the host's own return type.
- *
- * The transport members make this a structural {@link MediaSessionTransportTarget},
- * which is how `SpeechHostProvider` can hand the host straight to
- * {@link useMediaSessionTransport}. They are deliberately NOT on `GridSpeech`:
- * no cell surface may act on another cell's run, and only the one document-wide
- * transport has any business asking which cell that is.
- */
-/**
- * Page speech: an open markdown page spoken through this host, keyed by its
- * `doc:` key (`docKey.ts`). The page's utterance is built here, in the
- * browser, and landed locally — no answer alert, no notification, nothing to
- * the server — then spoken exactly as a click on a cell would speak it.
- */
-export interface PageSpeech {
-  /**
-   * Lands the page's text — its markdown source minus any leading frontmatter
-   * (`pageSpeechText`) — as its key's one utterance (id = that text's hash)
-   * and starts it: unit 0 is asked for at once, the key is preparing until it
-   * is in hand, and whatever else was speaking is barged in on.
-   *
-   * `startUnit` starts the run there instead of at unit 0 — the ▶ on a page
-   * block. Clamped into the page's units (a non-number reads as 0), as a
-   * segment click is. With the page already playing it is a jump: the same
-   * utterance restarts at that unit, as a segment click restarts it.
-   */
-  speakDocument(input: { key: string; text: string; startUnit?: number }): void;
-  /** Stops the page's run, if it holds the element, and forgets the page. */
-  stopDocument(key: string): void;
-}
-
-export interface SpeechHost extends GridSpeech, MediaSessionTransportTarget, PageSpeech {
-  /**
-   * Sessions whose current utterance's first unit is still being synthesized.
-   * A cell in here is **preparing** — the red "blocked on synthesis" — and one
-   * that is not, but has an utterance, is **ready**: its audio is in hand, so a
-   * click starts speaking with no wait.
-   *
-   * This is NOT the player's `waitingForSynthesis`. That one reports a *running*
-   * playback blocked on its next unit; this one reports a cell that has not
-   * been clicked at all. The two are different waits, on different sides of the
-   * click, and the control paints them the same red only because the user's
-   * question — "is the audio here yet?" — has the same answer.
-   */
-  preparingSessionIds: ReadonlySet<string>;
-}
-
 /** Shared so a panel with nothing warming does not allocate a Set per render. */
 const NOTHING_PREPARING: ReadonlySet<string> = new Set<string>();
-
-/** Shared, for the same reason: a cell with nothing in it has no segments… */
-const NO_UNITS: readonly SpeechUnit[] = Object.freeze([]);
-/** …and a cell that is not the one running has measured nothing. */
-const NO_DURATIONS: ReadonlyMap<number, number> = new Map<number, number>();
 
 interface Run {
   readonly sessionId: string;
@@ -212,58 +164,6 @@ interface Run {
    */
   readonly utteranceId: string;
   outcome: RunOutcome;
-}
-
-export interface SpeechHostOptions {
-  /**
-   * Every speakable answer the channel takes up; `recovered` for one read off
-   * `/latest` rather than a live frame. See `UtteranceChannelOptions.onAnswer`.
-   */
-  onAnswer?: (utterance: Utterance, recovered: boolean) => void;
-  /**
-   * False for a session the panel knows has closed. The channel never forgets a
-   * session, so this is the only way the idle transport learns a cell is gone.
-   * Absent: every session counts as open.
-   */
-  isSessionOpen?: (sessionId: string) => boolean;
-  /**
-   * Told when the voice starts, is held, continues or falls silent — whichever
-   * cell it is in and whoever started it. See {@link SpeechRunEvent}.
-   */
-  onRunChange?: (event: SpeechRunEvent) => void;
-  /**
-   * The voice a session speaks with. One port for the player's runs and the
-   * host's warms and preloads alike: the synthesis cache keys on voice + text,
-   * so a warm in any other voice is a synthesis the click never finds.
-   */
-  voiceFor: (sessionId: string) => string;
-  /** The project a session belongs to, for its playback rate; see `SpeechPlayerOptions.projectFor`. */
-  projectFor?: (sessionId: string) => string | null | undefined;
-  /**
-   * The voice language of a session or page key: the language its text is
-   * prepared in (placeholders and every unit's `lang`). Read at preparation
-   * time, so a voice change reaches the next preparation and leaves an
-   * utterance already prepared as it was. Nothing is detected from the text.
-   *
-   * `undefined` when the language is not known yet — a session the panel
-   * cannot place in its project until the session list loads. Such an
-   * utterance is prepared provisionally, in English, and that preparation is
-   * never kept: the next read asks the port again, and the first one it
-   * answers is the one kept.
-   */
-  languageFor: (sessionId: string) => VoiceLanguage | undefined;
-  /**
-   * The cell's answer-waiting state: the hold on the text and the wave. See
-   * {@link AnswerWaitingPort}.
-   */
-  answerWaiting: AnswerWaitingPort;
-  /**
-   * The cell being looked at — focused and on screen in a visible tab — or
-   * null. Its preloads go ahead of every other cell's: those still queued are
-   * requested again on `warm`, which joins each flight and promotes the queued
-   * job (design D6). Absent: no cell is looked at.
-   */
-  lookedAtSessionId?: string | null;
 }
 
 /**
@@ -286,74 +186,6 @@ interface PendingPreload {
   /** Already requested again on `warm`, so a second look joins nothing twice. */
   promoted: boolean;
 }
-
-/**
- * What the host reads off a cell's wait for an answer — structurally the
- * terminal's `AnswerWaitingSnapshot`, restated here so speech imports nothing
- * from the terminal.
- */
-interface AnswerWaitingView {
-  /** The pane's body has handed over to the waiting state. */
-  readonly waiting: boolean;
-  /** A reply to a draft this cell sent is still expected. */
-  readonly pending: boolean;
-}
-
-/**
- * What a transport press did about the wave — structurally the terminal's
- * `WaveStep`, restated here for the same reason as {@link AnswerWaitingView}.
- *
- * - `offWave` — a backward press landed on the answer under the cursor: the
- *   cursor stays, and the hold is taken.
- * - `ontoWave` — a forward press landed back on the wave: the cursor stays,
- *   and the hold is spent.
- * - `moved` — the press is the cursor's to move, if there is anywhere to go.
- * - `none` — a backward press with nothing behind the cursor.
- */
-type TransportStep = "offWave" | "ontoWave" | "moved" | "none";
-
-/**
- * The answer-waiting store, as the host reaches it. The store lives with the
- * terminal because the wave is the CELL's state, not the voice's, and the
- * wave-step DECISION lives with it: the host reports a press with what only it
- * knows — the queue around the cursor — and acts on the answer. Every transport
- * surface still funnels through `onPrevious` / `onNext`, so they all take it.
- *
- * Both presses mark the transport and take or spend the hold themselves; the
- * host only moves the cursor. A session the store has no entry for answers
- * `none` going back without an older answer, and `moved` going forward.
- */
-export interface AnswerWaitingPort {
-  transportBack(
-    sessionId: string,
-    press: { hasAnswerUnderCursor: boolean; hasOlderAnswer: boolean },
-  ): TransportStep;
-  transportForward(
-    sessionId: string,
-    press: { atNewest: boolean; pendingEmpty: boolean },
-  ): TransportStep;
-  snapshot(sessionId: string): AnswerWaitingView;
-}
-
-/**
- * What the voice is doing, for whatever has to follow it around the panel (the
- * speaking alert, `speakingAlert.ts`).
- *
- * - `start` — a run started in `sessionId`, manual or autoplay. A barge-in is a
- *   `start` with no `end` before it: the run it replaced is not the voice any
- *   more, but the voice did not stop.
- * - `pause` / `resume` — the run was held, and continues.
- * - `end` — the voice fell silent, however the run ended: played out, stopped,
- *   refused, failed. Reported only once the autoplay queue has had its turn, so
- *   a queued answer that starts straight after is a `start` without an `end`
- *   in between — what follows the voice can update in place rather than leave
- *   and come back.
- */
-export type SpeechRunEvent =
-  | { type: "start"; sessionId: string }
-  | { type: "pause" }
-  | { type: "resume" }
-  | { type: "end" };
 
 /**
  * A page utterance's id: the FNV-1a hash of its key and its text, so pressing
@@ -457,21 +289,8 @@ export function useSpeechHost({
    * whose they are.
    */
   const playingUtteranceRef = useRef<string | null>(null);
-  // Keyed by utterance id: preparation is pure and the same utterance always
-  // prepares the same way, so a replay must not pay for it twice.
-  const preparedRef = useRef<Map<string, PreparedSpeech>>(new Map());
-  /**
-   * Preparations made while the `languageFor` port did not know the key's
-   * language yet (a session not placed in its project), by utterance id, with
-   * the session they belong to. Kept only so a read per render does not
-   * re-prepare and hand out new units each time; never read once the port
-   * answers, and dropped then — or when the utterance leaves its queue, so a
-   * session killed before it was ever placed does not leave them behind (see
-   * the release effect).
-   */
-  const provisionalRef = useRef<Map<string, { sessionId: string; prepared: PreparedSpeech }>>(
-    new Map(),
-  );
+  /** What has been prepared, per utterance: see `preparations.ts`. */
+  const [preparations] = useState<Preparations>(createPreparations);
   /**
    * Each autoplay cell's utterances that autoplay is done with, so none is
    * played twice. One record per cell in autoplay — keyed by session, created
@@ -738,10 +557,10 @@ export function useSpeechHost({
    * from the `languageFor` port at the moment of preparation — a cell's from
    * its session's voice, a page's (`doc:` key) from its project's voice, which
    * the port resolves for that key. Asked once per utterance in effect:
-   * `preparedFor` keeps what it prepared by id, so a later voice change leaves
+   * `preparations` keeps what it prepared by id, so a later voice change leaves
    * an utterance already prepared alone (a page is re-prepared on its next
    * Play; see `speakDocument`). `undefined` while the port does not know yet;
-   * see `preparedFor`.
+   * see `Preparations.prepare`.
    */
   const languageOf = useCallback(
     (utterance: Utterance): VoiceLanguage | undefined => languageForKey(utterance.sessionId),
@@ -763,44 +582,6 @@ export function useSpeechHost({
     speechModeOfRef.current = speechModeOf;
     heardForRef.current = heardFor;
   }, [heardFor, speechModeOf]);
-
-  /**
-   * The utterance's preparation in `language`, kept by id: the first one made
-   * is the one every later read gets, whatever the voice does after.
-   *
-   * A `language` of `undefined` — the port cannot place the key yet — gets a
-   * PROVISIONAL preparation, in English: the bar and a run need units now, but
-   * it is not kept as the utterance's preparation, so the read after the port
-   * answers prepares it for real. Only that real one is kept for good.
-   */
-  const preparedFor = useCallback(
-    (utterance: Utterance, language: VoiceLanguage | undefined): PreparedSpeech => {
-      const cached = preparedRef.current.get(utterance.id);
-      if (cached) return cached;
-
-      if (language === undefined) {
-        const provisional = provisionalRef.current.get(utterance.id);
-        if (provisional) return provisional.prepared;
-        const made = isDocSpeechKey(utterance.sessionId)
-          ? preparePageText(utterance.text, "en")
-          : prepare(utterance.text, { language: "en" });
-        provisionalRef.current.set(utterance.id, { sessionId: utterance.sessionId, prepared: made });
-        return made;
-      }
-      provisionalRef.current.delete(utterance.id);
-
-      // A page (`doc:` key) is prepared the one way every page is — block-
-      // bounded (`preparePageText`), in its project's voice language — so the
-      // units the bar and play-from-here index are these units. An answer
-      // packs in its session's voice language.
-      const prepared = isDocSpeechKey(utterance.sessionId)
-        ? preparePageText(utterance.text, language)
-        : prepare(utterance.text, { language });
-      preparedRef.current.set(utterance.id, prepared);
-      return prepared;
-    },
-    [],
-  );
 
   /** The utterance's record, created on its first warm or preload. */
   const synthesisFor = useCallback((utterance: Utterance): UtteranceSynthesis => {
@@ -1041,10 +822,6 @@ export function useSpeechHost({
   // the live run is speaking is exempt from that rule: a newer one queueing
   // behind it does not make it any less heard-right-now, and its preloads are
   // the run's lookahead.
-  //
-  // A provisional preparation goes with its utterance's place in the queue
-  // too: nothing reaches it once it is out, and a session killed before the
-  // list ever placed it would otherwise keep it for the page's lifetime.
   useEffect(() => {
     const isQueued = (sessionId: string, id: string): boolean => {
       const queue = queueFor(sessionId);
@@ -1054,9 +831,7 @@ export function useSpeechHost({
         queue.pending.some((utterance) => utterance.id === id)
       );
     };
-    for (const [id, { sessionId }] of [...provisionalRef.current]) {
-      if (!isQueued(sessionId, id)) provisionalRef.current.delete(id);
-    }
+    preparations.dropProvisional(isQueued);
     const newestIds = new Set(
       warmableUtterances.filter((entry) => entry.newest).map((entry) => entry.utterance.id),
     );
@@ -1070,7 +845,15 @@ export function useSpeechHost({
         abortPreloads(id);
       }
     }
-  }, [abortPreloads, abortUtterance, heardFor, queueFor, speechModeOf, warmableUtterances]);
+  }, [
+    abortPreloads,
+    abortUtterance,
+    heardFor,
+    preparations,
+    queueFor,
+    speechModeOf,
+    warmableUtterances,
+  ]);
 
   // A host that unmounts calls off everything it still has out: queued warms
   // and preloads must not go on firing syntheses for a panel nobody is looking
@@ -1135,7 +918,7 @@ export function useSpeechHost({
     for (const { utterance } of warmableUtterances) {
       const language = languageOf(utterance);
       if (language === undefined) continue;
-      warmFirstUnit(utterance, preparedFor(utterance, language).units);
+      warmFirstUnit(utterance, preparations.prepare(utterance, language).units);
     }
     // Only the cell's newest answer is preloaded whole, however old it is; an
     // older one the transport may still reach plays on demand. Newest arrival
@@ -1150,7 +933,7 @@ export function useSpeechHost({
     for (const { utterance } of preloads) {
       const language = languageOf(utterance);
       if (language === undefined) continue;
-      preloadRemainder(utterance, preparedFor(utterance, language).units);
+      preloadRemainder(utterance, preparations.prepare(utterance, language).units);
     }
     // Warming reads nothing from the player any more: the supersession that
     // used to ride along inside this loop is its own effect below, because it
@@ -1162,7 +945,7 @@ export function useSpeechHost({
   }, [
     languageOf,
     portChanges,
-    preparedFor,
+    preparations,
     preloadRemainder,
     reconnects,
     visibleReturns,
@@ -1263,7 +1046,7 @@ export function useSpeechHost({
    */
   const speakUtterance = useCallback(
     (sessionId: string, utterance: Utterance, fromUnit = 0): void => {
-      const prepared = preparedFor(utterance, languageOf(utterance));
+      const prepared = preparations.prepare(utterance, languageOf(utterance));
       if (prepared.units.length === 0) {
         // Defence in depth. `useUtteranceChannel` never announces a response
         // that prepares to nothing, so nothing speakable-looking should reach
@@ -1330,7 +1113,7 @@ export function useSpeechHost({
         .then(() => finish(run))
         .catch(() => finish(run));
     },
-    [finishUtterance, languageOf, markHeard, playUnits, preparedFor],
+    [finishUtterance, languageOf, markHeard, playUnits, preparations],
   );
 
   const speak = useCallback(
@@ -1374,15 +1157,15 @@ export function useSpeechHost({
   /**
    * Drops what the host keeps per page utterance: its warm mark and its
    * preparation. Only ever called with a page id (`pageUtteranceId`),
-   * which no cell utterance shares, so answers keep their caches. A run still
-   * holding the dropped preparation keeps its own reference; a later ask
-   * simply prepares again, which is pure.
+   * which no cell utterance shares, so answers keep their caches.
    */
-  const forgetPageUtterance = useCallback((id: string): void => {
-    warmedRef.current.delete(id);
-    preparedRef.current.delete(id);
-    provisionalRef.current.delete(id);
-  }, []);
+  const forgetPageUtterance = useCallback(
+    (id: string): void => {
+      warmedRef.current.delete(id);
+      preparations.forget(id);
+    },
+    [preparations],
+  );
 
   const speakDocument = useCallback(
     ({ key, text: source, startUnit = 0 }: { key: string; text: string; startUnit?: number }): void => {
@@ -1411,7 +1194,7 @@ export function useSpeechHost({
       // and warm go, and it is prepared afresh in the language the port gives
       // now: a page's language follows its voice from Play to Play.
       const language = languageOf(utterance);
-      const held = preparedRef.current.get(utterance.id);
+      const held = preparations.held(utterance.id);
       if (held && held.language !== language) {
         abortUtterance(utterance.id);
         forgetPageUtterance(utterance.id);
@@ -1422,7 +1205,7 @@ export function useSpeechHost({
       // What `onSpeak` does, on the utterance named here: the channel's
       // `utteranceFor` of this render has not seen the arrival yet.
       unlock();
-      const { units } = preparedFor(utterance, language);
+      const { units } = preparations.prepare(utterance, language);
       if (units.length === 0) {
         // Nothing to say: the key stays `empty`, as the channel left it — and
         // the page's previous text, if it is still playing, stops with it
@@ -1473,7 +1256,7 @@ export function useSpeechHost({
       dropKey,
       forgetPageUtterance,
       languageOf,
-      preparedFor,
+      preparations,
       speakUtterance,
       stopPlayback,
       unlock,
@@ -1755,133 +1538,40 @@ export function useSpeechHost({
     (sessionId: string): readonly SpeechUnit[] => {
       const utterance = utteranceUnderCursor(queueFor(sessionId));
       if (!utterance) return NO_UNITS;
-      return preparedFor(utterance, languageOf(utterance)).units;
+      return preparations.prepare(utterance, languageOf(utterance)).units;
     },
-    [languageOf, preparedFor, queueFor],
+    [languageOf, preparations, queueFor],
   );
 
   /**
-   * The playhead is an EXTERNAL STORE, not a field on the value this hook
-   * returns.
-   *
-   * `player.progress` moves on every `timeupdate` — roughly 4 Hz. Returned as a
-   * field it would change this object's identity at that rate, and since one
-   * host serves the whole panel, every cell in the grid would re-render four
-   * times a second for the one cell that is speaking. So the three moving
-   * readings are mirrored into refs, the callbacks below read those refs rather
-   * than the moving values, and subscribers are told when something moved. A
-   * bar whose own snapshot did not change — every cell but the speaking one —
-   * is not re-rendered at all.
-   *
-   * The refs are half of it. The other half is that nothing else in the
-   * returned object may move at that rate either, which is why the player is
-   * destructured at the top of this hook: a callback that depends on `player`
-   * depends on `progress`, and the whole saving is gone. Both halves are pinned
-   * by `useSpeechHost.preload.test.ts` (identity).
-   *
-   * `progressFor` is `[]`-stable; `unitDurationsFor` depends on `queueFor`,
-   * because measurements belong to an utterance rather than to a cell and the
+   * The readings that move at 4 Hz, kept off the value this hook returns: see
+   * `playhead.ts`. `progressFor` and `unitDurationsFor` depend on `queueFor`,
+   * because a reading belongs to an utterance rather than to a cell and the
    * cursor is what says which utterance the bar is on. `queueFor` moves when a
    * queue does, which is not on the clock.
    */
-  const progressListeners = useRef<Set<() => void>>(new Set());
-  const progressRef = useRef<SpeechProgress | null>(null);
-  const measuredRef = useRef<ReadonlyMap<number, number>>(NO_DURATIONS);
-  const speakingRef = useRef<string | null>(null);
-  /**
-   * The UTTERANCE the mirrored durations were measured for — never merely the
-   * cell. A duration map is keyed by unit INDEX, and an index means nothing
-   * without the utterance it indexes into: unit 0 of the answer that just
-   * finished and unit 0 of the answer that just arrived are both `0`. Keyed by
-   * cell alone, a never-played answer inherited the finished one's timings, and
-   * `SpeechControlBar` reads `durations.has(index)` as "played" — so the first
-   * segment of an answer nobody had heard rendered as already spoken.
-   *
-   * Not `speakingSessionId`, and not `runRef`, both of which go null the moment
-   * a run ends: the measurements outlive the run, and a scrubber that collapsed
-   * back to character estimates the instant the audio stopped would throw away
-   * everything it had just learned.
-   *
-   * Assigned HERE rather than in `speakUtterance`, in the same pass that
-   * mirrors the map, so this ref and {@link measuredRef} always move together
-   * — that much is structural, both being written by the one effect below.
-   *
-   * What makes the PAIR honest is not that, though, and it is worth saying
-   * plainly because the obvious argument is circular: the value copied in is
-   * `playingUtteranceRef`, which `speakUtterance` writes EAGERLY, during the
-   * click. If the player's map outlived that click by even one render, this
-   * effect would stamp the new utterance's id onto the old utterance's
-   * seconds — exactly the bug `9f5b71a` fixed, a never-played answer rendering
-   * as already played.
-   *
-   * It does not, and the reason is in `useSpeechPlayer.play`: a play for a
-   * different utterance (or a different cell) drops `unitDurations`
-   * SYNCHRONOUSLY, inside the same call `speakUtterance` makes immediately
-   * after writing `playingUtteranceRef`. Both land in one React batch, so the
-   * first pass of this effect after a barge-in already sees the cleared map.
-   * There is no render in between to catch, on any of the three routes onto a
-   * new utterance — `onNext`, `onJumpToUnit`, or an arrival superseding a
-   * paused run. `useSpeechHost.preload.test.ts` records every intermediate
-   * pass across a live barge-in and pins that; deferring the player's clear by
-   * a single tick turns it red.
-   *
-   * Not `speakUtterance`'s own eager write, then, but that write plus the
-   * player's synchronous clear — and the gate in `unitDurationsFor`, which
-   * refuses a map whose utterance is not the one under the cursor, is the belt
-   * to those braces.
-   */
-  const measuredUtteranceRef = useRef<string | null>(null);
-
+  const [playhead] = useState<Playhead>(createPlayhead);
   useEffect(() => {
-    progressRef.current = progress;
-    measuredRef.current = unitDurations;
-    speakingRef.current = speakingSessionId;
-    if (speakingSessionId) measuredUtteranceRef.current = playingUtteranceRef.current;
-    for (const listener of progressListeners.current) listener();
-  }, [progress, speakingSessionId, unitDurations]);
+    playhead.mirror({
+      progress,
+      unitDurations,
+      speakingSessionId,
+      utteranceId: playingUtteranceRef.current,
+    });
+  }, [playhead, progress, speakingSessionId, unitDurations]);
 
-  const subscribeProgress = useCallback((listener: () => void): (() => void) => {
-    progressListeners.current.add(listener);
-    return () => {
-      progressListeners.current.delete(listener);
-    };
-  }, []);
+  const subscribeProgress = playhead.subscribe;
 
-  /**
-   * The playhead of the key's speaking run — and only while that run is the
-   * utterance under the cursor. An answer-step moves the cursor without
-   * stopping the voice, so the cell can show B while A is still at unit 2;
-   * A's index means nothing for B's units, and every reader (the unit steps,
-   * the scrubber) draws B. Gated on the same measured utterance as
-   * `unitDurationsFor`.
-   */
   const progressFor = useCallback(
-    (sessionId: string): SpeechProgress | null => {
-      if (speakingRef.current !== sessionId) return null;
-      const under = utteranceUnderCursor(queueFor(sessionId));
-      if (under && under.id !== measuredUtteranceRef.current) return null;
-      return progressRef.current;
-    },
-    [queueFor],
+    (sessionId: string): SpeechProgress | null =>
+      playhead.progressFor(sessionId, utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
+    [playhead, queueFor],
   );
 
-  /**
-   * The measurements the cell's scrubber may draw with — and only the ones that
-   * were taken FROM the utterance it is drawing. The segments come from
-   * `utteranceUnderCursor`, so the durations have to be gated on the same
-   * utterance or the two disagree about what unit `n` is.
-   *
-   * Still a stable snapshot for `useSyncExternalStore`: both arms return a
-   * value that outlives the call — the shared empty map, or the map the player
-   * published — never a fresh one.
-   */
   const unitDurationsFor = useCallback(
-    (sessionId: string): ReadonlyMap<number, number> => {
-      const under = utteranceUnderCursor(queueFor(sessionId));
-      if (!under || under.id !== measuredUtteranceRef.current) return NO_DURATIONS;
-      return measuredRef.current;
-    },
-    [queueFor],
+    (sessionId: string): ReadonlyMap<number, number> =>
+      playhead.durationsFor(utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
+    [playhead, queueFor],
   );
 
   const onJumpToUnit = useCallback(
@@ -1927,7 +1617,7 @@ export function useSpeechHost({
     (key: string, delta: 1 | -1): void => {
       const utterance = utteranceUnderCursor(queueFor(key));
       if (!utterance) return;
-      const count = preparedFor(utterance, languageOf(utterance)).units.length;
+      const count = preparations.prepare(utterance, languageOf(utterance)).units.length;
       const current = progressFor(key)?.unitIndex ?? 0;
       const target = current + delta;
       if (target < 0 || target >= count) return;
@@ -1937,7 +1627,7 @@ export function useSpeechHost({
       }
       onJumpToUnit(key, target);
     },
-    [languageOf, onJumpToUnit, preparedFor, progressFor, queueFor, speakDocument],
+    [languageOf, onJumpToUnit, preparations, progressFor, queueFor, speakDocument],
   );
 
   const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
