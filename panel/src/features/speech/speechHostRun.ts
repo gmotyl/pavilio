@@ -72,7 +72,12 @@ export type RunEvent =
     }
   /** Asked after the autoplay queue had its turn. */
   | { type: "silenceChecked" }
-  | { type: "pausedChanged"; pausedSessionId: string | null };
+  | { type: "pausedChanged"; pausedSessionId: string | null }
+  /**
+   * The cell's transport was stepped by hand, wherever the step lands. Stands in
+   * for the autoplay region's own step events until they exist.
+   */
+  | { type: "cellStepped"; sessionId: string };
 
 export type RunEffect =
   | {
@@ -183,7 +188,9 @@ export const runHandlers: StepHandlers<RunEvent> = {
     const { current } = facts.run;
     if (current?.sessionId !== sessionId) return same(facts);
     // Neither kind is a natural end, however much was spoken first: the cell
-    // stays `ready`, which keeps inviting the retry.
+    // stays `ready`, which keeps inviting the retry. Read off the error's
+    // `kind`, never the player's `unlocked`: that says a gesture reached the
+    // element, not that playback is permitted, and is never cleared.
     return same(stamp(facts, current, kind === "refused" ? "refused" : "failed"));
   },
 
@@ -247,5 +254,10 @@ export const runHandlers: StepHandlers<RunEvent> = {
       facts: next,
       effects: continues ? [{ type: "notifyRun", event: { type: "resume" } }] : [],
     };
+  },
+
+  cellStepped(facts, { sessionId }) {
+    if (facts.view.steppedSessionId === sessionId) return same(facts);
+    return { facts: { ...facts, view: { ...facts.view, steppedSessionId: sessionId } }, effects: [] };
   },
 };
