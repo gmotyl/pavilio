@@ -140,8 +140,10 @@ describe("AgentSettings files", () => {
   });
 
   it("a save closes the editor on any 2xx, even with an unreadable body", async () => {
-    await editAndSave(text(200, "not json"));
+    const fetchMock = await editAndSave(text(200, "not json"));
     expect(await screen.findByText("Saved")).toBeInTheDocument();
+    const writes = fetchMock.mock.calls.filter(([url]) => url === "/api/agent-settings/write");
+    expect(writes.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ path: FILE, content: "after" }]);
     expect(screen.queryByDisplayValue("after")).toBeNull();
     expect(screen.getByText("after")).toBeInTheDocument();
   });

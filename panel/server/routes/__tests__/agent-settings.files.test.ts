@@ -79,6 +79,14 @@ describe("agent-settings files", () => {
     expect(readFileSync(settings, "utf-8")).toBe("before");
   });
 
+  it("write stores exactly the content it was sent", async () => {
+    const content = "# Zażółć\n{}\n";
+    const res = await write({ path: settings, content });
+    expect(res.status).toBe(200);
+    expect(readFileSync(settings, "utf-8")).toBe(content);
+    expect(res.body).toEqual({ path: settings, size: Buffer.byteLength(content), modified: expect.any(Number) });
+  });
+
   it("write accepts empty content", async () => {
     const res = await write({ path: settings, content: "" });
     expect(res.status).toBe(200);
