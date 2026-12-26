@@ -61,6 +61,7 @@ import { alerts } from "../alerts/store";
 import { createAutoplayQueue, type AutoplayQueue } from "./autoplayQueue";
 import { isDocSpeechKey } from "./docKey";
 import { speechFailureAlert } from "./failureAlert";
+import { createPlayhead, type Playhead } from "./playhead";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
 import { pageSpeechText } from "./pageText";
 import { loadPageList, prunePage } from "./pageCache";
@@ -153,9 +154,6 @@ type RunOutcome = "pending" | "superseded" | "stopped" | "refused" | "failed";
 
 /** Shared so a panel with nothing warming does not allocate a Set per render. */
 const NOTHING_PREPARING: ReadonlySet<string> = new Set<string>();
-
-/** Shared, for the same reason: a cell that is not the one running has measured nothing. */
-const NO_DURATIONS: ReadonlyMap<number, number> = new Map<number, number>();
 
 interface Run {
   readonly sessionId: string;
@@ -1546,127 +1544,34 @@ export function useSpeechHost({
   );
 
   /**
-   * The playhead is an EXTERNAL STORE, not a field on the value this hook
-   * returns.
-   *
-   * `player.progress` moves on every `timeupdate` — roughly 4 Hz. Returned as a
-   * field it would change this object's identity at that rate, and since one
-   * host serves the whole panel, every cell in the grid would re-render four
-   * times a second for the one cell that is speaking. So the three moving
-   * readings are mirrored into refs, the callbacks below read those refs rather
-   * than the moving values, and subscribers are told when something moved. A
-   * bar whose own snapshot did not change — every cell but the speaking one —
-   * is not re-rendered at all.
-   *
-   * The refs are half of it. The other half is that nothing else in the
-   * returned object may move at that rate either, which is why the player is
-   * destructured at the top of this hook: a callback that depends on `player`
-   * depends on `progress`, and the whole saving is gone. Both halves are pinned
-   * by `useSpeechHost.preload.test.ts` (identity).
-   *
-   * `progressFor` is `[]`-stable; `unitDurationsFor` depends on `queueFor`,
-   * because measurements belong to an utterance rather than to a cell and the
+   * The readings that move at 4 Hz, kept off the value this hook returns: see
+   * `playhead.ts`. `progressFor` and `unitDurationsFor` depend on `queueFor`,
+   * because a reading belongs to an utterance rather than to a cell and the
    * cursor is what says which utterance the bar is on. `queueFor` moves when a
    * queue does, which is not on the clock.
    */
-  const progressListeners = useRef<Set<() => void>>(new Set());
-  const progressRef = useRef<SpeechProgress | null>(null);
-  const measuredRef = useRef<ReadonlyMap<number, number>>(NO_DURATIONS);
-  const speakingRef = useRef<string | null>(null);
-  /**
-   * The UTTERANCE the mirrored durations were measured for — never merely the
-   * cell. A duration map is keyed by unit INDEX, and an index means nothing
-   * without the utterance it indexes into: unit 0 of the answer that just
-   * finished and unit 0 of the answer that just arrived are both `0`. Keyed by
-   * cell alone, a never-played answer inherited the finished one's timings, and
-   * `SpeechControlBar` reads `durations.has(index)` as "played" — so the first
-   * segment of an answer nobody had heard rendered as already spoken.
-   *
-   * Not `speakingSessionId`, and not `runRef`, both of which go null the moment
-   * a run ends: the measurements outlive the run, and a scrubber that collapsed
-   * back to character estimates the instant the audio stopped would throw away
-   * everything it had just learned.
-   *
-   * Assigned HERE rather than in `speakUtterance`, in the same pass that
-   * mirrors the map, so this ref and {@link measuredRef} always move together
-   * — that much is structural, both being written by the one effect below.
-   *
-   * What makes the PAIR honest is not that, though, and it is worth saying
-   * plainly because the obvious argument is circular: the value copied in is
-   * `playingUtteranceRef`, which `speakUtterance` writes EAGERLY, during the
-   * click. If the player's map outlived that click by even one render, this
-   * effect would stamp the new utterance's id onto the old utterance's
-   * seconds — exactly the bug `9f5b71a` fixed, a never-played answer rendering
-   * as already played.
-   *
-   * It does not, and the reason is in `useSpeechPlayer.play`: a play for a
-   * different utterance (or a different cell) drops `unitDurations`
-   * SYNCHRONOUSLY, inside the same call `speakUtterance` makes immediately
-   * after writing `playingUtteranceRef`. Both land in one React batch, so the
-   * first pass of this effect after a barge-in already sees the cleared map.
-   * There is no render in between to catch, on any of the three routes onto a
-   * new utterance — `onNext`, `onJumpToUnit`, or an arrival superseding a
-   * paused run. `useSpeechHost.preload.test.ts` records every intermediate
-   * pass across a live barge-in and pins that; deferring the player's clear by
-   * a single tick turns it red.
-   *
-   * Not `speakUtterance`'s own eager write, then, but that write plus the
-   * player's synchronous clear — and the gate in `unitDurationsFor`, which
-   * refuses a map whose utterance is not the one under the cursor, is the belt
-   * to those braces.
-   */
-  const measuredUtteranceRef = useRef<string | null>(null);
-
+  const [playhead] = useState<Playhead>(createPlayhead);
   useEffect(() => {
-    progressRef.current = progress;
-    measuredRef.current = unitDurations;
-    speakingRef.current = speakingSessionId;
-    if (speakingSessionId) measuredUtteranceRef.current = playingUtteranceRef.current;
-    for (const listener of progressListeners.current) listener();
-  }, [progress, speakingSessionId, unitDurations]);
+    playhead.mirror({
+      progress,
+      unitDurations,
+      speakingSessionId,
+      utteranceId: playingUtteranceRef.current,
+    });
+  }, [playhead, progress, speakingSessionId, unitDurations]);
 
-  const subscribeProgress = useCallback((listener: () => void): (() => void) => {
-    progressListeners.current.add(listener);
-    return () => {
-      progressListeners.current.delete(listener);
-    };
-  }, []);
+  const subscribeProgress = playhead.subscribe;
 
-  /**
-   * The playhead of the key's speaking run — and only while that run is the
-   * utterance under the cursor. An answer-step moves the cursor without
-   * stopping the voice, so the cell can show B while A is still at unit 2;
-   * A's index means nothing for B's units, and every reader (the unit steps,
-   * the scrubber) draws B. Gated on the same measured utterance as
-   * `unitDurationsFor`.
-   */
   const progressFor = useCallback(
-    (sessionId: string): SpeechProgress | null => {
-      if (speakingRef.current !== sessionId) return null;
-      const under = utteranceUnderCursor(queueFor(sessionId));
-      if (under && under.id !== measuredUtteranceRef.current) return null;
-      return progressRef.current;
-    },
-    [queueFor],
+    (sessionId: string): SpeechProgress | null =>
+      playhead.progressFor(sessionId, utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
+    [playhead, queueFor],
   );
 
-  /**
-   * The measurements the cell's scrubber may draw with — and only the ones that
-   * were taken FROM the utterance it is drawing. The segments come from
-   * `utteranceUnderCursor`, so the durations have to be gated on the same
-   * utterance or the two disagree about what unit `n` is.
-   *
-   * Still a stable snapshot for `useSyncExternalStore`: both arms return a
-   * value that outlives the call — the shared empty map, or the map the player
-   * published — never a fresh one.
-   */
   const unitDurationsFor = useCallback(
-    (sessionId: string): ReadonlyMap<number, number> => {
-      const under = utteranceUnderCursor(queueFor(sessionId));
-      if (!under || under.id !== measuredUtteranceRef.current) return NO_DURATIONS;
-      return measuredRef.current;
-    },
-    [queueFor],
+    (sessionId: string): ReadonlyMap<number, number> =>
+      playhead.durationsFor(utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
+    [playhead, queueFor],
   );
 
   const onJumpToUnit = useCallback(
