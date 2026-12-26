@@ -10,27 +10,32 @@
  * one — is not re-rendered at all.
  *
  * The other half is that nothing else in the host's value may move at that rate
- * either, which is why the host never depends on the player object. Both halves
- * are pinned by `useSpeechHost.preload.test.ts` (identity).
+ * either. `useSpeechPlayer` memoizes its value on `progress` and
+ * `unitDurations`, so the player OBJECT changes identity on every `timeupdate`,
+ * while each of its methods is stable. So the host depends on the methods it
+ * uses, never on the player: one callback naming the player would hand the
+ * 4 Hz back to every bar in the grid. Both halves are pinned by
+ * `useSpeechHost.preload.test.ts` (identity).
  */
 import type { SpeechProgress } from "./useSpeechPlayer";
 
 /** Shared: a cell whose utterance was not measured has no durations. */
 const NO_DURATIONS: ReadonlyMap<number, number> = new Map<number, number>();
 
-/**
- * What the host mirrors in. All of it comes from one render except
- * `utteranceId`, which is read from a ref when the mirroring effect runs.
- */
+/** What the host mirrors in, all of it from one render. */
 export interface PlayheadReading {
   readonly progress: SpeechProgress | null;
   readonly unitDurations: ReadonlyMap<number, number>;
   readonly speakingSessionId: string | null;
-  /** The utterance the player was last handed, whether or not its run still goes. */
-  readonly utteranceId: string | null;
 }
 
 export interface Playhead {
+  /**
+   * The player is about to be given this utterance. Told during the click,
+   * before the player starts: the next reading of a speaking cell is this
+   * utterance's. Tells no listener, because nothing has moved yet.
+   */
+  handOver(utteranceId: string): void;
   /** Takes the latest reading, then tells every listener. */
   mirror(reading: PlayheadReading): void;
   /** Returns the unsubscribe. */
@@ -59,6 +64,12 @@ export function createPlayhead(): Playhead {
   let durations = NO_DURATIONS;
   let speakingSessionId: string | null = null;
   /**
+   * The utterance the player was last handed, whether or not its run still
+   * goes. Not the store's current run, which is gone the moment it ends: the
+   * measurements outlive the run.
+   */
+  let handedId: string | null = null;
+  /**
    * The UTTERANCE the durations were measured for — never merely the cell. A
    * duration map is keyed by unit INDEX, and unit 0 of the answer that just
    * finished and unit 0 of the one that just arrived are both `0`. Keyed by
@@ -69,7 +80,7 @@ export function createPlayhead(): Playhead {
    * fell back to character estimates the instant the audio stopped would throw
    * away everything it had just learned.
    *
-   * The id handed in is written eagerly, during the click. What keeps it honest
+   * The id handed over is written eagerly, during the click. What keeps it honest
    * beside the map is the player: a play for a different utterance or cell
    * drops `unitDurations` SYNCHRONOUSLY, in the same call and so the same React
    * batch, and no reading ever pairs the new id with the old seconds.
@@ -78,11 +89,15 @@ export function createPlayhead(): Playhead {
   let measuredId: string | null = null;
 
   return {
+    handOver(utteranceId) {
+      handedId = utteranceId;
+    },
+
     mirror(reading) {
       progress = reading.progress;
       durations = reading.unitDurations;
       speakingSessionId = reading.speakingSessionId;
-      if (speakingSessionId) measuredId = reading.utteranceId;
+      if (speakingSessionId) measuredId = handedId;
       for (const listener of listeners) listener();
     },
 

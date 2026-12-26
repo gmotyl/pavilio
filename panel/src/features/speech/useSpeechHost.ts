@@ -30,7 +30,6 @@
  */
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
-import { isDocSpeechKey } from "./docKey";
 import { speechFailureAlert } from "./failureAlert";
 import { createPlayhead, type Playhead } from "./playhead";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
@@ -38,15 +37,15 @@ import { pageSpeechText } from "./pageText";
 import { loadPageList, prunePage } from "./pageCache";
 import type { AutoplayCell } from "./speechHostAutoplay";
 import type { HostView } from "./speechHostMachine";
-import type { CellWork } from "./speechHostSynthesis";
 import { createSpeechHostStore, type HostEffect, type SpeechHostStore } from "./speechHostStore";
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
 import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
+import { useSynthesisAhead } from "./useSynthesisAhead";
+import { useTransportControls } from "./useTransportControls";
 import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
 import { utteranceUnderCursor } from "./utteranceQueue";
-import { notePlayPress } from "./playPresses";
 
 export type {
   AnswerWaitingPort,
@@ -162,12 +161,8 @@ export function useSpeechHost({
   /** What React shows of the store's facts; set only when it changed. */
   const [{ lastSpokenSessionId, preparingSessionIds, steppedSessionId, runEnds }, setView] =
     useState<HostView>(() => store.facts().view);
-  /**
-   * The utterance the player was last handed. Not the store's current run, which
-   * is gone the moment it ends: the measurements outlive the run, and this is
-   * what says whose they are.
-   */
-  const playingUtteranceRef = useRef<string | null>(null);
+  /** The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`. */
+  const [playhead] = useState<Playhead>(createPlayhead);
   /**
    * Times the tab came back into view since mount: a warming opportunity. A
    * socket that stayed OPEN while the tab was hidden publishes no reconnect
@@ -219,11 +214,9 @@ export function useSpeechHost({
    * cell starts or stops speaking is the point of those fields.
    */
   const {
-    pause: pausePlayback,
     pausedSessionId,
     play: playUnits,
     progress,
-    resume: resumePlayback,
     // Handed out under the transport's own name and otherwise untouched: it
     // takes seconds and nothing else, because a seek has exactly one possible
     // subject — the run in the element — and no session to guard against.
@@ -260,18 +253,15 @@ export function useSpeechHost({
   const {
     arriveLocal,
     autoplaySessionIds,
-    cycleSpeechMode: cycleChannelSpeechMode,
     dispatchQueue,
     drop: dropKey,
     finishUtterance,
     heardFor,
     markHeard,
     queueFor,
-    reconnects,
     speechModeOf,
     stateFor,
     utteranceFor,
-    warmableUtterances,
   } = channel;
 
   /** Runs one effect of the machine; a playback that settles comes back as an event. */
@@ -282,7 +272,7 @@ export function useSpeechHost({
         return;
       case "startPlayback": {
         const { runId, sessionId, utteranceId, fromUnit } = effect;
-        playingUtteranceRef.current = utteranceId;
+        playhead.handOver(utteranceId);
         // However it ended: the machine knows, the promise does not say.
         const settled = (): void => store.dispatch({ type: "runSettled", runId });
         void playUnits(sessionId, preparations.unitsOf(utteranceId), fromUnit)
@@ -340,95 +330,15 @@ export function useSpeechHost({
   /** Each spoken page's key → the id of the utterance it landed. */
   const pageUtterancesRef = useRef<Map<string, string>>(new Map());
 
-  /**
-   * Which answers are heard, read through a mirror by the warming effect rather
-   * than as its dependency: `heardFor` moves on every `markHeard`, and warming
-   * must not re-run for that. What changes after a request is the release
-   * effect's business.
-   */
-  const heardForRef = useRef(heardFor);
-  useEffect(() => {
-    heardForRef.current = heardFor;
-  }, [heardFor]);
-
-  // The release effect: tells the machine what each cell with work out still
-  // holds, and it calls off what is no longer wanted. `heardFor` and `queueFor`
-  // move with every channel update, `speechModeOf` with every mode change and
-  // `warmableUtterances` with every arrival, which is exactly when an answer can
-  // have been heard, evicted, disarmed or superseded.
-  useEffect(() => {
-    const queuedIn = (sessionId: string): string[] => {
-      const { current, previous, pending } = queueFor(sessionId);
-      return [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
-    };
-    preparations.dropProvisional((sessionId, id) => queuedIn(sessionId).includes(id));
-    // Every session with work out, pages included: one left out reads as empty.
-    const cells = new Map<string, CellWork>();
-    for (const { sessionId } of store.facts().synthesis.work.values()) {
-      cells.set(sessionId, {
-        queuedIds: queuedIn(sessionId),
-        heardIds: heardFor(sessionId),
-        mode: speechModeOf(sessionId),
-        newestIds: warmableUtterances
-          .filter(({ newest, utterance }) => newest && utterance.sessionId === sessionId)
-          .map(({ utterance }) => utterance.id),
-      });
-    }
-    store.dispatch({ type: "workReleased", cells });
-  }, [heardFor, preparations, queueFor, speechModeOf, store, warmableUtterances]);
-
-  // A host that unmounts calls off everything it still has out: queued warms
-  // and preloads must not go on firing syntheses for a panel nobody is looking
-  // at. React's development double mount runs this cleanup and then mounts the
-  // SAME instance, store included, again: it warms afresh.
-  useEffect(() => () => store.dispatch({ type: "unmounted" }), [store]);
-
-  // The warming effect: every answer the transport can reach is offered to the
-  // machine, which warms and preloads what it has not asked for yet.
-  //
-  // EVERY session is offered, not only the autoplay ones (Greg: "arm all, I
-  // will use TTS most of the time"). Without a warm the first click pays for
-  // loading the synthesis engine, a DRM token and a fresh WebSocket handshake —
-  // seconds of nothing, which reads as a dead button. The cost is one small
-  // synthesis per arriving response, and unit 0 is deliberately its heading or
-  // first sentence.
-  //
-  // Each run is also the "next opportunity" for a preload a failed unit
-  // stopped: an arrival, a mode change, a catch-up that surfaced something, a
-  // realtime reconnect even when it surfaced nothing new (`reconnects`), the
-  // tab coming back into view (`visibleReturns` — a socket that stayed OPEN
-  // publishes no reconnect frame), or a new `languageFor` port (`portChanges` —
-  // it may now place a session it could not, whose answer was left out). Those
-  // three are read by nothing in the body: they are listed only so each
-  // opportunity re-runs it, and a run that finds nothing new requests nothing.
-  useEffect(() => {
-    const entries = warmableUtterances.flatMap(({ utterance, mode, newest }) => {
-      // Left out while the port does not know the language: see `warmingPass`.
-      const language = languageOf(utterance);
-      if (language === undefined) return [];
-      const { id: utteranceId, sessionId, at } = utterance;
-      const heard = heardForRef.current(sessionId).has(utteranceId);
-      const unitCount = preparations.prepare(utterance, language).units.length;
-      return [{ utteranceId, sessionId, at, mode, newest, heard, unitCount }];
-    });
-    store.dispatch({ type: "warmingPass", entries });
-  }, [
+  useSynthesisAhead({
+    channel,
     languageOf,
+    lookedAtSessionId,
     portChanges,
     preparations,
-    reconnects,
     store,
     visibleReturns,
-    warmableUtterances,
-  ]);
-
-  // The looked-at cell goes first (design D6): on a change of look, and when the
-  // warmable answers changed — an arrival in the looked-at cell is preloaded by
-  // the pass above and promoted here, so it is not left behind other cells'
-  // queued preloads. After the warming effect, so its requests exist.
-  useEffect(() => {
-    store.dispatch({ type: "cellLookedAt", sessionId: lookedAtSessionId });
-  }, [lookedAtSessionId, store, warmableUtterances]);
+  });
 
   // Asked when the pause is taken and again on every move of the paused cell's
   // queue, the machine's own `moveQueue` included.
@@ -471,29 +381,6 @@ export function useSpeechHost({
       speakUtterance(sessionId, utterance);
     },
     [speakUtterance, utteranceFor],
-  );
-
-  const onSpeak = useCallback(
-    (sessionId: string): void => {
-      notePlayPress(sessionId);
-      // The click is the gesture the element needs; every later programmatic
-      // play rides on it.
-      unlock();
-
-      // A run always plays the whole answer, so there is never a part-way
-      // point to continue from: a click on a cell that has been heard replays
-      // it from unit 0. Holding a run part-way is the player's `paused`, and
-      // that click reaches `onResume`, never this.
-      speak(sessionId);
-    },
-    [speak, unlock],
-  );
-
-  const onStop = useCallback(
-    (sessionId: string): void => {
-      store.dispatch({ type: "stopRequested", sessionId, onlyOwnRun: false });
-    },
-    [store],
   );
 
   /**
@@ -618,95 +505,6 @@ export function useSpeechHost({
     [dropKey, preparations, store],
   );
 
-  const onPause = useCallback(
-    (sessionId: string): void => {
-      // Nothing is stamped on the run: a pause does not END it. The run stays
-      // `pending`, so the cell can still reach `heard` by playing out, and the
-      // player keeps naming it as the speaking one — which is why `paused`
-      // outranks `speaking` in the channel.
-      //
-      // Guarded on the session the player is actually running: the control
-      // only offers a pause on that one cell, and a stray call from anywhere
-      // else must not silence a run the user did not touch.
-      if (speakingSessionId !== sessionId) return;
-      pausePlayback();
-    },
-    [pausePlayback, speakingSessionId],
-  );
-
-  const onResume = useCallback(
-    (sessionId: string): void => {
-      if (pausedSessionId !== sessionId) return;
-      notePlayPress(sessionId);
-      // Deliberately NOT `player.unlock()`: the element is holding the paused
-      // unit, so unlocking would play it here rather than through `resume()` —
-      // and the gesture was already spent on the click that started the run.
-      resumePlayback();
-    },
-    [pausedSessionId, resumePlayback],
-  );
-
-  // The two transport steps. Three surfaces raise them: the row's control, the
-  // `Ctrl+Shift+Arrow` chord (`useSpeechKeys`) and the OS media keys
-  // (`useMediaSessionTransport`). So the wave step is asked for here, where all
-  // three meet, or they would be different transports. The port decides it in the
-  // one question, whether or not there is anywhere to go, and marks the press;
-  // the machine takes the port's answer and the target, read off the queue
-  // before the step moves it.
-  const onPrevious = useCallback(
-    (sessionId: string): void => {
-      const queue = queueFor(sessionId);
-      const target = utteranceUnderCursor({ ...queue, cursor: queue.cursor + 1 });
-      const step = answerWaitingRef.current.transportBack(sessionId, {
-        hasAnswerUnderCursor: utteranceUnderCursor(queue) !== null,
-        hasOlderAnswer: target !== null,
-      });
-      store.dispatch({ type: "steppedBack", sessionId, step, targetId: target?.id ?? null });
-    },
-    [queueFor, store],
-  );
-
-  const onNext = useCallback(
-    (sessionId: string): void => {
-      const queue = queueFor(sessionId);
-      // Out of history, one step towards the newest answer; from the newest,
-      // into what is waiting behind it.
-      const target =
-        queue.cursor > 0
-          ? utteranceUnderCursor({ ...queue, cursor: queue.cursor - 1 })
-          : (queue.pending[0] ?? null);
-      // Onto the wave only with nothing ahead: it sits above the backlog.
-      const step = answerWaitingRef.current.transportForward(sessionId, {
-        atNewest: queue.cursor === 0,
-        pendingEmpty: queue.pending.length === 0,
-      });
-      store.dispatch({ type: "steppedForward", sessionId, step, targetId: target?.id ?? null });
-    },
-    [queueFor, store],
-  );
-
-  /**
-   * The cursor, home — and **deliberately nothing else**.
-   *
-   * There is no `speakUtterance` here, and no `unlock` either. The pane raises
-   * this when an answer landing released the hold it had on the text: the
-   * listener had stepped back to re-read something and is, in all likelihood,
-   * still listening to it. Moving the body to the answer that just landed is
-   * what the arrival is owed; starting that answer's audio would cut off the
-   * sentence they are hearing, and it is not what the release means.
-   *
-   * So the voice keeps reading whatever it was reading. The reducer's own
-   * no-op discipline makes the common case — every arrival for a cell nobody
-   * stepped back in — free: the cursor is already 0, the same queue object
-   * comes back, and no cell re-renders.
-   */
-  const onNewestAnswer = useCallback(
-    (sessionId: string): void => {
-      dispatchQueue(sessionId, { type: "newest" });
-    },
-    [dispatchQueue],
-  );
-
   /**
    * The scrubber's segments: the units of the utterance the cell's cursor is
    * on. Preparation is memoized per utterance id and costs no synthesis, so
@@ -723,25 +521,15 @@ export function useSpeechHost({
     [languageOf, preparations, queueFor],
   );
 
-  /**
-   * The readings that move at 4 Hz, kept off the value this hook returns: see
-   * `playhead.ts`. `progressFor` and `unitDurationsFor` depend on `queueFor`,
-   * because a reading belongs to an utterance rather than to a cell and the
-   * cursor is what says which utterance the bar is on. `queueFor` moves when a
-   * queue does, which is not on the clock.
-   */
-  const [playhead] = useState<Playhead>(createPlayhead);
   useEffect(() => {
-    playhead.mirror({
-      progress,
-      unitDurations,
-      speakingSessionId,
-      utteranceId: playingUtteranceRef.current,
-    });
+    playhead.mirror({ progress, unitDurations, speakingSessionId });
   }, [playhead, progress, speakingSessionId, unitDurations]);
 
   const subscribeProgress = playhead.subscribe;
 
+  // Both depend on `queueFor`: a reading belongs to an utterance, not to a cell,
+  // and the cursor says which one the bar is on. It moves with a queue, not on
+  // the clock.
   const progressFor = useCallback(
     (sessionId: string): SpeechProgress | null =>
       playhead.progressFor(sessionId, utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
@@ -754,74 +542,18 @@ export function useSpeechHost({
     [playhead, queueFor],
   );
 
-  const onJumpToUnit = useCallback(
-    (sessionId: string, unitIndex: number): void => {
-      const utterance = utteranceUnderCursor(queueFor(sessionId));
-      if (!utterance) return;
-
-      notePlayPress(sessionId);
-      unlock();
-      // NOT `player.jumpToUnit`, for two independent reasons, either of which
-      // on its own would be enough:
-      //
-      // 1. It is a no-op for a cell that has never spoken in this tab — the
-      //    player learns a session's units from `play` and from nothing else,
-      //    while the scrubber's segments exist from the moment the utterance
-      //    ARRIVES. A segment that silently does nothing is the worst outcome
-      //    the bar can produce, and that is precisely what it would be on the
-      //    very first click of every cell.
-      // 2. It reaches `play` behind the machine's back, so the run it
-      //    supersedes would settle still `pending` — the one outcome
-      //    that means "played to its end" — and the cell would be marked
-      //    HEARD by a click that restarted it.
-      //
-      // Going through `speakUtterance` fixes both at once: it knows the
-      // utterance, it prepares its units, and the machine supersedes the
-      // outgoing run before starting the new one.
-      speakUtterance(sessionId, utterance, unitIndex);
-    },
-    [queueFor, speakUtterance, unlock],
-  );
-
-  /**
-   * Step the key's utterance one unit forward or back, from the unit under the
-   * playhead (unit 0 for a key that is not running). Out of range does nothing
-   * — the index is clamped and nothing new starts.
-   *
-   * A cell goes through `onJumpToUnit`, so `unlock()` and the superseded stamp
-   * come with it. A page restarts through `speakDocument` with its own stored
-   * text (the utterance's text is the page source already stripped, and the
-   * same text keeps the same id, so the page is not re-landed).
-   */
-  const stepUnit = useCallback(
-    (key: string, delta: 1 | -1): void => {
-      const utterance = utteranceUnderCursor(queueFor(key));
-      if (!utterance) return;
-      const count = preparations.prepare(utterance, languageOf(utterance)).units.length;
-      const current = progressFor(key)?.unitIndex ?? 0;
-      const target = current + delta;
-      if (target < 0 || target >= count) return;
-      if (isDocSpeechKey(key)) {
-        speakDocument({ key, text: utterance.text, startUnit: target });
-        return;
-      }
-      onJumpToUnit(key, target);
-    },
-    [languageOf, onJumpToUnit, preparations, progressFor, queueFor, speakDocument],
-  );
-
-  const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
-  const onPrevUnit = useCallback((key: string): void => stepUnit(key, -1), [stepUnit]);
-
-  const cycleSpeechMode = useCallback(
-    (sessionId: string): void => {
-      // Cycling is a click too, and it is the gesture the autoplay that follows
-      // will need — so it is spent on the element here rather than lost.
-      unlock();
-      cycleChannelSpeechMode(sessionId);
-    },
-    [cycleChannelSpeechMode, unlock],
-  );
+  const controls = useTransportControls({
+    answerWaitingRef,
+    channel,
+    languageOf,
+    player,
+    preparations,
+    progressFor,
+    speak,
+    speakDocument,
+    speakUtterance,
+    store,
+  });
 
   /** The cells in autoplay as this render has them; see `AutoplayCell`. */
   const autoplayCells = autoplaySessionIds.map((sessionId): AutoplayCell => {
@@ -894,21 +626,21 @@ export function useSpeechHost({
       heardFor,
       speechModeOf,
       autoplaySessionIds,
-      onSpeak,
-      onPause,
-      onResume,
-      onStop,
-      onPrevious,
-      onNext,
-      onNewestAnswer,
-      cycleSpeechMode,
+      onSpeak: controls.onSpeak,
+      onPause: controls.onPause,
+      onResume: controls.onResume,
+      onStop: controls.onStop,
+      onPrevious: controls.onPrevious,
+      onNext: controls.onNext,
+      onNewestAnswer: controls.onNewestAnswer,
+      cycleSpeechMode: controls.cycleSpeechMode,
       unitsFor,
       subscribeProgress,
       progressFor,
       unitDurationsFor,
-      onJumpToUnit,
-      onNextUnit,
-      onPrevUnit,
+      onJumpToUnit: controls.onJumpToUnit,
+      onNextUnit: controls.onNextUnit,
+      onPrevUnit: controls.onPrevUnit,
       preparingSessionIds,
       // The three the OS transport reads. They are run-level state, so they
       // move this object's identity when a run starts, is held or ends — which
@@ -932,22 +664,22 @@ export function useSpeechHost({
     }),
     [
       autoplaySessionIds,
-      cycleSpeechMode,
+      controls.cycleSpeechMode,
       heardFor,
       isSessionOpen,
       lastSpokenSessionId,
       oldestUnheardArrival,
-      onJumpToUnit,
-      onNewestAnswer,
-      onNext,
-      onNextUnit,
-      onPause,
-      onPrevUnit,
-      onPrevious,
-      onResume,
+      controls.onJumpToUnit,
+      controls.onNewestAnswer,
+      controls.onNext,
+      controls.onNextUnit,
+      controls.onPause,
+      controls.onPrevUnit,
+      controls.onPrevious,
+      controls.onResume,
       onSeekBackward,
-      onSpeak,
-      onStop,
+      controls.onSpeak,
+      controls.onStop,
       pausedSessionId,
       preparingSessionIds,
       progressFor,
