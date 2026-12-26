@@ -199,7 +199,7 @@ export interface SpeechPlayer {
    * inside the first unit it rewinds to zero and no further.
    */
   seekBackward(seconds: number): void;
-  play(sessionId: string, units: SpeechUnit[], fromUnit?: number): Promise<void>;
+  play(sessionId: string, units: readonly SpeechUnit[], fromUnit?: number): Promise<void>;
   /**
    * Holds the current run: the element pauses where it is and the ladder stops
    * advancing, but nothing is torn down and no URL is revoked. Legal while the
@@ -512,7 +512,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
    * — the transport surfaces that call them know a cell and an index, not an
    * utterance. Bounded by the cells that have spoken in this tab.
    */
-  const unitsRef = useRef(new Map<string, SpeechUnit[]>());
+  const unitsRef = useRef(new Map<string, readonly SpeechUnit[]>());
   /** Which session the durations map was measured for. */
   const measuredRef = useRef<string | null>(null);
   const elementRef = useRef<HTMLAudioElement | null>(null);
@@ -693,7 +693,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
      */
     async (
       sessionId: string,
-      units: SpeechUnit[],
+      units: readonly SpeechUnit[],
       fromUnit = 0,
       startAt = 0,
     ): Promise<void> => {
