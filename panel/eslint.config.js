@@ -1,8 +1,8 @@
 import tseslint from "typescript-eslint";
 
 /**
- * ESLint carries `no-restricted-syntax` only, no recommended presets, for two gates on client
- * production code:
+ * ESLint carries no recommended presets, only the gates below on client production code, all but
+ * the last through `no-restricted-syntax`:
  * - raw fetch: a migrated route family goes through its typed client in `src/lib/api/`, so no
  *   string or template literal elsewhere may start with the family's address, whether it is
  *   fetched there, kept in a constant or passed on. Migrating another family adds it to FAMILIES.
@@ -12,7 +12,10 @@ import tseslint from "typescript-eslint";
  * - machine purity: the answer-pane machine takes only `import type` imports, the speech-host
  *   machine value imports from its own files alone, and neither touches a timer, clock, randomness,
  *   DOM or ambient browser-state global (`no-restricted-globals` as well, for the globals).
- * A later block setting the rule replaces its whole selector list, so each scope lists all of its own.
+ * - host size: `useSpeechHost.ts` holds wiring alone, so `max-lines` caps it at 500, comments and
+ *   blank lines counted. Over the cap, a rule belongs in the machine; do not raise the number.
+ * A later block setting `no-restricted-syntax` replaces its whole selector list, so each scope lists
+ * all of its own.
  */
 const FAMILIES = [
   { family: "git", client: "gitApi" },
@@ -187,5 +190,10 @@ export default [
       ...restrict(rawFetch, cssImport, staticStyle, speechMachineImports, machineRandom),
       "no-restricted-globals": ["error", ...machineGlobals],
     },
+  },
+  {
+    // Sets this one rule and no other, so the file keeps the general block's restrictions.
+    files: ["src/features/speech/useSpeechHost.ts"],
+    rules: { "max-lines": ["error", { max: 500, skipBlankLines: false, skipComments: false }] },
   },
 ];

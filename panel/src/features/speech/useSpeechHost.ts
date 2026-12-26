@@ -3,43 +3,31 @@
  *
  * Hosted **once per panel**, never per surface and never per cell: the player
  * owns a single `<audio>` element, so a second host would be a second element
- * and "only one thing speaks" would stop being structural. Two surfaces can be
- * on screen at once (ProjectView's and the terminal drawer's), so this hook has
- * exactly one call site — `SpeechHostProvider` — and surfaces read its value
- * from context. The channel is hoisted with it so every cell in the panel reads
- * the same speech modes and the same state.
+ * and "only one thing speaks" would stop being structural. Its one call site is
+ * `SpeechHostProvider`; surfaces read the value from context, so every cell
+ * reads the same speech modes and the same state.
  *
- * The coupling stays one-way. `useUtteranceChannel` still imports nothing from
- * the player; this module passes the player's `speakingSessionId` *into* the
- * channel on every render, and calls `markHeard` itself. That is the whole
- * reason this file exists.
+ * The coupling stays one-way: `useUtteranceChannel` imports nothing from the
+ * player or the synthesis, and neither reaches across to the other. This hook
+ * hands the channel what it has to know on every render.
  *
- * It is also where **warming** is asked for, for the same reason: warming needs
- * the channel's arrivals and the player's voice and cache, and neither of those
- * two may reach across to the other. The channel stays pure text work; this
- * module reads `warmableUtterances` and hands the channel back the cells still
- * waiting for their audio — {@link SpeechHost.preparingSessionIds}, the red the
- * control shows before anyone has clicked anything.
- *
- * What a run is, how it ends and which ending counts as heard are decided by
- * the speech-host machine (`speechHostRun.ts`), and so is what is synthesized
- * ahead of a click, in which order, and when it is called off
- * (`speechHostSynthesis.ts`), and which answers speak by themselves
- * (`speechHostAutoplay.ts`): this hook builds their events and runs the effects
- * the store (`speechHostStore.ts`) does not run itself.
+ * Wiring only, and capped at 500 lines by lint. The rules live in the
+ * speech-host machine: runs and what counts as heard (`speechHostRun.ts`), the
+ * audio prepared ahead of a click (`speechHostSynthesis.ts`), the answers that
+ * speak by themselves (`speechHostAutoplay.ts`). The hook builds their events
+ * and runs the effects the store (`speechHostStore.ts`) does not run itself.
  */
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
 import { speechFailureAlert } from "./failureAlert";
 import { createPlayhead, type Playhead } from "./playhead";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
-import { pageSpeechText } from "./pageText";
-import { loadPageList, prunePage } from "./pageCache";
 import type { AutoplayCell } from "./speechHostAutoplay";
 import type { HostView } from "./speechHostMachine";
 import { createSpeechHostStore, type HostEffect, type SpeechHostStore } from "./speechHostStore";
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
+import { usePageSpeech } from "./usePageSpeech";
 import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
 import { useSynthesisAhead } from "./useSynthesisAhead";
 import { useTransportControls } from "./useTransportControls";
@@ -55,23 +43,6 @@ export type {
   SpeechRunEvent,
 } from "./speechHostTypes";
 
-/**
- * A page utterance's id: the FNV-1a hash of its key and its text, so pressing
- * Play on an unchanged page lands the same utterance — and finds its
- * preparation and its synthesis — while an edited page lands a new one, and
- * two pages that happen to hold the same text never share an id (nor the
- * abort, warm and heard state keyed on it).
- */
-function pageUtteranceId(key: string, text: string): string {
-  const input = `${key}\u0000${text}`;
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `doc-${(hash >>> 0).toString(16).padStart(8, "0")}`;
-}
-
 /** Every session counts as open when the panel says nothing about it. */
 const ALWAYS_OPEN = (): boolean => true;
 
@@ -85,61 +56,42 @@ export function useSpeechHost({
   answerWaiting,
   lookedAtSessionId = null,
 }: SpeechHostOptions): SpeechHost {
-  /**
-   * `onRunChange`, mirrored: it is called while an effect of the machine runs,
-   * and a play's identity, which the whole grid depends on, must not follow it.
-   */
+  // The caller's callbacks, mirrored: each is read when it is needed, by the
+  // store or by an effect of the machine, and no play, warm or transport press,
+  // whose identities the whole grid depends on, may change with the caller's.
   const onRunChangeRef = useRef(onRunChange);
   useEffect(() => {
     onRunChangeRef.current = onRunChange;
   }, [onRunChange]);
-  /**
-   * `voiceFor`, mirrored for the same reason: the store reads it at each warm
-   * and preload, and outlives the render that handed the callback in.
-   */
   const voiceForRef = useRef(voiceFor);
   useEffect(() => {
     voiceForRef.current = voiceFor;
   }, [voiceFor]);
-  /**
-   * `languageFor`, mirrored the same way: every preparation reads it, and the
-   * warming effect and the transport must not follow the caller's callback.
-   */
   const languageForRef = useRef(languageFor);
   /**
-   * Bumped each time the caller hands in a new port after the first: a new
-   * port may answer for a key it could not place before, so the warming
-   * effect, which skips what the port cannot answer yet, takes it as an
-   * opportunity, like a reconnect.
+   * Times the caller handed in a new port after the first. It may answer for a
+   * key it could not place before, whose answer the warming effect left out.
    */
   const [portChanges, setPortChanges] = useState(0);
-  const firstPortRef = useRef(true);
   useEffect(() => {
+    // The mirror starts out as the first port, so that one is not counted.
+    if (languageForRef.current === languageFor) return;
     languageForRef.current = languageFor;
-    if (firstPortRef.current) {
-      firstPortRef.current = false;
-      return;
-    }
     setPortChanges((count) => count + 1);
   }, [languageFor]);
-  /** The port as the channel takes it: stable, reading the mirror when asked. */
+  /** The port, stable: it reads the mirror when asked. */
   const languageForKey = useCallback(
     (sessionId: string): VoiceLanguage | undefined => languageForRef.current(sessionId),
     [],
   );
   /**
-   * The port as the channel takes it. The channel only asks whether a text
-   * prepares to anything — a count, never kept — so a language not known yet
-   * reads as English, the provisional preparation's.
+   * The channel only asks whether a text prepares to anything, a count it never
+   * keeps, so a language not known yet reads as English, the provisional one.
    */
   const languageForChannel = useCallback(
     (sessionId: string): VoiceLanguage => languageForKey(sessionId) ?? "en",
     [languageForKey],
   );
-  /**
-   * `answerWaiting`, mirrored for the same reason: `onPrevious` and `onNext`
-   * are transport identities the grid and the media keys hold on to.
-   */
   const answerWaitingRef = useRef(answerWaiting);
   useEffect(() => {
     answerWaitingRef.current = answerWaiting;
@@ -147,10 +99,9 @@ export function useSpeechHost({
   /** What has been prepared, per utterance: see `preparations.ts`. */
   const [preparations] = useState<Preparations>(createPreparations);
   /**
-   * The runs, the syntheses and their rules, outside React; see
-   * `speechHostStore.ts`. State rather than a ref, so a development double
-   * mount keeps the one store. It reads the voice through the mirror and the
-   * units from the preparations, so it never holds on to one render's values.
+   * The machine's facts, outside React. State rather than a ref, so a
+   * development double mount keeps the one store. It reads the voice and the
+   * units when it asks for audio, never one render's values.
    */
   const [store] = useState<SpeechHostStore>(() =>
     createSpeechHostStore({
@@ -164,9 +115,8 @@ export function useSpeechHost({
   /** The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`. */
   const [playhead] = useState<Playhead>(createPlayhead);
   /**
-   * Times the tab came back into view since mount: a warming opportunity. A
-   * socket that stayed OPEN while the tab was hidden publishes no reconnect
-   * frame, so the channel's `reconnects` alone would miss the return.
+   * Times the tab came back into view: a socket that stayed OPEN while it was
+   * hidden publishes no reconnect frame, so `reconnects` would miss the return.
    */
   const [visibleReturns, setVisibleReturns] = useState(0);
   useEffect(() => {
@@ -183,43 +133,23 @@ export function useSpeechHost({
       // The browser declining is alert-free: the cell just stays `ready`.
       if (error.kind === "refused") return;
 
-      // A systemic synthesis failure has no pip to fall back to — the player has
-      // already stopped — so an alert is the only thing that tells the user the
-      // silence is a failure rather than the end of the answer. Every kind must
-      // land somewhere: having a handler at all suppresses the player's own
-      // `console.error` fallback. Worded by the TtsError the player carries as
-      // `cause`, when there is one.
+      // The player has already stopped, so an alert is all that tells this
+      // silence from the end of the answer. Every other kind must raise one:
+      // having a handler at all suppresses the player's `console.error`.
       alerts.error(speechFailureAlert(error));
     },
     [store],
   );
 
   const player = useSpeechPlayer({ onError, voiceFor, projectFor });
-  /**
-   * Destructured on purpose, and depended on **as methods** everywhere below —
-   * never as `player`.
-   *
-   * `useSpeechPlayer` memoizes its return value on `progress` and
-   * `unitDurations`, so the player OBJECT changes identity on every
-   * `timeupdate`: roughly 4 Hz while anything is speaking. Each of its methods
-   * is individually `useCallback`-stable, so a callback that names the methods
-   * it uses is stable too — while one that names `player` inherits the whole
-   * churn. Nine of the callbacks below did, which handed 4 Hz back to the
-   * `GridSpeech` memo and re-rendered every bar in the grid through the
-   * `speech` prop — precisely what moving the playhead onto an external store
-   * was done to prevent. `useSpeechHost.preload.test.ts` (identity) is the pin.
-   *
-   * The readings in here are state, not methods, and they change on run
-   * transitions rather than on the clock: a host identity that moves when a
-   * cell starts or stops speaking is the point of those fields.
-   */
+  // Destructured, and depended on **as methods** below, never as `player`: that
+  // object changes identity about 4 times a second while anything speaks, and
+  // so would every callback naming it. See `playhead.ts`.
   const {
     pausedSessionId,
     play: playUnits,
     progress,
-    // Handed out under the transport's own name and otherwise untouched: it
-    // takes seconds and nothing else, because a seek has exactly one possible
-    // subject — the run in the element — and no session to guard against.
+    // No session to guard on: a seek can only mean the run in the element.
     seekBackward: onSeekBackward,
     speakingSessionId,
     stop: stopPlayback,
@@ -235,15 +165,12 @@ export function useSpeechHost({
     [store],
   );
 
-  // The channel never observes playback or synthesis, so everything it needs to
-  // know about either has to be handed to it on every render. Forgetting one of
-  // these deletes that state from the grid.
+  // The channel never observes playback or synthesis: forgetting one of these
+  // readings deletes that state from the grid.
   const channel = useUtteranceChannel({
     speakingSessionId,
     pausedSessionId,
     waitingForSynthesis,
-    // The warm this module owns, handed back so one function — `stateFor` —
-    // answers the whole of the control's question.
     preparingSessionIds,
     // A catch-up after a reconnect is SHOWN, never spoken: see ADR 0017.
     recordAutoplayed,
@@ -251,10 +178,8 @@ export function useSpeechHost({
     languageFor: languageForChannel,
   });
   const {
-    arriveLocal,
     autoplaySessionIds,
     dispatchQueue,
-    drop: dropKey,
     finishUtterance,
     heardFor,
     markHeard,
@@ -314,21 +239,14 @@ export function useSpeechHost({
   });
 
   /**
-   * The language an utterance is prepared in: its key's voice language, read
-   * from the `languageFor` port at the moment of preparation — a cell's from
-   * its session's voice, a page's (`doc:` key) from its project's voice, which
-   * the port resolves for that key. Asked once per utterance in effect:
-   * `preparations` keeps what it prepared by id, so a later voice change leaves
-   * an utterance already prepared alone (a page is re-prepared on its next
-   * Play; see `speakDocument`). `undefined` while the port does not know yet;
-   * see `Preparations.prepare`.
+   * The language to prepare an utterance in, `undefined` while the port cannot
+   * place its key. `preparations` keeps what it prepared, so a later voice
+   * change reaches only the next answer, and a page on its next Play.
    */
   const languageOf = useCallback(
     (utterance: Utterance): VoiceLanguage | undefined => languageForKey(utterance.sessionId),
     [languageForKey],
   );
-  /** Each spoken page's key → the id of the utterance it landed. */
-  const pageUtterancesRef = useRef<Map<string, string>>(new Map());
 
   useSynthesisAhead({
     channel,
@@ -355,10 +273,8 @@ export function useSpeechHost({
   }, [pausedSessionId, queueFor, store]);
 
   /**
-   * Play one named utterance in a cell. Named rather than looked up, because
-   * the transport moves the cursor and then plays what it moved onto, and the
-   * `utteranceFor` of the render the click happened in still points at where
-   * the cursor WAS.
+   * Named rather than looked up: a page speaks an utterance that the
+   * `utteranceFor` of the render the click happened in has not seen yet.
    */
   const speakUtterance = useCallback(
     (sessionId: string, utterance: Utterance, fromUnit = 0): void => {
@@ -383,134 +299,18 @@ export function useSpeechHost({
     [speakUtterance, utteranceFor],
   );
 
-  /**
-   * Calls a page utterance's work off, and drops what is kept of it: its warm
-   * mark and its preparation. Only ever called with a page id (`pageUtteranceId`),
-   * which no cell utterance shares, so answers keep their caches.
-   */
-  const forgetPageUtterance = useCallback(
-    (id: string): void => {
-      store.dispatch({ type: "utteranceForgotten", utteranceId: id });
-      preparations.forget(id);
-    },
-    [preparations, store],
-  );
-
-  const speakDocument = useCallback(
-    ({ key, text: source, startUnit = 0 }: { key: string; text: string; startUnit?: number }): void => {
-      // The page's source as its surface loaded it; what is spoken — and
-      // hashed into the id — is that source without its frontmatter.
-      const text = pageSpeechText(source);
-      const utterance: Utterance = {
-        id: pageUtteranceId(key, text),
-        sessionId: key,
-        text,
-        at: Date.now(),
-      };
-      // A page holds one utterance: an edited page's new text replaces the
-      // old one rather than queueing behind it.
-      const previousId = pageUtterancesRef.current.get(key);
-      if (previousId !== undefined && previousId !== utterance.id) {
-        // Everything kept per page utterance goes with it, as `stopDocument`
-        // forgets it: the old text coming back must warm (and show red) afresh,
-        // and an edited page must not leave its old preparation behind.
-        forgetPageUtterance(previousId);
-        dropKey(key);
-      }
-      // The same text keeps its id, so a page prepared before a voice change
-      // would otherwise play on in the old voice's language. Its preparation
-      // and warm go, and it is prepared afresh in the language the port gives
-      // now: a page's language follows its voice from Play to Play.
-      const language = languageOf(utterance);
-      const held = preparations.held(utterance.id);
-      if (held && held.language !== language) {
-        forgetPageUtterance(utterance.id);
-      }
-      pageUtterancesRef.current.set(key, utterance.id);
-      arriveLocal(utterance);
-
-      // What `onSpeak` does, on the utterance named here: the channel's
-      // `utteranceFor` of this render has not seen the arrival yet.
-      unlock();
-      const { units } = preparations.prepare(utterance, language);
-      if (units.length === 0) {
-        // Nothing to say: the key stays `empty`, as the channel left it — and
-        // the page's previous text, if it is still playing, stops with it
-        // rather than speaking on under a key that no longer holds it.
-        store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
-        return;
-      }
-      // The page's cached units, then its orphans dropped: listed first, so
-      // the prune mirrors what the list loaded, and the prune hashes every
-      // unit, which is what lets the bar read their state synchronously. In
-      // the background, never awaited: unit 0 must not wait on two round trips,
-      // and `pageAudio` asks the server per unit anyway. Both swallow their own
-      // failures — an unreachable cache plays the page as if there were none,
-      // and raises nothing.
-      //
-      // The prune runs only while this revision is still the page's
-      // utterance: a delayed list of an older revision, landing after the
-      // page was edited and replayed, would otherwise keep only the old units
-      // and delete the newer revision's audio. Checked before the prune starts
-      // and handed to it, which checks again before its POST and before it
-      // deletes anything locally.
-      const isCurrent = (): boolean => pageUtterancesRef.current.get(key) === utterance.id;
-      void loadPageList(key)
-        .then(() => {
-          if (!isCurrent()) return;
-          return prunePage(key, units, { isCurrent });
-        })
-        .catch(() => {});
-      // A non-number has no unit to clamp to, so it is 0; otherwise clamped
-      // into the units, as `speakUtterance` clamps a segment click's.
-      const start = Math.min(
-        Math.max(Number.isFinite(startUnit) ? Math.trunc(startUnit) : 0, 0),
-        units.length - 1,
-      );
-      // A local utterance is never warmed on arrival, so the unit the run
-      // starts at is warmed here — the same warm the click then finds in
-      // flight, and the same red until it lands.
-      store.dispatch({
-        type: "pageWarmRequested",
-        utteranceId: utterance.id,
-        sessionId: key,
-        unit: start,
-        unitCount: units.length,
-      });
-      speakUtterance(key, utterance, start);
-    },
-    [
-      arriveLocal,
-      dropKey,
-      forgetPageUtterance,
-      languageOf,
-      preparations,
-      speakUtterance,
-      store,
-      unlock,
-    ],
-  );
-
-  const stopDocument = useCallback(
-    (key: string): void => {
-      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
-      const id = pageUtterancesRef.current.get(key);
-      pageUtterancesRef.current.delete(key);
-      // Its work is called off and its warm mark forgotten, so the next Play warms
-      // (and shows red) afresh rather than trusting a warm this stop called off.
-      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
-      if (id !== undefined) preparations.forget(id);
-      dropKey(key);
-    },
-    [dropKey, preparations, store],
-  );
+  const { speakDocument, stopDocument } = usePageSpeech({
+    channel,
+    languageOf,
+    preparations,
+    speakUtterance,
+    store,
+    unlock,
+  });
 
   /**
-   * The scrubber's segments: the units of the utterance the cell's cursor is
-   * on. Preparation is memoized per utterance id and costs no synthesis, so
-   * calling this on every render of every cell is a Map lookup after the first
-   * — and it is what lets the bar draw the whole response before a single unit
-   * has been synthesized.
+   * The scrubber's segments: the units of the utterance under the cursor. Asked
+   * on every render of every cell, and a Map lookup after the first time.
    */
   const unitsFor = useCallback(
     (sessionId: string): readonly SpeechUnit[] => {
@@ -577,7 +377,7 @@ export function useSpeechHost({
 
   useEffect(() => {
     store.dispatch({ type: "autoplayCellsChanged", cells: autoplayCells });
-    // Only when the set of autoplay cells changes; `autoplayCells` is this render's.
+    // Only when the set of autoplay cells changes; the cells are this render's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoplaySessionIds]);
 
@@ -642,19 +442,13 @@ export function useSpeechHost({
       onNextUnit: controls.onNextUnit,
       onPrevUnit: controls.onPrevUnit,
       preparingSessionIds,
-      // The three the OS transport reads. They are run-level state, so they
-      // move this object's identity when a run starts, is held or ends — which
-      // is exactly when every cell's state changed anyway. Not on the 4 Hz
-      // clock: `progress` and `unitDurations` stay out on the store, and
-      // `useSpeechHost.preload.test.ts` (identity) is the pin that says so.
+      // Run-level state, so it moves this object's identity when a run starts,
+      // is held or ends, never on the 4 Hz clock: `progress` and `unitDurations`
+      // stay out, and `useSpeechHost.preload.test.ts` (identity) pins that.
       speakingSessionId,
       pausedSessionId,
       onSeekBackward,
-      // The idle transport's readings. `lastSpokenSessionId` moves only when
-      // a run starts in a different cell, `steppedSessionId` on a step press
-      // and the next run start; `oldestUnheardArrival` with the queue and the
-      // heard set, which move this object already. `isSessionOpen` is the
-      // panel's, handed through.
+      // The idle transport's readings; see `idleTransportTarget.ts`.
       oldestUnheardArrival,
       lastSpokenSessionId,
       steppedSessionId,

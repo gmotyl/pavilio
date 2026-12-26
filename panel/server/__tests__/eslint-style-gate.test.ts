@@ -294,6 +294,18 @@ describe("eslint style gate", () => {
     });
   });
 
+  it("caps the speech host at 500 lines, comments and blank lines counted", async () => {
+    const HOST = "src/features/speech/useSpeechHost.ts";
+    const lines = (count: number) => "// a comment\n\n".repeat(count / 2);
+    expect(await lint(lines(500), HOST)).toEqual([]);
+    const over = await lint(`${lines(500)}export {};\n`, HOST);
+    expect(over.map((m) => m.ruleId)).toEqual(["max-lines"]);
+    // The cap is this file's alone, and does not replace the general restrictions.
+    expect(await lint(lines(600), "src/features/speech/useSpeechPlayer.ts")).toEqual([]);
+    const fetched = await lint(`export const r = fetch("/api/git/status");\n`, HOST);
+    expect(fetched.map((m) => m.ruleId)).toEqual(["no-restricted-syntax"]);
+  });
+
   describe("suppressions", () => {
     const dir = mkdtempSync(join(tmpdir(), "style-gate-"));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
