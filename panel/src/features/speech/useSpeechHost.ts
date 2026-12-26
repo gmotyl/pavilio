@@ -31,32 +31,11 @@
  * an off cell still warms unit 0 — and one for the armed remainder, which a
  * disarm or a failed preload calls off as well.
  *
- * ## Why a run object rather than `await play(); markHeard()`
- *
- * `useSpeechPlayer.play()` resolves the same way for four different endings —
- * the last unit finished, another cell barged in, the user hit stop, or the
- * browser refused the start — because barge-in resolves through
- * `if (isStale()) return;`, which is indistinguishable from a natural end. And
- * `heard` now means one thing only: the **final unit played to its end**. So
- * exactly one of those endings is `Heard` and every other one is `Ready`:
- *
- * - last unit ended → `Heard`
- * - user stopped or paused → `Ready` (the amendment's correction: a run the
- *   user cut short was not listened to)
- * - another cell took over → `Ready` (*not* heard — this is the trap)
- * - the browser refused → `Ready`
- * - the synthesizer gave up → `Ready`, plus an error alert
- *
- * So the outcome is not read off the promise at all. Each `play` gets a {@link
- * Run} whose `outcome` starts `"pending"`, and whoever *ends* it early stamps
- * it: the incoming play stamps `"superseded"`, the stop handler stamps
- * `"stopped"`, the player's `onError` stamps `"refused"` or `"failed"`. A run
- * still `pending` when the promise settles — and that played every unit it was
- * handed — is the only natural end there is. The stamps are kept distinct
- * although they now share a destination: they are what a future reader needs to
- * see that the four endings were told apart deliberately.
+ * What a run is, how it ends and which ending counts as heard are decided by
+ * the speech-host machine (`speechHostRun.ts`): this hook builds its events
+ * and runs its effects, through `speechHostStore.ts`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
 import { createAutoplayQueue, type AutoplayQueue } from "./autoplayQueue";
 import { isDocSpeechKey } from "./docKey";
@@ -66,6 +45,8 @@ import { createPreparations, NO_UNITS, type Preparations } from "./preparations"
 import { pageSpeechText } from "./pageText";
 import { loadPageList, prunePage } from "./pageCache";
 import { unitAudio } from "./unitAudio";
+import type { Effect, HostView } from "./speechHostMachine";
+import { createSpeechHostStore, type SpeechHostStore } from "./speechHostStore";
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
 import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
@@ -140,31 +121,8 @@ interface UtteranceSynthesis {
   preload: AbortController | null;
 }
 
-/**
- * How a playback ended. `"pending"` until something ends it early, and only a
- * run that is still `"pending"` when its promise settles is a natural end.
- *
- * `"failed"` is the run the synthesizer killed. It resolves its promise exactly
- * like a finished answer, so without the stamp it would be indistinguishable
- * from having been listened to — silence, and a cell marked heard. It is not
- * `"refused"`: that one is the browser declining, and it is deliberately
- * alert-free.
- */
-type RunOutcome = "pending" | "superseded" | "stopped" | "refused" | "failed";
-
 /** Shared so a panel with nothing warming does not allocate a Set per render. */
 const NOTHING_PREPARING: ReadonlySet<string> = new Set<string>();
-
-interface Run {
-  readonly sessionId: string;
-  /**
-   * The utterance being spoken. It is what tells a pause on the session's
-   * current answer apart from a pause on one a newer answer has replaced —
-   * the supersession test in the arrival effect below.
-   */
-  readonly utteranceId: string;
-  outcome: RunOutcome;
-}
 
 /**
  * A preload unit requested and not yet settled — queued with anytts or in
@@ -218,8 +176,8 @@ export function useSpeechHost({
   lookedAtSessionId = null,
 }: SpeechHostOptions): SpeechHost {
   /**
-   * `onRunChange`, mirrored: it is called from inside `speakUtterance`, whose
-   * identity the whole grid depends on, so it must not be a dependency.
+   * `onRunChange`, mirrored: it is called while an effect of the machine runs,
+   * and a play's identity, which the whole grid depends on, must not follow it.
    */
   const onRunChangeRef = useRef(onRunChange);
   useEffect(() => {
@@ -277,16 +235,18 @@ export function useSpeechHost({
     answerWaitingRef.current = answerWaiting;
   }, [answerWaiting]);
   /**
-   * The run that held the element ended, and whether the voice has fallen
-   * silent is still to be settled: the autoplay queue gets its turn first. See
-   * the `end` effect below the autoplay effect.
+   * The runs and their rules, outside React; see `speechHostStore.ts`. State
+   * rather than a ref, so a development double mount keeps the one store.
    */
-  const endPendingRef = useRef(false);
-  const runRef = useRef<Run | null>(null);
+  const [store] = useState<SpeechHostStore>(createSpeechHostStore);
+  /** What React shows of the store's facts; set only when it changed. */
+  const [{ lastSpokenSessionId, steppedSessionId, runEnds }, setView] = useState<HostView>(
+    () => store.facts().view,
+  );
   /**
-   * The utterance the player was last handed. Not `runRef`, which is nulled the
-   * moment a run ends: the measurements outlive the run, and this is what says
-   * whose they are.
+   * The utterance the player was last handed. Not the store's current run, which
+   * is gone the moment it ends: the measurements outlive the run, and this is
+   * what says whose they are.
    */
   const playingUtteranceRef = useRef<string | null>(null);
   /** What has been prepared, per utterance: see `preparations.ts`. */
@@ -368,29 +328,8 @@ export function useSpeechHost({
    * is one host per panel, and one element for it to speak through.
    */
   const [autoplayQueue] = useState<AutoplayQueue>(createAutoplayQueue);
-  /**
-   * Bumped every time a run ends, however it ended: the autoplay queue's turn
-   * signal. A ref would not do — the queue must be asked AFTER the ending's
-   * own state (the cell marked heard, its backlog advanced) has rendered, and
-   * a state update lands in the same batch as `finishUtterance`.
-   */
-  const [runEnds, setRunEnds] = useState(0);
   const [preparingSessionIds, setPreparingSessionIds] =
     useState<ReadonlySet<string>>(NOTHING_PREPARING);
-  /**
-   * The cell the player was last handed a run for, however that run ended —
-   * the transport's idle target once no autoplay cell is owed an answer
-   * (`idleTransportTarget.ts`). State, not a ref: the transport reads it off
-   * this host's value, which has to move when it does.
-   */
-  const [lastSpokenSessionId, setLastSpokenSessionId] = useState<string | null>(null);
-  /**
-   * The cell whose transport was last stepped by hand (next / previous), until
-   * the next run starts — the idle transport's first pick, so a step that
-   * moves a cell's cursor onto a heard answer does not hand the following
-   * press to another cell. See `idleTransportTarget.ts`.
-   */
-  const [steppedSessionId, setSteppedSessionId] = useState<string | null>(null);
   /**
    * Times the tab came back into view since mount: a warming opportunity. A
    * socket that stayed OPEN while the tab was hidden publishes no reconnect
@@ -416,34 +355,22 @@ export function useSpeechHost({
     });
   }, []);
 
-  const onError = useCallback((error: SpeechPlaybackError): void => {
-    const run = runRef.current;
+  const onError = useCallback(
+    (error: SpeechPlaybackError): void => {
+      store.dispatch({ type: "playbackFailed", sessionId: error.sessionId, kind: error.kind });
+      // The browser declining is alert-free: the cell just stays `ready`.
+      if (error.kind === "refused") return;
 
-    // A refusal is NOT a natural end: the cell falls back to `ready`. This
-    // keys off the error's `kind`, never off `player.unlocked` — that flag says
-    // a gesture reached the element, not that playback is permitted, and the
-    // player never clears it when the browser says no.
-    if (error.kind === "refused") {
-      if (run?.sessionId === error.sessionId) run.outcome = "refused";
-      return;
-    }
-
-    // A run the synthesizer killed did not reach its last unit, so it was not
-    // heard — whatever it managed to say first, and whatever its unit count
-    // ends up looking like. The cell stays `ready` so the pip keeps inviting
-    // the retry, which is how the user finds out a second click usually works.
-    // `playedUnits` used to gate this; the amendment removed the gate, because
-    // a half-spoken answer is exactly as unfinished as a silent one.
-    if (run?.sessionId === error.sessionId) run.outcome = "failed";
-
-    // A systemic synthesis failure has no pip to fall back to — the player has
-    // already stopped — so an alert is the only thing that tells the user the
-    // silence is a failure rather than the end of the answer. Every kind must
-    // land somewhere: a handler that returns early also suppresses the player's
-    // own `console.error` fallback, which only runs when there is no handler.
-    // Worded by the TtsError the player carries as `cause`, when there is one.
-    alerts.error(speechFailureAlert(error));
-  }, []);
+      // A systemic synthesis failure has no pip to fall back to — the player has
+      // already stopped — so an alert is the only thing that tells the user the
+      // silence is a failure rather than the end of the answer. Every kind must
+      // land somewhere: having a handler at all suppresses the player's own
+      // `console.error` fallback. Worded by the TtsError the player carries as
+      // `cause`, when there is one.
+      alerts.error(speechFailureAlert(error));
+    },
+    [store],
+  );
 
   const player = useSpeechPlayer({ onError, voiceFor, projectFor });
   /**
@@ -551,6 +478,46 @@ export function useSpeechHost({
     utteranceFor,
     warmableUtterances,
   } = channel;
+
+  /** Runs one effect of the machine; a playback that settles comes back as an event. */
+  const runEffect = (effect: Effect): void => {
+    switch (effect.type) {
+      case "notifyRun":
+        onRunChangeRef.current?.(effect.event);
+        return;
+      case "startPlayback": {
+        const { runId, sessionId, utteranceId, fromUnit } = effect;
+        playingUtteranceRef.current = utteranceId;
+        // However it ended: the machine knows, the promise does not say.
+        const settled = (): void => store.dispatch({ type: "runSettled", runId });
+        void playUnits(sessionId, preparations.unitsOf(utteranceId), fromUnit)
+          .then(settled)
+          .catch(settled);
+        return;
+      }
+      case "stopPlayback":
+        stopPlayback();
+        return;
+      case "finishUtterance":
+        // Marks it heard AND moves the queue on; the autoplay effect below is
+        // what turns that advance into sound.
+        finishUtterance(effect.sessionId);
+        return;
+      case "markHeard":
+        markHeard(effect.sessionId);
+        return;
+      case "moveQueue":
+        dispatchQueue(effect.sessionId, { type: effect.command });
+        return;
+    }
+  };
+  // On every commit, so the runner is always the committed render's and never
+  // one React threw away. An insertion effect, because it runs before every
+  // layout and passive effect in the tree: no effect, a child's included, can
+  // dispatch before the store is connected.
+  useInsertionEffect(() => {
+    store.connect(runEffect, setView);
+  });
 
   /**
    * The language an utterance is prepared in: its key's voice language, read
@@ -835,7 +802,7 @@ export function useSpeechHost({
     const newestIds = new Set(
       warmableUtterances.filter((entry) => entry.newest).map((entry) => entry.utterance.id),
     );
-    const playingId = runRef.current?.utteranceId;
+    const playingId = store.facts().run.current?.utteranceId;
     for (const [id, { sessionId, preload }] of [...synthesesRef.current]) {
       if (!isQueued(sessionId, id) || heardFor(sessionId).has(id)) abortUtterance(id);
       else if (
@@ -852,6 +819,7 @@ export function useSpeechHost({
     preparations,
     queueFor,
     speechModeOf,
+    store,
     warmableUtterances,
   ]);
 
@@ -961,82 +929,19 @@ export function useSpeechHost({
     promotePreloads(lookedAtSessionId);
   }, [lookedAtSessionId, promotePreloads, warmableUtterances]);
 
+  // Asked when the pause is taken and again on every move of the paused cell's
+  // queue, the machine's own `moveQueue` included.
   useEffect(() => {
-    // "A paused cell does not hold the next answer hostage" — the living spec,
-    // and the one arm where an arrival still supersedes rather than queueing.
-    //
-    // The next answer can be sitting in either of two places, because the two
-    // halves arrive in either order. If the cell was ALREADY paused when the
-    // answer landed, the queue put it straight into `current` and the held run
-    // is playing something the cell has moved on from. If the answer landed
-    // while the cell was still SPEAKING — correctly queued, a live run is never
-    // cut short — then the pause is what releases it, and the queue has to be
-    // stepped on first.
-    //
-    // Paused ONLY. A run that is still speaking is one the user is listening to
-    // right now, and cutting that off because the agent answered again is not
-    // the same favour.
-    const held = runRef.current;
-    const paused = pausedSessionId;
-    if (!held || !paused || held.sessionId !== paused) return;
-
-    const queue = queueFor(paused);
-    const under = utteranceUnderCursor(queue);
-    // Whether the cursor is still on the utterance the held run is speaking.
-    // It is the whole question this effect asks, and it is asked TWICE below,
-    // because both arms turn on it: while it is true the cell has not moved on
-    // yet, and once it is false the held run is playing something stale.
-    const holdingTheCursor = under !== null && under.id === held.utteranceId;
-
-    // Release the answers waiting behind the held run — ONE of them. The guard
-    // is the identity of the utterance under the cursor, never "is anything
-    // pending": this effect re-runs on its own dispatch (the queue it reads is
-    // in its dependencies), so a pending-count guard re-enters and advances
-    // again, and again, until `pending` is empty — discarding every answer
-    // between the held run and the newest one. At depth one that is invisible;
-    // at depth three two whole answers are never played and never offered.
-    // With this guard the next pass finds the cursor moved off `held` and
-    // falls through to the stop below, which is where it was always going.
-    //
-    // TODO(follow-up): a pause taken DURING a history replay while `pending` is
-    // non-empty releases nothing. The cursor is back in the history, so
-    // `cursor === 0` is false and this arm is skipped; `holdingTheCursor` is
-    // true, so the stop below returns as well — and the answers waiting behind
-    // the replay sit there until the user presses next twice. The hole is
-    // pre-existing, not a regression: the old `cursor === "current"` guard was
-    // equally false in the same state. What the list-shaped queue changed is
-    // the size of it — up to five answers held instead of one.
-    if (holdingTheCursor && queue.cursor === 0 && queue.pending.length > 0) {
-      // The stop follows on the next pass, once `current` has moved onto it.
-      dispatchQueue(paused, { type: "next" });
-      return;
-    }
-
-    // The guard is load-bearing, not defence: the ordinary pause is a run
-    // paused on the utterance the cursor is still on, and this effect runs the
-    // moment that pause is taken. Without it every pause would supersede
-    // itself.
-    //
-    // It now carries a second case the shape of the queue handed it. A paused
-    // replay of HISTORY used to be superseded here by accident: an idle
-    // arrival reset the cursor to `current`, the held run stopped matching it,
-    // and the stop below fired. The list-shaped queue deliberately stopped
-    // doing that — the cursor follows its own utterance down the history — so
-    // the held run is still exactly what the cursor is on, and there is
-    // nothing stale to abandon. Leaving it alone is the point rather than an
-    // omission: a listener who stepped back to an older answer and paused it
-    // has not asked to be returned to the front every time the agent answers
-    // again, and the arrival is one forward press away rather than hostage to
-    // anything.
-    if (!under || holdingTheCursor) return;
-
-    // Stamped before `stop()` so the abandoned run lands on `ready` rather than
-    // `heard` — the order is not what makes it work (`stop()` resolves the
-    // pending `play` on a microtask, so the synchronous stamp lands first
-    // either way), the outcome is.
-    held.outcome = "superseded";
-    stopPlayback();
-  }, [dispatchQueue, pausedSessionId, queueFor, stopPlayback]);
+    if (pausedSessionId === null) return;
+    const queue = queueFor(pausedSessionId);
+    store.dispatch({
+      type: "heldRunChecked",
+      pausedSessionId,
+      underId: utteranceUnderCursor(queue)?.id ?? null,
+      cursor: queue.cursor,
+      pendingCount: queue.pending.length,
+    });
+  }, [pausedSessionId, queueFor, store]);
 
   /**
    * Play one named utterance in a cell. Named rather than looked up, because
@@ -1046,74 +951,16 @@ export function useSpeechHost({
    */
   const speakUtterance = useCallback(
     (sessionId: string, utterance: Utterance, fromUnit = 0): void => {
-      const prepared = preparations.prepare(utterance, languageOf(utterance));
-      if (prepared.units.length === 0) {
-        // Defence in depth. `useUtteranceChannel` never announces a response
-        // that prepares to nothing, so nothing speakable-looking should reach
-        // this — but a cell that somehow does has nothing to say, and leaving it
-        // pulsing would be a notification that can never be met.
-        markHeard(sessionId);
-        // Counts as a run that ended: reached from a dequeue, the autoplay
-        // queue would otherwise wait for an ending that never comes.
-        setRunEnds((count) => count + 1);
-        return;
-      }
-
-      // Barge-in: whatever was speaking is *superseded*, not finished, so it
-      // must revert to `unheard`. Stamped before `play`, which stops it.
-      const previous = runRef.current;
-      if (previous) previous.outcome = "superseded";
-
-      const run: Run = { sessionId, utteranceId: utterance.id, outcome: "pending" };
-      runRef.current = run;
-      playingUtteranceRef.current = utterance.id;
-      setLastSpokenSessionId(sessionId);
-      // A run is the transport's focus from here on; the step has been spent.
-      setSteppedSessionId(null);
-      // The voice goes on, in this cell: whatever ended before it is not an end.
-      endPendingRef.current = false;
-      onRunChangeRef.current?.({ type: "start", sessionId });
-
-      function finish(ended: Run): void {
-        if (runRef.current === ended) {
-          runRef.current = null;
-          // Only the run holding the element ends the voice; a superseded one
-          // finishes after its replacement has already started.
-          endPendingRef.current = true;
-        }
-        // Whatever the ending, the autoplay queue gets to ask whether it is
-        // its turn. A run another one superseded asks too, and is told no:
-        // the run that replaced it holds the element.
-        setRunEnds((count) => count + 1);
-
-        // `heard` means the final unit played to its end, and nothing else.
-        // Superseded, stopped, refused, failed — every ending that is not the
-        // natural one leaves the cell `ready`, because something in it has
-        // still not been listened to. A run still `pending` when the promise
-        // settles is the only natural end there is.
-        if (ended.outcome !== "pending") return;
-
-        // Marks it heard AND moves the queue on — the queue's own "finished",
-        // which advances into what is waiting, returns the cursor out of a
-        // replay, and does nothing at all when neither applies. The autoplay
-        // effect below is what turns that advance into sound, so a cell not in
-        // autoplay ends up simply HOLDING the next answer.
-        finishUtterance(ended.sessionId);
-      }
-
-      // `fromUnit` is the segment click's whole implementation: the player
-      // already takes a starting unit, and starting there is what a jump IS.
-      // Clamped, because the index comes off a rendered scrubber and a stale
-      // render could name a unit a newer, shorter utterance does not have.
-      void playUnits(
+      const { units } = preparations.prepare(utterance, languageOf(utterance));
+      store.dispatch({
+        type: "playRequested",
         sessionId,
-        prepared.units,
-        Math.min(Math.max(0, fromUnit), prepared.units.length - 1),
-      )
-        .then(() => finish(run))
-        .catch(() => finish(run));
+        utteranceId: utterance.id,
+        unitCount: units.length,
+        fromUnit,
+      });
     },
-    [finishUtterance, languageOf, markHeard, playUnits, preparations],
+    [languageOf, preparations, store],
   );
 
   const speak = useCallback(
@@ -1143,15 +990,9 @@ export function useSpeechHost({
 
   const onStop = useCallback(
     (sessionId: string): void => {
-      // A deliberate stop lands where a barge-in lands: `Ready`. It was the
-      // one exception, and the amendment removed it — a run the user cut short
-      // never reached its last unit, so it was not listened to. Stamped before
-      // `stop()`, which resolves the pending `play`.
-      const run = runRef.current;
-      if (run?.sessionId === sessionId) run.outcome = "stopped";
-      stopPlayback();
+      store.dispatch({ type: "stopRequested", sessionId, onlyOwnRun: false });
     },
-    [stopPlayback],
+    [store],
   );
 
   /**
@@ -1210,11 +1051,7 @@ export function useSpeechHost({
         // Nothing to say: the key stays `empty`, as the channel left it — and
         // the page's previous text, if it is still playing, stops with it
         // rather than speaking on under a key that no longer holds it.
-        const run = runRef.current;
-        if (run?.sessionId === key) {
-          run.outcome = "stopped";
-          stopPlayback();
-        }
+        store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
         return;
       }
       // The page's cached units, then its orphans dropped: listed first, so
@@ -1258,7 +1095,7 @@ export function useSpeechHost({
       languageOf,
       preparations,
       speakUtterance,
-      stopPlayback,
+      store,
       unlock,
       warmFirstUnit,
     ],
@@ -1266,13 +1103,7 @@ export function useSpeechHost({
 
   const stopDocument = useCallback(
     (key: string): void => {
-      // Stopped, as the cell's stop is — but only the page's own run: a page
-      // left behind by a cell that barged in must not silence that cell.
-      const run = runRef.current;
-      if (run?.sessionId === key) {
-        run.outcome = "stopped";
-        stopPlayback();
-      }
+      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
       const id = pageUtterancesRef.current.get(key);
       pageUtterancesRef.current.delete(key);
       if (id !== undefined) {
@@ -1285,7 +1116,7 @@ export function useSpeechHost({
       setPreparing(key, false);
       dropKey(key);
     },
-    [abortUtterance, dropKey, forgetPageUtterance, setPreparing, stopPlayback],
+    [abortUtterance, dropKey, forgetPageUtterance, setPreparing, store],
   );
 
   const onPause = useCallback(
@@ -1371,7 +1202,7 @@ export function useSpeechHost({
       });
       // The transport is on this cell now, whatever the press turns out to
       // move: the idle play that follows stays here (`idleTransportTarget`).
-      setSteppedSessionId(sessionId);
+      store.dispatch({ type: "cellStepped", sessionId });
 
       if (step === "offWave") {
         // A backward press is the user saying *I want the text*; the store
@@ -1424,7 +1255,7 @@ export function useSpeechHost({
       dispatchQueue(sessionId, { type: "previous" });
       recordAutoplayed(sessionId, target.id);
     },
-    [dispatchQueue, queueFor, recordAutoplayed, unlock],
+    [dispatchQueue, queueFor, recordAutoplayed, store, unlock],
   );
 
   const onNext = useCallback(
@@ -1450,7 +1281,7 @@ export function useSpeechHost({
         pendingEmpty: queue.pending.length === 0,
       });
       // As on the backward press: the idle play that follows stays here.
-      setSteppedSessionId(sessionId);
+      store.dispatch({ type: "cellStepped", sessionId });
 
       if (step === "ontoWave") {
         unlock();
@@ -1502,7 +1333,7 @@ export function useSpeechHost({
 
       recordAutoplayed(sessionId, target.id);
     },
-    [dispatchQueue, queueFor, recordAutoplayed, unlock],
+    [dispatchQueue, queueFor, recordAutoplayed, store, unlock],
   );
 
   /**
@@ -1590,14 +1421,14 @@ export function useSpeechHost({
       //    ARRIVES. A segment that silently does nothing is the worst outcome
       //    the bar can produce, and that is precisely what it would be on the
       //    very first click of every cell.
-      // 2. It reaches `play` behind this module's back, so the run it
-      //    supersedes would resolve still stamped `pending` — the one outcome
+      // 2. It reaches `play` behind the machine's back, so the run it
+      //    supersedes would settle still `pending` — the one outcome
       //    that means "played to its end" — and the cell would be marked
       //    HEARD by a click that restarted it.
       //
       // Going through `speakUtterance` fixes both at once: it knows the
-      // utterance, it prepares its units, and it stamps the outgoing run
-      // `superseded` before starting the new one.
+      // utterance, it prepares its units, and the machine supersedes the
+      // outgoing run before starting the new one.
       speakUtterance(sessionId, utterance, unitIndex);
     },
     [queueFor, speakUtterance, unlock],
@@ -1740,7 +1571,7 @@ export function useSpeechHost({
     //    waits until it ends or a click replaces it. That is also what makes a
     //    manual play a barge-in rather than a queue jump: it holds the element
     //    until its own end, and only then does the queue resume.
-    if (runRef.current) return;
+    if (store.facts().run.current) return;
     if (!unlocked) {
       // No gesture: the head is absorbed exactly as an arrival is — recorded
       // already, and no audio. Unreachable while `unlocked` only ever goes
@@ -1766,35 +1597,21 @@ export function useSpeechHost({
     // is owed, and on `runEnds`, which is the queue's turn signal. The reads
     // above are this render's, which is the render either of them moved in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoplayKey, runEnds, speakUtterance, unlocked]);
+  }, [autoplayKey, runEnds, speakUtterance, store, unlocked]);
 
-  // The voice fell silent — asked AFTER the autoplay effect above, which is
-  // declared first and so runs first in the same commit: a queued answer it
-  // started has already reported its `start` and cleared the flag, and the
-  // alert following the voice moves on rather than leaving and coming back.
+  // Whether the voice fell silent — asked AFTER the autoplay effect above,
+  // which is declared first and so runs first in the same commit: a queued
+  // answer it started has already reported its `start`, and the alert following
+  // the voice moves on rather than leaving and coming back.
   useEffect(() => {
-    if (!endPendingRef.current || runRef.current) return;
-    endPendingRef.current = false;
-    onRunChangeRef.current?.({ type: "end" });
-  }, [runEnds]);
+    store.dispatch({ type: "silenceChecked" });
+  }, [runEnds, store]);
 
   // Held and continued, read off the player rather than off `onPause` /
-  // `onResume`, so every route to a pause is seen. A run that ENDS while held
-  // (a stop, a supersession) also clears `pausedSessionId`; that is no resume,
-  // which is what the run's outcome and identity say.
-  const heldSessionRef = useRef<string | null>(null);
+  // `onResume`, so every route to a pause is seen.
   useEffect(() => {
-    const before = heldSessionRef.current;
-    heldSessionRef.current = pausedSessionId;
-    if (pausedSessionId) {
-      if (before !== pausedSessionId) onRunChangeRef.current?.({ type: "pause" });
-      return;
-    }
-    const run = runRef.current;
-    if (before && run?.sessionId === before && run.outcome === "pending") {
-      onRunChangeRef.current?.({ type: "resume" });
-    }
-  }, [pausedSessionId]);
+    store.dispatch({ type: "pausedChanged", pausedSessionId });
+  }, [pausedSessionId, store]);
 
   /**
    * When the answer a play on this cell would start arrived — the utterance

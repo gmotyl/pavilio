@@ -351,3 +351,20 @@ describe("event: pausedChanged", () => {
     ]);
   });
 });
+
+describe("event: cellStepped", () => {
+  const cellStepped = (sessionId: string): RunEvent => ({ type: "cellStepped", sessionId });
+
+  it("names the stepped cell, and touches neither the run nor the last-spoken cell", () => {
+    const before = speaking();
+    const { facts, effects } = step(before, cellStepped("cell-b"));
+    expect(effects).toEqual(NOTHING);
+    expect(facts.run).toBe(before.run);
+    expect(view(facts)).toEqual({ ...view(before), steppedSessionId: "cell-b" });
+  });
+
+  it("stepping the same cell again changes nothing", () => {
+    const before = step(speaking(), cellStepped("cell-b")).facts;
+    expect(step(before, cellStepped("cell-b")).facts).toBe(before);
+  });
+});
