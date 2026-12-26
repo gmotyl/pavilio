@@ -11,6 +11,8 @@
  */
 import { initialRunFacts, runHandlers } from "./speechHostRun";
 import type { RunEffect, RunEvent, RunFacts } from "./speechHostRun";
+import { initialSynthesisFacts, synthesisHandlers } from "./speechHostSynthesis";
+import type { SynthesisEffect, SynthesisEvent, SynthesisFacts } from "./speechHostSynthesis";
 
 /** What React shows of the facts. */
 export interface HostView {
@@ -31,17 +33,20 @@ export interface HostView {
    * state (the cell marked heard, its backlog advanced) has rendered.
    */
   readonly runEnds: number;
+  /** The cells whose first unit is still on its way: the red before any click. */
+  readonly preparingSessionIds: ReadonlySet<string>;
 }
 
 export interface Facts {
   readonly run: RunFacts;
+  readonly synthesis: SynthesisFacts;
   /** Replaced only when something in it changed; the grid's identity rests on that. */
   readonly view: HostView;
 }
 
 /** The events and effects of every region. */
-export type Event = RunEvent;
-export type Effect = RunEffect;
+export type Event = RunEvent | SynthesisEvent;
+export type Effect = RunEffect | SynthesisEffect;
 
 export interface StepResult {
   readonly facts: Facts;
@@ -56,10 +61,16 @@ export type StepHandlers<E extends Event> = {
 /** A panel in which nothing has spoken. */
 export const initialFacts: Facts = {
   run: initialRunFacts,
-  view: { lastSpokenSessionId: null, steppedSessionId: null, runEnds: 0 },
+  synthesis: initialSynthesisFacts,
+  view: {
+    lastSpokenSessionId: null,
+    steppedSessionId: null,
+    runEnds: 0,
+    preparingSessionIds: new Set(),
+  },
 };
 
-const stepHandlers: StepHandlers<Event> = { ...runHandlers };
+const stepHandlers: StepHandlers<Event> = { ...runHandlers, ...synthesisHandlers };
 
 /** Every event type the machine handles, read off the handler record (the drift gate's list). */
 export const EVENT_TYPES = Object.keys(stepHandlers) as readonly Event["type"][];
