@@ -57,8 +57,12 @@ export type UtteranceQueueEvent =
   | { type: "finished" }
   /** Previous pressed, on any of the three surfaces. */
   | { type: "previous" }
-  /** Next pressed, on any of the three surfaces. */
-  | { type: "next" }
+  /**
+   * Next pressed, on any of the three surfaces. With `from`, only while that
+   * answer is still under the cursor: a step nobody pressed, decided on a queue
+   * an arrival may have moved since.
+   */
+  | { type: "next"; from?: string }
   /**
    * Put the cursor back on the newest answer, without playing anything.
    *
@@ -98,13 +102,6 @@ export const emptyUtteranceQueue: UtteranceQueue = Object.freeze({
  */
 export const utteranceUnderCursor = (state: UtteranceQueue): Utterance | null =>
   state.cursor === 0 ? state.current : (state.previous[state.cursor - 1] ?? null);
-
-/** The answer with this id, wherever in the queue it is; null when the cell let go of it. */
-export const utteranceInQueue = (
-  { current, previous, pending }: UtteranceQueue,
-  id: string,
-): Utterance | null =>
-  [current, ...pending, ...previous].find((utterance) => utterance?.id === id) ?? null;
 
 /**
  * The id of the newest answer the cell HOLDS — a different question from
@@ -222,6 +219,7 @@ export function utteranceQueueReducer(
     }
 
     case "next": {
+      if (event.from !== undefined && utteranceUnderCursor(state)?.id !== event.from) return state;
       // Back towards the newest answer first; only then forward into what is
       // waiting.
       if (state.cursor > 0) return { ...state, cursor: state.cursor - 1 };

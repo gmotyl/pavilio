@@ -33,7 +33,7 @@ import { useSynthesisAhead } from "./useSynthesisAhead";
 import { useTransportControls } from "./useTransportControls";
 import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
-import { utteranceInQueue, utteranceUnderCursor } from "./utteranceQueue";
+import { utteranceUnderCursor } from "./utteranceQueue";
 
 export type {
   AnswerWaitingPort,
@@ -217,14 +217,11 @@ export function useSpeechHost({
         markHeard(effect.sessionId);
         return;
       case "moveQueue":
-        dispatchQueue(effect.sessionId, { type: effect.command });
+        dispatchQueue(effect.sessionId, { type: effect.command, from: effect.from });
         return;
-      case "speak": {
-        // By name: a step just taken onto it is not in this render's cursor yet.
-        const utterance = utteranceInQueue(queueFor(effect.sessionId), effect.utteranceId);
-        if (utterance) speakUtterance(effect.sessionId, utterance);
+      case "speak":
+        speak(effect.sessionId);
         return;
-      }
       case "unlock":
         unlock();
         return;
@@ -399,7 +396,8 @@ export function useSpeechHost({
   // the voice moves on rather than leaving and coming back.
   useEffect(() => {
     store.dispatch({ type: "silenceChecked" });
-  }, [runEnds, store]);
+    // On `autoplayKey` too: a turn that had to step its cell is given a commit later.
+  }, [autoplayKey, runEnds, store]);
 
   // Held and continued, read off the player rather than off `onPause` /
   // `onResume`, so every route to a pause is seen.

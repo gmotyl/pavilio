@@ -417,3 +417,17 @@ describe("newestUtteranceId", () => {
     expect(newestUtteranceId(emptyUtteranceQueue)).toBeNull();
   });
 });
+
+describe("a step taken from a named answer", () => {
+  const speaking = arrive(arrive(emptyUtteranceQueue, answer(1), false), answer(2), true);
+
+  it("moves on while that answer is under the cursor", () => {
+    const next = utteranceQueueReducer(frozen(speaking), { type: "next", from: "u1" });
+    expect(utteranceUnderCursor(next)?.id).toBe("u2");
+  });
+
+  it("changes nothing once another answer took the cursor", () => {
+    const over = frozen(arrive(speaking, answer(3), false));
+    expect(utteranceQueueReducer(over, { type: "next", from: "u1" })).toBe(over);
+  });
+});
