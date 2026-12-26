@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import multer from "multer";
 import { randomBytes } from "crypto";
 import { lstatSync, readFileSync } from "fs";
@@ -21,7 +21,22 @@ import { isProjectDir } from "../lib/project-dir.js";
 import { isDirectoryOnThisMachine } from "../lib/discovery.js";
 import { expandHome } from "../lib/paths.js";
 import { parseBody } from "../lib/api/parse-body.js";
-import { agentBindingBody, createSessionBody, restoreBody } from "../../shared/api/terminal.js";
+import {
+  agentBindingBody,
+  createSessionBody,
+  reconnectLogBody,
+  restoreBody,
+  updateSessionBody,
+  type OkResponse,
+  type OsUser,
+  type PasteImageResponse,
+  type ReconnectTrigger,
+  type RestorableResponse,
+  type RestoreResult,
+  type SessionMeta,
+  type StartDir,
+  type TerminalErrorResponse,
+} from "../../shared/api/terminal.js";
 import { restorableSessions, restoreSessions } from "../lib/session-restore.js";
 
 /**
@@ -35,43 +50,38 @@ function expandPath(p: string): string {
 
 const router = Router();
 
-router.get("/sessions", (_req, res) => {
+type Res<T> = Response<T | TerminalErrorResponse>;
+
+router.get("/sessions", (_req, res: Res<SessionMeta[]>) => {
   res.json(listSessions());
 });
 
-router.get("/os-users", (_req, res) => {
+router.get("/os-users", (_req, res: Res<OsUser[]>) => {
   // homeDir/shell are internal spawn details, not for the client — never
   // widen this beyond username without re-checking every caller.
   res.json(listOsUsers().map(({ username }) => ({ username })));
 });
 
-router.post("/sessions", (req, res) => {
-  // Only `todo` goes through the contract; the other fields keep their
-  // historical lenient handling below.
-  const parsed = parseBody(createSessionBody, req, res);
-  if (parsed === null) return;
-  const todo = parsed?.todo;
-  const { cwd, cols = 80, rows = 24, project = "", name, runAsUser } = req.body ?? {};
-  const effectiveCwd =
-    cwd && typeof cwd === "string"
-      ? expandPath(cwd)
-      : resolve(getConfig().projectsDir, "..");
+router.post("/sessions", (req, res: Res<SessionMeta>) => {
+  const body = parseBody(createSessionBody, req, res);
+  if (body === null) return;
+  const { cwd, cols = 80, rows = 24, project = "", name, runAsUser, todo } = body ?? {};
+  const effectiveCwd = cwd ? expandPath(cwd) : resolve(getConfig().projectsDir, "..");
   // Checked on the cwd as requested, before createSession's run-as
   // translation: the translated path is the same shared tree seen through the
   // target's `~/git` link, and a target without that link falls back to its
   // home inside createSession — so judging the translated path would refuse a
   // directory that exists. The omitted-cwd default is never refused here.
-  if (cwd && typeof cwd === "string" && !isDirectoryOnThisMachine(effectiveCwd)) {
+  if (cwd && !isDirectoryOnThisMachine(effectiveCwd)) {
     return res.status(400).json({
       code: "cwd-missing",
       path: effectiveCwd,
       error: `Directory not on this machine: ${effectiveCwd}`,
     });
   }
-  // An explicit runAsUser in the body always wins; only an omitted (or
-  // non-string/empty) value falls back to the project's stored default.
-  const effectiveRunAsUser =
-    typeof runAsUser === "string" && runAsUser ? runAsUser : getDefaultUser(project);
+  // An explicit runAsUser in the body always wins; only an omitted (or empty)
+  // value falls back to the project's stored default.
+  const effectiveRunAsUser = runAsUser || getDefaultUser(project);
   try {
     const session = createSession({
       cwd: effectiveCwd,
@@ -94,25 +104,25 @@ router.post("/sessions", (req, res) => {
   }
 });
 
-router.patch("/sessions/:id", (req, res) => {
-  // Only `name` is read. A `color` from a stale client is ignored rather than
-  // rejected: PATCH is a partial update, and failing the whole request over one
-  // field the model no longer has would break that client's renames too.
+router.patch("/sessions/:id", (req, res: Res<OkResponse>) => {
+  // A `color` from a stale client is ignored rather than rejected: PATCH is a
+  // partial update, and failing the whole request over one field the model no
+  // longer has would break that client's renames too.
   // `project` moves the session: only discovered, live projects qualify —
   // archived ones sit under `archived/` and fail the discovery rule, and a
   // symlinked dir is skipped by discovery (Dirent.isDirectory), so lstat here too.
-  const { name, project } = req.body ?? {};
-  const updates: { name?: string; project?: string } = { name };
+  const body = parseBody(updateSessionBody, req, res);
+  if (body === null) return;
+  const updates = body ?? {};
+  const { project } = updates;
   if (project !== undefined) {
     const { projectsDir } = getConfig();
     if (
-      typeof project !== "string" ||
       !isProjectDir(projectsDir, project) ||
       !lstatSync(join(projectsDir, project), { throwIfNoEntry: false })?.isDirectory()
     ) {
       return res.status(400).json({ error: "Unknown or archived project" });
     }
-    updates.project = project;
   }
   const ok = updateSession(req.params.id, updates);
   if (!ok) return res.status(404).json({ error: "Session not found" });
@@ -121,7 +131,7 @@ router.patch("/sessions/:id", (req, res) => {
 
 // Called by an agent's Stop hook running inside the session: binds the
 // conversation so a restore can resume it. A new binding replaces the old one.
-router.put("/sessions/:id/agent", (req, res) => {
+router.put("/sessions/:id/agent", (req, res: Res<void>) => {
   const agent = parseBody(agentBindingBody, req, res);
   if (agent === null) return;
   if (!setSessionAgent(req.params.id, agent)) {
@@ -131,14 +141,14 @@ router.put("/sessions/:id/agent", (req, res) => {
 });
 
 // The saved sessions the restore dialog offers: only while nothing is live.
-router.get("/restorable", (_req, res) => {
+router.get("/restorable", (_req, res: Res<RestorableResponse>) => {
   res.json({ sessions: restorableSessions() });
 });
 
 // Recreates the chosen snapshot sessions with their saved ids; each failure
 // is reported in `skipped` and does not stop the others. A recreated session
 // whose agent could not be resumed (its cwd is gone) is reported in `notes`.
-router.post("/restore", (req, res) => {
+router.post("/restore", (req, res: Res<RestoreResult>) => {
   const body = parseBody(restoreBody, req, res);
   if (body === null) return;
   const result = restoreSessions(body.ids, {
@@ -147,7 +157,7 @@ router.post("/restore", (req, res) => {
   res.status(201).json(result);
 });
 
-router.delete("/sessions/:id", async (req, res) => {
+router.delete("/sessions/:id", async (req, res: Res<OkResponse>) => {
   let outcome: Awaited<ReturnType<typeof closeSession>>;
   try {
     outcome = await closeSession(req.params.id);
@@ -166,25 +176,18 @@ router.delete("/sessions/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
-router.post("/reconnect-log", (req, res) => {
-  const b = req.body ?? {};
-  const num = (v: unknown) => (typeof v === "number" ? v : undefined);
-  const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
+router.post("/reconnect-log", (req, res: Res<OkResponse>) => {
+  const body = parseBody(reconnectLogBody, req, res);
+  if (body === null) return;
   try {
     appendReconnectMetric({
-      sessionId: typeof b.sessionId === "string" ? b.sessionId : undefined,
-      blankAtClick: bool(b.blankAtClick),
-      wsReadyState: num(b.wsReadyState),
-      pingMs: num(b.pingMs),
-      frameMs: num(b.frameMs),
-      cols: num(b.cols),
-      rows: num(b.rows),
-      stale: bool(b.stale),
-      // Forwarded as sent. Keeping the trigger column an enum is the log's
-      // job, in one place: appendReconnectMetric coerces a present value and
-      // leaves an absent one absent. Normalising here too would default an
-      // unattributed POST to "manual" — recording a click that never happened.
-      trigger: b.trigger,
+      ...body,
+      // Forwarded as sent, so the cast claims more than is known. Keeping the
+      // trigger column an enum is the log's job, in one place:
+      // appendReconnectMetric coerces a present value and leaves an absent one
+      // absent. Normalising here too would default an unattributed POST to
+      // "manual" — recording a click that never happened.
+      trigger: body?.trigger as ReconnectTrigger | undefined,
     });
     res.json({ ok: true });
   } catch (err) {
@@ -193,12 +196,12 @@ router.post("/reconnect-log", (req, res) => {
   }
 });
 
-router.get("/start-dirs", (req, res) => {
+router.get("/start-dirs", (req, res: Res<StartDir[]>) => {
   const { projectsDir } = getConfig();
   const home = process.env.HOME || "/tmp";
   const project = typeof req.query.project === "string" ? req.query.project : "";
 
-  const dirs: { label: string; path: string }[] = [
+  const dirs: StartDir[] = [
     { label: "Projects", path: projectsDir },
     { label: "Home", path: home },
   ];
@@ -278,7 +281,7 @@ export async function sweepOldPastes(dir: string): Promise<void> {
   }
 }
 
-router.post("/paste-image", (req, res) => {
+router.post("/paste-image", (req, res: Res<PasteImageResponse>) => {
   pasteUpload.single("image")(req, res, async (err: unknown) => {
     if (err) {
       const tooBig = (err as { code?: string })?.code === "LIMIT_FILE_SIZE";

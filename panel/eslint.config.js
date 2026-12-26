@@ -3,8 +3,9 @@ import tseslint from "typescript-eslint";
 /**
  * ESLint carries `no-restricted-syntax` only, no recommended presets, for two gates on client
  * production code:
- * - raw fetch: a migrated route family goes through its typed client in `src/lib/api/`.
- *   Migrating another family adds it to FAMILIES.
+ * - raw fetch: a migrated route family goes through its typed client in `src/lib/api/`, so no
+ *   string or template literal elsewhere may start with the family's address, whether it is
+ *   fetched there, kept in a constant or passed on. Migrating another family adds it to FAMILIES.
  * - style gate: no stylesheet import outside `main.tsx`, and no `style` object of literals only;
  *   static look is Tailwind utilities. Existing hits are frozen in eslint-suppressions.json; a fixed
  *   site must leave it via `eslint --prune-suppressions`, or `pnpm lint` fails.
@@ -19,20 +20,17 @@ const FAMILIES = [
   { family: "todo", client: "todoApi" },
   { family: "push", client: "pushApi" },
   { family: "phonebox", client: "phoneboxApi" },
+  { family: "terminal", client: "terminalApi" },
 ];
 
 // esquery regex literals end at the first `/`, so the slashes in the URL are written `\x2F`.
 const startsWith = (family) => `/^\\x2Fapi\\x2F${family}(\\x2F|\\?|$)/`;
 
 const rawFetch = FAMILIES.flatMap(({ family, client }) => {
-  const message = `Use ${client} from src/lib/api/ instead of a raw fetch to /api/${family}.`;
-  const call = 'CallExpression[callee.name="fetch"]';
+  const message = `Use ${client} from src/lib/api/ instead of writing the /api/${family} address by hand.`;
   return [
-    { selector: `${call}[arguments.0.type="Literal"][arguments.0.value=${startsWith(family)}]`, message },
-    {
-      selector: `${call}[arguments.0.type="TemplateLiteral"][arguments.0.quasis.0.value.cooked=${startsWith(family)}]`,
-      message,
-    },
+    { selector: `Literal[value=${startsWith(family)}]`, message },
+    { selector: `TemplateLiteral[quasis.0.value.cooked=${startsWith(family)}]`, message },
   ];
 });
 
