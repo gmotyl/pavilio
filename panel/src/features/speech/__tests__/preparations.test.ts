@@ -42,13 +42,13 @@ describe("preparations", () => {
     expect(preparations.held("u1")).toBe(real);
     expect(preparations.prepare(utterance("u1"), undefined)).toBe(real);
 
-    // The provisional one is gone, not merely shadowed: nothing is left to drop.
+    // The provisional one is gone, not merely shadowed: one is left to ask about.
     const asked: string[] = [];
-    preparations.dropProvisional((_sessionId, id) => {
+    preparations.dropUnqueued((_sessionId, id) => {
       asked.push(id);
       return true;
     });
-    expect(asked).not.toContain("u1");
+    expect(asked).toEqual(["u1"]);
   });
 
   it("a page key is prepared block by block", () => {
@@ -69,27 +69,30 @@ describe("preparations", () => {
     expect(preparations.prepare(utterance("u1"), "pl")).not.toBe(preparePageText(TEXT, "pl"));
   });
 
-  it("dropProvisional forgets only utterances out of their queue", () => {
+  it("dropUnqueued forgets only utterances out of their queue", () => {
     const preparations = createPreparations();
     const kept = preparations.prepare(utterance("queued", "cell-a"), undefined);
     const dropped = preparations.prepare(utterance("gone", "cell-b"), undefined);
-    const real = preparations.prepare(utterance("real", "cell-b"), "en");
+    const keptReal = preparations.prepare(utterance("queued-real", "cell-a"), "en");
+    preparations.prepare(utterance("gone-real", "cell-b"), "en");
 
     const asked: [string, string][] = [];
-    preparations.dropProvisional((sessionId, id) => {
+    preparations.dropUnqueued((sessionId, id) => {
       asked.push([sessionId, id]);
-      return id === "queued";
+      return sessionId === "cell-a";
     });
 
     expect(asked).toEqual([
+      ["cell-a", "queued-real"],
+      ["cell-b", "gone-real"],
       ["cell-a", "queued"],
       ["cell-b", "gone"],
     ]);
     expect(preparations.prepare(utterance("queued", "cell-a"), undefined)).toBe(kept);
     expect(preparations.unitsOf("gone")).toEqual([]);
     expect(preparations.prepare(utterance("gone", "cell-b"), undefined)).not.toBe(dropped);
-    // A real preparation outlives its place in the queue.
-    expect(preparations.held("real")).toBe(real);
+    expect(preparations.held("queued-real")).toBe(keptReal);
+    expect(preparations.held("gone-real")).toBeUndefined();
   });
 
   it("unitsOf falls back to the provisional preparation", () => {

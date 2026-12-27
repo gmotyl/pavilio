@@ -272,6 +272,90 @@ describe("event: autoplayTurn", () => {
   });
 });
 
+describe("a run cut by another cell's", () => {
+  const A2 = cell("cell-a", [["a-1", 1], ["a-2", 2]]);
+  const step2: Effect = { type: "moveQueue", sessionId: "cell-a", command: "next", from: "a-1" };
+  const playIn = (sessionId: string, utteranceId: string): Event => ({
+    type: "playRequested",
+    sessionId,
+    utteranceId,
+    unitCount: 1,
+    fromUnit: 0,
+  });
+  /** `a-1` runs, with `a-2` queued behind it. */
+  const speaking = (): Facts =>
+    play(listening("cell-a", "cell-b"), turn(A1), playIn("cell-a", "a-1"), turn(A2)).facts;
+  const cut = (): Facts => step(speaking(), playIn("cell-z", "z-1")).facts;
+  const effectsAfter = (facts: Facts, ...cells: readonly AutoplayCell[]): Effect[] => [
+    ...step(settle(facts), turn(...cells)).effects,
+  ];
+
+  it("steps its cell onto the answer behind it, then speaks that one", () => {
+    const stepped = step(settle(cut()), turn(A2));
+    expect(stepped.effects).toEqual([step2]);
+    // The voice has not fallen silent while the turn waits for the step.
+    expect(step(stepped.facts, { type: "silenceChecked" }).effects).toEqual(NOTHING);
+
+    const given = step(stepped.facts, turn(cell("cell-a", [["a-2", 2]])));
+    expect(given.effects).toEqual([speak("cell-a", "a-2")]);
+    expect(queued(given.facts)).toEqual([]);
+  });
+
+  it("an arrival that took the cursor meanwhile has the turn instead, and the end is reported without one", () => {
+    const { facts } = step(settle(cut()), turn(A2));
+    const over = (id: string) => cell("cell-a", [[id, 3], ["a-2", 2]]);
+    expect(step(facts, turn(over("a-3"))).effects).toEqual([speak("cell-a", "a-3")]);
+
+    const recovered = play(facts, recorded("cell-a", "a-r"), turn(over("a-r")), {
+      type: "silenceChecked",
+    });
+    expect(recovered.effects).toEqual([{ type: "notifyRun", event: { type: "end" } }]);
+  });
+
+  it("leaves the answer behind it when the cut one has a turn of its own", () => {
+    // `a-2` landed over the waiting `a-1` and was played by hand, ahead of both turns.
+    const over = cell("cell-a", [["a-2", 2], ["a-1", 1]]);
+    const { facts } = play(waiting(), turn(over), playIn("cell-a", "a-2"), playIn("cell-z", "z-1"));
+    expect(queued(facts)).toEqual(["a-1", "b-1", "a-2"]);
+
+    const after = step(settle(facts), turn(over));
+    expect(after.effects).toEqual([speak("cell-a", "a-2")]);
+  });
+
+  it("only the answer directly behind it is stepped onto", () => {
+    const between = cell("cell-a", [["a-1", 1], ["a-r", 2], ["a-2", 3]]);
+    const { facts } = step(cut(), recorded("cell-a", "a-r"));
+    expect(effectsAfter(facts, between)).toEqual(NOTHING);
+  });
+
+  it.each<[string, () => Facts]>([
+    ["a press back", () => step(cut(), back("cell-a", "none", null)).facts],
+    ["a press forward", () => step(cut(), forward("cell-a", "ontoWave", null)).facts],
+    ["a stop of the cell", () =>
+      step(cut(), { type: "stopRequested", sessionId: "cell-a", onlyOwnRun: true }).facts],
+    ["another answer under the cursor in between", () =>
+      step(cut(), turn(cell("cell-a", [["a-r", 3], ["a-2", 2]]))).facts],
+    ["a new run of it", () => play(cut(), playIn("cell-a", "a-1")).facts],
+    ["leaving autoplay and coming back", () => play(cut(), entered(), entered(A1)).facts],
+  ])("ends with %s", (_label, facts) => {
+    expect(effectsAfter(facts(), A2)).toEqual(NOTHING);
+  });
+
+  it.each<[string, readonly Event[]]>([
+    ["plays out", []],
+    ["was stopped", [{ type: "stopRequested", sessionId: "cell-a", onlyOwnRun: false }, playIn("cell-z", "z-1")]],
+    ["failed", [{ type: "playbackFailed", sessionId: "cell-a", kind: "synthesis" }, playIn("cell-z", "z-1")]],
+    ["was refused", [{ type: "playbackFailed", sessionId: "cell-a", kind: "refused" }, playIn("cell-z", "z-1")]],
+    ["was replayed in its own cell, and that run failed", [
+      playIn("cell-a", "a-1"),
+      { type: "playbackFailed", sessionId: "cell-a", kind: "synthesis" },
+    ]],
+    ["was held", [{ type: "pausedChanged", pausedSessionId: "cell-a" }, playIn("cell-z", "z-1")]],
+  ])("never starts for a run that %s", (_label, events) => {
+    expect(effectsAfter(play(speaking(), ...events).facts, A2)).toEqual(NOTHING);
+  });
+});
+
 describe("event: autoplayRecorded", () => {
   it("keeps the view's reference, and the answer is never spoken", () => {
     const before = listening("cell-a");

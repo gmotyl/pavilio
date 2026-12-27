@@ -13,6 +13,7 @@
  * distinct although they share a destination, to show that the endings were
  * told apart deliberately.
  */
+import { takenOver, withoutCut } from "./speechHostAutoplay";
 import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
 import type { SpeechRunEvent } from "./speechHostTypes";
 import type { SpeechPlaybackError } from "./useSpeechPlayer";
@@ -86,7 +87,8 @@ export type RunEffect =
   /** The answer was heard: mark it, and move its queue on. */
   | { type: "finishUtterance"; sessionId: string }
   | { type: "markHeard"; sessionId: string }
-  | { type: "moveQueue"; sessionId: string; command: "previous" | "next" }
+  /** `from`: only while that answer is still under the cursor. */
+  | { type: "moveQueue"; sessionId: string; command: "previous" | "next"; from?: string }
   | { type: "notifyRun"; event: SpeechRunEvent };
 
 export const initialRunFacts: RunFacts = {
@@ -138,7 +140,7 @@ export const runHandlers: StepHandlers<RunEvent> = {
     const runId = facts.run.lastRunId + 1;
     return {
       facts: {
-        ...facts,
+        ...takenOver(facts, sessionId),
         run: {
           ...facts.run,
           current: { runId, sessionId, utteranceId, outcome: "pending" },
@@ -189,7 +191,8 @@ export const runHandlers: StepHandlers<RunEvent> = {
     return same(stamp(facts, current, kind === "refused" ? "refused" : "failed"));
   },
 
-  stopRequested(facts, { sessionId, onlyOwnRun }) {
+  stopRequested(before, { sessionId, onlyOwnRun }) {
+    const facts = withoutCut(before, sessionId);
     const { current } = facts.run;
     if (current?.sessionId !== sessionId) {
       // A page left behind by a cell that barged in must not silence that cell.
@@ -228,6 +231,8 @@ export const runHandlers: StepHandlers<RunEvent> = {
 
   silenceChecked(facts) {
     if (!facts.run.endPending || facts.run.current) return same(facts);
+    // A turn is still waiting for its cell to step onto it. Asked again once it did.
+    if (facts.autoplay.queue.length > 0) return same(facts);
     return {
       facts: withRun(facts, { endPending: false }),
       effects: [{ type: "notifyRun", event: { type: "end" } }],

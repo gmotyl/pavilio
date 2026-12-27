@@ -18,7 +18,8 @@ export const NO_UNITS: readonly SpeechUnit[] = Object.freeze([]);
 export interface Preparations {
   /**
    * The utterance's preparation in `language`, kept by id: the first one made
-   * is the one every later read gets, whatever the voice does after.
+   * is the one every later read gets, whatever the voice does after, for as
+   * long as its queue holds the utterance.
    *
    * A `language` of `undefined` — the session is not placed in its project
    * yet — gets a PROVISIONAL preparation, in English: the bar and a run need
@@ -37,11 +38,18 @@ export interface Preparations {
    */
   forget(utteranceId: string): void;
   /**
-   * Drops the provisional preparations whose utterance has left its queue:
-   * nothing reaches them any more, and a session killed before it was ever
-   * placed would otherwise keep them for the page's lifetime.
+   * Drops every preparation whose utterance has left its queue, real and
+   * provisional alike: nothing reaches it any more, and a panel left open for
+   * days would otherwise keep the text of every answer it was ever sent. Safe
+   * for a run or a request already made: each holds its own units.
    */
-  dropProvisional(isQueued: (sessionId: string, id: string) => boolean): void;
+  dropUnqueued(isQueued: (sessionId: string, id: string) => boolean): void;
+}
+
+/** With its session, whose queue says how long it is kept. */
+interface Kept {
+  readonly sessionId: string;
+  readonly prepared: PreparedSpeech;
 }
 
 /**
@@ -56,14 +64,14 @@ function prepareFor({ sessionId, text }: Utterance, language: VoiceLanguage): Pr
 }
 
 export function createPreparations(): Preparations {
-  const real = new Map<string, PreparedSpeech>();
-  const provisional = new Map<string, { sessionId: string; prepared: PreparedSpeech }>();
+  const real = new Map<string, Kept>();
+  const provisional = new Map<string, Kept>();
 
   return {
     prepare(utterance, language) {
       const { id, sessionId } = utterance;
       const cached = real.get(id);
-      if (cached) return cached;
+      if (cached) return cached.prepared;
 
       if (language === undefined) {
         const existing = provisional.get(id);
@@ -75,23 +83,25 @@ export function createPreparations(): Preparations {
 
       provisional.delete(id);
       const prepared = prepareFor(utterance, language);
-      real.set(id, prepared);
+      real.set(id, { sessionId, prepared });
       return prepared;
     },
 
-    held: (utteranceId) => real.get(utteranceId),
+    held: (utteranceId) => real.get(utteranceId)?.prepared,
 
     unitsOf: (utteranceId) =>
-      (real.get(utteranceId) ?? provisional.get(utteranceId)?.prepared)?.units ?? NO_UNITS,
+      (real.get(utteranceId) ?? provisional.get(utteranceId))?.prepared.units ?? NO_UNITS,
 
     forget(utteranceId) {
       real.delete(utteranceId);
       provisional.delete(utteranceId);
     },
 
-    dropProvisional(isQueued) {
-      for (const [id, { sessionId }] of [...provisional]) {
-        if (!isQueued(sessionId, id)) provisional.delete(id);
+    dropUnqueued(isQueued) {
+      for (const kept of [real, provisional]) {
+        for (const [id, { sessionId }] of [...kept]) {
+          if (!isQueued(sessionId, id)) kept.delete(id);
+        }
       }
     },
   };

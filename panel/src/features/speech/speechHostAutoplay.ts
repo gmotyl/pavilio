@@ -49,6 +49,14 @@ export interface AutoplayFacts {
   readonly records: ReadonlyMap<string, ReadonlySet<string>>;
   /** The answers waiting for the element, across every cell, in turn order. */
   readonly queue: readonly QueuedAnswer[];
+  /**
+   * The answer, per autoplay cell, whose run another cell or a page took the
+   * player from. A run that plays out moves its cell's queue on; this one did
+   * not, so the answer waiting directly behind it may still have its turn. Over
+   * with any press on the cell, a new run in it, or another answer under its
+   * cursor. A run that was stopped, held, refused or failed never gets here.
+   */
+  readonly cut: ReadonlyMap<string, string>;
 }
 
 export type AutoplayEvent =
@@ -74,7 +82,11 @@ export type AutoplayEffect =
   /** Spend the press's gesture on the element: the browser's grant to autoplay. */
   | { type: "unlock" };
 
-export const initialAutoplayFacts: AutoplayFacts = { records: new Map(), queue: [] };
+export const initialAutoplayFacts: AutoplayFacts = {
+  records: new Map(),
+  queue: [],
+  cut: new Map(),
+};
 
 /** Nothing happened: the very facts handed in, and nothing to run. */
 function same(facts: Facts): StepResult {
@@ -83,6 +95,31 @@ function same(facts: Facts): StepResult {
 
 function withAutoplay(facts: Facts, patch: Partial<AutoplayFacts>): Facts {
   return { ...facts, autoplay: { ...facts.autoplay, ...patch } };
+}
+
+/** Ends what a cut run left its cell; the same facts when there was nothing. */
+export function withoutCut(facts: Facts, sessionId: string): Facts {
+  if (!facts.autoplay.cut.has(sessionId)) return facts;
+  const cut = new Map(facts.autoplay.cut);
+  cut.delete(sessionId);
+  return withAutoplay(facts, { cut });
+}
+
+/** A run starts in `sessionId`: notes the run it cuts short in another cell. */
+export function takenOver(facts: Facts, sessionId: string): Facts {
+  const { current, heldSessionId } = facts.run;
+  const started = withoutCut(facts, sessionId);
+  if (
+    !current ||
+    current.outcome !== "pending" ||
+    current.sessionId === sessionId ||
+    current.sessionId === heldSessionId ||
+    !facts.autoplay.records.has(current.sessionId)
+  ) {
+    return started;
+  }
+  const cut = new Map(started.autoplay.cut).set(current.sessionId, current.utteranceId);
+  return withAutoplay(started, { cut });
 }
 
 /**
@@ -105,7 +142,8 @@ function recordFor(facts: Facts, sessionId: string, utteranceId: string): Facts 
 }
 
 /** The transport is on this cell now, wherever the press leads: the idle play stays here. */
-function pressed(facts: Facts, sessionId: string): Facts {
+function pressed(before: Facts, sessionId: string): Facts {
+  const facts = withoutCut(before, sessionId);
   if (facts.view.steppedSessionId === sessionId) return facts;
   return { ...facts, view: { ...facts.view, steppedSessionId: sessionId } };
 }
@@ -159,6 +197,15 @@ function takeArrivals(facts: Facts, cells: readonly AutoplayCell[], unlocked: bo
   return withAutoplay(facts, { records, queue });
 }
 
+/** Forgets each cut answer that is no longer under its cell's cursor. */
+function pruneCut(facts: Facts, cells: readonly AutoplayCell[]): Facts {
+  const moved = cells.filter(({ sessionId, underId }) => {
+    const id = facts.autoplay.cut.get(sessionId);
+    return id !== undefined && id !== underId;
+  });
+  return moved.reduce((now, { sessionId }) => withoutCut(now, sessionId), facts);
+}
+
 export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
   autoplayCellsChanged(facts, { cells }) {
     const before = facts.autoplay;
@@ -173,25 +220,41 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
       records.set(sessionId, new Set(owed.map(({ id }) => id)));
     }
     for (const sessionId of leaving) records.delete(sessionId);
+    const stayed = leaving.reduce(withoutCut, facts);
     // A leaving cell's answers stay unheard, waiting for a click like any other cell's.
-    return same(withAutoplay(facts, { records, queue: leaving.reduce(dropSession, before.queue) }));
+    return same(withAutoplay(stayed, { records, queue: leaving.reduce(dropSession, before.queue) }));
   },
 
   autoplayTurn(facts, { cells, unlocked }) {
-    const taken = takeArrivals(facts, cells, unlocked);
+    const taken = takeArrivals(pruneCut(facts, cells), cells, unlocked);
     // Turns are given between runs only. A paused run is still a run, and so is
     // a manual play: it barges in, and the queue goes on after its end.
     if (taken.run.current) return same(taken);
 
-    const { queue: waiting } = taken.autoplay;
+    const { queue: waiting, cut } = taken.autoplay;
     const { turn, queue } = next(waiting, ({ sessionId, utteranceId }) => {
       // Dropped, as a locked arrival is: the browser would refuse it.
       if (!unlocked) return false;
       const cell = cells.find((other) => other.sessionId === sessionId);
-      return cell?.underId === utteranceId && !cell.heardIds.has(utteranceId);
+      if (!cell || cell.heardIds.has(utteranceId)) return false;
+      if (cell.underId === utteranceId) return true;
+      // `owed` goes past the cursor only on the cell's current answer, and
+      // `pruneCut` left in only the cut ones still under theirs.
+      if (!cut.has(sessionId) || cell.owed[1]?.id !== utteranceId) return false;
+      // A cut answer played by hand before its own turn still has that turn.
+      return !waiting.some((queued) => queued.utteranceId === cell.underId);
     });
     const after = queue === waiting ? taken : withAutoplay(taken, { queue });
-    return { facts: after, effects: turn ? [{ type: "speak", ...turn }] : [] };
+    if (!turn) return same(after);
+    const { sessionId, utteranceId } = turn;
+    const underId = cells.find((cell) => cell.sessionId === sessionId)?.underId;
+    if (underId === utteranceId) return { facts: after, effects: [{ type: "speak", ...turn }] };
+    // The step first, and the answer keeps the head of the queue until it is under
+    // the cursor: one that arrived meanwhile takes the cursor, and this turn with it.
+    return {
+      facts: withoutCut(withAutoplay(after, { queue: [turn, ...queue] }), sessionId),
+      effects: [{ type: "moveQueue", sessionId, command: "next", from: cut.get(sessionId) }],
+    };
   },
 
   // Never touches the view: the channel's catch-up reports it, and recording

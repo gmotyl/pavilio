@@ -7,7 +7,7 @@
  * exactly as an answer unit's does.
  */
 import { isDocSpeechKey } from "./docKey";
-import { pageAudio } from "./pageCache";
+import { pageAudio, pageUnitState } from "./pageCache";
 import { synthesizeSpeech, type SpeechSynthesisOptions } from "./synth";
 import type { SpeechUnit } from "./types";
 
@@ -17,4 +17,13 @@ export function unitAudio(
   options: SpeechSynthesisOptions,
 ): Promise<ArrayBuffer> {
   return isDocSpeechKey(key) ? pageAudio(key, unit, options) : synthesizeSpeech(unit.text, options);
+}
+
+/**
+ * Whether the unit plays the same audio whatever the voice and its language are
+ * now: a page unit the page cache holds, which stays as it was made until the
+ * cache is cleared.
+ */
+export function outlivesVoice(key: string, unit: SpeechUnit): boolean {
+  return isDocSpeechKey(key) && pageUnitState(key, unit) !== undefined;
 }
