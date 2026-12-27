@@ -24,7 +24,7 @@ vi.mock("../synth", () => ({ ...synthMock(), resetSpeechCache: () => {} }));
 vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
 
 import { docSpeechKey } from "../docKey";
-import { __resetPageCacheForTests, clearPage, wipeCache } from "../pageCache";
+import { __resetPageCacheForTests, clearPage, pageUnitState, wipeCache } from "../pageCache";
 import { type SpeechHost, useSpeechHost } from "../useSpeechHost";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
@@ -54,6 +54,12 @@ const UNITS = unitsOf(TEXT);
 let voice = "voice-one";
 /** Whether the server refuses every upload of the first unit it is sent. */
 let refusesFirstUnit = false;
+/** The first unit this tab uploads, landed or refused. */
+let firstSent: string | undefined;
+/** What the server holds: a unit's hash and its audio. */
+const disk = new Map<string, ArrayBuffer>();
+/** Whether the server fails every ask for a unit's audio, while its listing still answers. */
+let failsUnitGets = false;
 
 /** Body readers resolve on microtasks, as the host suites settle on them. */
 const reply = (status: number, body?: unknown): Response =>
@@ -67,8 +73,6 @@ const reply = (status: number, body?: unknown): Response =>
 
 /** The page-cache routes over one page's units in memory. */
 function stubServer(): void {
-  const disk = new Map<string, ArrayBuffer>();
-  let firstSent: string | undefined;
   global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (!url.startsWith(BASE)) return reply(200, { utterances: [] });
     const unit = url.slice(BASE.length + 1).split("/")[1];
@@ -84,6 +88,7 @@ function stubServer(): void {
       case "POST":
         return reply(200, { removed: 0 });
       default:
+        if (unit !== undefined && failsUnitGets) return reply(503);
         if (unit !== undefined) return disk.has(unit) ? reply(200, disk.get(unit)) : reply(404);
         return reply(200, {
           units: [...disk].map(([hash, bytes]) => ({ hash, bytes: bytes.byteLength })),
@@ -119,6 +124,9 @@ describe("useSpeechHost — a page's unit lengths after a voice change", () => {
     __resetPageCacheForTests();
     voice = "voice-one";
     refusesFirstUnit = false;
+    firstSent = undefined;
+    failsUnitGets = false;
+    disk.clear();
     stubServer();
     const { result } = renderHook(() =>
       useSpeechHost({ voiceFor: () => voice, languageFor, answerWaiting: storeAnswerWaiting }),
@@ -191,6 +199,44 @@ describe("useSpeechHost — a page's unit lengths after a voice change", () => {
 
     expect(measured()).toEqual([1, 2]);
     await seekBack();
+    expect(element().currentTime).toBe(0);
+  });
+
+  it("keeps the lengths of units played from the server's disk", async () => {
+    await playMeasured();
+    // A tab that holds nothing yet: this time every unit is fetched.
+    __resetPageCacheForTests();
+    const requests = synth.requests.length;
+    await playMeasured();
+    expect(synth.requests).toHaveLength(requests);
+    voice = "voice-two";
+    await play(1);
+
+    expect(measured()).toEqual([0, 1, 2]);
+  });
+
+  it.each([
+    ["is another tab's", false],
+    ["cannot be fetched", true],
+  ])("drops the length of a unit only listed, whose audio %s", async (_label, fails) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    refusesFirstUnit = true;
+    await playMeasured();
+    // Another tab uploads the unit this one failed to, and a replay past it
+    // reads the new listing without asking for the unit's audio.
+    disk.set(firstSent!, new ArrayBuffer(8));
+    await play(2);
+    expect(pageUnitState(PAGE, host().unitsFor(PAGE)[0])).toBe("warming");
+
+    voice = "voice-two";
+    failsUnitGets = fails;
+    await play(1);
+    expect(measured()).toEqual([1, 2]);
+
+    const requests = synth.requests.length;
+    await seekBack();
+    // Made again in the new voice when the fetch fails, else the other tab's.
+    expect(synth.requests.slice(requests).some((r) => r.text === UNITS[0])).toBe(fails);
     expect(element().currentTime).toBe(0);
   });
 
