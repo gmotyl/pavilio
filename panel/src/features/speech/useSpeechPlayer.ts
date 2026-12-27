@@ -23,7 +23,7 @@ import { subscribePreference } from "../../preferences/store";
 import { projectOfDocKey } from "./docKey";
 import { rateFor } from "./rate";
 import { toSpeechBlob } from "./synth";
-import { unitAudio } from "./unitAudio";
+import { outlivesVoice, unitAudio } from "./unitAudio";
 import type { SpeechUnit } from "./types";
 
 /**
@@ -174,7 +174,8 @@ export interface SpeechPlayer {
    *
    * Kept across a stop and across seeks within the same utterance: the
    * measurements belong to the audio, not to one run of it. A different
-   * utterance — or the same one in a different cell or voice — starts over.
+   * utterance — or the same one in a different cell or voice — starts over,
+   * except for the units {@link outlivesVoice} names.
    */
   unitDurations: ReadonlyMap<number, number>;
   /**
@@ -716,19 +717,23 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       // or the same one in another cell or voice, starts measuring again. A
       // jump, a replay and a seek all keep them, which is what stops the
       // scrubber losing its corrected widths every time the user touches it.
+      // In another voice, a page's cached units keep theirs: the same audio plays.
       const measured = measuredRef.current;
-      const sameAudio =
-        sameUtterance && measured?.sessionId === sessionId && measured.voice === voice;
-      // A seek's landing point was measured in the audio before: in any other
-      // audio, the unit's start is the only honest one.
-      const landAt = sameAudio ? startAt : 0;
-      if (!sameAudio) {
+      const sameRun = sameUtterance && measured?.sessionId === sessionId;
+      if (!sameRun || measured.voice !== voice) {
         measuredRef.current = { sessionId, voice };
-        if (durationsRef.current.size > 0) {
-          durationsRef.current = NO_UNIT_DURATIONS;
-          setUnitDurations(NO_UNIT_DURATIONS);
+        const known = durationsRef.current;
+        const kept = new Map(
+          [...known].filter(([index]) => sameRun && outlivesVoice(sessionId, units[index])),
+        );
+        if (kept.size < known.size) {
+          durationsRef.current = kept.size > 0 ? kept : NO_UNIT_DURATIONS;
+          setUnitDurations(durationsRef.current);
         }
       }
+      // A seek's landing point goes by the unit's length. With that one dropped,
+      // the audio is new, and the unit's start is the only honest place.
+      const landAt = durationsRef.current.has(start) ? startAt : 0;
       publishUnit(start, landAt);
       const run: PlaybackRun = {
         sessionId,
