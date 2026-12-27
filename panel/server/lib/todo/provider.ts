@@ -50,7 +50,7 @@ export interface TodoProvider {
 /** A task as Todoist lists it: the route decides its scope. */
 export type RawTodoTask = Omit<TodoTask, "scope">;
 
-export { IN_PROGRESS_LABEL } from "../../../shared/api/todo.js";
+export { IN_PROGRESS_LABEL } from "../../../shared/api/todo-labels.js";
 
 interface Named {
   id: string;

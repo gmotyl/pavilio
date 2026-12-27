@@ -1,12 +1,7 @@
 import { useMemo } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import {
-  IN_PROGRESS_LABEL,
-  type TodoComment,
-  type TodoDay,
-  type TodoListResponse,
-  type TodoTask,
-} from "../../../shared/api/todo";
+import type { TodoComment, TodoDay, TodoListResponse, TodoTask } from "../../../shared/api/todo";
+import { IN_PROGRESS_LABEL } from "../../../shared/api/todo-labels";
 import { ApiError } from "../../lib/api/client";
 import { todoApi } from "../../lib/api/todo";
 import { useOptimisticMutation } from "../../lib/query/useOptimisticMutation";
