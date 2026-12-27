@@ -1,6 +1,6 @@
 import chokidar from "chokidar";
 import { WebSocketServer, WebSocket } from "ws";
-import { Server } from "http";
+import { Server, type IncomingMessage } from "http";
 import { getConfig } from "./config.js";
 import { rebuildIndex } from "./lib/file-index.js";
 import {
@@ -18,14 +18,11 @@ import {
 import { recordInput, dismiss, getSnapshot, subscribe, type ActivityEvent } from "./lib/terminalActivity.js";
 import { validateWsToken } from "./lib/auth.js";
 import { verifySessionCookie } from "./lib/mobile-auth.js";
+import { isTrustedLocalRequest } from "./lib/trusted-request.js";
 import type { Request } from "express";
 
-function isMobileAuthOk(req: { headers: { host?: string; cookie?: string } }): boolean {
-  const host = (req.headers.host ?? "").toLowerCase().split(":")[0] ?? "";
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
-    return true;
-  }
-  return verifySessionCookie(req as unknown as Request);
+function isMobileAuthOk(req: IncomingMessage): boolean {
+  return isTrustedLocalRequest(req) || verifySessionCookie(req as Request);
 }
 
 let wss: WebSocketServer | null = null;

@@ -44,6 +44,7 @@ import { ensureToken } from "../lib/mobile-auth.js";
 import { registerPanelServer } from "../lib/panel-listener.js";
 import { mountStaticFrontend } from "../lib/static-frontend.js";
 import { startPanel } from "../panel-server.js";
+import { tailscaleServeHeaders } from "../test-kit.js";
 
 const REMOTE = "panel.example.ts.net";
 const SHELL = "<!doctype html><title>panel shell</title>";
@@ -52,6 +53,10 @@ const SUBSCRIPTION = JSON.stringify({
   keys: { p256dh: "p256dh-key", auth: "auth-key" },
 });
 const bearer = { authorization: `Bearer ${TOKEN}` };
+/** What a tailnet client that writes `Host: localhost` looks like once it reaches the panel. */
+const forgedOverServe = { ...bearer, host: "localhost", ...tailscaleServeHeaders("localhost") };
+/** A web page from elsewhere, open in this machine's own browser. */
+const foreignPage = { ...bearer, host: "localhost", origin: "https://example.com" };
 
 interface Answer {
   status: number;
@@ -134,6 +139,8 @@ const bodyFor = (method: string, target: string) =>
 const GATES = [
   // Each caller passes the other gate, so only the named one can refuse it.
   { gate: "pairing gate", caller: () => bearer, error: "mobile pairing required" },
+  { gate: "pairing gate against a forged Host", caller: () => forgedOverServe, error: "mobile pairing required" },
+  { gate: "pairing gate against a foreign page", caller: () => foreignPage, error: "mobile pairing required" },
   { gate: "PANEL_TOKEN gate", caller: () => ({ host: "localhost" }), error: "Unauthorized" },
 ];
 
@@ -164,11 +171,39 @@ describe("API paths behind the auth gates", () => {
     });
   });
 
+  it("refuses a forged local Host that came through tailscale serve", async () => {
+    for (const host of ["localhost", "localhost:3010", "127.0.0.1", "[::1]:3010"]) {
+      const { status, body } = await send("GET", "/api/push/key", { ...forgedOverServe, host });
+      expect({ status, body }, host).toEqual({ status: 401, body: JSON.stringify({ error: "mobile pairing required" }) });
+    }
+  });
+
+  it("refuses a forged local Host from a foreign Origin", async () => {
+    for (const origin of ["https://example.com", "http://localhost:5173", "null"]) {
+      const { status, body } = await send("GET", "/api/push/key", { ...foreignPage, origin });
+      expect({ status, body }, origin).toEqual({ status: 401, body: JSON.stringify({ error: "mobile pairing required" }) });
+    }
+  });
+
+  it("serves a paired device that came through tailscale serve", async () => {
+    for (const host of [REMOTE, "localhost"]) {
+      const headers = { ...authorized, host, ...tailscaleServeHeaders(host) };
+      expect((await send("GET", "/api/push/key", headers)).status, host).toBe(200);
+    }
+  });
+
+  it("serves a direct local request without a cookie", async () => {
+    const { port } = server.address() as AddressInfo;
+    expect((await send("GET", "/api/push/key", { ...bearer, host: `127.0.0.1:${port}` })).status).toBe(200);
+  });
+
   it("exempts the pairing exchange in its own spelling only", async () => {
     const wrong = JSON.stringify({ token: "wrong" });
-    expect((await send("POST", "/api/auth/mobile-login", bearer, wrong)).body).toContain("invalid token");
-    for (const target of ["/API/auth/mobile-login", "/api/auth/Mobile-Login", "/api/auth/mobile-login/"]) {
-      expect((await send("POST", target, bearer, wrong)).body, target).toContain("mobile pairing required");
+    for (const caller of [bearer, forgedOverServe, foreignPage]) {
+      expect((await send("POST", "/api/auth/mobile-login", caller, wrong)).body).toContain("invalid token");
+      for (const target of ["/API/auth/mobile-login", "/api/auth/Mobile-Login", "/api/auth/mobile-login/"]) {
+        expect((await send("POST", target, caller, wrong)).body, target).toContain("mobile pairing required");
+      }
     }
   });
 
