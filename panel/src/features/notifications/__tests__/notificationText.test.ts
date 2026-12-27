@@ -279,6 +279,36 @@ describe("notificationText", () => {
       expect(shown(start, open, `${indent}## 80/20`, `${indent}- quoted`, close)[0]).toMatch(/^The start of the answer\./);
     });
 
+    it("does not close a list item's code fence at a quoted list line", () => {
+      expect(shown("Start.", "", "- ```md", "  - ```", "  ## 80/20", "  quoted", "  ```")[0]).toMatch(/^Start\./);
+      expect(shown("- ```md", "  - ```", "  x", "  ```", "", "## 80/20", "- a")).toEqual(["a."]);
+    });
+
+    it("ignores 80/20 in an HTML block", () => {
+      const block = ["<div>", "## 80/20", "- hidden text", "</div>"];
+      expect(shown("Start.", "", ...block, "", "End.")).toEqual(["Start. (HTML) End."]);
+      expect(shown("Start.", "", ...block, "", "## 80/20", "- a")).toEqual(["a."]);
+      // The speech filter removes the whole block, the blank lines in it included.
+      const details = ["<details>", "<summary>x</summary>", "", "## 80/20", "- a", "", "</details>"];
+      expect(shown("Start.", "", ...details)).toEqual(["Start. (HTML)"]);
+    });
+
+    it("does not end the section at a heading in an HTML block", () => {
+      expect(shown("## 80/20", "- a", "<div>", "## Inner", "- hidden", "</div>", "- b", "## Next", "- c")).toEqual([
+        "a.",
+        "(HTML)",
+        "b.",
+      ]);
+    });
+
+    it("skips only the line of an HTML tag that is never closed", () => {
+      expect(shown("Start.", "", "<div>", "## 80/20", "- a")).toEqual(["a."]);
+    });
+
+    it("reads an HTML line in a code fence as code", () => {
+      expect(shown("```html", "<div>", "```", "", "## 80/20", "- a", "", "</div>", "- b")).toEqual(["a.", "(HTML)", "b."]);
+    });
+
     it("keeps a line that is only an emoji", () => {
       expect(shown("## 80/20", "- a", "", "🎉", "", "- b")).toEqual(["a.", "🎉", "b."]);
     });

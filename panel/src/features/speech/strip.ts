@@ -316,7 +316,7 @@ const HTML_TAG_LINE_RE = /^ {0,3}<(\/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>])/;
  * Nesting of the same tag is not counted. It costs a loop and buys almost
  * nothing: nested markup arrives inside a fence, and that is already gone.
  */
-function htmlBlockEnd(lines: readonly string[], from: number): number | null {
+export function htmlBlockEnd(lines: readonly string[], from: number): number | null {
   const opening = HTML_TAG_LINE_RE.exec(lines[from]);
   if (!opening) return null;
 

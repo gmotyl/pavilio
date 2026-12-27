@@ -15,7 +15,7 @@
  * Unlike speech, the text is read, so a literal `*` (`2 * 3`) is kept.
  */
 import { removeMarkers } from "../speech/prepare";
-import { FENCE_RE, SENTINEL, stripToSpeakableText } from "../speech/strip";
+import { FENCE_RE, htmlBlockEnd, SENTINEL, stripToSpeakableText } from "../speech/strip";
 
 /**
  * Longest preview line, ellipsis included. Lock screens and notification
@@ -100,17 +100,25 @@ function summarySection(utterance: string): string {
   let openFence = "";
   let inItem = false; // whether the open fence began on a list item's first line
 
-  for (const line of lines) {
-    if (!openFence) inItem = LIST_MARKER_RE.test(line);
-    // Such a fence closes at the item's indentation, which can be deeper than FENCE_RE allows.
-    const [, fence = "", info = ""] = FENCE_RE.exec(inItem ? line.replace(LIST_MARKER_RE, "").trimStart() : line) ?? [];
-    const heading = openFence ? null : HEADING_RE.exec(line);
+  let next = 0;
+  while (next < lines.length) {
+    const start = next;
+    const line = lines[start];
+    // An HTML block is taken in one step, so only its first line, a tag, is looked at below.
+    next = (openFence ? null : htmlBlockEnd(lines, start)) ?? start + 1;
+
+    let heading: RegExpExecArray | null = null;
     if (openFence) {
+      // A fence in a list item closes at the item's indentation, which can be deeper than FENCE_RE allows.
+      const [, fence = "", info = ""] = FENCE_RE.exec(inItem ? line.trimStart() : line) ?? [];
       // A shorter fence is content: that is how an answer quotes markdown with fences in it.
       if (fence.startsWith(openFence) && !info) openFence = "";
-    } else if (!(fence.startsWith("`") && info.includes("`"))) {
+    } else {
+      heading = HEADING_RE.exec(line);
+      inItem = LIST_MARKER_RE.test(line);
+      const [, fence = "", info = ""] = FENCE_RE.exec(line.replace(LIST_MARKER_RE, "")) ?? [];
       // With backticks in its info, the line is an inline code span and opens nothing.
-      openFence = fence;
+      if (!(fence.startsWith("`") && info.includes("`"))) openFence = fence;
     }
 
     if (heading && plainText(heading[2] ?? "").trim() === "80/20") {
@@ -119,7 +127,7 @@ function summarySection(utterance: string): string {
       continue;
     }
     if (heading && heading[1].length <= level) level = 0;
-    if (level) section.push(line);
+    if (level) section.push(...lines.slice(start, next));
   }
   return section.join("\n");
 }
