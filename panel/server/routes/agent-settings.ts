@@ -1,27 +1,26 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 // `node:` prefixed so a suite's `vi.mock("node:child_process")` intercepts it.
 import { exec } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { resolve } from "path";
 import { getConfig } from "../config.js";
+import { parseBody } from "../lib/api/parse-body.js";
+import {
+  runActionBody,
+  writeSettingsBody,
+  type AgentConfig,
+  type AgentSettingsErrorResponse,
+  type RunActionResponse,
+  type SettingsFile,
+  type SettingsFileContent,
+  type SettingsWriteResponse,
+  type WorkspaceAction,
+} from "../../shared/api/agent-settings.js";
 
 const router = Router();
 
-interface SettingsFile {
-  name: string;
-  path: string;
-  exists: boolean;
-  size?: number;
-  modified?: number;
-  editable?: boolean;
-}
-
-interface AgentConfig {
-  agent: string;
-  icon: string;
-  files: SettingsFile[];
-}
+type Res<T> = Response<T | AgentSettingsErrorResponse>;
 
 function probe(name: string, absPath: string, editable = false): SettingsFile {
   const exists = existsSync(absPath);
@@ -92,11 +91,11 @@ function getAgentConfigs(): AgentConfig[] {
   ].filter((a) => a.files.length > 0);
 }
 
-router.get("/", (_req, res) => {
+router.get("/", (_req, res: Res<AgentConfig[]>) => {
   res.json(getAgentConfigs());
 });
 
-router.get("/read", (req, res) => {
+router.get("/read", (req, res: Res<SettingsFileContent>) => {
   const filePath = req.query.path as string;
   if (!filePath) return res.status(400).json({ error: "Missing path parameter" });
 
@@ -113,9 +112,10 @@ router.get("/read", (req, res) => {
   res.json({ path: resolved, content });
 });
 
-router.post("/write", (req, res) => {
-  const { path: filePath, content } = req.body as { path?: string; content?: string };
-  if (!filePath || content == null) return res.status(400).json({ error: "Missing path or content" });
+router.post("/write", (req, res: Res<SettingsWriteResponse>) => {
+  const body = parseBody(writeSettingsBody, req, res);
+  if (body === null) return;
+  const { path: filePath, content } = body;
 
   const resolved = resolve(filePath);
   if (!resolved.startsWith(home)) {
@@ -131,7 +131,7 @@ router.post("/write", (req, res) => {
 });
 
 /**
- * One Workspace Action, described once — here.
+ * The Workspace Actions, described once — here.
  *
  * The panel used to carry this list in the React component as a set of
  * `pnpm run <id>` strings, and half of them named scripts that only ever
@@ -140,20 +140,8 @@ router.post("/write", (req, res) => {
  * server-side, where it can be intersected with what the workspace's own
  * package.json actually defines, and the component renders whatever it is given.
  *
- * `id` is the stable handle the client posts back; `script` is the package
- * script it maps to. They differ where the button's name and the script's name
- * have drifted apart (`init:claude` → `setup:claude-code`), and they stay
- * differing on purpose: the ids are the wire contract with the UI, so renaming a
- * package script changes `script` alone and leaves every posted id untouched.
+ * The order here is the order the Settings page shows them in.
  */
-export interface WorkspaceAction {
-  id: string;
-  script: string;
-  label: string;
-  description: string;
-}
-
-/** The order here is the order the Settings page shows them in. */
 export const WORKSPACE_ACTIONS: WorkspaceAction[] = [
   {
     // id stays "setup" — it is the wire contract with the UI (and the key
@@ -263,13 +251,15 @@ function definedScripts(root: string): Set<string> {
   }
 }
 
-router.get("/actions", (_req, res) => {
+router.get("/actions", (_req, res: Res<WorkspaceAction[]>) => {
   const defined = definedScripts(workspaceRoot());
   res.json(WORKSPACE_ACTIONS.filter((action) => defined.has(action.script)));
 });
 
-router.post("/run-action", (req, res) => {
-  const { action } = req.body as { action?: string };
+router.post("/run-action", (req, res: Res<RunActionResponse>) => {
+  const body = parseBody(runActionBody, req, res);
+  if (body === null) return;
+  const { action } = body;
   // The request only ever selects a catalogue entry; nothing it sends reaches
   // the shell. The command below is built from `entry.script`, which is a
   // literal in this file, so the injection surface is structural, not a matter

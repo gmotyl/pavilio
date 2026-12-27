@@ -6,7 +6,9 @@ import { destroyTerminal } from "./terminalInstances";
 import { useTerminalOrdering } from "./useTerminalOrdering";
 import { queryClient } from "../../lib/query/queryClient";
 import { loadSessionList, subscribeSessions, TERMINAL_SESSIONS_KEY } from "./sessionStore";
-import type { TodoLink } from "../../../shared/api/terminal";
+import type { SessionMeta, TodoLink } from "../../../shared/api/terminal";
+import { ApiError } from "../../lib/api/client";
+import { terminalApi } from "../../lib/api/terminal";
 
 export const TERMINAL_FOCUS_EVENT = "panel-terminal-focus";
 
@@ -59,23 +61,7 @@ export function dispatchTerminalFocus(
   );
 }
 
-export interface SessionMeta {
-  id: string;
-  name: string;
-  project: string;
-  cwd: string;
-  pid: number;
-  createdAt: string;
-  /**
-   * Volatile display state the process inside the PTY publishes about itself
-   * through an OSC title sequence. NEVER an identifier: nothing is looked up,
-   * stored or renamed by it, and it rides the session-list poll like any other
-   * field. Absent until something in the terminal sets one.
-   */
-  title?: string;
-  /** The todo this is a task terminal for; absent for a plain session. Never changes. */
-  todo?: TodoLink;
-}
+export type { SessionMeta };
 
 export interface CreateSessionOpts {
   project?: string;
@@ -320,25 +306,13 @@ export function useTerminalSessions(project: string) {
       const derivedName =
         opts.name || nextProjectName(targetProject, sessions);
       try {
-        const res = await fetch("/api/terminal/sessions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            cwd: opts.cwd,
-            name: derivedName,
-            project: targetProject,
-            runAsUser: opts.runAsUser,
-            todo: opts.todo,
-          }),
+        const created = await terminalApi.createSession({
+          cwd: opts.cwd,
+          name: derivedName,
+          project: targetProject,
+          runAsUser: opts.runAsUser,
+          todo: opts.todo,
         });
-        if (!res.ok) {
-          const text = await res.text().catch(() => "");
-          console.warn(
-            `[terminal] POST /api/terminal/sessions failed: ${res.status} ${text}`,
-          );
-          return;
-        }
-        const created: SessionMeta = await res.json();
         if (created.project === project) {
           // Idempotent by id: the server broadcasts the list change before it
           // answers the POST, so the shared-list subscriber may have shown the
@@ -352,7 +326,12 @@ export function useTerminalSessions(project: string) {
         }
         return created;
       } catch (err) {
-        console.warn(`[terminal] create session failed:`, err);
+        if (err instanceof ApiError) {
+          const text = typeof err.body === "string" ? err.body : JSON.stringify(err.body);
+          console.warn(`[terminal] POST /api/terminal/sessions failed: ${err.status} ${text}`);
+        } else {
+          console.warn(`[terminal] create session failed:`, err);
+        }
       }
     },
     [project, sessions, setFocusedId, appendId],
@@ -360,15 +339,7 @@ export function useTerminalSessions(project: string) {
 
   const deleteSession = useCallback(async (id: string) => {
     try {
-      const res = await fetch(`/api/terminal/sessions/${id}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        console.warn(
-          `[terminal] DELETE session ${id} returned ${res.status}`,
-        );
-        return false;
-      }
+      await terminalApi.closeSession(id);
       destroyTerminal(id);
       setSessions((prev) => prev.filter((s) => s.id !== id));
       // Symmetric with createSession's appendId: drop the tile too, so the
@@ -383,7 +354,11 @@ export function useTerminalSessions(project: string) {
       });
       return true;
     } catch (err) {
-      console.warn(`[terminal] delete session ${id} failed:`, err);
+      if (err instanceof ApiError) {
+        console.warn(`[terminal] DELETE session ${id} returned ${err.status}`);
+      } else {
+        console.warn(`[terminal] delete session ${id} failed:`, err);
+      }
       return false;
     }
     // `project` is read only inside the focus updater, which cannot go stale in a
@@ -394,22 +369,16 @@ export function useTerminalSessions(project: string) {
   const updateSession = useCallback(
     async (id: string, patch: { name?: string }) => {
       try {
-        const res = await fetch(`/api/terminal/sessions/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
-        });
-        if (!res.ok) {
-          console.warn(
-            `[terminal] PATCH session ${id} returned ${res.status}`,
-          );
-          return;
-        }
+        await terminalApi.updateSession(id, patch);
         setSessions((prev) =>
           prev.map((s) => (s.id === id ? { ...s, ...patch } : s)),
         );
       } catch (err) {
-        console.warn(`[terminal] update session ${id} failed:`, err);
+        if (err instanceof ApiError) {
+          console.warn(`[terminal] PATCH session ${id} returned ${err.status}`);
+        } else {
+          console.warn(`[terminal] update session ${id} failed:`, err);
+        }
       }
     },
     [],

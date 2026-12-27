@@ -1,6 +1,9 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import type { ReconnectTrigger } from "../../shared/api/terminal.js";
+
+export type { ReconnectTrigger } from "../../shared/api/terminal.js";
 
 /**
  * Append-only log of terminal-reconnect events, one JSON object per line.
@@ -11,33 +14,6 @@ import { homedir } from "node:os";
  * and, since the log widened past clicks, "was there content on screen when
  * the socket died, and did it ever come back on its own?"
  */
-
-/**
- * What produced the record. A closed enum, not free text: the whole value of
- * this file is being able to group by it.
- *
- * - `manual` — one deliberate reconnect: the disconnected badge, or the
- *   Reconnect control while nothing was disconnected (its repaint use).
- * - `manual-all` — one session inside a Reconnect-control fan-out. Kept apart
- *   from `manual` because a burst of eight would otherwise read as eight
- *   deliberate clicks, destroying the measure activation-driven recovery is
- *   judged by.
- * - `auto-activate` — reconnected because the user focused the session.
- * - `disconnect` — an attached session's socket died on its own.
- * - `auto-blank` — a blank-gated path reopened the session without being asked.
- * - `auto-return` — reopened because the user returned to the application
- *   (`visibilitychange`/`pageshow`/`online`) and found a socket that was not
- *   OPEN. Kept apart from `manual` because returns used to be paid for with a
- *   Reconnect tap, and folding them back in would hide exactly the gesture
- *   this change removes.
- */
-export type ReconnectTrigger =
-  | "manual"
-  | "manual-all"
-  | "auto-activate"
-  | "disconnect"
-  | "auto-blank"
-  | "auto-return";
 
 const TRIGGERS: readonly string[] = [
   "manual",

@@ -2,10 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { matchQuery, useQuery } from "@tanstack/react-query";
 import { Bot, SquareTerminal } from "lucide-react";
-import type { RestoreResult } from "../../../server/lib/session-restore";
-import type { SnapshotSession } from "../../../server/lib/session-snapshot";
-import type { RestoreIssue } from "../../../shared/api/terminal";
-import { apiGet, apiPost, statusMessage } from "../../lib/api/client";
+import type { RestoreIssue, RestoreResult, SnapshotSession } from "../../../shared/api/terminal";
+import { statusMessage } from "../../lib/api/client";
+import { terminalApi } from "../../lib/api/terminal";
 import { TERMINAL_SESSIONS_KEY } from "../../lib/query/keys";
 import { queryClient } from "../../lib/query/queryClient";
 import { alerts } from "../alerts/store";
@@ -158,10 +157,11 @@ let restorableRetry: ReturnType<typeof setTimeout> | null = null;
  */
 function askRestorable(generation: number, attempt: number): void {
   // Not tied to the asking instance: a handover mid-request still gets the answer.
-  apiGet<{ sessions?: unknown }>("/api/terminal/restorable")
+  terminalApi
+    .restorable()
     .then((answer) => {
       if (generation !== offerGeneration) return;
-      const sessions = Array.isArray(answer?.sessions) ? (answer.sessions as SnapshotSession[]) : [];
+      const sessions = Array.isArray(answer?.sessions) ? answer.sessions : [];
       setOfferState({ offer: sessions });
     })
     .catch((err: unknown) => {
@@ -351,7 +351,7 @@ export function RestoreSessionsDialog() {
     if (ids.length === 0 || offerState.restoring) return;
     setOfferState({ restoring: true });
     try {
-      const result = await apiPost<RestoreResult>("/api/terminal/restore", { ids });
+      const result = await terminalApi.restore(ids);
       const issues = issuesLine(result, offer);
       if (issues) alerts.warning(issues);
       // Held until a fetched list holds what came back, not until the refresh resolves: a failed

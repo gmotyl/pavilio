@@ -23,7 +23,7 @@ import { subscribePreference } from "../../preferences/store";
 import { projectOfDocKey } from "./docKey";
 import { rateFor } from "./rate";
 import { toSpeechBlob } from "./synth";
-import { unitAudio } from "./unitAudio";
+import { outlivesVoice, unitAudio } from "./unitAudio";
 import type { SpeechUnit } from "./types";
 
 /**
@@ -113,11 +113,16 @@ const NO_UNIT_DURATIONS: ReadonlyMap<number, number> = new Map<number, number>()
  * the text in the unit's language.
  */
 function sameUnits(left: readonly SpeechUnit[] | undefined, right: readonly SpeechUnit[]): boolean {
-  if (left === right) return true;
+  return sameTexts(left, right) && left.every((unit, index) => unit.lang === right[index].lang);
+}
+
+/** Whether two slices say the same, in whatever language: all a cached page unit goes by. */
+function sameTexts(
+  left: readonly SpeechUnit[] | undefined,
+  right: readonly SpeechUnit[],
+): left is readonly SpeechUnit[] {
   if (!left || left.length !== right.length) return false;
-  return left.every(
-    (unit, index) => unit.text === right[index].text && unit.lang === right[index].lang,
-  );
+  return left.every((unit, index) => unit.text === right[index].text);
 }
 
 export interface SpeechPlayerOptions {
@@ -174,7 +179,8 @@ export interface SpeechPlayer {
    *
    * Kept across a stop and across seeks within the same utterance: the
    * measurements belong to the audio, not to one run of it. A different
-   * utterance — or the same one in a different cell — starts over.
+   * utterance — or the same one in a different cell or voice — starts over,
+   * except for the units {@link outlivesVoice} names.
    */
   unitDurations: ReadonlyMap<number, number>;
   /**
@@ -199,7 +205,7 @@ export interface SpeechPlayer {
    * inside the first unit it rewinds to zero and no further.
    */
   seekBackward(seconds: number): void;
-  play(sessionId: string, units: SpeechUnit[], fromUnit?: number): Promise<void>;
+  play(sessionId: string, units: readonly SpeechUnit[], fromUnit?: number): Promise<void>;
   /**
    * Holds the current run: the element pauses where it is and the ladder stops
    * advancing, but nothing is torn down and no URL is revoked. Legal while the
@@ -512,9 +518,9 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
    * — the transport surfaces that call them know a cell and an index, not an
    * utterance. Bounded by the cells that have spoken in this tab.
    */
-  const unitsRef = useRef(new Map<string, SpeechUnit[]>());
-  /** Which session the durations map was measured for. */
-  const measuredRef = useRef<string | null>(null);
+  const unitsRef = useRef(new Map<string, readonly SpeechUnit[]>());
+  /** Which session, and in which voice, the durations map was measured for. */
+  const measuredRef = useRef<{ sessionId: string; voice: string } | null>(null);
   const elementRef = useRef<HTMLAudioElement | null>(null);
   const runRef = useRef<PlaybackRun | null>(null);
   const onErrorRef = useRef<SpeechPlayerOptions["onError"]>(undefined);
@@ -693,7 +699,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
      */
     async (
       sessionId: string,
-      units: SpeechUnit[],
+      units: readonly SpeechUnit[],
       fromUnit = 0,
       startAt = 0,
     ): Promise<void> => {
@@ -708,22 +714,33 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       const remembered = unitsRef.current.get(sessionId);
       const sameUtterance = sameUnits(remembered, units);
       if (!sameUtterance) unitsRef.current.set(sessionId, units);
-      // Durations are measurements of THIS utterance's audio: a new utterance,
-      // or the same one in another cell, starts measuring again. A jump, a
-      // replay and a seek all keep them, which is what stops the scrubber
-      // losing its corrected widths every time the user touches it.
-      if (!sameUtterance || measuredRef.current !== sessionId) {
-        measuredRef.current = sessionId;
-        if (durationsRef.current.size > 0) {
-          durationsRef.current = NO_UNIT_DURATIONS;
-          setUnitDurations(NO_UNIT_DURATIONS);
-        }
-      }
-      publishUnit(start, startAt);
       // The session's voice — its project's own, else the default — resolved
       // once, when the run starts. The cache keys on voice + text, so this has
       // to be the voice the host warmed and preloaded with.
       const voice = voiceForRef.current(sessionId);
+      // Durations are measurements of THIS utterance's audio: a new utterance,
+      // or the same one in another cell or voice, starts measuring again. A
+      // jump, a replay and a seek all keep them, which is what stops the
+      // scrubber losing its corrected widths every time the user touches it.
+      // In another voice or language, a page's cached units keep theirs: the
+      // same audio plays.
+      const measured = measuredRef.current;
+      const sameRun = sameTexts(remembered, units) && measured?.sessionId === sessionId;
+      if (!sameRun || !sameUtterance || measured.voice !== voice) {
+        measuredRef.current = { sessionId, voice };
+        const known = durationsRef.current;
+        const kept = new Map(
+          [...known].filter(([index]) => sameRun && outlivesVoice(sessionId, units[index])),
+        );
+        if (kept.size < known.size) {
+          durationsRef.current = kept.size > 0 ? kept : NO_UNIT_DURATIONS;
+          setUnitDurations(durationsRef.current);
+        }
+      }
+      // A seek's landing point goes by the unit's length. With that one dropped,
+      // the audio is new, and the unit's start is the only honest place.
+      const landAt = durationsRef.current.has(start) ? startAt : 0;
+      publishUnit(start, landAt);
       const run: PlaybackRun = {
         sessionId,
         projectFor: projectForRef.current,
@@ -828,7 +845,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
 
         // Only the unit the run STARTED on carries the seek: a run that had to
         // skip a failed unit lands on the next one at its beginning.
-        const seekTo = loaded.index === start ? startAt : 0;
+        const seekTo = loaded.index === start ? landAt : 0;
         publishUnit(loaded.index, seekTo);
 
         try {

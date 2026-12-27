@@ -7,7 +7,7 @@ import ts from "typescript";
  * Covered forms: static imports, re-exports, side-effect imports, dynamic
  * `import()` with a string or template literal (a template's static prefix is
  * what gets returned), `require()`, `import x = require()` and type positions
- * such as `typeof import("…")`. `import type` is included. A specifier is
+ * such as `typeof import("…")`. `import type` is included unless `typeOnly` is `"skip"`. A specifier is
  * taken at the value it evaluates to, so escapes are resolved, wrappers that
  * pass a value through (parentheses, `as`, `satisfies`, `!`, `<T>x`, the comma
  * operator) are seen through before the argument is classified, and text that
@@ -31,9 +31,15 @@ import ts from "typescript";
 /** Stands in for a specifier computed at runtime, which no source scan can resolve. */
 export const COMPUTED_SPECIFIER = "<computed>";
 
-/** How a template literal with substitutions is reported: its static prefix, or always the computed marker. */
 interface SpecifierOptions {
+  /** How a template literal with substitutions is reported: its static prefix, or always the computed marker. */
   templates?: "prefix" | "computed";
+  /**
+   * Whether a dependency that is type-only as a whole (`import type`, `export type … from`,
+   * `typeof import("…")`) is reported. `import { type X }` is not one: its keyword alone does not say
+   * that nothing is loaded, the rule the machine blocks in `eslint.config.js` follow too.
+   */
+  typeOnly?: "include" | "skip";
 }
 
 /**
@@ -73,11 +79,18 @@ function specifierText(raw: ts.Node, templates: "prefix" | "computed"): string {
   return COMPUTED_SPECIFIER;
 }
 
+/** Whether `node` names a module without ever loading it. */
+function isTypeOnly(node: ts.Node): boolean {
+  if (ts.isImportDeclaration(node)) return node.importClause?.isTypeOnly ?? false;
+  if (ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node)) return node.isTypeOnly;
+  return ts.isImportTypeNode(node);
+}
+
 /** Every module specifier `source` (a file at `file`) depends on, read from its syntax tree. */
 export function specifiersOf(
   file: string,
   source: string,
-  { templates = "prefix" }: SpecifierOptions = {},
+  { templates = "prefix", typeOnly = "include" }: SpecifierOptions = {},
 ): string[] {
   const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
@@ -87,6 +100,7 @@ export function specifiersOf(
   };
 
   const visit = (node: ts.Node) => {
+    if (typeOnly === "skip" && isTypeOnly(node)) return;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       add(node.moduleSpecifier);
     } else if (

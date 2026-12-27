@@ -1,0 +1,182 @@
+/**
+ * Page speech: an open markdown page spoken through the host's one player.
+ *
+ * A page holds one utterance, landed locally by its Play and never warmed on
+ * arrival. What the machine keeps of it goes by its id; the id each page last
+ * landed is kept here, because a page is edited and played again under the same
+ * key, and the old text's work has to be called off by name.
+ */
+import { useCallback, useRef } from "react";
+import { loadPageList, prunePage } from "./pageCache";
+import { pageSpeechText } from "./pageText";
+import type { Preparations } from "./preparations";
+import type { SpeechHostStore } from "./speechHostStore";
+import type { PageSpeech } from "./speechHostTypes";
+import type { Utterance } from "./types";
+import type { SpeechPlayer } from "./useSpeechPlayer";
+import type { Channel } from "./useUtteranceChannel";
+import type { VoiceLanguage } from "./voiceLanguage";
+
+interface PageSpeechInput {
+  channel: Channel;
+  store: SpeechHostStore;
+  preparations: Preparations;
+  languageOf: (utterance: Utterance) => VoiceLanguage | undefined;
+  /** Plays one named utterance in a cell or page. */
+  speakUtterance: (sessionId: string, utterance: Utterance, fromUnit?: number) => void;
+  unlock: SpeechPlayer["unlock"];
+}
+
+/**
+ * A page utterance's id: the FNV-1a hash of its key and its text, so pressing
+ * Play on an unchanged page lands the same utterance — and finds its
+ * preparation and its synthesis — while an edited page lands a new one, and
+ * two pages that happen to hold the same text never share an id (nor the
+ * abort, warm and heard state keyed on it).
+ */
+function pageUtteranceId(key: string, text: string): string {
+  const input = `${key}\u0000${text}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `doc-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function usePageSpeech({
+  channel,
+  languageOf,
+  preparations,
+  speakUtterance,
+  store,
+  unlock,
+}: PageSpeechInput): PageSpeech {
+  const { arriveLocal, drop: dropKey } = channel;
+  /** Each spoken page's key → the id of the utterance it landed. */
+  const pageUtterancesRef = useRef<Map<string, string>>(new Map());
+
+  /**
+   * Calls a page utterance's work off, and drops what is kept of it: its warm
+   * mark and its preparation. Only ever called with a page id (`pageUtteranceId`),
+   * which no cell utterance shares, so answers keep their caches.
+   */
+  const forgetPageUtterance = useCallback(
+    (id: string): void => {
+      store.dispatch({ type: "utteranceForgotten", utteranceId: id });
+      preparations.forget(id);
+    },
+    [preparations, store],
+  );
+
+  const speakDocument = useCallback(
+    ({ key, text: source, startUnit = 0 }: { key: string; text: string; startUnit?: number }): void => {
+      // The page's source as its surface loaded it; what is spoken — and
+      // hashed into the id — is that source without its frontmatter.
+      const text = pageSpeechText(source);
+      const utterance: Utterance = {
+        id: pageUtteranceId(key, text),
+        sessionId: key,
+        text,
+        at: Date.now(),
+      };
+      // A page holds one utterance: an edited page's new text replaces the
+      // old one rather than queueing behind it.
+      const previousId = pageUtterancesRef.current.get(key);
+      if (previousId !== undefined && previousId !== utterance.id) {
+        // Everything kept per page utterance goes with it, as `stopDocument`
+        // forgets it: the old text coming back must warm (and show red) afresh,
+        // and an edited page must not leave its old preparation behind.
+        forgetPageUtterance(previousId);
+        dropKey(key);
+      }
+      // The same text keeps its id, so a page prepared before a voice change
+      // would otherwise play on in the old voice's language. Its preparation
+      // and warm go, and it is prepared afresh in the language the port gives
+      // now: a page's language follows its voice from Play to Play.
+      const language = languageOf(utterance);
+      const held = preparations.held(utterance.id);
+      if (held && held.language !== language) {
+        forgetPageUtterance(utterance.id);
+      }
+      pageUtterancesRef.current.set(key, utterance.id);
+      arriveLocal(utterance);
+
+      // What `onSpeak` does, on the utterance named here: the channel's
+      // `utteranceFor` of this render has not seen the arrival yet.
+      unlock();
+      const { units } = preparations.prepare(utterance, language);
+      if (units.length === 0) {
+        // Nothing to say: the key stays `empty`, as the channel left it — and
+        // the page's previous text, if it is still playing, stops with it
+        // rather than speaking on under a key that no longer holds it.
+        store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
+        return;
+      }
+      // The page's cached units, then its orphans dropped: listed first, so
+      // the prune mirrors what the list loaded, and the prune hashes every
+      // unit, which is what lets the bar read their state synchronously. In
+      // the background, never awaited: unit 0 must not wait on two round trips,
+      // and `pageAudio` asks the server per unit anyway. Both swallow their own
+      // failures — an unreachable cache plays the page as if there were none,
+      // and raises nothing.
+      //
+      // The prune runs only while this revision is still the page's
+      // utterance: a delayed list of an older revision, landing after the
+      // page was edited and replayed, would otherwise keep only the old units
+      // and delete the newer revision's audio. Checked before the prune starts
+      // and handed to it, which checks again before its POST and before it
+      // deletes anything locally.
+      const isCurrent = (): boolean => pageUtterancesRef.current.get(key) === utterance.id;
+      void loadPageList(key)
+        .then(() => {
+          if (!isCurrent()) return;
+          return prunePage(key, units, { isCurrent });
+        })
+        .catch(() => {});
+      // A non-number has no unit to clamp to, so it is 0; otherwise clamped
+      // into the units, as `speakUtterance` clamps a segment click's.
+      const start = Math.min(
+        Math.max(Number.isFinite(startUnit) ? Math.trunc(startUnit) : 0, 0),
+        units.length - 1,
+      );
+      // A local utterance is never warmed on arrival, so the unit the run
+      // starts at is warmed here — the same warm the click then finds in
+      // flight, and the same red until it lands.
+      store.dispatch({
+        type: "pageWarmRequested",
+        utteranceId: utterance.id,
+        sessionId: key,
+        unit: start,
+        unitCount: units.length,
+      });
+      speakUtterance(key, utterance, start);
+    },
+    [
+      arriveLocal,
+      dropKey,
+      forgetPageUtterance,
+      languageOf,
+      preparations,
+      speakUtterance,
+      store,
+      unlock,
+    ],
+  );
+
+  const stopDocument = useCallback(
+    (key: string): void => {
+      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
+      const id = pageUtterancesRef.current.get(key);
+      pageUtterancesRef.current.delete(key);
+      // Its work is called off and its warm mark forgotten, so the next Play warms
+      // (and shows red) afresh rather than trusting a warm this stop called off.
+      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
+      if (id !== undefined) preparations.forget(id);
+      dropKey(key);
+    },
+    [dropKey, preparations, store],
+  );
+
+  return { speakDocument, stopDocument };
+}

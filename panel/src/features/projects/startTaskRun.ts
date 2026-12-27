@@ -9,6 +9,7 @@ import {
 } from "../terminal/terminalInstances";
 import type { SessionMeta } from "../terminal/useTerminalSessions";
 import type { TodoLink } from "../../../shared/api/terminal";
+import { terminalApi } from "../../lib/api/terminal";
 
 /** `WebSocket.OPEN`, spelled out so this module does not need the global. */
 const WS_OPEN = 1;
@@ -19,12 +20,10 @@ export const SOCKET_OPEN_TIMEOUT_MS = 10_000;
 /** The project's open sessions, only to pick the next free `<project>-N` name. */
 async function projectSessions(project: string): Promise<SessionMeta[]> {
   try {
-    const res = await fetch("/api/terminal/sessions");
-    if (!res.ok) return [];
-    const all = (await res.json()) as SessionMeta[];
+    const all = await terminalApi.sessions();
     return Array.isArray(all) ? all.filter((s) => s.project === project) : [];
   } catch {
-    // A name collision is cosmetic; failing the run over it would not be.
+    // A refusal lands here too. A name collision is cosmetic; failing the run over it would not be.
     return [];
   }
 }

@@ -2,7 +2,9 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { agentBindingBody, type AgentBinding } from "../../shared/api/terminal.js";
+import { agentBindingBody, type SnapshotSession } from "../../shared/api/terminal.js";
+
+export type { SnapshotSession } from "../../shared/api/terminal.js";
 
 /**
  * Session snapshot: the on-disk copy of the live terminal session list this
@@ -13,18 +15,6 @@ import { agentBindingBody, type AgentBinding } from "../../shared/api/terminal.j
  * The live list comes from a source registered by terminal-manager, so this
  * module never imports terminal-manager (no import cycle).
  */
-
-export interface SnapshotSession {
-  id: string;
-  name: string;
-  project: string;
-  cwd: string;
-  createdAt: string;
-  title?: string;
-  todo?: { project: string; taskId: string };
-  runAsUser?: string;
-  agent?: AgentBinding;
-}
 
 export interface SessionSnapshot {
   version: 1;

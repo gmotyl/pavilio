@@ -4,6 +4,7 @@ import {
   type SessionMeta,
   type CreateSessionOpts,
 } from "./useTerminalSessions";
+import { terminalApi } from "../../lib/api/terminal";
 import { refreshSessions } from "./sessionStore";
 
 /**
@@ -25,13 +26,7 @@ export async function createTerminalSession(
   // "creation failed", skips the navigation and the focus broadcast, and leaves
   // a live terminal nobody is looking at.
   try {
-    const res = await fetch("/api/terminal/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: opts.cwd, name, project, todo: opts.todo }),
-    });
-    if (!res.ok) return null;
-    created = (await res.json()) as SessionMeta;
+    created = await terminalApi.createSession({ cwd: opts.cwd, name, project, todo: opts.todo });
   } catch {
     return null;
   }

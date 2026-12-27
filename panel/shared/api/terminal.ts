@@ -1,10 +1,23 @@
 import { z } from "zod";
 
 /**
- * API contract for the parts of the `/api/terminal` route family
- * (`server/routes/terminal.ts`) that are validated. Request schemas: the server answers
- * `400 { error: <first issue> }`.
+ * API contract for the `/api/terminal` route family (`server/routes/terminal.ts`). Request
+ * schemas: the server answers `400 { error: <first issue> }`. Responses are plain interfaces;
+ * the browser never runs these schemas.
+ *
+ * A lenient field of the wrong type counts as omitted, and unknown fields are ignored, so an
+ * old client's request still works.
  */
+
+const lenientString = z.string().optional().catch(undefined);
+const lenientNumber = z.number().optional().catch(undefined);
+const lenientBoolean = z.boolean().optional().catch(undefined);
+
+/** Reads a body that is not a JSON object (an array, say) as a missing one. */
+const objectOrMissing = (body: unknown) =>
+  typeof body === "object" && body !== null && !Array.isArray(body) ? body : undefined;
+
+// --- Request bodies ---
 
 /** The todo a task terminal belongs to; set at create, never changed, gone with the session. */
 export const todoLink = z.object(
@@ -16,14 +29,36 @@ export const todoLink = z.object(
 );
 export type TodoLink = z.infer<typeof todoLink>;
 
-/**
- * POST /sessions — only the validated fields; the rest of the body (`cwd`, `name`, `project`,
- * `runAsUser`, `cols`, `rows`) is read by the route as before. A missing body is allowed.
- */
+/** POST /sessions — every field but `todo` is lenient. A missing body creates a session with the defaults. */
 export const createSessionBody = z
-  .object({ todo: todoLink.optional() }, { error: "request body must be an object" })
+  .object(
+    {
+      /** Absent (or empty) opens the workspace root. */
+      cwd: lenientString,
+      name: lenientString,
+      project: lenientString,
+      /** Absent (or empty) falls back to the project's default user. */
+      runAsUser: lenientString,
+      cols: lenientNumber,
+      rows: lenientNumber,
+      todo: todoLink.optional(),
+    },
+    { error: "request body must be an object" },
+  )
   .optional();
 export type CreateSessionBody = z.infer<typeof createSessionBody>;
+
+/** PATCH /sessions/:id — renames the session and/or moves it to another project. */
+export const updateSessionBody = z.preprocess(
+  objectOrMissing,
+  z
+    .object({
+      name: z.string({ error: "name must be a string" }).optional(),
+      project: z.string({ error: "Unknown or archived project" }).optional(),
+    })
+    .optional(),
+);
+export type UpdateSessionBody = z.infer<typeof updateSessionBody>;
 
 /** The coding agents whose conversation a terminal session can be bound to and resumed. */
 export const agentKind = z.enum(["claude", "codex", "opencode"], {
@@ -80,6 +115,123 @@ export const restoreBody = z.object(
 export type RestoreBody = z.infer<typeof restoreBody>;
 
 /**
+ * What produced a reconnect-log record. A closed enum, not free text: the whole value of
+ * the log is being able to group by it.
+ *
+ * - `manual` — one deliberate reconnect: the disconnected badge, or the
+ *   Reconnect control while nothing was disconnected (its repaint use).
+ * - `manual-all` — one session inside a Reconnect-control fan-out. Kept apart
+ *   from `manual` because a burst of eight would otherwise read as eight
+ *   deliberate clicks, destroying the measure activation-driven recovery is
+ *   judged by.
+ * - `auto-activate` — reconnected because the user focused the session.
+ * - `disconnect` — an attached session's socket died on its own.
+ * - `auto-blank` — a blank-gated path reopened the session without being asked.
+ * - `auto-return` — reopened because the user returned to the application
+ *   (`visibilitychange`/`pageshow`/`online`) and found a CLOSED socket or none
+ *   (ADR 0017); one still CONNECTING over a blank viewport is `auto-blank`.
+ *   Kept apart from `manual` because returns used to be paid for with a
+ *   Reconnect tap, and folding them back in would hide exactly the gesture
+ *   this change removes.
+ */
+export type ReconnectTrigger =
+  | "manual"
+  | "manual-all"
+  | "auto-activate"
+  | "disconnect"
+  | "auto-blank"
+  | "auto-return";
+
+/**
+ * POST /reconnect-log — one metric, never refused: a malformed field is left out of the line.
+ * `trigger` passes through as sent, since the log itself decides what an unknown one becomes.
+ */
+export const reconnectLogBody = z.preprocess(
+  objectOrMissing,
+  z
+    .object({
+      sessionId: lenientString,
+      blankAtClick: lenientBoolean,
+      wsReadyState: lenientNumber,
+      pingMs: lenientNumber,
+      frameMs: lenientNumber,
+      cols: lenientNumber,
+      rows: lenientNumber,
+      stale: lenientBoolean,
+      trigger: z.unknown().optional(),
+    })
+    .optional(),
+);
+/** The metric as a client sends it: the schema takes any `trigger`, a client only a known one. */
+export type ReconnectLogBody = Omit<NonNullable<z.infer<typeof reconnectLogBody>>, "trigger"> & {
+  trigger?: ReconnectTrigger;
+};
+
+// --- Responses ---
+
+/** The body of a refused or failed request; `code`/`path` only for a `cwd` that is not on this machine. */
+export interface TerminalErrorResponse {
+  error: string;
+  code?: string;
+  path?: string;
+}
+
+/**
+ * One live session: an entry of `GET /sessions` and the answer of `POST /sessions`. The server
+ * sends some internal fields besides these; they are not part of the contract.
+ */
+export interface SessionMeta {
+  id: string;
+  name: string;
+  project: string;
+  cwd: string;
+  pid: number;
+  createdAt: string;
+  /**
+   * Volatile display state the process inside the PTY publishes about itself
+   * through an OSC title sequence. NEVER an identifier: nothing is looked up,
+   * stored or renamed by it, and it rides the session-list poll like any other
+   * field. Absent until something in the terminal sets one.
+   */
+  title?: string;
+  /** The todo this is a task terminal for; absent for a plain session. Never changes. */
+  todo?: TodoLink;
+  /** The account the session runs as, when that is not the panel owner. */
+  runAsUser?: string;
+  /** The agent conversation last reported in the session; absent until the first report. */
+  agent?: AgentBinding;
+}
+
+/** One entry of `GET /os-users`. */
+export interface OsUser {
+  username: string;
+}
+
+/** One entry of `GET /start-dirs`. */
+export interface StartDir {
+  label: string;
+  path: string;
+}
+
+/** One saved session, as the snapshot keeps it and the restore dialog offers it. */
+export interface SnapshotSession {
+  id: string;
+  name: string;
+  project: string;
+  cwd: string;
+  createdAt: string;
+  title?: string;
+  todo?: TodoLink;
+  runAsUser?: string;
+  agent?: AgentBinding;
+}
+
+/** `GET /restorable` — empty while any session is live. */
+export interface RestorableResponse {
+  sessions: SnapshotSession[];
+}
+
+/**
  * POST /restore — one entry of the response's `skipped` (the session was not
  * recreated) or `notes` (it was recreated, but something about it did not come
  * back: e.g. its agent was not resumed because the agent's cwd is gone).
@@ -87,4 +239,23 @@ export type RestoreBody = z.infer<typeof restoreBody>;
 export interface RestoreIssue {
   id: string;
   reason: string;
+}
+
+/** `POST /restore`. */
+export interface RestoreResult {
+  sessions: SessionMeta[];
+  /** Ids that were not recreated, each with why. */
+  skipped: RestoreIssue[];
+  /** Recreated sessions whose agent was not resumed, each with why. */
+  notes: RestoreIssue[];
+}
+
+/** `POST /paste-image` — where the uploaded image was saved. */
+export interface PasteImageResponse {
+  path: string;
+}
+
+/** `PATCH` and `DELETE /sessions/:id`, and `POST /reconnect-log` (`ok: false` when the write failed). */
+export interface OkResponse {
+  ok: boolean;
 }

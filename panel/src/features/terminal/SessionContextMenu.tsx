@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { TodoLink } from "../../../shared/api/terminal";
+import { ApiError, bodyError } from "../../lib/api/client";
+import { terminalApi } from "../../lib/api/terminal";
 import { useIsMobile } from "../shell/useIsMobile";
 import { useProjects } from "../projects/useProjects";
 import { ProjectMark } from "../projects/ProjectMark";
@@ -268,20 +270,12 @@ export function useSessionContextMenu({
   const move = async (session: MenuSession, project: string) => {
     setMenu(null);
     try {
-      const res = await fetch(`/api/terminal/sessions/${session.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        alerts.error(`Couldn't move ${session.name}`, { detail: body.error ?? `HTTP ${res.status}` });
-        return;
-      }
+      await terminalApi.updateSession(session.id, { project });
       window.dispatchEvent(new Event(SESSION_MOVED_EVENT));
       await refreshSessions();
     } catch (err) {
-      alerts.error(`Couldn't move ${session.name}`, { detail: String(err) });
+      const detail = err instanceof ApiError ? (bodyError(err.body) ?? `HTTP ${err.status}`) : String(err);
+      alerts.error(`Couldn't move ${session.name}`, { detail });
     }
   };
 

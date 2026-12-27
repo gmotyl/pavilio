@@ -7,7 +7,7 @@
  * exactly as an answer unit's does.
  */
 import { isDocSpeechKey } from "./docKey";
-import { pageAudio } from "./pageCache";
+import { pageAudio, pageUnitState } from "./pageCache";
 import { synthesizeSpeech, type SpeechSynthesisOptions } from "./synth";
 import type { SpeechUnit } from "./types";
 
@@ -17,4 +17,15 @@ export function unitAudio(
   options: SpeechSynthesisOptions,
 ): Promise<ArrayBuffer> {
   return isDocSpeechKey(key) ? pageAudio(key, unit, options) : synthesizeSpeech(unit.text, options);
+}
+
+/**
+ * Whether the unit plays the same audio whatever the voice and its language are
+ * now: a page unit whose bytes are in this tab's hand, which are played as they
+ * are until the page's cache is cleared. A unit the server only lists is not
+ * enough: its fetch may fail and have it made again in the voice of now, or
+ * bring audio another tab uploaded.
+ */
+export function outlivesVoice(key: string, unit: SpeechUnit): boolean {
+  return isDocSpeechKey(key) && pageUnitState(key, unit) === "ready";
 }
