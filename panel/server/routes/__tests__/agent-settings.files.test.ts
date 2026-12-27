@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Router } from "express";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -40,6 +40,18 @@ beforeEach(() => {
   writeFileSync(settings, "before");
 });
 
+// The list case expects Claude Code alone, so no OpenCode file may outlive its case.
+afterEach(() => rmSync(join(home, ".config"), { recursive: true, force: true }));
+
+/** Creates an OpenCode agent file, the one kind of settings file that `/write` accepts. */
+function createAgentFile(): string {
+  const dir = join(home, ".config/opencode/agents");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "reviewer.md");
+  writeFileSync(file, "before");
+  return file;
+}
+
 const app = () => makeApp(router, "/api/agent-settings");
 const write = (body?: object) => {
   const req = request(app()).post("/api/agent-settings/write");
@@ -80,18 +92,20 @@ describe("agent-settings files", () => {
   });
 
   it("write stores exactly the content it was sent", async () => {
+    const agentFile = createAgentFile();
     const content = "# Zażółć\n{}\n";
-    const res = await write({ path: settings, content });
+    const res = await write({ path: agentFile, content });
     expect(res.status).toBe(200);
-    expect(readFileSync(settings, "utf-8")).toBe(content);
-    expect(res.body).toEqual({ path: settings, size: Buffer.byteLength(content), modified: expect.any(Number) });
+    expect(readFileSync(agentFile, "utf-8")).toBe(content);
+    expect(res.body).toEqual({ path: agentFile, size: Buffer.byteLength(content), modified: expect.any(Number) });
   });
 
   it("write accepts empty content", async () => {
-    const res = await write({ path: settings, content: "" });
+    const agentFile = createAgentFile();
+    const res = await write({ path: agentFile, content: "" });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ path: settings, size: 0, modified: expect.any(Number) });
-    expect(readFileSync(settings, "utf-8")).toBe("");
+    expect(res.body).toEqual({ path: agentFile, size: 0, modified: expect.any(Number) });
+    expect(readFileSync(agentFile, "utf-8")).toBe("");
   });
 
   it("write keeps 403 and 404", async () => {
@@ -102,7 +116,7 @@ describe("agent-settings files", () => {
     expect(refused.body).toEqual({ error: "Path outside home directory" });
     expect(readFileSync(outside, "utf-8")).toBe("before");
 
-    const missing = join(home, ".claude/missing.json");
+    const missing = join(home, ".claude/hooks.json");
     const notFound = await write({ path: missing, content: "after" });
     expect(notFound.status).toBe(404);
     expect(notFound.body).toEqual({ error: "File not found" });

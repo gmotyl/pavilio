@@ -3,7 +3,7 @@ import { Router, type Response } from "express";
 import { exec } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { resolve } from "path";
+import { resolve, sep } from "path";
 import { getConfig } from "../config.js";
 import { parseBody } from "../lib/api/parse-body.js";
 import {
@@ -42,7 +42,8 @@ function probeDir(dirPath: string, ext: string, editable = false): SettingsFile[
 
 const home = homedir();
 
-function getAgentConfigs(): AgentConfig[] {
+/** Every settings file the server knows, also the fixed ones that are missing on disk. */
+function knownAgentConfigs(): AgentConfig[] {
   const opencodeAgents = probeDir(resolve(home, ".config/opencode/agents"), ".md", true);
 
   return [
@@ -54,7 +55,7 @@ function getAgentConfigs(): AgentConfig[] {
         probe("settings.local.json", resolve(home, ".claude/settings.local.json")),
         probe("hooks.json", resolve(home, ".claude/hooks.json")),
         probe("policy-limits.json", resolve(home, ".claude/policy-limits.json")),
-      ].filter((f) => f.exists),
+      ],
     },
     {
       agent: "OpenCode",
@@ -63,21 +64,21 @@ function getAgentConfigs(): AgentConfig[] {
         probe("ocx.jsonc", resolve(home, ".config/opencode/ocx.jsonc")),
         probe("opencode.json", resolve(home, ".config/opencode/opencode.json")),
         ...opencodeAgents,
-      ].filter((f) => f.exists),
+      ],
     },
     {
       agent: "Kilo Code",
       icon: "kilo",
       files: [
         probe("kilo.jsonc", resolve(home, ".config/kilo/kilo.jsonc")),
-      ].filter((f) => f.exists),
+      ],
     },
     {
       agent: "Qwen Code",
       icon: "qwen",
       files: [
         probe("settings.json", resolve(home, ".qwen/settings.json")),
-      ].filter((f) => f.exists),
+      ],
     },
     {
       agent: "Gemini CLI",
@@ -86,9 +87,34 @@ function getAgentConfigs(): AgentConfig[] {
         probe("settings.json", resolve(home, ".gemini/settings.json")),
         probe("projects.json", resolve(home, ".gemini/projects.json")),
         probe("trustedFolders.json", resolve(home, ".gemini/trustedFolders.json")),
-      ].filter((f) => f.exists),
+      ],
     },
-  ].filter((a) => a.files.length > 0);
+  ];
+}
+
+function getAgentConfigs(): AgentConfig[] {
+  return knownAgentConfigs()
+    .map((a) => ({ ...a, files: a.files.filter((f) => f.exists) }))
+    .filter((a) => a.files.length > 0);
+}
+
+/**
+ * The known settings file at `filePath`, or `null` after answering 403 or 404.
+ * The whole path is compared as listed, so a listed symlink keeps working.
+ */
+function findSettingsFile(filePath: string, res: Response<AgentSettingsErrorResponse>): SettingsFile | null {
+  const resolved = resolve(filePath);
+  const file = knownAgentConfigs().flatMap((a) => a.files).find((f) => f.path === resolved);
+  if (!file) {
+    const underHome = resolved === home || resolved.startsWith(home + sep);
+    res.status(403).json({ error: underHome ? "Not an agent settings file" : "Path outside home directory" });
+    return null;
+  }
+  if (!file.exists) {
+    res.status(404).json({ error: "File not found" });
+    return null;
+  }
+  return file;
 }
 
 router.get("/", (_req, res: Res<AgentConfig[]>) => {
@@ -96,20 +122,16 @@ router.get("/", (_req, res: Res<AgentConfig[]>) => {
 });
 
 router.get("/read", (req, res: Res<SettingsFileContent>) => {
-  const filePath = req.query.path as string;
-  if (!filePath) return res.status(400).json({ error: "Missing path parameter" });
+  const filePath = req.query.path;
+  // A repeated `path` arrives as an array, not a string.
+  if (typeof filePath !== "string" || !filePath) return res.status(400).json({ error: "Missing path parameter" });
 
-  // Only allow reading known agent config paths under home directory
-  const resolved = resolve(filePath);
-  if (!resolved.startsWith(home)) {
-    return res.status(403).json({ error: "Path outside home directory" });
-  }
-  if (!existsSync(resolved)) {
-    return res.status(404).json({ error: "File not found" });
-  }
+  // Only the files of knownAgentConfigs() are served, whatever else is under home.
+  const file = findSettingsFile(filePath, res);
+  if (file === null) return;
 
-  const content = readFileSync(resolved, "utf-8");
-  res.json({ path: resolved, content });
+  const content = readFileSync(file.path, "utf-8");
+  res.json({ path: file.path, content });
 });
 
 router.post("/write", (req, res: Res<SettingsWriteResponse>) => {
@@ -117,17 +139,15 @@ router.post("/write", (req, res: Res<SettingsWriteResponse>) => {
   if (body === null) return;
   const { path: filePath, content } = body;
 
-  const resolved = resolve(filePath);
-  if (!resolved.startsWith(home)) {
-    return res.status(403).json({ error: "Path outside home directory" });
-  }
-  if (!existsSync(resolved)) {
-    return res.status(404).json({ error: "File not found" });
+  const file = findSettingsFile(filePath, res);
+  if (file === null) return;
+  if (!file.editable) {
+    return res.status(403).json({ error: "File is not editable" });
   }
 
-  writeFileSync(resolved, content, "utf-8");
-  const stat = statSync(resolved);
-  res.json({ path: resolved, size: stat.size, modified: stat.mtimeMs });
+  writeFileSync(file.path, content, "utf-8");
+  const stat = statSync(file.path);
+  res.json({ path: file.path, size: stat.size, modified: stat.mtimeMs });
 });
 
 /**
