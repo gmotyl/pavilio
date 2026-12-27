@@ -284,6 +284,20 @@ describe("notificationText", () => {
       expect(shown("- ```md", "  - ```", "  x", "  ```", "", "## 80/20", "- a")).toEqual(["a."]);
     });
 
+    it("does not close a list item's code fence at a fence line indented as its content", () => {
+      expect(shown("Start.", "", "- ```md", "      ```", "  ## 80/20", "  quoted", "  ```")[0]).toMatch(/^Start\./);
+      expect(shown("- ```md", "      ```", "  x", "  ```", "", "## 80/20", "- a")).toEqual(["a."]);
+      // Up to three spaces past the item's text still close it.
+      expect(shown("- ```md", "  x", "     ```", "", "## 80/20", "- a")).toEqual(["a."]);
+    });
+
+    it("finds the section after a code fence further down a list item", () => {
+      expect(shown("- Run it:", "    ```sh", "    npm test", "  ```", "", "## 80/20", "- a")).toEqual(["a."]);
+      expect(shown("- Run it:", "", "  ```sh", "  npm test", "    ```", "", "## 80/20", "- a")).toEqual(["a."]);
+      // The item has ended, so this fence is an ordinary one.
+      expect(shown("10. Run it:", "", "Then:", "```sh", "npm test", "```", "## 80/20", "- a")).toEqual(["a."]);
+    });
+
     it("ignores 80/20 in an HTML block", () => {
       const block = ["<div>", "## 80/20", "- hidden text", "</div>"];
       expect(shown("Start.", "", ...block, "", "End.")).toEqual(["Start. (HTML) End."]);

@@ -98,7 +98,7 @@ function summarySection(utterance: string): string {
   let section: string[] = [];
   let level = 0; // of the heading whose section is being read, 0 outside one
   let openFence = "";
-  let inItem = false; // whether the open fence began on a list item's first line
+  let itemIndent = 0; // where the current list item's text starts, 0 outside an item
 
   let next = 0;
   while (next < lines.length) {
@@ -109,14 +109,16 @@ function summarySection(utterance: string): string {
 
     let heading: RegExpExecArray | null = null;
     if (openFence) {
-      // A fence in a list item closes at the item's indentation, which can be deeper than FENCE_RE allows.
-      const [, fence = "", info = ""] = FENCE_RE.exec(inItem ? line.trimStart() : line) ?? [];
+      // Indentation counts from the item's text. FENCE_RE allows three spaces more; a deeper fence line is code.
+      const [, fence = "", info = ""] = FENCE_RE.exec(line.slice(Math.min(itemIndent, line.search(/\S|$/)))) ?? [];
       // A shorter fence is content: that is how an answer quotes markdown with fences in it.
       if (fence.startsWith(openFence) && !info) openFence = "";
     } else {
       heading = HEADING_RE.exec(line);
-      inItem = LIST_MARKER_RE.test(line);
-      const [, fence = "", info = ""] = FENCE_RE.exec(line.replace(LIST_MARKER_RE, "")) ?? [];
+      const marker = LIST_MARKER_RE.exec(line);
+      if (marker) itemIndent = marker[0].length;
+      else if (/\S/.test(line.slice(0, itemIndent))) itemIndent = 0; // the item has ended
+      const [, fence = "", info = ""] = FENCE_RE.exec(line.slice(itemIndent)) ?? [];
       // With backticks in its info, the line is an inline code span and opens nothing.
       if (!(fence.startsWith("`") && info.includes("`"))) openFence = fence;
     }
