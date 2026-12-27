@@ -23,6 +23,7 @@ const PORTABLE = [
   "git.viewMode",
   "home.actions",
   "home.groupFilter",
+  "keepAwake",
   "layout.focus",
   "phonebox",
   "plans.runBanner.expanded",
@@ -188,6 +189,8 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
     { enabled: false, host: "192.168.10.156", port: 4210, colourAttention: "#00FF00", colourBusy: "#FF0000", brightness: 20, blinkMs: 150, pauseMs: 2000 },
     "global",
   ],
+  // Off until this machine opts in.
+  ["keepAwake", { enabled: false }, "global"],
   // Off, and no address: the bridge then looks for the Windows host.
   ["phonebox", { enabled: false, host: "" }, "global"],
   // Expanded until the Research header's chevron is pressed.

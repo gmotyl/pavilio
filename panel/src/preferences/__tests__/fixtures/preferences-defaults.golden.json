@@ -10,6 +10,7 @@
   "git.viewMode": "flat",
   "home.actions": [{"label":"Process meetings","runner":"claude","text":"pavilio-note-batch","project":"workspace","model":"sonnet"},{"label":"Knowledge harvest","runner":"claude","text":"pavilio-wiki-ingest-knowledge","project":"workspace","model":"sonnet"}],
   "home.groupFilter": "",
+  "keepAwake": {"enabled":false},
   "layout.focus": false,
   "notifications.on": false,
   "phonebox": {"enabled":false,"host":""},

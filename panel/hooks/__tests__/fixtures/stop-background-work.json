@@ -1,0 +1,49 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/tmp/transcript.jsonl",
+  "cwd": "/work/acme",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Done.",
+  "background_tasks": [
+    {
+      "id": "bhd72q02q",
+      "type": "shell",
+      "status": "running",
+      "description": "Sleep 40 seconds then echo completion",
+      "command": "sleep 40 && echo 'it is done'"
+    },
+    {
+      "id": "b7la7dwb1",
+      "type": "monitor",
+      "status": "running",
+      "description": "Emit ready after 45 second sleep",
+      "command": "sleep 45; echo ready"
+    }
+  ],
+  "session_crons": [
+    {
+      "id": "d0b12515",
+      "schedule": "57 23 27 12 *",
+      "recurring": false,
+      "prompt": "ping",
+      "next_fire_at": 1798412220000
+    },
+    {
+      "id": "0e988f30",
+      "schedule": "0 9 * * 1-5",
+      "recurring": true,
+      "prompt": "daily",
+      "next_fire_at": 1798446600000
+    }
+  ]
+}
