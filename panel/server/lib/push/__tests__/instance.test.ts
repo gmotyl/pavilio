@@ -67,6 +67,11 @@ describe("panel push scheduler", () => {
     expect(sendPush).toHaveBeenCalledWith(
       expect.objectContaining({ title: "demo", body: "shell\nNewest answer.", tag: "s1" }),
     );
+
+    // A repaint: the same wait goes on.
+    recordOutput("s1");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sendPush).toHaveBeenCalledTimes(1);
   });
 
   it.each(["off", "error", "not_installed", "not_logged_in"])(
