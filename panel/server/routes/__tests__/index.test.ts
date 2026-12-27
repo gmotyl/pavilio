@@ -24,6 +24,7 @@ import archiveRouter from "../archive.js";
 import systemRouter from "../system.js";
 import preferencesRouter from "../preferences.js";
 import activityLedRouter from "../activityLed.js";
+import keepAwakeRouter from "../keepAwake.js";
 import speechRouter from "../speech.js";
 import { createSpeechEnginesRouter } from "../speechEngines.js";
 import { createSpeechVoicesRouter } from "../speechVoices.js";
@@ -65,6 +66,7 @@ const EXPECTED_MOUNTS = [
   "/api/system",
   "/api", // preferences
   "/api", // activity-led
+  "/api/keep-awake",
   "/api/speech", // speech
   "/api/speech", // engines
   "/api/speech", // voices
@@ -201,6 +203,7 @@ describe("mountApiRoutes", () => {
       { name: "system", router: systemRouter },
       { name: "preferences", router: preferencesRouter },
       { name: "activity-led", router: activityLedRouter },
+      { name: "keep-awake", router: keepAwakeRouter },
       { name: "speech", router: speechRouter },
       {
         name: "speech engines",

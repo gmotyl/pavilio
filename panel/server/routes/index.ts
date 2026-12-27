@@ -20,6 +20,7 @@ import * as archive from "./archive.routes.js";
 import * as system from "./system.routes.js";
 import * as preferences from "./preferences.routes.js";
 import * as activityLed from "./activity-led.routes.js";
+import * as keepAwake from "./keep-awake.routes.js";
 import * as speech from "./speech.routes.js";
 import * as scripts from "./scripts.routes.js";
 import * as time from "./time.routes.js";
@@ -64,6 +65,7 @@ const PREFIXES = [
   system,
   preferences,
   activityLed,
+  keepAwake,
   speech,
   scripts,
   time,

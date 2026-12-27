@@ -12,6 +12,7 @@ import { DefaultObjectiveSettings } from "./DefaultObjectiveSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { CopyPreferencesSection } from "../settings/CopyPreferencesSection";
 import { ActivityLedSection } from "../settings/ActivityLedSection";
+import { KeepAwakeSection } from "../settings/KeepAwakeSection";
 import { PhoneBoxSection } from "../settings/PhoneBoxSection";
 import { preferences } from "../../preferences/declarations";
 import { AnswerLanguageToggle } from "../repos/AnswerLanguageToggle";
@@ -660,6 +661,9 @@ export default function AgentSettings() {
         <CopyPreferencesSection />
         <div className="mt-4">
           <ActivityLedSection />
+        </div>
+        <div className="mt-4">
+          <KeepAwakeSection />
         </div>
         <div className="mt-4">
           <PhoneBoxSection />

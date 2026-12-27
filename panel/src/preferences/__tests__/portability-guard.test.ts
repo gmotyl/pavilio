@@ -203,6 +203,9 @@ const FIXTURES: Record<string, Fixture> = {
     value: { enabled: true, host: "10.0.0.7", port: 4211, colourAttention: "#00FF00", colourBusy: "#FF0000", brightness: 50, blinkMs: 200, pauseMs: 3000 },
   },
 
+  // ── Keep awake ───────────────────────────────────────────────────────────
+  "keepAwake": { value: { enabled: true } },
+
   // ── PhoneBox ─────────────────────────────────────────────────────────────
   "phonebox": { value: { enabled: true, host: "192.0.2.7" } },
 };
@@ -287,8 +290,8 @@ describe("the registry this guard is driven from", () => {
 
     // A loop over an empty registry asserts nothing, and neither does one over
     // a registry that has become all one tier.
-    expect(ALL_PREFERENCES.length).toBe(74);
-    expect(portable.length).toBe(60);
+    expect(ALL_PREFERENCES.length).toBe(75);
+    expect(portable.length).toBe(61);
     expect(machineLocal.length).toBe(14);
     expect(sessionTier.length).toBe(4);
     // The portable arm of the union forbids `browserStore`; this says the
