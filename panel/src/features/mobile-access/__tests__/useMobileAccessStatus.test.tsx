@@ -17,6 +17,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -85,5 +86,78 @@ describe("useMobileAccessStatus", () => {
     expect(calls2.some(([url, init]) =>
       url === "/api/mobile-access/lan/disable" && init?.method === "POST"
     )).toBe(true);
+  });
+
+  const answer = (status: number, body: unknown = {}) =>
+    new Response(JSON.stringify(body), { status });
+  const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("a 403 marks the settings as refused and stops polling", async () => {
+    vi.useFakeTimers();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(answer(200, offEnvelope))
+      .mockResolvedValueOnce(answer(403, { error: "loopback only" }));
+    const { result, rerender } = renderHook(({ ms }) => useMobileAccessStatus(true, ms), {
+      initialProps: { ms: 20 },
+    });
+    await tick(0);
+    expect(result.current.status).not.toBeNull();
+    expect(result.current.refused).toBe(false);
+
+    await tick(20);
+    expect(result.current.refused).toBe(true);
+    expect(result.current.status).toBeNull();
+
+    await tick(500);
+    // The sidebar changes its interval when a modal opens; that must not start over.
+    rerender({ ms: 10 });
+    await tick(500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("a 403 to an action marks the settings as refused", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(answer(403));
+    const { result } = renderHook(() => useMobileAccessStatus(false));
+    await act(() => result.current.enableLan());
+    expect(result.current.refused).toBe(true);
+    expect(result.current.status).toBeNull();
+  });
+
+  it("a poll in flight during the refusal neither resumes polling nor restores the status", async () => {
+    vi.useFakeTimers();
+    let settle!: (res: Response) => void;
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(answer(200, offEnvelope))
+      .mockReturnValueOnce(new Promise((resolve) => (settle = resolve)))
+      .mockResolvedValueOnce(answer(403));
+    const { result } = renderHook(() => useMobileAccessStatus(true, 20));
+    await tick(20);
+    await act(() => result.current.enable());
+    expect(result.current.refused).toBe(true);
+
+    settle(answer(200, offEnvelope));
+    await tick(500);
+    expect(result.current.refused).toBe(true);
+    expect(result.current.status).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("another error keeps polling", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(answer(500))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = renderHook(() => useMobileAccessStatus(true, 20));
+    await tick(20);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.current.refused).toBe(false);
+
+    await tick(20);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(result.current.refused).toBe(false);
+    expect(result.current.status?.tailscale.state).toBe("off");
   });
 });

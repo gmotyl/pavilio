@@ -97,6 +97,7 @@ const shell = vi.hoisted(() => ({
   projects: (): Array<{ name: string; repos: unknown[]; group?: string; kind?: string }> => [],
   sessions: (): SessionMeta[] => [],
   starred: new Set<string>() as ReadonlySet<string>,
+  access: (): object => ({}),
 }));
 
 vi.mock("../../projects/useProjects", () =>
@@ -112,7 +113,7 @@ vi.mock("../../projects/useFavorites", () =>
   import("./leftSidebar.harness").then((m) => m.mockShellDeps.useFavorites(() => shell.starred)),
 );
 vi.mock("../../mobile-access/useMobileAccessStatus", () =>
-  import("./leftSidebar.harness").then((m) => m.mockShellDeps.useMobileAccessStatus()),
+  import("./leftSidebar.harness").then((m) => m.mockShellDeps.useMobileAccessStatus(() => shell.access())),
 );
 vi.mock("../../auto-sync/useAutoSyncStatus", () =>
   import("./leftSidebar.harness").then((m) => m.mockShellDeps.useAutoSyncStatus()),
@@ -193,6 +194,7 @@ beforeEach(() => {
   ];
   shell.sessions = () => sessions;
   shell.starred = new Set();
+  shell.access = () => ({ enabled: false });
 });
 
 describe("LeftSidebar terminal-session row navigation", () => {
@@ -1180,5 +1182,21 @@ describe("LeftSidebar.starredGroupMembers", () => {
     const inGroup = screen.getByTestId("sidebar-group-members-motyl");
     expect(within(inGroup).queryByTestId("sidebar-session-m1")).not.toBeNull();
     expect(within(starredSection()).queryByTestId("sidebar-session-m1")).not.toBeNull();
+  });
+});
+
+describe("LeftSidebar access toggles", () => {
+  it("disables the access toggles in the sidebar when refused", () => {
+    shell.access = () => ({ status: null, refused: true });
+    setup();
+    expect(screen.getByTestId("access-toggle-mobile-access")).toBeDisabled();
+    expect(screen.getByTestId("access-toggle-lan-access")).toBeDisabled();
+
+    // The buttons still work: the modal is where the refusal is explained.
+    for (const channel of ["mobile", "lan"]) {
+      fireEvent.click(screen.getByTestId(`sidebar-${channel}-access-open`));
+      expect(screen.getByText(/^Access is managed on the computer/)).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId(`${channel}-access-modal-close`));
+    }
   });
 });

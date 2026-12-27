@@ -4,11 +4,15 @@ import { MobileAccessModal } from "../MobileAccessModal";
 import type { MobileAccessStatus } from "../useMobileAccessStatus";
 import { SETUP_GUIDE_WSL_URL } from "../setupGuide";
 
-const status = vi.hoisted(() => ({ current: null as MobileAccessStatus | null }));
+const status = vi.hoisted(() => ({
+  current: null as MobileAccessStatus | null,
+  refused: false,
+}));
 
 vi.mock("../useMobileAccessStatus", () => ({
   useMobileAccessStatus: () => ({
     status: status.current,
+    refused: status.refused,
     refresh: vi.fn(),
     enable: vi.fn(),
     disable: vi.fn(),
@@ -35,6 +39,7 @@ const notInstalledOn = (platform: Platform) =>
 
 beforeEach(() => {
   status.current = null;
+  status.refused = false;
 });
 
 describe("MobileAccessModal", () => {
@@ -53,6 +58,19 @@ describe("MobileAccessModal", () => {
     expect(container.textContent ?? "").not.toMatch(/install tailscale/i);
     expect(container.textContent ?? "").not.toMatch(/sign in to tailscale/i);
     expect(container.querySelector("pre")).toBeNull();
+  });
+
+  it("the Mobile access modal says that access is managed on the host", () => {
+    status.refused = true;
+    const { container } = render(<MobileAccessModal onClose={() => {}} />);
+    expect(
+      screen.getByText(
+        "Access is managed on the computer that runs the panel. Open the panel there on http://localhost to change it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(container.querySelector("svg")).toBeNull();
   });
 
   it("degrades to the generic pane when the payload carries no host info", () => {

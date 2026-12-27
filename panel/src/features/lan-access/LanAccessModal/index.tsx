@@ -1,8 +1,9 @@
+import { HostOnlyPane } from "../../mobile-access/HostOnlyPane";
 import { useMobileAccessStatus } from "../../mobile-access/useMobileAccessStatus";
 import { LanAccessPane } from "./LanAccessPane";
 
 export function LanAccessModal({ onClose }: { onClose: () => void }) {
-  const { status, enableLan, disableLan, rotate } = useMobileAccessStatus(true);
+  const { status, refused, enableLan, disableLan, rotate } = useMobileAccessStatus(true);
 
   return (
     <div
@@ -43,7 +44,8 @@ export function LanAccessModal({ onClose }: { onClose: () => void }) {
         </button>
 
         <div className="overflow-auto max-h-[86vh]">
-          {!status && (
+          {refused && <HostOnlyPane />}
+          {!status && !refused && (
             <div
               className="p-8 text-sm"
               style={{ color: "var(--text-tertiary)" }}

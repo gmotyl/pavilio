@@ -30,6 +30,8 @@ export interface MobileAccessStatus {
 
 interface Result {
   status: MobileAccessStatus | null;
+  /** The server answered 403: access is managed only on the host. Final until remount. */
+  refused: boolean;
   refresh: () => Promise<void>;
   enable: () => Promise<void>;
   disable: () => Promise<void>;
@@ -39,12 +41,20 @@ interface Result {
 }
 
 export function useMobileAccessStatus(enabled: boolean, pollMs = 2000): Result {
-  const [status, setStatus] = useState<MobileAccessStatus | null>(null);
+  const [{ status, refused }, setAccess] = useState<Pick<Result, "status" | "refused">>({
+    status: null,
+    refused: false,
+  });
 
   const call = useCallback(
     async (label: string, url: string, init?: RequestInit) => {
       try {
         const res = await fetch(url, init);
+        if (res.status === 403) {
+          // An expected answer on a paired device, not an error to log.
+          setAccess({ status: null, refused: true });
+          return;
+        }
         if (!res.ok) {
           const body = await res.text().catch(() => "");
           console.error(
@@ -57,7 +67,8 @@ export function useMobileAccessStatus(enabled: boolean, pollMs = 2000): Result {
         if (payload.tailscale?.state === "error") {
           console.error(`[mobile-access] ${label} returned tailscale error`, payload);
         }
-        setStatus(payload);
+        // A slower request may answer after the refusal; it must not undo it.
+        setAccess((prev) => (prev.refused ? prev : { status: payload, refused: false }));
       } catch (err) {
         console.error(`[mobile-access] ${label} threw`, err);
       }
@@ -96,17 +107,23 @@ export function useMobileAccessStatus(enabled: boolean, pollMs = 2000): Result {
   );
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || refused) return;
     let id: ReturnType<typeof setTimeout>;
+    // Clearing the timer is not enough: a poll in flight would schedule the next one.
+    let stopped = false;
     const schedule = () => {
+      if (stopped) return;
       id = setTimeout(() => {
         void poll().then(schedule);
       }, pollMs);
     };
     void poll();
     schedule();
-    return () => clearTimeout(id);
-  }, [enabled, poll, pollMs]);
+    return () => {
+      stopped = true;
+      clearTimeout(id);
+    };
+  }, [enabled, refused, poll, pollMs]);
 
-  return { status, refresh, enable, disable, rotate, enableLan, disableLan };
+  return { status, refused, refresh, enable, disable, rotate, enableLan, disableLan };
 }
