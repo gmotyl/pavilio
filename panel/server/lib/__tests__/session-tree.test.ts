@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 const exec = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock("node:child_process", () => ({ execFileSync: exec.fn }));
 
-import { parsePsTable, descendants, readProcessTable } from "../session-tree.js";
+import { parsePsTable, descendants, readProcesses, readProcessTable } from "../session-tree.js";
 
 describe("session-tree", () => {
   
@@ -47,6 +47,29 @@ describe("session-tree", () => {
     expect(first.size).toBe(0);
     expect(second.size).toBe(0);
     expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("readProcesses reads each process name and whole command line", () => {
+    exec.fn.mockReset();
+    exec.fn.mockReturnValue(
+      "   10     1 zsh             -zsh\n   11    10 claude          claude --resume  x\n   12     2 kthreadd        \n\n",
+    );
+    expect(readProcesses()).toEqual([
+      { pid: 10, ppid: 1, name: "zsh", args: "-zsh" },
+      { pid: 11, ppid: 10, name: "claude", args: "claude --resume  x" },
+      { pid: 12, ppid: 2, name: "kthreadd", args: "" },
+    ]);
+    // Without -ww a long command line may be cut to the terminal width.
+    expect(exec.fn.mock.calls[0][1]).toContain("-ww");
+  });
+
+  it("readProcesses returns an empty list when ps fails", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    exec.fn.mockImplementation(() => {
+      throw new Error("no ps");
+    });
+    expect(readProcesses()).toEqual([]);
     warn.mockRestore();
   });
 });
