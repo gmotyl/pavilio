@@ -243,7 +243,7 @@ On an iPhone or iPad (iOS/iPadOS 16.4 or later), Apple allows web push only for 
 
 ### When a push is sent
 
-- A push is sent after a session has wanted you for 30 seconds. A terminal that only redraws its screen in that time does not start the count again. Opening the session on any device within that time cancels it, and so does the agent resuming work.
+- A push is sent after a session has wanted you for 30 seconds. Once it has waited for 5 seconds, a brief redraw of its screen does not start the count again. Opening the session on any device within that time cancels it, and so does the agent resuming work.
 - You get at most one push each time a session starts to want you. A newer one replaces the older one of the same session.
 - Nothing is shown while the panel is visible on the phone.
 - A phone that is offline gets the newest push of each session when it reconnects within an hour. Older ones are dropped.
