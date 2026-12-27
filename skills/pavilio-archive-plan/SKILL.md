@@ -65,10 +65,10 @@ No args → resolve project + backend from the session (see [[pavilio-openspec-s
       - **a part branch**, with or without a worktree: always the merged PR's head commit, for each of the two tips that exists. Both `git log --oneline <head-sha>..<branch>` and `git log --oneline <head-sha>..origin/<branch>` must be empty. Commits on either → keep the branch.
 
       Dirty, or commits after the shipped head → leave it, say why, and carry on with the rest.
-   4. **Remove**, in this order: `git worktree remove <path>` → `git branch -D <branch>` → `git push --no-verify origin --delete <branch>` (harmless when the remote branch is already gone — it deletes nothing and exits 0). Force `-D`, not `-d`: `-d` runs the same ancestry test step 2 rejects and refuses a squash-merged branch that has no upstream, leaving a half-retired branch behind. The gate is the PR-state proof in step 2, not git's ancestry heuristic.
+   4. **Remove**, in this order: `git worktree remove <path>` → `git branch -D <branch>` → `git push origin :refs/heads/<branch>` (harmless when the remote branch is already gone — it deletes nothing and exits 0, while `--delete <branch>` exits 1). Force `-D`, not `-d`: `-d` runs the same ancestry test step 2 rejects and refuses a squash-merged branch that has no upstream, leaving a half-retired branch behind. The gate is the PR-state proof in step 2, not git's ancestry heuristic.
    5. Report what was retired and what was kept, with the reason for each keep.
 
-   **`--no-verify` on the delete, and batch the refspecs.** A `pre-push` hook that runs the test suite fires on deletions too, where there is no diff to test — one delete per push then costs a whole suite run each, which looks like a network hang rather than a hook. Deleting several at once: one push, all refspecs (`git push --no-verify origin :refs/heads/a :refs/heads/b …`).
+   **Push the delete normally, and batch the refspecs.** No `--no-verify`: the leak guard refuses it, and pavilio's own `pre-push` hook already skips its gates for a push that only deletes refs. Another repository's hook may still run its test suite on a deletion, which looks like a network hang rather than a hook — run that push in the background and let it finish. Deleting several at once: one push, all refspecs (`git push origin :refs/heads/a :refs/heads/b …`).
 
    **Never** treat the staging branch as a candidate, although it is the head branch of the release PR.
 
