@@ -143,10 +143,26 @@ describe("activity LED scheduler", () => {
     const h = makeDeps({ snapshot: [{ sessionId: "a", state: "attention" }] });
     const led = startActivityLed(h.deps);
     expect(counts(h.sent[0].buf)).toEqual({ attention: 1, busy: 0 });
-    h.emit("a", "busy");
+    h.emit("a", "idle");
     expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 0, busy: 0 });
-    vi.advanceTimersByTime(2_000);
-    expect(counts(h.sent.at(-1)!.buf)).toEqual({ attention: 0, busy: 1 });
+    led.stop();
+  });
+
+  it("a repaint does not drop green", () => {
+    const h = makeDeps({ snapshot: [{ sessionId: "a", state: "attention" }] });
+    const led = startActivityLed(h.deps);
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(1_000);
+    h.emit("a", "attention");
+    vi.advanceTimersByTime(20_000);
+    expect(h.sent).toHaveLength(1);
+
+    // Output that goes on for 2 s is work: green turns red.
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(1_999);
+    expect(h.sent).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(h.sent.slice(1).map((s) => counts(s.buf))).toEqual([{ attention: 0, busy: 1 }]);
     led.stop();
   });
 

@@ -1,6 +1,7 @@
 import type { ActivityEvent, ActivityState } from "./terminalActivity";
 
 // Matches the favicon's BUSY_FAVICON_DEBOUNCE_MS so every consumer and the tab agree.
+// Output in settled attention that ends sooner is a repaint, not work.
 const BUSY_DEBOUNCE_MS = 2_000;
 // terminalActivity turns a long busy run into attention after 1 s of output silence, so an
 // agent that pauses to think flips busy → attention → busy. Settling attention only after it
@@ -79,7 +80,7 @@ export function trackSettledActivity(deps: SettledActivityDeps): SettledActivity
     const s = track(ev);
     const { state } = ev;
     if (s.settled.state === state) {
-      // Back to the settled state (e.g. busy resumed within the attention window).
+      // Back to the settled state (e.g. the pause or the repaint is over).
       clearPending(s);
       return;
     }
@@ -90,9 +91,7 @@ export function trackSettledActivity(deps: SettledActivityDeps): SettledActivity
       settle(s, state, since, initial);
       return;
     }
-    // Leaving attention is never debounced: the session is idle until busy has held.
-    // Leaving busy for attention keeps the session busy until attention has held.
-    if (s.settled.state === "attention") settle(s, "idle", since, initial);
+    // The settled state stays until the new one has held, so a repaint does not end a wait.
     // A repeated event keeps the running timer.
     if (s.pending?.state === state) return;
     clearPending(s);

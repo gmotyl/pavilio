@@ -42,7 +42,7 @@ import { parseWikiLink } from "../../../server/lib/wiki/wikilinks";
 export const MAX_SPOKEN_CODE_CHARS = 24;
 
 /** A fence line: ``` or ~~~ (up to three leading spaces), plus an info string. */
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/;
+export const FENCE_RE = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/;
 
 /**
  * Inline code span, single line only — a multi-line span is a fenced block's job.
@@ -316,7 +316,7 @@ const HTML_TAG_LINE_RE = /^ {0,3}<(\/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>])/;
  * Nesting of the same tag is not counted. It costs a loop and buys almost
  * nothing: nested markup arrives inside a fence, and that is already gone.
  */
-function htmlBlockEnd(lines: readonly string[], from: number): number | null {
+export function htmlBlockEnd(lines: readonly string[], from: number): number | null {
   const opening = HTML_TAG_LINE_RE.exec(lines[from]);
   if (!opening) return null;
 

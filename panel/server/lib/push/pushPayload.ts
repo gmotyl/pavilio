@@ -10,7 +10,7 @@ const MAX_PAYLOAD_BYTES = 4096 - 103;
 
 /**
  * For a session name, which nothing else bounds, and for a project label too long to send whole.
- * With both cut to this, the words always fit: titles and previews arrive already bounded.
+ * With both cut to this, the words always fit: titles and summaries arrive already bounded.
  */
 const MAX_NAME_CHARS = 200;
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encrypt } from "web-push";
-import { notificationText } from "../../../../src/features/notifications/notificationText";
+import { MAX_SUMMARY_CHARS, notificationText } from "../../../../src/features/notifications/notificationText";
 import { derivedProjectColor } from "../../../../src/features/projects/projectIdentity";
 
 let root = "";
@@ -87,22 +87,45 @@ describe("push payload", () => {
     }
   });
 
-  it("stays under 3 KB at maximum lengths", () => {
+  // A push body may be 4096 bytes, of which the encryption takes 103.
+  const size = (payload: object) => Buffer.byteLength(JSON.stringify(payload));
+  const LIMIT = 4096 - 103;
+
+  it("keeps the icon within the limit at maximum lengths", () => {
     // 255 bytes is the longest directory name; percent-encoding triples it. A
     // session name has no limit of its own.
     const longest = "ł".repeat(127);
     project(longest, { mark: "lucide:rocket" });
     const payload = buildPushPayload({
       session: { id: "0".repeat(36), name: "漢".repeat(5000), project: longest },
-      latestUtterance: "漢".repeat(5000),
+      latestUtterance: `## 80/20\n${"漢".repeat(5000)}`,
     });
     expect(payload.icon).toBeDefined();
-    expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(3 * 1024);
+    expect(size(payload)).toBeLessThanOrEqual(LIMIT);
   });
 
-  // A push body may be 4096 bytes, of which the encryption takes 103.
-  const size = (payload: object) => Buffer.byteLength(JSON.stringify(payload));
-  const LIMIT = 4096 - 103;
+  it("a push fits its limit with the longest summary", () => {
+    // Three bytes a character is the most plain text takes; a control character takes six in JSON.
+    const name = "\u0001".repeat(200);
+    const summary = `${"漢".repeat(MAX_SUMMARY_CHARS - 1)}…`;
+    for (const label of ["ł".repeat(127), "\u0001".repeat(2000)]) {
+      const payload = buildPushPayload({
+        session: { id: "0".repeat(36), name: "\u0001".repeat(5000), project: label },
+        latestUtterance: `Start.\n\n## 80/20\n\n- ${"漢".repeat(5000)}`,
+      });
+      expect(size(payload)).toBeLessThanOrEqual(LIMIT);
+      expect(payload.body).toBe(`${name}\n${summary}`);
+    }
+  });
+
+  it("fits its limit when the summary is full of control characters", () => {
+    const payload = buildPushPayload({
+      session: { id: "0".repeat(36), name: "\u0001".repeat(5000), project: "\u0001".repeat(2000) },
+      latestUtterance: `## 80/20\n${"a\u0001\ud800".repeat(2000)}`,
+    });
+    expect(size(payload)).toBeLessThanOrEqual(LIMIT);
+    expect(payload.body).toMatch(/\na a a .*…$/);
+  });
 
   it("leaves out an icon that does not fit, and nothing else", () => {
     // One grapheme, and so a valid mark, with as many joined parts as you like.

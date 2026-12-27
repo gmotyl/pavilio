@@ -243,7 +243,7 @@ On an iPhone or iPad (iOS/iPadOS 16.4 or later), Apple allows web push only for 
 
 ### When a push is sent
 
-- A push is sent after a session has wanted you for 30 seconds without a break. Opening the session on any device within that time cancels it, and so does the agent resuming work.
+- A push is sent after a session has wanted you for 30 seconds. Once it has waited for 5 seconds, a brief redraw of its screen does not start the count again. Opening the session on any device within that time cancels it, and so does the agent resuming work.
 - You get at most one push each time a session starts to want you. A newer one replaces the older one of the same session.
 - Nothing is shown while the panel is visible on the phone.
 - A phone that is offline gets the newest push of each session when it reconnects within an hour. Older ones are dropped.
@@ -265,7 +265,7 @@ Only a device that opens the panel at its tailnet address, a name ending in `.ts
 
 It sees the device's push address (the endpoint), when and how often a push is sent, its approximate size, the host's IP address, a hash that is the same for every push of one session, and a contact link to the public Pavilio repository.
 
-It cannot read the notification. The project, the terminal name and the answer preview (up to 120 characters) are encrypted for the phone's browser. It also gets no way into the panel: pushes only go out.
+It cannot read the notification. The project, the terminal name and the answer's 80/20 section (up to 400 characters) or, without one, its start (up to 120) are encrypted for the phone's browser. It also gets no way into the panel: pushes only go out.
 
 ## Troubleshooting
 

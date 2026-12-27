@@ -29,6 +29,8 @@ import { installPreferenceFlush } from "../../shutdown";
 import { _resetForTests, BUSY_THRESHOLD_MS, recordOutput } from "../../terminalActivity";
 import { startPanelPushScheduler, stopPanelPushScheduler } from "../instance";
 
+const session = { id: "s1", name: "shell", project: "demo", createdAt: "2026-01-02T03:04:05.000Z" };
+
 /** Output for longer than the busy threshold, then silence: the session wants you. */
 async function reachAttention(id: string) {
   for (let ms = 0; ms <= BUSY_THRESHOLD_MS; ms += 500) {
@@ -41,7 +43,7 @@ async function reachAttention(id: string) {
 describe("panel push scheduler", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    listSessions.mockReturnValue([{ id: "s1", name: "shell", project: "demo" }]);
+    listSessions.mockReturnValue([session]);
     detectTailscale.mockReset().mockResolvedValue({ state: "on" });
     activeSubscriptions.mockReset().mockReturnValue([{ endpoint: "https://push.example/1" }]);
     latestUtteranceText.mockReset();
@@ -67,6 +69,11 @@ describe("panel push scheduler", () => {
     expect(sendPush).toHaveBeenCalledWith(
       expect.objectContaining({ title: "demo", body: "shell\nNewest answer.", tag: "s1" }),
     );
+
+    // A repaint: the same wait goes on.
+    recordOutput("s1");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sendPush).toHaveBeenCalledTimes(1);
   });
 
   it.each(["off", "error", "not_installed", "not_logged_in"])(
@@ -108,7 +115,7 @@ describe("panel push scheduler", () => {
 
   it("survives a session the payload cannot be built from", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    listSessions.mockReturnValue([{ id: "s1", name: 42, project: "demo" }]);
+    listSessions.mockReturnValue([{ ...session, name: 42 }]);
     startPanelPushScheduler(4321);
     await reachAttention("s1");
     await vi.advanceTimersByTimeAsync(30_000);
