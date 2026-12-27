@@ -216,6 +216,8 @@ Sign in with the **same Tailscale account** as the host. Allow the VPN profile w
 
 ## Pairing from the panel
 
+Do this on the host, with the panel open at `http://localhost:<panel-port>`. The Mobile access and LAN access settings work only there: on a paired phone they say that access is managed on the computer that runs the panel.
+
 1. In the panel, click the **Mobile access** toggle in the left sidebar (bottom), or open Home's **Projects** tab and click the **Mobile access** button beside the Projects heading.
 2. The modal opens. Flip the toggle switch to on.
 3. The panel runs `tailscale serve --bg --https=443 http://127.0.0.1:<panel-port>` and generates a 256-bit pairing token if there is none yet.
@@ -386,7 +388,7 @@ If the cert still reads "untrusted" after a full minute, the cert is probably Ta
 
 Vite's anti-DNS-rebind allowlist rejected the request — which means you are on the dev entry, `panel/server/dev.ts` (`pnpm dev`). Running the panel the normal way (`pnpm start`, serving the built bundle) starts `panel/server/index.ts`, where there is no Vite and no host allowlist at all, so this failure cannot happen in that mode. If you hit it, you are on `pnpm dev`.
 
-`panel/server/dev.ts` sets `server.allowedHosts: true`, turning the allowlist off entirely: any `Host` — `.ts.net`, a custom tailnet domain, a LAN IP — reaches the mobile-auth middleware, which is where non-loopback requests are actually gated. So if you still see this:
+`panel/server/dev.ts` sets `server.allowedHosts: true`, turning the allowlist off entirely: any `Host` — `.ts.net`, a custom tailnet domain, a LAN IP — reaches the mobile-auth middleware, which is where every request that does not come directly from the host is actually gated. So if you still see this:
 
 1. You're on an older checkout — pull the latest.
 2. Restart `pnpm dev` after any change to `allowedHosts` — Vite reads it at startup only.
@@ -432,7 +434,9 @@ If you want the tailnet-side proxy gone without the panel:
 
 **Out of scope:** protect against a compromised Mac. If someone has shell access to the Mac running the panel, they have the pairing token and the signing key and can impersonate any paired phone.
 
-**Attack surface:** anyone on the tailnet can reach the HTTPS endpoint. Without a valid `mobile_session` cookie (i.e., without having scanned a recent QR), every request — HTTP and WebSocket — is rejected with 401 / WS close code 4003 before any handler attaches. Loopback origin is exempt (that's the Mac itself).
+**Attack surface:** anyone on the tailnet can reach the HTTPS endpoint. Without a valid `mobile_session` cookie (i.e., without having scanned a recent QR), every API request and WebSocket is rejected with 401 / WS close code 4003 before any handler attaches. Only a direct request from the host itself, to `localhost` or `127.0.0.1`, is exempt.
+
+**Other proxies on the host:** a local reverse proxy that adds forwarding headers (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`) needs pairing, even in the host's own browser. One that adds none can pass for the host itself, so do not put it in front of the panel. That includes `tailscale serve --tcp`, which forwards raw bytes: anyone on your tailnet could then use the panel without pairing. Use `--https`, as the panel does.
 
 **Rotation:** **Rotate pairing token** generates a fresh 256-bit token and bumps a generation counter. **Enable** only creates a token when there is none yet, so turning access off and on again keeps phones paired. Cookies are HMAC-signed with a per-install secret and bound to the generation; a cookie from a previous generation fails verification even if it hadn't expired.
 
