@@ -1,6 +1,7 @@
 import * as pty from "node-pty";
 import { randomUUID } from "crypto";
 import { platform, homedir, userInfo } from "os";
+import { removeReport } from "./keepAwake/reports";
 import { recordOutput, removeSession } from "./terminalActivity";
 import {
   createModeState,
@@ -396,6 +397,7 @@ export function createSession(opts: {
   ptyProcess.onExit(() => {
     destroyReplay(id);
     removeSession(id);
+    removeReport(id);
     removeName(id, session.identityHomeDir);
     sessions.delete(id);
     // Frozen during the shutdown sweep, so a panel stop keeps the snapshot.
