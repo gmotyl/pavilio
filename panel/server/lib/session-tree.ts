@@ -52,7 +52,7 @@ export function descendants(rootPid: number, table: ProcessTable): Set<number> {
 }
 
 /** Run `ps`; empty output on failure (warns once per process). */
-function runPs(args: string[], opts: { env?: NodeJS.ProcessEnv; timeout?: number } = {}): string {
+function runPs(args: string[], opts: { env?: NodeJS.ProcessEnv; timeout?: number; killSignal?: NodeJS.Signals } = {}): string {
   try {
     return execFileSync("ps", args, {
       encoding: "utf8",
@@ -82,7 +82,12 @@ export function readProcesses(): ProcessInfo[] {
   // Another locale may print unprintable characters as `.`, which commands use themselves.
   const env = { ...process.env, LC_ALL: "C.UTF-8" };
   const processes: ProcessInfo[] = [];
-  const out = runPs(["-A", "-ww", "-o", "pid=,ppid=,comm=,args="], { env, timeout: READ_TIMEOUT_MS });
+  const out = runPs(["-A", "-ww", "-o", "pid=,ppid=,comm=,args="], {
+    env,
+    timeout: READ_TIMEOUT_MS,
+    // ps handles SIGTERM itself, and the call returns only once ps has ended.
+    killSignal: "SIGKILL",
+  });
   for (const line of out.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
     if (m) processes.push({ pid: Number(m[1]), ppid: Number(m[2]), name: m[3], args: m[4] });
