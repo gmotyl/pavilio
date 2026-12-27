@@ -144,11 +144,11 @@ describe("useMobileAccessStatus", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
-  it("another error keeps polling", async () => {
+  it.each([401, 500])("another error keeps polling (%i)", async (code) => {
     vi.useFakeTimers();
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(fetch)
-      .mockResolvedValueOnce(answer(500))
+      .mockResolvedValueOnce(answer(code))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const { result } = renderHook(() => useMobileAccessStatus(true, 20));
     await tick(20);

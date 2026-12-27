@@ -58,11 +58,20 @@ describe("MobileAuthBootstrap", () => {
   });
 
   it("on localhost exchanges a pairing link and reloads", async () => {
+    // `window.location` is a stub here; `document.URL` is the address the page really has.
+    window.history.replaceState(null, "", "/#mt=ABC");
     setHost("localhost");
     window.location.hash = "#mt=ABC";
+    let urlAtReload: string | undefined;
+    reload.mockImplementation(() => {
+      urlAtReload = document.URL;
+    });
     vi.mocked(fetch).mockResolvedValueOnce(status(200, { ok: true }));
     renderBootstrap();
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    // A token left in the address would be exchanged again after every reload.
+    expect(urlAtReload).toBeDefined();
+    expect(urlAtReload).not.toContain("#mt=");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith(
       "/api/auth/mobile-login",

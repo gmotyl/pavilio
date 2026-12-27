@@ -128,12 +128,13 @@ describe("signing in", () => {
  * The same interlock at the entry point a phone actually uses.
  *
  * `server/middleware/mobile-auth.ts` 401s `/api/*` for every request that is
- * neither a trusted local one nor carries a session cookie, so a phone opening `https://<host>.ts.net/#mt=<token>` loads a
- * document whose blocking `/api/preferences.js` 401'd. Exchanging the pairing
- * token in place then mounts the whole app on that unauthenticated document:
- * both globals stay undefined, every portable read answers the declared default
- * and every portable write is dropped, for the rest of the session. Only a
- * reload re-runs the parser-blocking script, this time with the cookie.
+ * neither a trusted local one nor carries a session cookie, so a phone opening
+ * `https://<host>.ts.net/#mt=<token>` loads a document whose blocking
+ * `/api/preferences.js` 401'd. Exchanging the pairing token in place then mounts
+ * the whole app on that unauthenticated document: both globals stay undefined,
+ * every portable read answers the declared default and every portable write is
+ * dropped, for the rest of the session. Only a reload re-runs the
+ * parser-blocking script, this time with the cookie.
  */
 describe("mobile pairing", () => {
   function renderBootstrap() {
@@ -163,11 +164,7 @@ describe("mobile pairing", () => {
     stubLocation({ hostname: "mac.tail.ts.net", hash: "#mt=NOPE" });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) =>
-        url === "/api/auth/mobile-login"
-          ? new Response("{}", { status: 401 })
-          : new Response("{}", { status: 401 }),
-      ),
+      vi.fn(async () => new Response("{}", { status: 401 })),
     );
 
     renderBootstrap();
