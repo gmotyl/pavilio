@@ -4,7 +4,7 @@ import { join } from "node:path";
 import express from "express";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import request from "supertest";
-import { makeApp } from "../../test-kit";
+import { makeApp, tailscaleServeHeaders } from "../../test-kit";
 
 vi.mock("../../lib/tailscale", () => ({
   detectTailscale: vi.fn(),
@@ -344,18 +344,23 @@ describe("cached detection on the non-status routes", () => {
 });
 
 describe("trusted local guard", () => {
-  // What `tailscale serve` adds to a request that it forwards.
-  const serveHeaders = {
-    "X-Forwarded-For": "100.64.0.7",
-    "X-Forwarded-Host": "panel.example.ts.net",
-    "X-Forwarded-Proto": "https",
-    "Tailscale-Headers-Info": "https://tailscale.com/s/serve-headers",
-  };
+  /** Every admin endpoint, with the mocks that stand for what it does or reveals. */
+  const ENDPOINTS = [
+    { method: "get", path: "/status", actions: [tailscale.detectTailscale, auth.getCurrentToken] },
+    { method: "post", path: "/enable", actions: [auth.ensureToken, tailscale.enableServe] },
+    { method: "post", path: "/disable", actions: [tailscale.disableServe] },
+    { method: "post", path: "/rotate", actions: [auth.rotateToken] },
+    { method: "post", path: "/lan/enable", actions: [auth.ensureToken, listener.rebindPanel] },
+    { method: "post", path: "/lan/disable", actions: [listener.rebindPanel] },
+  ] as const;
 
   beforeEach(() => {
     vi.clearAllMocks();
     // Every action would succeed, so only the guard can refuse a request.
     vi.mocked(tailscale.detectTailscale).mockResolvedValue({ state: "off", selfHost: "x" });
+    vi.mocked(tailscale.enableServe).mockResolvedValue({ state: "off", selfHost: "x" });
+    vi.mocked(tailscale.disableServe).mockResolvedValue({ state: "off", selfHost: "x" });
+    vi.mocked(auth.rotateToken).mockResolvedValue("FRESH");
     vi.mocked(auth.ensureToken).mockResolvedValue("T0KEN");
     vi.mocked(auth.getCurrentToken).mockReturnValue("T0KEN");
     vi.mocked(lan.detectLanIp).mockReturnValue("192.168.1.42");
@@ -379,6 +384,13 @@ describe("trusted local guard", () => {
     const res = await getStatus();
     expect(res.status).toBe(200);
     expect(res.body.lan).toEqual({ state: "off", lanIp: "192.168.1.42" });
+  });
+
+  // Proves that ENDPOINTS names the right mocks, so the refusal test below cannot pass on a wrong one.
+  it.each(ENDPOINTS)("runs $method $path for a trusted local request", async ({ method, path, actions }) => {
+    const res = await request(makeApp(mobileAccessRouter, "/api/mobile-access"))[method](`/api/mobile-access${path}`);
+    expect(res.status).toBe(200);
+    for (const action of actions) expect(action).toHaveBeenCalled();
   });
 
   it("rejects non-loopback remoteAddress with 403", async () => {
@@ -408,7 +420,7 @@ describe("trusted local guard", () => {
     expect((await getStatus("172.26.5.42")).status).toBe(403);
   });
 
-  it("refuses a proxied request, even with a paired session", async () => {
+  it("refuses a proxied request to every endpoint, even with a paired session", async () => {
     // The real module: the cookie has to be one that the pairing gate accepts.
     const realAuth = await vi.importActual<typeof import("../../lib/mobile-auth")>("../../lib/mobile-auth");
     const stateDir = mkdtempSync(join(tmpdir(), "pavilio-mobile-access-"));
@@ -430,13 +442,16 @@ describe("trusted local guard", () => {
 
       // `tailscale serve` passes the client's Host on, so a forged one arrives too.
       for (const host of ["panel.example.ts.net", "localhost"]) {
-        const res = await request(app)
-          .get("/api/mobile-access/status")
-          .set({ ...serveHeaders, Host: host, Cookie: cookie });
-        expect(res.status, host).toBe(403);
-        expect(res.body, host).toEqual({ error: "loopback only" });
+        for (const { method, path, actions } of ENDPOINTS) {
+          const res = await request(app)
+            [method](`/api/mobile-access${path}`)
+            .set({ ...tailscaleServeHeaders(host), Host: host, Cookie: cookie });
+          expect(res.status, `${path} on ${host}`).toBe(403);
+          expect(res.body, `${path} on ${host}`).toEqual({ error: "loopback only" });
+          for (const action of actions) expect(action, `${path} on ${host}`).not.toHaveBeenCalled();
+        }
       }
-      expect(paired).toEqual([true, true]);
+      expect(paired).toEqual(Array(2 * ENDPOINTS.length).fill(true));
     } finally {
       vi.unstubAllEnvs();
       rmSync(stateDir, { recursive: true, force: true });

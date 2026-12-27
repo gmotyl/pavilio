@@ -21,11 +21,14 @@ import { setupWebSocket } from "../watcher";
 
 const SESSION = "s1";
 const SCREEN = "text on the terminal screen";
-/** Each socket that sends data at once, with a piece of that data. */
+const TYPED = "echo typed\r";
+/** One path per kind of socket, with a piece of the data that it sends at once. */
 const SOCKETS = [
   { path: "/ws/terminal-activity", data: `"sessionId":"${SESSION}"` },
   { path: `/ws/terminal/${SESSION}`, data: SCREEN },
+  { path: "/ws", data: `"type":"connected"` },
 ];
+const ptyWrite = vi.fn();
 
 let stateDir: string;
 let server: Server;
@@ -33,13 +36,21 @@ let wss: WebSocketServer;
 let port: number;
 let pairedCookie: string;
 
-/** Open a socket and report what came first: the close code, or the data the socket exists for. */
+/**
+ * Open a socket, type into it at once, and report what came first: the close code, or the data the
+ * socket exists for. The client never closes a refused socket itself. The server ends the connection
+ * only after it read the client's close frame, so a close code means it also read all the input.
+ */
 function open(path: string, data: string, headers: Record<string, string>) {
   return new Promise<{ code: number | null; messages: string[] }>((resolve, reject) => {
     const messages: string[] = [];
     const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
-    // The terminal answers the first resize with its replay, so ask as the page does.
-    ws.on("open", () => ws.send(JSON.stringify({ type: "resize", cols: 80, rows: 24 }), () => {}));
+    ws.on("open", () => {
+      const send = (message: object) => ws.send(JSON.stringify(message), (err) => err && reject(err));
+      send({ type: "input", data: TYPED });
+      // The terminal answers the first resize with its replay, so ask as the page does.
+      send({ type: "resize", cols: 80, rows: 24 });
+    });
     ws.on("message", (raw) => {
       messages.push(raw.toString());
       if (!messages.at(-1)!.includes(data)) return;
@@ -55,6 +66,8 @@ async function expectRefused(headers: Record<string, string>): Promise<void> {
   const outcomes = await Promise.all(SOCKETS.map(({ path, data }) => open(path, data, headers)));
   // Compared together, so a failure shows what each of the sockets sent.
   expect(outcomes).toEqual(SOCKETS.map(() => ({ code: 4003, messages: [] })));
+  expect(ptyWrite).not.toHaveBeenCalled();
+  expect(terminalManager.resizeSession).not.toHaveBeenCalled();
 }
 
 async function expectServed(headers: Record<string, string>): Promise<void> {
@@ -63,6 +76,9 @@ async function expectServed(headers: Record<string, string>): Promise<void> {
     expect(code, path).toBeNull();
     expect(messages.join(""), path).toContain(data);
   }
+  // The same messages do reach the terminal here, so their absence after a refusal means something.
+  expect(ptyWrite.mock.calls).toEqual([[TYPED]]);
+  expect(vi.mocked(terminalManager.resizeSession).mock.calls).toEqual([[SESSION, 80, 24]]);
 }
 
 beforeAll(async () => {
@@ -85,10 +101,12 @@ beforeEach(() => {
   _resetReplayForTests();
   createReplay(SESSION, 80, 24);
   feedReplay(SESSION, SCREEN);
+  ptyWrite.mockClear();
+  vi.spyOn(terminalManager, "resizeSession").mockClear();
   const subscription = () => ({ dispose: () => {} });
   vi.spyOn(terminalManager, "getSession").mockReturnValue({
     id: SESSION,
-    pty: { cols: 80, rows: 24, onData: subscription, onExit: subscription, write: () => {}, resize: () => {} },
+    pty: { cols: 80, rows: 24, onData: subscription, onExit: subscription, write: ptyWrite, resize: () => {} },
   } as never);
 });
 
