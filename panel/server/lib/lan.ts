@@ -111,11 +111,10 @@ export function getWslVmIp(
   return null;
 }
 
-// The WSL VM's default gateway, which is the Windows host's WSL-side IP.
-// Connections from a Windows-side browser arrive at the panel from this
-// address (after wslrelay or netsh portproxy translates Windows-localhost
-// traffic into the WSL VM), so for "host-only" management gates we treat
-// it as equivalent to loopback.
+// The WSL VM's default gateway, which is the Windows host's WSL-side IP: the
+// address for reaching a service on Windows from inside the VM. It is never
+// proof that a request is local: everything that comes through the Windows
+// port forwarding, LAN devices included, arrives from this address.
 let wslGatewayCache: string | null | undefined;
 export function getWslHostGatewayIp(
   read: () => string = () => readFileSync("/proc/net/route", "utf8"),

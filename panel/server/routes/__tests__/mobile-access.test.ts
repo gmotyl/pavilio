@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import express from "express";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import request from "supertest";
 import { makeApp } from "../../test-kit";
@@ -339,62 +343,112 @@ describe("cached detection on the non-status routes", () => {
   });
 });
 
-describe("loopback guard", () => {
-  function callMiddleware(remoteAddress: string) {
-    const router = mobileAccessRouter;
-    const mw = (router as unknown as { stack: Array<{ name: string; handle: unknown }> })
-      .stack.find((l) => l.name === "loopbackOnly")?.handle as
-      | ((req: unknown, res: unknown, next: unknown) => void)
-      | undefined;
-    expect(mw).toBeTypeOf("function");
-    const req = { socket: { remoteAddress } };
-    let status = 0;
-    let body: unknown;
-    const res = {
-      status(s: number) {
-        status = s;
-        return this;
-      },
-      json(b: unknown) {
-        body = b;
-        return this;
-      },
-    };
-    const next = vi.fn();
-    mw!(req, res, next);
-    return { status, body, nextCalls: next.mock.calls.length };
+describe("trusted local guard", () => {
+  // What `tailscale serve` adds to a request that it forwards.
+  const serveHeaders = {
+    "X-Forwarded-For": "100.64.0.7",
+    "X-Forwarded-Host": "panel.example.ts.net",
+    "X-Forwarded-Proto": "https",
+    "Tailscale-Headers-Info": "https://tailscale.com/s/serve-headers",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Every action would succeed, so only the guard can refuse a request.
+    vi.mocked(tailscale.detectTailscale).mockResolvedValue({ state: "off", selfHost: "x" });
+    vi.mocked(auth.ensureToken).mockResolvedValue("T0KEN");
+    vi.mocked(auth.getCurrentToken).mockReturnValue("T0KEN");
+    vi.mocked(lan.detectLanIp).mockReturnValue("192.168.1.42");
+    vi.mocked(lan.getWslHostGatewayIp).mockReturnValue(null);
+    vi.mocked(listener.rebindPanel).mockResolvedValue();
+    vi.mocked(listener.getCurrentBindHost).mockReturnValue("127.0.0.1");
+  });
+
+  /** A real request to the router; `peer` replaces only the address of the socket. */
+  function getStatus(peer?: string) {
+    const app = express();
+    app.use((req, _res, next) => {
+      if (peer) Object.defineProperty(req.socket, "remoteAddress", { value: peer });
+      next();
+    });
+    app.use("/api/mobile-access", mobileAccessRouter);
+    return request(app).get("/api/mobile-access/status");
   }
 
-  it("rejects non-loopback remoteAddress with 403", () => {
-    vi.mocked(lan.getWslHostGatewayIp).mockReturnValue(null);
-    const result = callMiddleware("192.168.1.5");
-    expect(result.status).toBe(403);
-    expect(result.body).toEqual({ error: "loopback only" });
-    expect(result.nextCalls).toBe(0);
+  it("serves a trusted local request", async () => {
+    const res = await getStatus();
+    expect(res.status).toBe(200);
+    expect(res.body.lan).toEqual({ state: "off", lanIp: "192.168.1.42" });
   });
 
-  it("accepts 127.0.0.1", () => {
-    vi.mocked(lan.getWslHostGatewayIp).mockReturnValue(null);
-    const result = callMiddleware("127.0.0.1");
-    expect(result.nextCalls).toBe(1);
+  it("rejects non-loopback remoteAddress with 403", async () => {
+    const res = await getStatus("192.168.1.5");
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "loopback only" });
   });
 
-  it("accepts ::ffff:127.0.0.1 (IPv4-mapped IPv6 loopback)", () => {
-    vi.mocked(lan.getWslHostGatewayIp).mockReturnValue(null);
-    const result = callMiddleware("::ffff:127.0.0.1");
-    expect(result.nextCalls).toBe(1);
+  it("accepts 127.0.0.1", async () => {
+    expect((await getStatus("127.0.0.1")).status).toBe(200);
   });
 
-  it("accepts the WSL host gateway IP when reported", () => {
+  it("accepts ::ffff:127.0.0.1 (IPv4-mapped IPv6 loopback)", async () => {
+    expect((await getStatus("::ffff:127.0.0.1")).status).toBe(200);
+  });
+
+  it("refuses the WSL host gateway address", async () => {
+    // Reported on purpose: LAN devices behind the Windows port forwarding share this address.
     vi.mocked(lan.getWslHostGatewayIp).mockReturnValue("172.26.0.1");
-    const result = callMiddleware("172.26.0.1");
-    expect(result.nextCalls).toBe(1);
+    const res = await getStatus("172.26.0.1");
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "loopback only" });
   });
 
-  it("still rejects non-gateway WSL VM addresses", () => {
+  it("still rejects non-gateway WSL VM addresses", async () => {
     vi.mocked(lan.getWslHostGatewayIp).mockReturnValue("172.26.0.1");
-    const result = callMiddleware("172.26.5.42");
-    expect(result.status).toBe(403);
-    expect(result.nextCalls).toBe(0);
+    expect((await getStatus("172.26.5.42")).status).toBe(403);
+  });
+
+  it("refuses a proxied request, even with a paired session", async () => {
+    // The real module: the cookie has to be one that the pairing gate accepts.
+    const realAuth = await vi.importActual<typeof import("../../lib/mobile-auth")>("../../lib/mobile-auth");
+    const stateDir = mkdtempSync(join(tmpdir(), "pavilio-mobile-access-"));
+    vi.stubEnv("PANEL_AUTH_STATE_DIR", stateDir);
+    try {
+      await realAuth.loadAuthState();
+      const paired: boolean[] = [];
+      const app = express();
+      app.post("/pair", (req, res) => {
+        realAuth.issueSessionCookie(req, res);
+        res.end();
+      });
+      app.use((req, _res, next) => {
+        paired.push(realAuth.verifySessionCookie(req));
+        next();
+      });
+      app.use("/api/mobile-access", mobileAccessRouter);
+      const cookie = (await request(app).post("/pair")).headers["set-cookie"][0].split(";")[0];
+
+      // `tailscale serve` passes the client's Host on, so a forged one arrives too.
+      for (const host of ["panel.example.ts.net", "localhost"]) {
+        const res = await request(app)
+          .get("/api/mobile-access/status")
+          .set({ ...serveHeaders, Host: host, Cookie: cookie });
+        expect(res.status, host).toBe(403);
+        expect(res.body, host).toEqual({ error: "loopback only" });
+      }
+      expect(paired).toEqual([true, true]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a foreign page and does not rebind the panel", async () => {
+    const res = await request(makeApp(mobileAccessRouter, "/api/mobile-access"))
+      .post("/api/mobile-access/lan/enable")
+      .set({ Host: "localhost:3010", Origin: "https://example.com" });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "loopback only" });
+    expect(listener.rebindPanel).not.toHaveBeenCalled();
   });
 });
