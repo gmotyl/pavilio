@@ -33,6 +33,20 @@ function track(found: Omit<ActivityEvent, "at">[] = []) {
   };
 }
 
+/** At START + 10 s: one session found waiting at start, one whose attention settled later. */
+function trackWaiting() {
+  const h = track([{ sessionId: "found", state: "attention", attentionSinceAt: START - 60_000 }]);
+  h.emit("settled", "attention", START);
+  vi.advanceTimersByTime(10_000);
+  h.changes.length = 0;
+  const waiting = [
+    { sessionId: "found", state: "attention", since: START - 60_000 },
+    { sessionId: "settled", state: "attention", since: START },
+  ];
+  expect(h.tracker.snapshot()).toEqual(waiting);
+  return { ...h, waiting };
+}
+
 describe("settled activity", () => {
   beforeEach(() => vi.useFakeTimers({ now: START }));
   afterEach(() => vi.useRealTimers());
@@ -88,23 +102,56 @@ describe("settled activity", () => {
     expect(h.changes).toEqual([{ sessionId: "a", state: "busy", since: START, initial: false }]);
   });
 
-  it("leaving attention is published at once", () => {
-    const h = track([
-      { sessionId: "a", state: "attention", attentionSinceAt: START - 60_000 },
-      { sessionId: "b", state: "attention", attentionSinceAt: START - 60_000 },
-    ]);
-    h.changes.length = 0;
+  it("busy for 2 s ends settled attention without an idle in between", () => {
+    const h = trackWaiting();
     vi.advanceTimersByTime(1_000);
-    h.emit("a", "idle");
-    h.emit("b", "busy");
-    // Busy still has to hold, so until then the session is idle.
+    h.emit("found", "busy");
+    h.emit("settled", "busy");
+    vi.advanceTimersByTime(1_999);
+    expect(h.changes).toEqual([]);
+    expect(h.tracker.snapshot()).toEqual(h.waiting);
+    vi.advanceTimersByTime(1);
+    const busy = { state: "busy", since: START + 11_000 };
     expect(h.changes).toEqual([
-      { sessionId: "a", state: "idle", since: START + 1_000, initial: false },
-      { sessionId: "b", state: "idle", since: START + 1_000, initial: false },
+      { sessionId: "found", ...busy, initial: false },
+      { sessionId: "settled", ...busy, initial: false },
     ]);
+    expect(h.tracker.snapshot()).toEqual([
+      { sessionId: "found", ...busy },
+      { sessionId: "settled", ...busy },
+    ]);
+  });
+
+  it("idle ends settled attention at once, also during a repaint", () => {
+    const h = trackWaiting();
+    h.emit("found", "idle");
+    h.emit("settled", "busy");
+    vi.advanceTimersByTime(1_000);
+    h.emit("settled", "idle");
+    const idle = [
+      { sessionId: "found", state: "idle", since: START + 10_000, initial: false },
+      { sessionId: "settled", state: "idle", since: START + 11_000, initial: false },
+    ];
+    expect(h.changes).toEqual(idle);
+    vi.advanceTimersByTime(20_000);
+    expect(h.changes).toEqual(idle);
+  });
+
+  it("output before attention has settled restarts its 5 s", () => {
+    const h = track();
+    h.emit("a", "busy");
     vi.advanceTimersByTime(2_000);
-    expect(h.changes.slice(2)).toEqual([
-      { sessionId: "b", state: "busy", since: START + 1_000, initial: false },
+    h.changes.length = 0;
+    h.emit("a", "attention", START + 2_000);
+    vi.advanceTimersByTime(4_000);
+    h.emit("a", "busy");
+    vi.advanceTimersByTime(1_000);
+    h.emit("a", "attention", START + 7_000);
+    vi.advanceTimersByTime(4_999);
+    expect(h.changes).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(h.changes).toEqual([
+      { sessionId: "a", state: "attention", since: START + 7_000, initial: false },
     ]);
   });
 
@@ -219,17 +266,17 @@ describe("settled activity", () => {
     ]);
   });
 
-  it("a short busy between two stays in attention is never published", () => {
-    const h = track([{ sessionId: "a", state: "attention", attentionSinceAt: START }]);
-    h.changes.length = 0;
-    h.emit("a", "busy");
-    vi.advanceTimersByTime(1_000);
-    h.emit("a", "attention");
-    vi.advanceTimersByTime(20_000);
-    expect(h.changes).toEqual([
-      { sessionId: "a", state: "idle", since: START, initial: false },
-      { sessionId: "a", state: "attention", since: START + 1_000, initial: false },
-    ]);
+  it("a repaint in settled attention publishes nothing and keeps its start time", () => {
+    const h = trackWaiting();
+    for (let i = 0; i < 3; i++) {
+      for (const id of ["found", "settled"]) h.emit(id, "busy");
+      vi.advanceTimersByTime(1_999);
+      expect(h.tracker.snapshot()).toEqual(h.waiting);
+      for (const id of ["found", "settled"]) h.emit(id, "attention", Date.now());
+      vi.advanceTimersByTime(20_000);
+      expect(h.tracker.snapshot()).toEqual(h.waiting);
+    }
+    expect(h.changes).toEqual([]);
   });
 
   it("busy after a cancelled one has to hold for its own 2 s", () => {

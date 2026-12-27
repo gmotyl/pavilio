@@ -238,6 +238,33 @@ describe("PhoneBox bridge: banner", () => {
     expect(h.banners()).toEqual([banner, banner]);
   });
 
+  it("a session that repaints every minute raises one banner and keeps its waiting time", async () => {
+    const h = harness();
+    h.start();
+    const since = Date.now();
+    h.emit("s1", "attention");
+    await pass(5_000);
+    for (let minute = 0; minute < 10; minute++) {
+      await pass(59_000);
+      h.emit("s1", "busy");
+      await pass(1_000);
+      h.emit("s1", "attention");
+    }
+    await pass(60_000);
+    expect(h.banners()).toHaveLength(1);
+    const tiles = h.feeds().filter((s) => s.at >= 5_000).map((s) => (s.body as Feed).projects[0].sessions);
+    expect(tiles.length).toBeGreaterThan(10);
+    for (const tile of tiles) expect(tile).toEqual([{ name: "s1", state: "attention", since }]);
+
+    // Real work ends the wait: the tile is no longer green, and the next wait raises its own banner.
+    h.emit("s1", "busy");
+    await pass(3_000);
+    expect(h.states()).toEqual(["busy"]);
+    h.emit("s1", "attention");
+    await pass(5_000);
+    expect(h.banners()).toHaveLength(2);
+  });
+
   it("names an untitled session in full, like every other notification", async () => {
     const h = harness();
     h.sessions.get("s1")!.name = "n".repeat(100);
@@ -274,6 +301,7 @@ describe("PhoneBox bridge: banner", () => {
 
     // The next wait of the same session is a new one.
     h.emit("s3", "busy");
+    await pass(2_000);
     h.emit("s3", "attention");
     await pass(5_000);
     expect(h.banners()).toHaveLength(1);
