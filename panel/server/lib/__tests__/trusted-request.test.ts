@@ -1,4 +1,5 @@
-import type { IncomingHttpHeaders } from "node:http";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import { type AddressInfo, connect } from "node:net";
 import { describe, expect, it } from "vitest";
 import { isTrustedLocalRequest } from "../trusted-request";
 
@@ -8,14 +9,27 @@ interface Fixture {
   peer?: string;
   tls?: boolean;
   headers?: Record<string, unknown>;
+  /** Replaces the header lines that otherwise follow from `headers`. */
+  rawHeaders?: string[];
 }
+
+/** Name and value in turn, as Node lists them: a repeated header is one line per value. */
+function rawLines(headers: Record<string, unknown>): string[] {
+  return Object.entries(headers).flatMap(([name, value]) =>
+    value === undefined ? [] : [value].flat().flatMap((line) => [name, String(line)]),
+  );
+}
+
+const fillerLines = (count: number): string[] => Array.from({ length: count }, () => ["A", ""]).flat();
 
 /** Trusted by default, so each row below fails for the one thing it changes. */
 function trusted(fixture: Fixture = {}): boolean {
-  const { tls = false, headers = {} } = fixture;
+  const { tls = false } = fixture;
+  const headers = { host: "localhost:3010", ...fixture.headers };
   const remoteAddress = "peer" in fixture ? fixture.peer : "127.0.0.1";
   return isTrustedLocalRequest({
-    headers: { host: "localhost:3010", ...headers } as IncomingHttpHeaders,
+    headers: headers as IncomingHttpHeaders,
+    rawHeaders: "rawHeaders" in fixture ? (fixture.rawHeaders as string[]) : rawLines(headers),
     socket: { remoteAddress, ...(tls ? { encrypted: true } : {}) } as Req["socket"],
   });
 }
@@ -142,7 +156,7 @@ describe("isTrustedLocalRequest", () => {
       expect(trusted({ headers: { host } }), JSON.stringify(host)).toBe(false);
     }
     expect(
-      isTrustedLocalRequest({ headers: {}, socket: { remoteAddress: "127.0.0.1" } as Req["socket"] }),
+      isTrustedLocalRequest({ headers: {}, rawHeaders: [], socket: { remoteAddress: "127.0.0.1" } as Req["socket"] }),
       "no Host at all",
     ).toBe(false);
   });
@@ -169,6 +183,9 @@ describe("isTrustedLocalRequest", () => {
     expect(
       trusted({ headers: { "user-agent": "curl", connection: "Upgrade", "x-requested-with": "fetch" } }),
     ).toBe(true);
+    for (const name of ["x-via", "via-foo", "not-x-forwarded-for", "x-tailscale-user", "x-real-ip-foo"]) {
+      expect(trusted({ headers: { [name]: "1" } }), name).toBe(true);
+    }
   });
 
   it("accepts an Origin that matches Host", () => {
@@ -184,6 +201,11 @@ describe("isTrustedLocalRequest", () => {
       { host: "localhost", origin: "https://localhost", tls: true },
       { host: "localhost:443", origin: "https://localhost", tls: true },
       { host: "localhost", origin: "https://localhost:443", tls: true },
+      // the scheme in any letter case, its default port included
+      { host: "localhost:3010", origin: "HTTP://localhost:3010" },
+      { host: "localhost", origin: "HTTP://localhost" },
+      { host: "localhost", origin: "HTTPS://localhost", tls: true },
+      { host: "localhost", origin: "HttpS://localhost", tls: true },
     ];
     for (const { host, origin, tls } of rows) {
       expect(trusted({ tls, headers: { host, origin } }), `${origin} on ${host}`).toBe(true);
@@ -216,6 +238,8 @@ describe("isTrustedLocalRequest", () => {
       // no port on either side, yet 80 on one and 443 on the other
       { host: "localhost", origin: "https://localhost" },
       { host: "localhost", origin: "http://localhost", tls: true },
+      { host: "localhost", origin: "HTTPS://localhost" },
+      { host: "localhost", origin: "HTTP://localhost", tls: true },
       // opaque, other schemes, malformed
       { origin: "null" },
       { origin: "" },
@@ -246,5 +270,52 @@ describe("isTrustedLocalRequest", () => {
     for (const { host = "localhost:3010", origin, tls } of rows) {
       expect(trusted({ tls, headers: { host, origin } }), `${JSON.stringify(origin)} on ${host}`).toBe(false);
     }
+  });
+
+  it("refuses a request whose header lines may be cut off", () => {
+    const host = ["Host", "localhost:3010"];
+    const headers = { a: "" };
+    // What an older Node leaves of a flood: the proxy's own lines came last and are gone.
+    expect(trusted({ headers, rawHeaders: [...host, ...fillerLines(999)] }), "1000 lines").toBe(false);
+    expect(trusted({ headers, rawHeaders: [...host, ...fillerLines(99)] }), "100 lines").toBe(true);
+    expect(trusted({ headers, rawHeaders: [...host, ...fillerLines(100)] }), "101 lines").toBe(false);
+    expect(trusted({ rawHeaders: undefined }), "no rawHeaders").toBe(false);
+  });
+
+  it("refuses more than one Host line", () => {
+    for (const name of ["Host", "host", "HOST"]) {
+      for (const value of ["example.com", "localhost:3010"]) {
+        const rawHeaders = ["Host", "localhost:3010", "Accept", "*/*", name, value];
+        expect(trusted({ rawHeaders }), `${name}: ${value}`).toBe(false);
+      }
+    }
+    // Only names count, not a value that reads like one.
+    expect(trusted({ rawHeaders: ["Host", "localhost:3010", "X-Note", "host"] })).toBe(true);
+  });
+
+  it("never trusts a header flood on a real connection", async () => {
+    /** The verdict, or Node's own error code when it refuses the request before the handler. */
+    async function send(lines: string[]): Promise<string> {
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const client = connect((server.address() as AddressInfo).port, "127.0.0.1");
+      client.on("error", () => {}); // a refusal may reset the connection
+      try {
+        return await new Promise<string>((resolve) => {
+          server.on("request", (req) => resolve(isTrustedLocalRequest(req) ? "trusted" : "remote"));
+          server.on("clientError", (err: NodeJS.ErrnoException) => resolve(err.code ?? err.message));
+          client.write(["GET / HTTP/1.1", ...lines, "", ""].join("\r\n"));
+        });
+      } finally {
+        client.destroy();
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+    const flood = ["Host: localhost", ...Array<string>(2500).fill("A: "), "X-Forwarded-For: 192.0.2.1"];
+
+    expect(await send(["Host: localhost"]), "without the flood").toBe("trusted");
+    // Depends on the Node version: a 431 refusal, or a cut-off request that reaches the handler.
+    expect(["HPE_HEADER_OVERFLOW", "remote"]).toContain(await send(flood));
   });
 });

@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { isIPv4 } from "node:net";
 import type { TLSSocket } from "node:tls";
 
-type GatedRequest = Pick<IncomingMessage, "headers" | "socket">;
+type GatedRequest = Pick<IncomingMessage, "headers" | "rawHeaders" | "socket">;
 
 interface Authority {
   name: string;
@@ -15,12 +15,22 @@ interface Authority {
 const LOCAL_AUTHORITY = /^(localhost|127\.0\.0\.1|\[::1\])(?::([1-9]\d{0,4}))?$/i;
 const HTTP_ORIGIN = /^(https?):\/\/(.*)$/i;
 const PROXY_HEADER = /^(?:x-forwarded-.*|tailscale-.*|forwarded|via|x-real-ip)$/i;
+// Some Node versions silently drop header lines past about 1000, and a proxy writes its own last.
+// A real local caller sends a few dozen, so a request that may have been cut off never passes.
+const MAX_HEADER_LINES = 100;
 
 function isLoopbackPeer(address: string | undefined): boolean {
   if (!address) return false;
   if (address === "::1") return true;
   const v4 = address.replace(/^::ffff:/i, "");
   return isIPv4(v4) && v4.startsWith("127.");
+}
+
+function hasReliableHeaderLines(rawHeaders: string[] | undefined): boolean {
+  // Two entries per line: the name, then the value.
+  if (!rawHeaders || rawHeaders.length > MAX_HEADER_LINES * 2) return false;
+  // `headers` keeps only the first Host line, so a second one would go unseen.
+  return rawHeaders.filter((entry, i) => i % 2 === 0 && entry.toLowerCase() === "host").length <= 1;
 }
 
 function parseLocalAuthority(value: unknown): Authority | null {
@@ -52,9 +62,11 @@ function originMatchesHost(origin: unknown, host: Authority, encrypted: boolean)
  *
  * No condition is enough alone: a local proxy also connects from loopback, the client writes `Host`,
  * and a foreign web page in this machine's browser passes both but cannot hide its `Origin`.
+ * Accepted exception: a proxy on this machine that adds no forwarding header still passes.
  */
 export function isTrustedLocalRequest(req: GatedRequest): boolean {
   if (!isLoopbackPeer(req.socket.remoteAddress)) return false;
+  if (!hasReliableHeaderLines(req.rawHeaders)) return false;
   const host = parseLocalAuthority(req.headers.host);
   if (!host) return false;
   // The names decide, not the values: an empty proxy header still means a proxy was there.
