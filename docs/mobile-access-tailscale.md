@@ -265,7 +265,7 @@ Only a device that opens the panel at its tailnet address, a name ending in `.ts
 
 It sees the device's push address (the endpoint), when and how often a push is sent, its approximate size, the host's IP address, a hash that is the same for every push of one session, and a contact link to the public Pavilio repository.
 
-It cannot read the notification. The project, the terminal name and the answer preview (up to 120 characters) are encrypted for the phone's browser. It also gets no way into the panel: pushes only go out.
+It cannot read the notification. The project, the terminal name and the answer's 80/20 section (up to 400 characters) or, without one, its start (up to 120) are encrypted for the phone's browser. It also gets no way into the panel: pushes only go out.
 
 ## Troubleshooting
 

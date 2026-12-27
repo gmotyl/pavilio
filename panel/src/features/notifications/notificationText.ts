@@ -3,25 +3,28 @@
  *
  * The title is the project, because with several projects open that is the
  * first thing you need to know. The body names the terminal (its published
- * title, else its session name) and then previews what the agent last said, so
- * the notification carries the answer's gist rather than a bare "an agent
- * finished".
+ * title, else its session name) and then shows the 80/20 section of what the
+ * agent last said, or previews its start when it has none, so the notification
+ * carries the answer's gist rather than a bare "an agent finished".
  *
- * The preview reuses the speech filter, `stripToSpeakableText`, and the speech
+ * Both reuse the speech filter, `stripToSpeakableText`, and the speech
  * marker remover, `removeMarkers`, instead of a second stripper: one place
  * decides what of an answer is worth surfacing. The filter's removal sentinels
  * (`⟦code⟧`, `⟦table⟧`, …) are turned into a plain word in parentheses, so the
- * preview still says what was skipped without showing the sentinel syntax.
- * Unlike speech, the preview is read, so a literal `*` (`2 * 3`) is kept.
+ * text still says what was skipped without showing the sentinel syntax.
+ * Unlike speech, the text is read, so a literal `*` (`2 * 3`) is kept.
  */
 import { removeMarkers } from "../speech/prepare";
-import { SENTINEL, stripToSpeakableText } from "../speech/strip";
+import { FENCE_RE, SENTINEL, stripToSpeakableText } from "../speech/strip";
 
 /**
  * Longest preview line, ellipsis included. Lock screens and notification
  * shades clip long bodies anyway; a bound we pick ourselves cuts on a word.
  */
 export const MAX_PREVIEW_CHARS = 120;
+
+/** Longest 80/20 section, line breaks and ellipsis included. */
+export const MAX_SUMMARY_CHARS = 400;
 
 const ELLIPSIS = "…";
 
@@ -53,32 +56,77 @@ function replaceSentinels(text: string): string {
   return text.replace(SENTINEL_RE, (_, kind: keyof typeof SENTINEL) => PLACEHOLDER[kind]);
 }
 
-/** Cuts `text` to the bound on a word boundary, ellipsis included. */
-function truncate(text: string): string {
-  if (text.length <= MAX_PREVIEW_CHARS) return text;
+/** An answer's markdown as plain text, its line breaks kept. */
+function plainText(markdown: string): string {
+  return replaceSentinels(removeMarkers(stripToSpeakableText(markdown), { keepLiteralAsterisks: true }));
+}
 
-  const room = MAX_PREVIEW_CHARS - ELLIPSIS.length;
+/** Cuts `text` to `max` characters on a word boundary, ellipsis included. */
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+
+  const room = max - ELLIPSIS.length;
   let cut = text.slice(0, room);
-  // Unless the bound falls exactly on a space, back off to the last one so no
-  // word is split. A single word longer than the bound is cut where it stands.
-  if (text[room] !== " ") {
-    const lastSpace = cut.lastIndexOf(" ");
-    if (lastSpace > 0) cut = cut.slice(0, lastSpace);
-  }
+  // Unless the bound falls exactly on a space or line break, back off to the last
+  // one so no word is split. A single word longer than the bound is cut where it stands.
+  if (!/\s/.test(text[room])) cut = cut.replace(/\s+\S*$/, "");
   return `${cut.trimEnd()}${ELLIPSIS}`;
 }
 
 /**
  * An answer reduced to one plain-text line for a preview: the system
- * notification's second line, and the in-page answer alert's detail.
+ * notification's second line when the answer has no 80/20 section, and the
+ * in-page answer alert's detail.
  */
 export function answerPreview(utterance: string): string {
-  const plain = replaceSentinels(
-    removeMarkers(stripToSpeakableText(utterance), { keepLiteralAsterisks: true }),
-  )
-    .replace(/\s+/g, " ")
-    .trim();
-  return truncate(plain);
+  return truncate(plainText(utterance).replace(/\s+/g, " ").trim(), MAX_PREVIEW_CHARS);
+}
+
+/** A heading line without its closing `#`s: its level in group 1, its text in group 2. */
+const HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+const CLOSING_HASHES_RE = /^( {0,3}#{1,6}[ \t].*?)[ \t]+#+[ \t]*$/gm;
+
+/** The markdown under the answer's last `80/20` heading, or "" when it has none. */
+function summarySection(utterance: string): string {
+  const lines = utterance.replace(/\r\n?/g, "\n").replace(CLOSING_HASHES_RE, "$1").split("\n");
+  let section: string[] = [];
+  let level = 0; // of the heading whose section is being read, 0 outside one
+  let openFence = "";
+
+  for (const line of lines) {
+    const [, fence = "", info = ""] = FENCE_RE.exec(line) ?? [];
+    const heading = openFence ? null : HEADING_RE.exec(line);
+    if (openFence) {
+      // A shorter fence is content: that is how an answer quotes markdown with fences in it.
+      if (fence.startsWith(openFence) && !info) openFence = "";
+    } else if (!(fence.startsWith("`") && info.includes("`"))) {
+      // With backticks in its info, the line is an inline code span and opens nothing.
+      openFence = fence;
+    }
+
+    if (heading && plainText(heading[2] ?? "").trim() === "80/20") {
+      section = [];
+      level = heading[1].length;
+      continue;
+    }
+    if (heading && heading[1].length <= level) level = 0;
+    if (level) section.push(line);
+  }
+  return section.join("\n");
+}
+
+/** The answer's 80/20 section as plain text, one line per point, or "" when there is nothing to show. */
+function answerSummary(utterance: string): string {
+  // Reduced whole, not line by line: a fence or a table is only recognised with all its lines.
+  const lines = plainText(summarySection(utterance))
+    .split("\n")
+    // Control characters show nothing and take six bytes each in a push, whose size is limited.
+    .map((line) => line.replace(/[\s\p{Cc}\p{Cs}]+/gu, " ").trim())
+    // The reduction ends a list item with a period, also after bold text that has its own end mark.
+    .map((line) => line.replace(/(?<!\.)([.!?:;…])\.$/, "$1"))
+    // Drops blank lines and rules (`---`).
+    .filter((line) => /[\p{L}\p{N}\p{S}]/u.test(line));
+  return truncate(lines.join("\n"), MAX_SUMMARY_CHARS);
 }
 
 /**
@@ -95,11 +143,11 @@ export function notificationText(input: {
 }): NotificationCopy {
   const { session, latestUtterance } = input;
   const heading = terminalLabel(session);
-  const preview = latestUtterance ? answerPreview(latestUtterance) : "";
+  const words = latestUtterance ? answerSummary(latestUtterance) || answerPreview(latestUtterance) : "";
 
   return {
     title: session.project,
-    body: preview ? `${heading}\n${preview}` : heading,
+    body: words ? `${heading}\n${words}` : heading,
     tag: session.id,
     data: { sessionId: session.id, project: session.project },
   };

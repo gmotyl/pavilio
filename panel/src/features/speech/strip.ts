@@ -42,7 +42,7 @@ import { parseWikiLink } from "../../../server/lib/wiki/wikilinks";
 export const MAX_SPOKEN_CODE_CHARS = 24;
 
 /** A fence line: ``` or ~~~ (up to three leading spaces), plus an info string. */
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/;
+export const FENCE_RE = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/;
 
 /**
  * Inline code span, single line only — a multi-line span is a fenced block's job.
