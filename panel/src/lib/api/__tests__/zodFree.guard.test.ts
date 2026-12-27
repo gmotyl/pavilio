@@ -48,6 +48,26 @@ function resolveSource(file: string, path: string, read: ReadSource): string | u
     .find((candidate) => /\.[jt]sx?$/.test(candidate) && read(candidate) !== undefined);
 }
 
+/** Text that may start a specifier: `from`, `import` or `require` before a string, a call or a comment. */
+const LOADING = /\bfrom\s*["'/]|\bimport\s*["'(/]|\brequire\b|\\u/g;
+/** A whole `from "…"` or `import "…"`, the only loading text of a file with static imports alone. */
+const STATIC = /\b(?:from|import)\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/y;
+
+/**
+ * `source` up to its last static specifier, since parsing every file body in src/ is slow. A file
+ * where any other text may load a module (`import(`, `require`, a comment before the specifier, an
+ * escaped name) is returned whole. A match in a comment or a string only makes the result longer.
+ */
+function importSection(source: string): string {
+  let end = 0;
+  for (const { index } of source.matchAll(LOADING)) {
+    STATIC.lastIndex = index;
+    if (!STATIC.test(source)) return source;
+    end = STATIC.lastIndex;
+  }
+  return source.slice(0, end);
+}
+
 /** Walks the value imports from `roots`: what was visited, each root's way to zod, and what could not be followed. */
 function walk(roots: readonly string[], read: ReadSource) {
   /** Each visited file's importers. */
@@ -58,7 +78,8 @@ function walk(roots: readonly string[], read: ReadSource) {
 
   // A Map's iteration also covers the entries added during it.
   for (const file of importers.keys()) {
-    for (const specifier of specifiersOf(file, read(file) ?? "", { templates: "computed", typeOnly: "skip-named" })) {
+    const source = importSection(read(file) ?? "");
+    for (const specifier of specifiersOf(file, source, { templates: "computed", typeOnly: "skip-named" })) {
       const [path = "", query] = specifier.split("?");
       if (/^zod(\/|$)/.test(path)) ways.set(file, [rel(file), specifier]);
       if (specifier !== COMPUTED_SPECIFIER && !path.startsWith(".")) continue;
@@ -181,6 +202,5 @@ describe("client code never reaches zod by value", () => {
     expect(visited.filter((file) => file.startsWith("shared/"))).not.toEqual([]);
     expect(offenders).toEqual([]);
     expect(unresolved).toEqual(COMPUTED_ALLOWED.map((file) => `${file} → ${COMPUTED_SPECIFIER}`));
-    // Parsing all of src/ takes seconds, and more on a busy machine.
-  }, 30_000);
+  });
 });
