@@ -254,7 +254,7 @@ describe("notificationText", () => {
       for (const text of ["80/20", "- 80/20", "**80/20**", "#80/20", "## The 80/20 rule", "    ## 80/20"]) {
         expect(shown(start, "", text, "", "after")[0]).toMatch(/^The start of the answer\./);
       }
-      for (const [open, close] of [["```md", "```"], ["~~~", "~~~"], ["````md\n```\n```", "````"], ["~~~\n```", "~~~"], ["```", ""]]) {
+      for (const [open, close] of [["```md", "```"], ["~~~", "~~~"], ["````md\n```", "```\n````"], ["~~~\n```", "~~~"], ["```", ""]]) {
         const quoted = [open, "## 80/20", "- quoted", close];
         expect(shown(start, ...quoted)[0]).toMatch(/^The start of the answer\./);
         // The real section is found before a quoted one, and after it.
@@ -265,6 +265,22 @@ describe("notificationText", () => {
 
     it("does not take a line that opens with an inline code span for a fence", () => {
       expect(shown("```pnpm test``` passes.", "## 80/20", "- a")).toEqual(["a."]);
+    });
+
+    it.each([
+      ["- ```sh", "  ```"],
+      ["1. ```sh", "   ```"],
+      ["10. ```sh", "    ```"],
+      ["- ```sh", "    ```"],
+      ["  - ~~~", "    ~~~"],
+    ])("finds the section after a code fence opened on the list line %j", (open, close) => {
+      expect(shown("Run it:", open, "  npm test", close, "", "## 80/20", "- a")).toEqual(["a."]);
+      const indent = close.slice(0, -3);
+      expect(shown(start, open, `${indent}## 80/20`, `${indent}- quoted`, close)[0]).toMatch(/^The start of the answer\./);
+    });
+
+    it("keeps a line that is only an emoji", () => {
+      expect(shown("## 80/20", "- a", "", "🎉", "", "- b")).toEqual(["a.", "🎉", "b."]);
     });
 
     it("names code and tables inside the section, and does not end it at a heading in the code", () => {

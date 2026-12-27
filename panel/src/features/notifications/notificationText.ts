@@ -84,17 +84,26 @@ export function answerPreview(utterance: string): string {
 
 /** A heading line without its closing `#`s: its level in group 1, its text in group 2. */
 const HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
-const CLOSING_HASHES_RE = /^( {0,3}#{1,6}[ \t].*?)[ \t]+#+[ \t]*$/gm;
+const HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t].*$/gm;
+// The lookbehind keeps a long run of spaces from being tried again at each of its spaces.
+const CLOSING_HASHES_RE = /(?<![ \t])[ \t]+#+[ \t]*$/;
+const LIST_MARKER_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+/;
 
 /** The markdown under the answer's last `80/20` heading, or "" when it has none. */
 function summarySection(utterance: string): string {
-  const lines = utterance.replace(/\r\n?/g, "\n").replace(CLOSING_HASHES_RE, "$1").split("\n");
+  const lines = utterance
+    .replace(/\r\n?/g, "\n")
+    .replace(HEADING_LINE_RE, (heading) => heading.replace(CLOSING_HASHES_RE, ""))
+    .split("\n");
   let section: string[] = [];
   let level = 0; // of the heading whose section is being read, 0 outside one
   let openFence = "";
+  let inItem = false; // whether the open fence began on a list item's first line
 
   for (const line of lines) {
-    const [, fence = "", info = ""] = FENCE_RE.exec(line) ?? [];
+    if (!openFence) inItem = LIST_MARKER_RE.test(line);
+    // Such a fence closes at the item's indentation, which can be deeper than FENCE_RE allows.
+    const [, fence = "", info = ""] = FENCE_RE.exec(inItem ? line.replace(LIST_MARKER_RE, "").trimStart() : line) ?? [];
     const heading = openFence ? null : HEADING_RE.exec(line);
     if (openFence) {
       // A shorter fence is content: that is how an answer quotes markdown with fences in it.
