@@ -434,7 +434,7 @@ If you want the tailnet-side proxy gone without the panel:
 
 **Out of scope:** protect against a compromised Mac. If someone has shell access to the Mac running the panel, they have the pairing token and the signing key and can impersonate any paired phone.
 
-**Attack surface:** anyone on the tailnet can reach the HTTPS endpoint. Without a valid `mobile_session` cookie (i.e., without having scanned a recent QR), every API request and WebSocket is rejected with 401 / WS close code 4003 before any handler attaches. Only a direct request from the host itself, to `localhost` or `127.0.0.1`, is exempt.
+**Attack surface:** anyone on the tailnet can reach the HTTPS endpoint. Without a valid `mobile_session` cookie (i.e., without having scanned a recent QR), every API request and WebSocket is rejected with 401 / WS close code 4003 before any handler attaches. There are two exceptions: the pairing request itself (`POST /api/auth/mobile-login`), which needs the pairing token, and a direct request from the host itself, to `localhost`, `127.0.0.1` or `[::1]`.
 
 **Other proxies on the host:** a local reverse proxy that adds forwarding headers (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`) needs pairing, even in the host's own browser. One that adds none can pass for the host itself, so do not put it in front of the panel. That includes `tailscale serve --tcp`, which forwards raw bytes: anyone on your tailnet could then use the panel without pairing. Use `--https`, as the panel does.
 
