@@ -487,9 +487,10 @@ function backgroundWorkOf(payload) {
 }
 
 /**
- * Report the conversation this terminal runs, and its background work. Resolves on every outcome — a
- * refused, rejected or timed-out bind is as much a non-event as a failed POST.
- * Nothing is sent without a conversation id to report.
+ * Report the conversation this terminal runs, and its background work. Resolves
+ * on every outcome — a refused, rejected or timed-out bind is as much a
+ * non-event as a failed POST. Nothing is sent without a conversation id to
+ * report.
  */
 async function bind(sessionId, payload) {
   const conversationId = payload?.session_id;

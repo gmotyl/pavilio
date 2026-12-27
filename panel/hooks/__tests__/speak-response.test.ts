@@ -1042,6 +1042,23 @@ describe("speak-response background work", () => {
     }
   });
 
+  it("sends only what the panel accepts from odd background work", async () => {
+    await listenAsPanel();
+    await run({
+      ...stopInput,
+      background_tasks: [
+        { status: "running", command: "true" },
+        { type: 7, status: "running", command: "true" },
+        { type: "shell", status: "running", command: 7 },
+      ],
+      session_crons: Array.from({ length: 51 }, (_, i) => ({ next_fire_at: i })),
+    });
+
+    const { tasks, wakeups } = sentBody().backgroundWork;
+    expect.soft(tasks).toEqual([{ type: "shell" }]);
+    expect.soft(wakeups).toEqual(Array.from({ length: 50 }, (_, i) => ({ nextFireAt: i })));
+  });
+
   it("cuts an oversized report to what the panel accepts", async () => {
     await listenAsPanel();
     const running = (command: string) =>
