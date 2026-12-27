@@ -10,9 +10,12 @@ import { COMPUTED_SPECIFIER, specifiersOf } from "../../../../test-support/impor
  * server's request schemas, so a client file may take only types from one that imports zod; a
  * constant both sides need lives in a file that does not (`shared/api/todo-labels.ts`).
  *
- * Every form that loads a module counts, a dynamic `import()` too, since its chunk still ships. An
- * import whose every name is marked `type` does not. Packages are not walked into. An import the
+ * Static imports, re-exports, `require()` and dynamic `import()` count, the last since its chunk
+ * still ships. An import whose every name is marked `type` does not. A relative or computed one the
  * walk cannot follow to a source file is reported, since it could hide a way to zod.
+ *
+ * Not covered: `import.meta.glob(...)` and `new Worker(new URL(..., import.meta.url))` load modules
+ * too, but the guard does not see them. Packages are not walked into.
  */
 const PANEL = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const SRC = join(PANEL, "src");
