@@ -113,11 +113,16 @@ const NO_UNIT_DURATIONS: ReadonlyMap<number, number> = new Map<number, number>()
  * the text in the unit's language.
  */
 function sameUnits(left: readonly SpeechUnit[] | undefined, right: readonly SpeechUnit[]): boolean {
-  if (left === right) return true;
+  return sameTexts(left, right) && left.every((unit, index) => unit.lang === right[index].lang);
+}
+
+/** Whether two slices say the same, in whatever language: all a cached page unit goes by. */
+function sameTexts(
+  left: readonly SpeechUnit[] | undefined,
+  right: readonly SpeechUnit[],
+): left is readonly SpeechUnit[] {
   if (!left || left.length !== right.length) return false;
-  return left.every(
-    (unit, index) => unit.text === right[index].text && unit.lang === right[index].lang,
-  );
+  return left.every((unit, index) => unit.text === right[index].text);
 }
 
 export interface SpeechPlayerOptions {
@@ -717,10 +722,11 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       // or the same one in another cell or voice, starts measuring again. A
       // jump, a replay and a seek all keep them, which is what stops the
       // scrubber losing its corrected widths every time the user touches it.
-      // In another voice, a page's cached units keep theirs: the same audio plays.
+      // In another voice or language, a page's cached units keep theirs: the
+      // same audio plays.
       const measured = measuredRef.current;
-      const sameRun = sameUtterance && measured?.sessionId === sessionId;
-      if (!sameRun || measured.voice !== voice) {
+      const sameRun = sameTexts(remembered, units) && measured?.sessionId === sessionId;
+      if (!sameRun || !sameUtterance || measured.voice !== voice) {
         measuredRef.current = { sessionId, voice };
         const known = durationsRef.current;
         const kept = new Map(

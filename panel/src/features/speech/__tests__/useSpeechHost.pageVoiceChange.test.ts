@@ -194,15 +194,48 @@ describe("useSpeechHost — a page's unit lengths after a voice change", () => {
     expect(element().currentTime).toBe(0);
   });
 
-  it("drops them all when the page was edited, or its voice changed language", async () => {
+  it("keeps them when the voice's language changed, and seeks back by them", async () => {
     await playMeasured();
     voice = "voice-two";
-    await play(0, `${TEXT}\n\n${response(1, "Added")}`);
+    setVoiceLanguage("pl");
+    await play(1);
+    expect(host().unitsFor(PAGE).map((unit) => unit.lang)).toEqual(["pl", "pl", "pl"]);
+    expect(measured()).toEqual([0, 1, 2]);
+
+    await seekBack();
+    expect(played.at(-1)).toBe(`blob:${UNITS[0]}`);
+    expect(element().currentTime).toBe(14);
+  });
+
+  it("drops them when the language changed after the cache was cleared", async () => {
+    await playMeasured();
+    await run(() => clearPage(PAGE));
+    voice = "voice-two";
+    setVoiceLanguage("pl");
+    await play(1);
     expect(measured()).toEqual([]);
 
+    await seekBack();
+    expect(synth.requests.at(-1)?.voice).toBe("voice-two");
+    expect(element().currentTime).toBe(0);
+  });
+
+  it("drops them all when the new language words a unit differently", async () => {
+    const text = `${TEXT}\n\n\`\`\`js\nconst a = 1;\nconst b = 2;\n\`\`\``;
+    await play(0, text);
     await loads(20);
+    const before = host().unitsFor(PAGE).map((unit) => unit.text);
+    voice = "voice-two";
     setVoiceLanguage("pl");
-    voice = "voice-three";
+    await play(0, text);
+
+    expect(host().unitsFor(PAGE).map((unit) => unit.text)).not.toEqual(before);
+    expect(measured()).toEqual([]);
+  });
+
+  it("drops them all when the page was edited", async () => {
+    await playMeasured();
+    voice = "voice-two";
     await play(0, `${TEXT}\n\n${response(1, "Added")}`);
     expect(measured()).toEqual([]);
   });

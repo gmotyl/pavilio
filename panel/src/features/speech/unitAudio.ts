@@ -20,8 +20,9 @@ export function unitAudio(
 }
 
 /**
- * Whether the unit plays the same audio whatever the voice is now: a page unit
- * the page cache holds, which stays as it was made until the cache is cleared.
+ * Whether the unit plays the same audio whatever the voice and its language are
+ * now: a page unit the page cache holds, which stays as it was made until the
+ * cache is cleared.
  */
 export function outlivesVoice(key: string, unit: SpeechUnit): boolean {
   return isDocSpeechKey(key) && pageUnitState(key, unit) !== undefined;
