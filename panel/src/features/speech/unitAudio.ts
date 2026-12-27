@@ -21,9 +21,11 @@ export function unitAudio(
 
 /**
  * Whether the unit plays the same audio whatever the voice and its language are
- * now: a page unit the page cache holds, which stays as it was made until the
- * cache is cleared.
+ * now: a page unit whose bytes are in this tab's hand, which are played as they
+ * are until the page's cache is cleared. A unit the server only lists is not
+ * enough: its fetch may fail and have it made again in the voice of now, or
+ * bring audio another tab uploaded.
  */
 export function outlivesVoice(key: string, unit: SpeechUnit): boolean {
-  return isDocSpeechKey(key) && pageUnitState(key, unit) !== undefined;
+  return isDocSpeechKey(key) && pageUnitState(key, unit) === "ready";
 }
