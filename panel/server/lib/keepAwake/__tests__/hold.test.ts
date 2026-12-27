@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { createSleepHold } from "../hold";
+import { CHECK_MS } from "../index";
 import { helperStarter } from "./fakeHelper";
 
 const HOUR = 60 * 60_000;
@@ -77,6 +78,48 @@ describe("sleep hold", () => {
     h.clock.now += 1;
     fail();
     expect(h.log).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces a helper that is stuck before it holds", () => {
+    const h = setup();
+    h.hold.acquire();
+    h.clock.now += 5_000;
+    h.hold.acquire(); // a slow start is not a stuck one
+    expect(h.started).toHaveLength(1);
+    h.clock.now += CHECK_MS - 5_000;
+    h.hold.acquire();
+    expect(h.started).toHaveLength(2);
+    expect(h.started[0].killed).toBe(true);
+    expect(h.running()).toEqual([h.started[1]]);
+    expect(h.log).toHaveBeenCalledTimes(1);
+
+    h.started[0].die(null);
+    h.hold.acquire();
+    expect(h.started).toHaveLength(2);
+
+    h.clock.now += CHECK_MS;
+    h.hold.acquire();
+    expect(h.running()).toEqual([h.started[2]]);
+    expect(h.log).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a helper that holds, however long", () => {
+    const h = setup();
+    h.hold.acquire();
+    h.started[0].held();
+    h.clock.now += HOUR;
+    h.hold.acquire();
+    expect(h.started).toHaveLength(1);
+    h.hold.release();
+    expect(h.started[0].killed).toBe(false);
+  });
+
+  it("a stuck helper does not survive a release", () => {
+    const h = setup();
+    h.hold.acquire();
+    h.clock.now += CHECK_MS;
+    h.hold.release();
+    expect(h.started[0].killed).toBe(true);
   });
 
   it("survives a starter that throws", () => {

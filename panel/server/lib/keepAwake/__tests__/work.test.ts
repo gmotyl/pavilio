@@ -38,6 +38,11 @@ describe("the work rule", () => {
     expect(check(facts({ state: "busy", since: NOW - 7_000 }))).toBe(false);
   });
 
+  it("14 s of busy is not work, 15 s is", () => {
+    expect(check(facts({ state: "busy", since: NOW - 14_000 }))).toBe(false);
+    expect(check(facts({ state: "busy", since: NOW - 15_000 }))).toBe(true);
+  });
+
   it("a long busy spell counts until the check after it ended", () => {
     const s = facts({ longBusyEndedAt: NOW - 30_000 });
     expect(hasWork(s, [], NOW, PREVIOUS)).toBe(true);

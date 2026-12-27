@@ -63,7 +63,9 @@ describe("keep awake service", () => {
     const service = startKeepAwake(h.deps);
     expect(h.started).toHaveLength(0);
     h.emit("busy");
-    pass(3 * CHECK_MS);
+    pass(CHECK_MS);
+    h.started[0].held();
+    pass(2 * CHECK_MS);
     expect(h.started).toHaveLength(1);
     pass(1_000);
     h.emit("attention");
@@ -117,6 +119,35 @@ describe("keep awake service", () => {
     }
     expect(h.started).toHaveLength(0);
     service.stop();
+  });
+
+  it("a repaint that settles well before the check does not hold off sleep", () => {
+    const h = setup();
+    h.states.set("a", "attention");
+    const service = startKeepAwake(h.deps);
+    pass(20_000);
+    for (let i = 0; i < 3; i++) {
+      h.emit("busy");
+      pass(4_000); // 3 s of output and the second of silence that ends it
+      h.emit("attention");
+      pass(CHECK_MS - 4_000);
+    }
+    expect(h.started).toHaveLength(0);
+    service.stop();
+  });
+
+  it("an ended spell counts from exactly 15 s", () => {
+    for (const [length, helpers] of [[14_000, 0], [15_000, 1]]) {
+      const h = setup();
+      const service = startKeepAwake(h.deps);
+      pass(10_000);
+      h.emit("busy");
+      pass(length);
+      h.emit("attention");
+      pass(CHECK_MS - 10_000 - length);
+      expect(h.started).toHaveLength(helpers);
+      service.stop();
+    }
   });
 
   it("background work holds until its process is gone", () => {

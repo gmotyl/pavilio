@@ -6,8 +6,13 @@ import { PassThrough } from "node:stream";
 export class FakeHelper extends EventEmitter {
   stdin = new PassThrough();
   stdout = new PassThrough();
+  killed = false;
   get closed(): boolean {
     return this.stdin.writableEnded;
+  }
+  kill(): boolean {
+    this.killed = true;
+    return true;
   }
   held(): void {
     this.stdout.emit("data", Buffer.from("held\r\n"));

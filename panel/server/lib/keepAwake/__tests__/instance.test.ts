@@ -56,6 +56,14 @@ describe("the panel's keep-awake service", () => {
     expect(script).toContain("PowerSetRequest($h,3)");
   });
 
+  it("the helper says it holds, then waits for its standard input to close", () => {
+    startPanelKeepAwake();
+    workForAMinute();
+    const [, args] = mocks.spawn.mock.calls[0] as [string, string[]];
+    const script = Buffer.from(args[3], "base64").toString("utf16le");
+    expect(script).toMatch(/WriteLine\('held'\)[^]*\n\[void\]\[Console\]::In\.ReadToEnd\(\)\s*$/);
+  });
+
   it("is off without a well-formed preference", () => {
     for (const keepAwake of [undefined, null, true, "on", [], {}, { enabled: "yes" }]) {
       mocks.prefs = { keepAwake };

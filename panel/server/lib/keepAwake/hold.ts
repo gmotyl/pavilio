@@ -1,6 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
 const ERROR_LOG_INTERVAL_MS = 60 * 60_000;
+/** A start takes about a second. Shorter than the time between two checks, so the next one retries. */
+const START_TIMEOUT_MS = 30_000;
 
 /**
  * Holds a system (1) and an execution (3) power request, says `held`, and ends when its standard
@@ -35,13 +37,13 @@ export interface SleepHoldDeps {
 }
 
 export interface SleepHold {
-  /** Starts the helper unless one runs or is starting. */
+  /** Starts the helper unless one runs or is starting; replaces one stuck in its start. */
   acquire(): void;
   release(): void;
 }
 
 export function createSleepHold(deps: SleepHoldDeps): SleepHold {
-  let helper: ChildProcess | null = null;
+  let helper: { child: ChildProcess; startedAt: number; output: string } | null = null;
   let lastErrorLogAt: number | null = null;
 
   const failed = (reason: string) => {
@@ -51,9 +53,24 @@ export function createSleepHold(deps: SleepHoldDeps): SleepHold {
     deps.log(`cannot hold off sleep: ${reason}`);
   };
 
+  const holds = (h: { output: string }) => h.output.includes("held");
+
+  const release = () => {
+    const old = helper;
+    helper = null;
+    if (!old) return;
+    old.child.stdin?.end();
+    // One that does not hold yet may be stuck and never read its input.
+    if (!holds(old)) old.child.kill("SIGKILL");
+  };
+
   return {
     acquire() {
-      if (helper) return;
+      if (helper) {
+        if (holds(helper) || deps.now() - helper.startedAt < START_TIMEOUT_MS) return;
+        release();
+        failed("the helper did not start in time");
+      }
       let child: ChildProcess;
       try {
         child = deps.startHelper();
@@ -61,27 +78,23 @@ export function createSleepHold(deps: SleepHoldDeps): SleepHold {
         failed((err as Error).message);
         return;
       }
-      helper = child;
-      let output = "";
+      const own = { child, startedAt: deps.now(), output: "" };
+      helper = own;
       const ended = (reason: string) => {
-        if (helper !== child) return; // released, or already reported by the other event
+        if (helper !== own) return; // released, or already reported by the other event
         helper = null;
-        if (!output.includes("held")) failed(reason);
+        if (!holds(own)) failed(reason);
       };
       child.on("error", (err) => ended(err.message));
       // `close`, not `exit`: only then has all output arrived.
       child.on("close", (code) => ended(`the helper ended with code ${code}`));
       child.stdout?.on("data", (chunk) => {
-        output += chunk;
+        own.output += chunk;
       });
       // A dying helper breaks its pipes; its end is handled above.
       child.stdin?.on("error", () => {});
       child.stdout?.on("error", () => {});
     },
-    release() {
-      const child = helper;
-      helper = null;
-      child?.stdin?.end();
-    },
+    release,
   };
 }

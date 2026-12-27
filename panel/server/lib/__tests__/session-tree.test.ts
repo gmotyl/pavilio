@@ -72,4 +72,13 @@ describe("session-tree", () => {
     expect(readProcesses()).toEqual([]);
     warn.mockRestore();
   });
+
+  it("only readProcesses gives ps a time limit", () => {
+    exec.fn.mockReset();
+    exec.fn.mockReturnValue("");
+    readProcesses();
+    readProcessTable();
+    const timeouts = exec.fn.mock.calls.map((call) => (call[2] as { timeout?: number }).timeout);
+    expect(timeouts).toEqual([5_000, undefined]);
+  });
 });
