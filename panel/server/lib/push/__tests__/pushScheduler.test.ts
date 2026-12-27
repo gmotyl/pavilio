@@ -390,6 +390,24 @@ describe("push scheduler", () => {
     expect(h.sent).toEqual(["a"]);
   });
 
+  it("ignores a late Mobile access answer once the next wait has settled", async () => {
+    const { answers, check } = manualCheck();
+    const h = start({ isMobileAccessOn: check });
+    h.emit("a", "attention");
+    await pass(30_000);
+    h.emit("a", "idle");
+    h.emit("a", "attention");
+    await pass(10_000);
+    answers[0](true);
+    await pass(19_999);
+    expect(h.sent).toEqual([]);
+    expect(answers).toHaveLength(1);
+    await pass(1);
+    answers[1](true);
+    await pass(0);
+    expect(h.sent).toEqual(["a"]);
+  });
+
   it.each([
     ["rejects", () => Promise.reject(new Error("odd session"))],
     [
