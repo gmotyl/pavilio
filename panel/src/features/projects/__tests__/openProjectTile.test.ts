@@ -177,9 +177,20 @@ describe("openProjectTile", () => {
   });
 
   it("shows a pane hidden by choice and keeps the choice", () => {
-    setAnswerPaneOpen("t1", false, { byUser: true });
+    for (const id of ["t1", "t2", "n1"]) setAnswerPaneOpen(id, false, { byUser: true });
+    const shownButHiddenByChoice = { open: true, hiddenByChoice: true };
+
     openProjectTile(waiting("tailspin", "t1"), vi.fn(), { openPane: true });
-    expect(getAnswerPaneState("t1")).toEqual({ open: true, hiddenByChoice: true });
+    expect(getAnswerPaneState("t1")).toEqual(shownButHiddenByChoice);
+
+    writeTerminalFocus("tailspin", "t2");
+    openProjectTile(idleWith("tailspin", "t1", "t2"), vi.fn(), { openPane: true });
+    expect(getAnswerPaneState("t2")).toEqual(shownButHiddenByChoice);
+
+    // Never focused: the pane opens on the session the surface adopts.
+    openProjectTile(idleWith("northwind", "n1"), vi.fn(), { openPane: true });
+    dispatchTerminalFocus("northwind", "n1");
+    expect(getAnswerPaneState("n1")).toEqual(shownButHiddenByChoice);
   });
 
   it("touches no pane without openPane", () => {
