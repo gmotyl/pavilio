@@ -17,7 +17,7 @@ describe("LanAccessModal", () => {
 
     expect(
       await screen.findByText(
-        "Access is managed on the computer that runs the panel. Open the panel there on http://localhost to change it.",
+        "Access is managed on the computer that runs the panel. Open the panel there on localhost (port 3010 by default) to change it.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Loading…")).toBeNull();
