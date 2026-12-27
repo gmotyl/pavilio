@@ -7,7 +7,7 @@ import ts from "typescript";
  * Covered forms: static imports, re-exports, side-effect imports, dynamic
  * `import()` with a string or template literal (a template's static prefix is
  * what gets returned), `require()`, `import x = require()` and type positions
- * such as `typeof import("…")`. `import type` is included unless `typeOnly` is `"skip"`. A specifier is
+ * such as `typeof import("…")`. `import type` is included unless `typeOnly` says otherwise. A specifier is
  * taken at the value it evaluates to, so escapes are resolved, wrappers that
  * pass a value through (parentheses, `as`, `satisfies`, `!`, `<T>x`, the comma
  * operator) are seen through before the argument is classified, and text that
@@ -38,8 +38,12 @@ interface SpecifierOptions {
    * Whether a dependency that is type-only as a whole (`import type`, `export type … from`,
    * `typeof import("…")`) is reported. `import { type X }` is not one: its keyword alone does not say
    * that nothing is loaded, the rule the machine blocks in `eslint.config.js` follow too.
+   *
+   * `"skip-named"` skips those and also an import or re-export whose every name is marked `type`
+   * (`import { type X }`, `export { type X } from "…"`), for a guard on what reaches the bundle.
+   * `import {}`, `import "…"` and a default or namespace import beside type names are still reported.
    */
-  typeOnly?: "include" | "skip";
+  typeOnly?: "include" | "skip" | "skip-named";
 }
 
 /**
@@ -86,6 +90,15 @@ function isTypeOnly(node: ts.Node): boolean {
   return ts.isImportTypeNode(node);
 }
 
+/** Whether `node` is an import or re-export that names something, with every name marked `type`. */
+function namesOnlyTypes(node: ts.Node): boolean {
+  let names: ts.ImportClause["namedBindings"] | ts.ExportDeclaration["exportClause"];
+  if (ts.isImportDeclaration(node) && !node.importClause?.name) names = node.importClause?.namedBindings;
+  else if (ts.isExportDeclaration(node)) names = node.exportClause;
+  if (!names || !(ts.isNamedImports(names) || ts.isNamedExports(names))) return false;
+  return names.elements.length > 0 && names.elements.every((name) => name.isTypeOnly);
+}
+
 /** Every module specifier `source` (a file at `file`) depends on, read from its syntax tree. */
 export function specifiersOf(
   file: string,
@@ -100,7 +113,8 @@ export function specifiersOf(
   };
 
   const visit = (node: ts.Node) => {
-    if (typeOnly === "skip" && isTypeOnly(node)) return;
+    if (typeOnly !== "include" && isTypeOnly(node)) return;
+    if (typeOnly === "skip-named" && namesOnlyTypes(node)) return;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       add(node.moduleSpecifier);
     } else if (

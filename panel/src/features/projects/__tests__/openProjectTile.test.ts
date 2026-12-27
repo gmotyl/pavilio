@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetPreferenceStoreForTests } from "../../../preferences/store";
+import { ARRIVAL_DISMISS_WAIT_MS } from "../../notifications/notificationClickTarget";
 import {
+  forgetAnswerPane,
+  getAnswerPaneState,
+  setAnswerPaneOpen,
+} from "../../terminal/answerPaneState";
+import {
+  dispatchTerminalFocus,
   readTerminalFocus,
   TERMINAL_FOCUS_EVENT,
   type TerminalFocusEventDetail,
@@ -27,6 +34,12 @@ const waiting = (project: string, sessionId: string): ProjectTile => ({
 });
 const idle = (project: string): ProjectTile => ({ project, dots: [], line: { kind: "idle" } });
 
+const idleWith = (project: string, ...ids: string[]): ProjectTile => ({
+  ...idle(project),
+  dots: ids.map((sessionId) => ({ sessionId, state: "idle" })),
+});
+const paneOpen = (id: string) => getAnswerPaneState(id).open;
+
 const broadcast: TerminalFocusEventDetail[] = [];
 const onFocus = (e: Event) => broadcast.push((e as CustomEvent<TerminalFocusEventDetail>).detail);
 
@@ -44,6 +57,7 @@ describe("openProjectTile", () => {
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
     _resetForTests();
+    for (const id of ["t1", "t2", "t3", "n1"]) forgetAnswerPane(id);
     __resetPreferenceStoreForTests();
   });
 
@@ -94,5 +108,103 @@ describe("openProjectTile", () => {
     expect(readTerminalFocus("tailspin")).toBe("t3");
     expect(readTerminalFocus("northwind")).toBeNull();
     expect(broadcast).toEqual([]);
+  });
+
+  it("opens the waiting session's pane before navigating", () => {
+    const navigate = vi.fn(() => expect(paneOpen("t2")).toBe(true));
+    writeTerminalFocus("tailspin", "t1");
+    openProjectTile(waiting("tailspin", "t2"), navigate, { openPane: true });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1_000);
+    expect(paneOpen("t1")).toBe(false);
+  });
+
+  it("opens the last focused session's pane when nobody waits", () => {
+    const navigate = vi.fn(() => expect(paneOpen("t2")).toBe(true));
+    writeTerminalFocus("tailspin", "t2");
+    openProjectTile(idleWith("tailspin", "t1", "t2"), navigate, { openPane: true });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    // The session is known, so a later focus event is not waited for.
+    dispatchTerminalFocus("tailspin", "t1");
+    expect(paneOpen("t1")).toBe(false);
+  });
+
+  it("opens the adopted session's pane when the stored focus is missing or closed", () => {
+    for (const stored of [null, "t3"]) {
+      writeTerminalFocus("tailspin", stored);
+      // Broadcast from inside the navigation: the tap already listens by then.
+      const navigate = vi.fn(() => {
+        expect(paneOpen("t1")).toBe(false);
+        dispatchTerminalFocus("northwind", "n1");
+        dispatchTerminalFocus("tailspin", "t1");
+      });
+      openProjectTile(idleWith("tailspin", "t1", "t2"), navigate, { openPane: true });
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(paneOpen("t1")).toBe(true);
+      expect(paneOpen("n1")).toBe(false);
+      expect(paneOpen("t3")).toBe(false);
+      // Only the first event counts.
+      dispatchTerminalFocus("tailspin", "t2");
+      expect(paneOpen("t2")).toBe(false);
+      forgetAnswerPane("t1");
+    }
+  });
+
+  it("a second tap or the time limit ends the wait for a focus event", () => {
+    const tapUnfocused = () =>
+      openProjectTile(idleWith("tailspin", "t1"), vi.fn(), { openPane: true });
+    const secondTaps = [
+      () => openProjectTile(waiting("northwind", "n1"), vi.fn(), { openPane: true }),
+      () => openProjectTile(idleWith("northwind", "n1"), vi.fn(), { openPane: true }),
+      () => openProjectTile(idleWith("northwind", "n1"), vi.fn()),
+    ];
+    for (const secondTap of secondTaps) {
+      tapUnfocused();
+      secondTap();
+      dispatchTerminalFocus("tailspin", "t1");
+      expect(paneOpen("t1")).toBe(false);
+    }
+
+    tapUnfocused();
+    vi.advanceTimersByTime(ARRIVAL_DISMISS_WAIT_MS);
+    dispatchTerminalFocus("tailspin", "t1");
+    expect(paneOpen("t1")).toBe(false);
+
+    tapUnfocused();
+    vi.advanceTimersByTime(ARRIVAL_DISMISS_WAIT_MS - 1);
+    dispatchTerminalFocus("tailspin", "t1");
+    expect(paneOpen("t1")).toBe(true);
+  });
+
+  it("shows a pane hidden by choice and keeps the choice", () => {
+    for (const id of ["t1", "t2", "n1"]) setAnswerPaneOpen(id, false, { byUser: true });
+    const shownButHiddenByChoice = { open: true, hiddenByChoice: true };
+
+    openProjectTile(waiting("tailspin", "t1"), vi.fn(), { openPane: true });
+    expect(getAnswerPaneState("t1")).toEqual(shownButHiddenByChoice);
+
+    writeTerminalFocus("tailspin", "t2");
+    openProjectTile(idleWith("tailspin", "t1", "t2"), vi.fn(), { openPane: true });
+    expect(getAnswerPaneState("t2")).toEqual(shownButHiddenByChoice);
+
+    // Never focused: the pane opens on the session the surface adopts.
+    openProjectTile(idleWith("northwind", "n1"), vi.fn(), { openPane: true });
+    dispatchTerminalFocus("northwind", "n1");
+    expect(getAnswerPaneState("n1")).toEqual(shownButHiddenByChoice);
+  });
+
+  it("touches no pane without openPane", () => {
+    openProjectTile(waiting("tailspin", "t1"), vi.fn());
+    vi.advanceTimersByTime(1_000);
+    writeTerminalFocus("tailspin", "t2");
+    openProjectTile(idleWith("tailspin", "t1", "t2"), vi.fn());
+    openProjectTile(idleWith("northwind", "n1"), vi.fn(), { openPane: false });
+    dispatchTerminalFocus("northwind", "n1");
+    expect(["t1", "t2", "n1"].filter(paneOpen)).toEqual([]);
+
+    // Nor does it close one that is open.
+    setAnswerPaneOpen("t2", true);
+    openProjectTile(idleWith("tailspin", "t1", "t2"), vi.fn());
+    expect(paneOpen("t2")).toBe(true);
   });
 });

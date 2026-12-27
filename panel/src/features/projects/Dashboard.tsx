@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useIsMobile } from "../shell/useIsMobile";
 import HomeProjects from "./HomeProjects";
 import { openProjectTile } from "./openProjectTile";
 import { ProjectTiles } from "./ProjectTiles";
@@ -16,6 +17,7 @@ const tabDomId = (id: TabId) => `home-tab-${id}`;
 /** Home. The URL alone says which tab is shown, so `/` always opens on the tiles. */
 export default function Dashboard() {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [params] = useSearchParams();
   const selected: TabId = params.get("tab") === "projects" ? "projects" : "tiles";
   const buttons = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
@@ -89,7 +91,7 @@ export default function Dashboard() {
       >
         {tiles ? (
           <ProjectTiles
-            onOpen={(tile) => openProjectTile(tile, navigate)}
+            onOpen={(tile) => openProjectTile(tile, navigate, { openPane: isMobile })}
             onGoToProjects={() => navigate("/?tab=projects")}
           />
         ) : (

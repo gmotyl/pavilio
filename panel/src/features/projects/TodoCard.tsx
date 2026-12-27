@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { todoistTaskUrl } from "./todoistLinks";
-import { IN_PROGRESS_LABEL } from "../../../shared/api/todo";
+import { IN_PROGRESS_LABEL } from "../../../shared/api/todo-labels";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
 import { SplitButton } from "./SplitButton";
 import { dueDay } from "./dueColumns";
