@@ -25,7 +25,12 @@ import { useSwipeTargetRef } from "../swipeTargets";
 import type { TerminalHandle } from "../TerminalView";
 import { readTerminalFocus, writeTerminalFocus, type SessionMeta } from "../useTerminalSessions";
 import type { ActivityState } from "../useTerminalActivityChannel";
-import { forgetAnswerPane, getAnswerPaneState, subscribeAnswerPane } from "../answerPaneState";
+import {
+  forgetAnswerPane,
+  getAnswerPaneState,
+  setAnswerPaneOpen,
+  subscribeAnswerPane,
+} from "../answerPaneState";
 import { INERT_SPEECH } from "./speech.harness";
 import { installMatchMedia } from "../../../test-utils";
 import { MOBILE_QUERY } from "../../../lib/breakpoints";
@@ -328,6 +333,13 @@ describe("TerminalsSurface swipe", () => {
     expect(getAnswerPaneState("b").open).toBe(false);
     swipeLeft(screen.getByTestId("body-a"));
     expect(getAnswerPaneState("b").open).toBe(true);
+  });
+
+  it("a committed swipe opens a pane hidden by choice", () => {
+    setAnswerPaneOpen("b", false, { byUser: true });
+    render(<Harness swipe={globalView()} />);
+    swipeLeft(screen.getByTestId("body-a"));
+    expect(getAnswerPaneState("b")).toEqual({ open: true, hiddenByChoice: true });
   });
 
   it("a committed swipe counts as an arrival", () => {
