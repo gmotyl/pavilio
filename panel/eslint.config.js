@@ -23,6 +23,7 @@ const FAMILIES = [
   { family: "todo", client: "todoApi" },
   { family: "push", client: "pushApi" },
   { family: "phonebox", client: "phoneboxApi" },
+  { family: "keep-awake", client: "keepAwakeApi" },
   { family: "terminal", client: "terminalApi" },
   { family: "agent-settings", client: "agentSettingsApi" },
 ];

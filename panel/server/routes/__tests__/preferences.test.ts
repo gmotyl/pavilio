@@ -42,6 +42,10 @@ vi.mock("../../lib/project-identity.js", async (importOriginal) => ({
   readAllIdentities: () => ({}),
 }));
 
+// The keep-awake service itself is covered in lib/keepAwake; here only that it is told.
+const keepAwake = vi.hoisted(() => ({ settingsChanged: vi.fn() }));
+vi.mock("../../lib/keepAwake/instance.js", () => ({ getKeepAwake: () => keepAwake }));
+
 import preferencesRouter from "../preferences.js";
 import {
   flushPreferences,
@@ -469,6 +473,28 @@ describe("copy preferences from another machine", () => {
     expect(getPreferences()).toEqual(before);
     await flushPreferences();
     expect(readFileSync(own, "utf8")).toBe(ownText);
+  });
+});
+
+describe("the keep-awake service", () => {
+  it("a keepAwake change and a copied document both reach the service", async () => {
+    const seen: unknown[] = [];
+    keepAwake.settingsChanged.mockReset().mockImplementation(() => seen.push(getPreferences().keepAwake));
+    const prefsDir = join(dir, "preferences");
+    mkdirSync(prefsDir);
+    writeFileSync(join(prefsDir, "mac.json"), '{"version":1,"keepAwake":{"enabled":false}}', "utf8");
+    loadPreferences(join(prefsDir, "spock.json"));
+    const app = makeApp(preferencesRouter);
+
+    await request(app).patch("/api/preferences").send({ theme: "dark" });
+    expect(seen).toEqual([]);
+
+    await request(app).patch("/api/preferences").send({ keepAwake: { enabled: true } });
+    expect(seen).toEqual([{ enabled: true }]);
+
+    const copy = await request(app).post("/api/preferences/copy-from").send({ machine: "mac" });
+    expect(copy.status).toBe(204);
+    expect(seen).toEqual([{ enabled: true }, { enabled: false }]);
   });
 });
 
