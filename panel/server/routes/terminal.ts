@@ -23,6 +23,7 @@ import { expandHome } from "../lib/paths.js";
 import { parseBody } from "../lib/api/parse-body.js";
 import {
   agentBindingBody,
+  backgroundWorkField,
   createSessionBody,
   reconnectLogBody,
   restoreBody,
@@ -37,6 +38,7 @@ import {
   type StartDir,
   type TerminalErrorResponse,
 } from "../../shared/api/terminal.js";
+import { setReport } from "../lib/keepAwake/reports.js";
 import { restorableSessions, restoreSessions } from "../lib/session-restore.js";
 
 /**
@@ -130,13 +132,16 @@ router.patch("/sessions/:id", (req, res: Res<OkResponse>) => {
 });
 
 // Called by an agent's Stop hook running inside the session: binds the
-// conversation so a restore can resume it. A new binding replaces the old one.
+// conversation so a restore can resume it. A new binding replaces the old one,
+// and so does the background work: a missing or malformed report clears it but
+// never costs the binding.
 router.put("/sessions/:id/agent", (req, res: Res<void>) => {
   const agent = parseBody(agentBindingBody, req, res);
   if (agent === null) return;
   if (!setSessionAgent(req.params.id, agent)) {
     return res.status(404).json({ error: "Session not found" });
   }
+  setReport(req.params.id, backgroundWorkField.safeParse(req.body.backgroundWork).data);
   res.status(204).end();
 });
 

@@ -113,6 +113,9 @@
  * after a restart. It is started before the speech selection, so a turn with
  * nothing to say still binds, and it runs alongside the utterance POST under
  * its own shorter timeout: a failed or hung bind never delays or changes it.
+ *
+ * The same request carries `backgroundWork`: the tasks still running and the
+ * wake-ups scheduled when the turn ended. See `backgroundWorkOf`.
  */
 import { readFileSync, writeSync } from "node:fs";
 
@@ -144,6 +147,19 @@ const REQUEST_TIMEOUT_MS = 1000;
  * it, and a turn's speech must never wait on a bookkeeping call.
  */
 const BIND_TIMEOUT_MS = 500;
+
+/**
+ * Mirrors of the `backgroundWork` limits in `shared/api/terminal.ts`; the panel
+ * drops a report that is over them.
+ */
+const BACKGROUND_ITEMS_MAX = 50;
+const TASK_COMMAND_MAX = 1000;
+
+/**
+ * Cap on the serialized report. The panel's JSON parser refuses a body over
+ * 100 KB, which would cost the binding too; the rest is room for the binding.
+ */
+const BACKGROUND_WORK_MAX_BYTES = 80 * 1024;
 
 /**
  * Mirror of `MAX_UTTERANCE_BYTES` in `server/routes/speech.ts`. The route
@@ -443,7 +459,35 @@ function jsonHeaders() {
 }
 
 /**
- * Report the conversation this terminal runs. Resolves on every outcome — a
+ * What the agent left running or scheduled, from the Stop input's
+ * `background_tasks` and `session_crons`; `undefined` when there is nothing.
+ * Descriptions and prompts stay behind: the panel has no use for them.
+ */
+function backgroundWorkOf(payload) {
+  const listOf = (value) => (Array.isArray(value) ? value : []);
+  const running = listOf(payload?.background_tasks)
+    .filter((task) => task?.status === "running" && typeof task.type === "string")
+    .slice(0, BACKGROUND_ITEMS_MAX);
+  const wakeups = listOf(payload?.session_crons)
+    .filter((cron) => typeof cron?.next_fire_at === "number")
+    .slice(0, BACKGROUND_ITEMS_MAX)
+    .map((cron) => ({ nextFireAt: cron.next_fire_at }));
+  if (running.length === 0 && wakeups.length === 0) return undefined;
+
+  // JSON escaping can make a command several times longer, so shorten all of
+  // them until the serialized report fits.
+  for (let max = TASK_COMMAND_MAX; ; max = Math.floor(max / 2)) {
+    const tasks = running.map(({ type, command }) => ({
+      type: cutAt(type, max),
+      ...(typeof command === "string" && command !== "" ? { command: cutAt(command, max) } : {}),
+    }));
+    const work = { tasks, wakeups };
+    if (Buffer.byteLength(JSON.stringify(work), "utf8") <= BACKGROUND_WORK_MAX_BYTES) return work;
+  }
+}
+
+/**
+ * Report the conversation this terminal runs, and its background work. Resolves on every outcome — a
  * refused, rejected or timed-out bind is as much a non-event as a failed POST.
  * Nothing is sent without a conversation id to report.
  */
@@ -455,7 +499,12 @@ async function bind(sessionId, payload) {
     await fetch(`${PANEL_URL}/api/terminal/sessions/${encodeURIComponent(sessionId)}/agent`, {
       method: "PUT",
       headers: jsonHeaders(),
-      body: JSON.stringify({ kind: "claude", conversationId, cwd }),
+      body: JSON.stringify({
+        kind: "claude",
+        conversationId,
+        cwd,
+        backgroundWork: backgroundWorkOf(payload),
+      }),
       signal: AbortSignal.timeout(BIND_TIMEOUT_MS),
     });
   } catch {

@@ -97,6 +97,24 @@ export const agentBindingBody = z.object(
 );
 export type AgentBinding = z.infer<typeof agentBindingBody>;
 
+/** The most tasks, and the most wake-ups, one report carries. */
+const BACKGROUND_ITEMS_MAX = 50;
+const TASK_COMMAND_MAX = 1000;
+
+/**
+ * The optional `backgroundWork` field of PUT /sessions/:id/agent: what a Claude session's agent
+ * left running or scheduled when its turn ended. Kept out of `agentBindingBody` on purpose: the
+ * binding is written to disk and sent to browsers, and a command can hold a secret.
+ */
+export const backgroundWorkField = z.object({
+  tasks: z
+    .array(z.object({ type: z.string(), command: z.string().max(TASK_COMMAND_MAX).optional() }))
+    .max(BACKGROUND_ITEMS_MAX),
+  /** `nextFireAt` is in epoch milliseconds. */
+  wakeups: z.array(z.object({ nextFireAt: z.number() })).max(BACKGROUND_ITEMS_MAX),
+});
+export type BackgroundWork = z.infer<typeof backgroundWorkField>;
+
 /**
  * The most ids one POST /restore takes. Far above any realistic session count
  * (the dialog preselects every saved session), yet still a bound on one request.

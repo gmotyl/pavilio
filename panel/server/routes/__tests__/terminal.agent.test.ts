@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import request from "supertest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { configMock, makeApp } from "../../test-kit"
@@ -53,7 +53,8 @@ import {
   updateSession,
 } from "../../lib/terminal-manager"
 import { _resetReplayForTests } from "../../lib/terminalReplay"
-import { __resetSnapshotForTests } from "../../lib/session-snapshot"
+import { __resetSnapshotForTests, freezeSnapshot, snapshotPath } from "../../lib/session-snapshot"
+import { getReport } from "../../lib/keepAwake/reports"
 
 function exitSession(id: string): void {
   const session = getSession(id)
@@ -215,5 +216,102 @@ describe("terminal-sessions frame", () => {
     await closeAllSessions({ hupToTermMs: null, termToKillMs: 10, afterKillMs: 10 })
     expect(listSessions()).toEqual([])
     expect(frames()).toBe(0)
+  })
+})
+
+describe("background work on PUT agent", () => {
+  const COMMAND = "sleep 40 && echo neutral-marker"
+  const backgroundWork = {
+    tasks: [{ type: "shell", command: COMMAND }, { type: "subagent" }],
+    wakeups: [{ nextFireAt: 1798412220000 }],
+  }
+  const put = (id: string, body: object) =>
+    request(app()).put(`/api/terminal/sessions/${id}/agent`).send(body)
+
+  it("stores the report and clears it on a report without the field", async () => {
+    const s = open()
+    await put(s.id, { ...binding, backgroundWork }).expect(204)
+    expect(getReport(s.id)).toEqual(backgroundWork)
+
+    // The binding is unchanged here, and the report must still be replaced.
+    const next = { tasks: [], wakeups: [{ nextFireAt: 5 }] }
+    await put(s.id, { ...binding, backgroundWork: next }).expect(204)
+    expect(getReport(s.id)).toEqual(next)
+
+    await put(s.id, binding).expect(204)
+    expect(getReport(s.id)).toBeUndefined()
+  })
+
+  it("accepts a codex body without the field", async () => {
+    const s = open()
+    const codex = { ...binding, kind: "codex" }
+    await put(s.id, codex).expect(204)
+    expect(getSession(s.id)?.agent).toEqual(codex)
+    expect(getReport(s.id)).toBeUndefined()
+  })
+
+  it("a malformed report still binds the conversation", async () => {
+    const s = open()
+    const task = { type: "shell", command: "true" }
+    const malformed = [
+      null,
+      "text",
+      [],
+      {},
+      { tasks: [{ command: "true" }], wakeups: [] },
+      { tasks: [], wakeups: [{ nextFireAt: "soon" }] },
+      { tasks: [{ ...task, command: "x".repeat(1_001) }], wakeups: [] },
+      { tasks: Array.from({ length: 51 }, () => task), wakeups: [] },
+      { tasks: [], wakeups: Array.from({ length: 51 }, () => ({ nextFireAt: 1 })) },
+    ]
+    for (const [i, bad] of malformed.entries()) {
+      await put(s.id, { ...binding, backgroundWork }).expect(204)
+      expect(getReport(s.id)).toEqual(backgroundWork)
+      const next = { ...binding, conversationId: `conv-bad-${i}` }
+      await put(s.id, { ...next, backgroundWork: bad }).expect(204)
+      expect(getSession(s.id)?.agent).toEqual(next)
+      expect(getReport(s.id)).toBeUndefined()
+    }
+  })
+
+  it("keeps no report for a refused binding or an unknown session", async () => {
+    const s = open()
+    await put(s.id, { ...binding, kind: "gpt", backgroundWork }).expect(400)
+    expect(getReport(s.id)).toBeUndefined()
+    await put("nope", { ...binding, backgroundWork }).expect(404)
+    expect(getReport("nope")).toBeUndefined()
+  })
+
+  it("the session snapshot never contains a task command", async () => {
+    const s = open()
+    const answer = await put(s.id, { ...binding, backgroundWork }).expect(204)
+    expect(getReport(s.id)).toEqual(backgroundWork)
+
+    // Freezing writes the pending snapshot at once.
+    freezeSnapshot()
+    const saved = readFileSync(snapshotPath(), "utf8")
+    expect(JSON.parse(saved).sessions[0].agent).toEqual(binding)
+
+    const list = await request(app()).get("/api/terminal/sessions").expect(200)
+    const restorable = await request(app()).get("/api/terminal/restorable").expect(200)
+    const frameText = JSON.stringify(realtime.broadcast.mock.calls)
+    for (const text of [saved, answer.text, list.text, restorable.text, frameText]) {
+      expect(text).not.toContain("neutral-marker")
+      expect(text).not.toContain("backgroundWork")
+    }
+  })
+
+  it("a closed session has no report", async () => {
+    const closed = open()
+    await put(closed.id, { ...binding, backgroundWork }).expect(204)
+    expect(getReport(closed.id)).toEqual(backgroundWork)
+    await request(app()).delete(`/api/terminal/sessions/${closed.id}`).expect(200)
+    expect(getReport(closed.id)).toBeUndefined()
+
+    const exited = open()
+    await put(exited.id, { ...binding, backgroundWork }).expect(204)
+    expect(getReport(exited.id)).toEqual(backgroundWork)
+    exitSession(exited.id)
+    expect(getReport(exited.id)).toBeUndefined()
   })
 })

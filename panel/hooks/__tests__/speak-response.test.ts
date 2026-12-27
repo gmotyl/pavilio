@@ -975,3 +975,92 @@ describe("speak-response", () => {
     }
   });
 });
+
+describe("speak-response background work", () => {
+  const stopInput = JSON.parse(
+    readFileSync(join(HERE, "fixtures", "stop-background-work.json"), "utf8"),
+  );
+  const reported = {
+    tasks: [
+      { type: "shell", command: "sleep 40 && echo 'it is done'" },
+      { type: "monitor", command: "sleep 45; echo ready" },
+    ],
+    wakeups: [{ nextFireAt: 1798412220000 }, { nextFireAt: 1798446600000 }],
+  };
+  const sentBody = () => {
+    expect(binds).toHaveLength(1);
+    return JSON.parse(binds[0].body);
+  };
+
+  it("reports running tasks and wake-ups with the conversation id", async () => {
+    await listenAsPanel();
+    const result = await run(stopInput);
+
+    expect(result).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(sentBody()).toEqual({
+      kind: "claude",
+      conversationId: stopInput.session_id,
+      cwd: stopInput.cwd,
+      backgroundWork: reported,
+    });
+  });
+
+  it("reports background work on a turn with no text", async () => {
+    await listenAsPanel();
+    const transcript = writeTranscript("silent.jsonl", [userTurn("go"), toolUse("t1")]);
+    await run({ ...stopInput, last_assistant_message: "", transcript_path: transcript });
+
+    expect(captured).toHaveLength(0);
+    expect(sentBody().backgroundWork).toEqual(reported);
+  });
+
+  it("leaves out finished tasks, prompts and descriptions", async () => {
+    await listenAsPanel();
+    await run({
+      ...stopInput,
+      background_tasks: [
+        { id: "t1", type: "shell", status: "completed", description: "old", command: "true" },
+        { id: "t2", type: "subagent", status: "running", description: "review" },
+        null,
+      ],
+      session_crons: [{ id: "c1", prompt: "no time" }, null, ...stopInput.session_crons],
+    });
+
+    expect(sentBody().backgroundWork).toEqual({
+      tasks: [{ type: "subagent" }],
+      wakeups: reported.wakeups,
+    });
+  });
+
+  it("sends no field when the Stop input has no arrays", async () => {
+    await listenAsPanel();
+    const { background_tasks: _tasks, session_crons: _crons, ...rest } = stopInput;
+    for (const input of [rest, { ...rest, background_tasks: "none", session_crons: null }]) {
+      binds = [];
+      await run(input);
+      expect(sentBody()).not.toHaveProperty("backgroundWork");
+    }
+  });
+
+  it("cuts an oversized report to what the panel accepts", async () => {
+    await listenAsPanel();
+    const running = (command: string) =>
+      Array.from({ length: 60 }, () => ({ type: "shell", status: "running", command }));
+
+    await run({ ...stopInput, background_tasks: running("x".repeat(5_000)) });
+    const { tasks } = sentBody().backgroundWork;
+    expect(tasks).toHaveLength(50);
+    expect(tasks[0].command).toBe("x".repeat(1_000));
+
+    // Escaping makes these bytes several times longer than the text itself.
+    const escaped = "\u0001".repeat(5_000);
+    binds = [];
+    await run({ ...stopInput, background_tasks: running(escaped) });
+    // The panel's JSON parser refuses a body over 100 KB, binding included.
+    expect(Buffer.byteLength(binds[0].body)).toBeLessThan(100 * 1024);
+    const cut = sentBody().backgroundWork.tasks;
+    expect(cut).toHaveLength(50);
+    expect(cut[0].command.length).toBeGreaterThan(100);
+    expect(escaped.startsWith(cut[0].command)).toBe(true);
+  });
+});
