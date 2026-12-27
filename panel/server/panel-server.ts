@@ -34,6 +34,7 @@ import { listWorkspaceVoiceInfo } from "./lib/speech/workspaceVoices.js";
 import { runStartupSweep } from "./routes/answerCache.js";
 import { createAnswerAudioCache } from "./lib/speech/answerAudioCache.js";
 import { startPanelActivityLed } from "./lib/activityLed/instance.js";
+import { startPanelKeepAwake } from "./lib/keepAwake/instance.js";
 import { startPanelPhoneBoxBridge } from "./lib/phonebox/instance.js";
 import { startPanelPushScheduler } from "./lib/push/instance.js";
 import { setPushStatePort } from "./lib/push/pushState.js";
@@ -321,6 +322,8 @@ export async function startPanel(
   startPanelActivityLed();
   // The same for the PhoneBox bridge.
   startPanelPhoneBoxBridge();
+  // Checks nothing (and starts no helper) until Settings enables it, and only in WSL.
+  startPanelKeepAwake();
 
   // Sends nothing until a device subscribes, and only while Mobile access is on.
   startPanelPushScheduler(boundPort);
