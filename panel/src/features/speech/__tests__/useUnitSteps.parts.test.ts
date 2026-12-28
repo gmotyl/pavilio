@@ -58,12 +58,21 @@ describe("unit steps over a run's part", () => {
     expect(stepsAt(SECTION, 4)).toEqual({ canPrevUnit: true, canNextUnit: false });
     // Before the playhead is known, a run is at its own first unit.
     expect(stepsAt(SECTION, null)).toEqual({ canPrevUnit: false, canNextUnit: true });
+    // Its own, not the answer's: the last unit alone has no neighbour.
+    expect(stepsAt({ from: 4, to: 5 }, null)).toEqual({ canPrevUnit: false, canNextUnit: false });
     // With no run, the whole answer.
     expect(stepsAt(null, null)).toEqual({ canPrevUnit: false, canNextUnit: true });
   });
 
-  /** The host's presses over a live run of `part`, the playhead in `unitIndex`. */
-  function pressesDuring(part: RunPart, unitIndex: number) {
+  /**
+   * The host's presses on cell-a, which shows `a-1`, over a live run of `part`,
+   * the playhead in `unitIndex`. The run is of that answer unless `runOf` differs.
+   */
+  function pressesDuring(
+    part: RunPart,
+    unitIndex: number,
+    runOf: { sessionId?: string; utteranceId?: string } = {},
+  ) {
     const store = createSpeechHostStore();
     store.connect(
       () => {},
@@ -73,6 +82,7 @@ describe("unit steps over a run's part", () => {
       type: "playRequested",
       sessionId: "cell-a",
       utteranceId: "a-1",
+      ...runOf,
       part,
       range: partRange(PREPARED, part),
       fromUnit: unitIndex,
@@ -111,6 +121,15 @@ describe("unit steps over a run's part", () => {
     const { controls, speakUtterance } = pressesDuring("body", 1);
     controls.onNextUnit("cell-a");
     expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "body", 2]]);
+  });
+
+  it.each([
+    ["another answer in this cell", { utteranceId: "a-0" }],
+    ["another cell", { sessionId: "cell-b" }],
+  ])("a run of %s lends the step neither its part nor its range", (_whose, runOf) => {
+    const { controls, speakUtterance } = pressesDuring("body", 2, runOf);
+    controls.onNextUnit("cell-a");
+    expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "whole", 3]]);
   });
 });
 

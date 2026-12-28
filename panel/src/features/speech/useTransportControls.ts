@@ -200,10 +200,9 @@ export function useTransportControls({
       //    ARRIVES. A segment that silently does nothing is the worst outcome
       //    the bar can produce, and that is precisely what it would be on the
       //    very first click of every cell.
-      // 2. It reaches `play` behind the machine's back, so the run it
-      //    supersedes would settle still `pending` — the one outcome
-      //    that means "played to its end" — and the cell would be marked
-      //    HEARD by a click that restarted it.
+      // 2. It restarts the voice inside the machine's current run, so that
+      //    run's part would go on. A jump may ask for another part, which
+      //    takes a new run.
       //
       // Going through `speakUtterance` fixes both at once: it knows the
       // utterance, it prepares its units, and the machine supersedes the

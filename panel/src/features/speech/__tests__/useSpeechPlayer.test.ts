@@ -1911,4 +1911,32 @@ describe("a run over a unit range", () => {
     await endCurrentUnit();
     expect(played[played.length - 1]).toBe("blob:unit-2");
   });
+
+  it.each([
+    ["a seek across a unit", (player: SpeechPlayer) => player.seekBackward(5)],
+    ["a jump", (player: SpeechPlayer) => player.jumpToUnit("cell-a", 0)],
+  ])("%s keeps the play promise open until the restarted playback ends", async (_how, restart) => {
+    const { result } = renderPlayer();
+    const settled = vi.fn();
+    await settle(() => {
+      void result.current.play("cell-a", manyUnits(2)).then(settled);
+    });
+    await endCurrentUnit();
+    await settle(() => restart(result.current));
+    await endCurrentUnit();
+    expect(settled).not.toHaveBeenCalled();
+    await endCurrentUnit();
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it("a jump in another cell ends the outgoing play", async () => {
+    const { result } = renderPlayer();
+    await startPlay(result.current, "cell-b", manyUnits(2));
+    const settled = vi.fn();
+    await settle(() => {
+      void result.current.play("cell-a", manyUnits(2)).then(settled);
+    });
+    await settle(() => result.current.jumpToUnit("cell-b", 0));
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
 });

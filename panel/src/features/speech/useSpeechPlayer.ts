@@ -209,6 +209,10 @@ export interface SpeechPlayer {
   /**
    * Plays `units` from `fromUnit` to the end of `range` — of all of them when it
    * is left out. Nothing outside the range is played or synthesized.
+   *
+   * Resolves when the playback is over, whatever ended it. A
+   * {@link SpeechPlayer.seekBackward} or {@link SpeechPlayer.jumpToUnit} that
+   * restarts it does not end it: the promise then waits for the restarted one.
    */
   play(
     sessionId: string,
@@ -271,6 +275,12 @@ interface PlaybackRun {
    * between units, where a resume has nothing to do but let the loop run on.
    */
   resumeUnit: (() => void) | null;
+  /**
+   * The playback a seek or a jump replaced this one with. The caller of `play`
+   * was not told of it, so its promise must not settle before this one does:
+   * the host would take the settling for the answer's natural end.
+   */
+  restarted: Promise<void> | undefined;
 }
 
 /** A unit's load never rejects, so the ladder can run ahead without a catch. */
@@ -761,6 +771,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         cascade: new AbortController(),
         abandonUnit: null,
         resumeUnit: null,
+        restarted: undefined,
       };
       runRef.current = run;
       setSpeakingSessionId(sessionId);
@@ -827,7 +838,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         // so an abandoned run must not clear it on its way out.
         setWaitingForSynthesis(true);
         const loaded = await pending;
-        if (isStale()) return;
+        if (isStale()) return run.restarted;
         setWaitingForSynthesis(false);
 
         if ("error" in loaded) {
@@ -895,10 +906,10 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         }
 
         releaseUrl(run, loaded.url);
-        if (isStale()) return;
+        if (isStale()) return run.restarted;
       }
 
-      if (isStale()) return;
+      if (isStale()) return run.restarted;
 
       // The run reached the end of its units without ever making a sound.
       // {@link MAX_CONSECUTIVE_UNIT_FAILURES} cannot catch this on its own:
@@ -932,7 +943,10 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       // A cold unit makes this run wait on synthesis exactly as the first unit
       // of any run does — so the cell reports `stalled`, the red that already
       // means blocked, until it lands.
-      void play(sessionId, last.units, unitIndex, last.range);
+      const run = runRef.current;
+      const restarted = play(sessionId, last.units, unitIndex, last.range);
+      // Another cell's run is over; this cell's goes on from the new unit.
+      if (run?.sessionId === sessionId) run.restarted = restarted;
     },
     [play],
   );
@@ -1008,7 +1022,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         return;
       }
 
-      void play(run.sessionId, last.units, target, last.range, startAt);
+      run.restarted = play(run.sessionId, last.units, target, last.range, startAt);
     },
     [play, seekWithinUnit],
   );

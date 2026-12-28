@@ -9,9 +9,10 @@
  * synthesizer gave up. Only the first one means the answer was heard. So the
  * outcome is not read off the promise: a run starts `pending`, whoever ends it
  * early stamps it, and only a run still `pending` when its playback settles is
- * a natural end: it reached the last unit of its part. Every other ending leaves the cell `ready`. The stamps stay
- * distinct although they share a destination, to show that the endings were
- * told apart deliberately.
+ * a natural end: it reached the last unit of its part. Every other ending
+ * leaves the cell `ready`. The stamps stay distinct although they share a
+ * destination, to show that the endings were told apart deliberately. A seek
+ * that restarts the voice inside the player is no ending: the run goes on.
  */
 import type { RunPart, UnitRange } from "./runPart";
 import { takenOver, withoutCut } from "./speechHostAutoplay";
