@@ -13,6 +13,7 @@ import {
   requestedTexts,
   resetSpeechHarness,
   settle,
+  synth,
   synthMock,
   unitsOf,
   useWebSocketMock,
@@ -201,6 +202,22 @@ describe("useSpeechHost: a seek back across a unit boundary", () => {
     await endCurrentUnit();
     expect(result.current.heardFor("cell-a").size).toBe(0);
     await endCurrentUnit();
+    expect([...result.current.heardFor("cell-a")]).toEqual(["a-1"]);
+  });
+
+  it("a seek made while the next unit is synthesizing keeps the run", async () => {
+    synth.hold("Three.");
+    const { result } = await seekInBodyRun();
+    // Two units end, and the run waits on the third, which is held.
+    await endCurrentUnit();
+    await endCurrentUnit();
+    await settle(() => result.current.onSeekBackward(10));
+    await settle(() => synth.release("Three."));
+    expect(result.current.heardFor("cell-a").size).toBe(0);
+    expect(result.current.stateFor("cell-a")).toBe("speaking");
+    await endRun();
+
+    expect(played).toEqual([...urls(0, 2), ...urls(0, 2), ...urls(0, 3), "blob:Other."]);
     expect([...result.current.heardFor("cell-a")]).toEqual(["a-1"]);
   });
 });
