@@ -98,6 +98,16 @@ it("the player coming and going leaves the terminal's size alone", async () => {
   expect(box(container).toJSON()).toEqual(before.toJSON());
 });
 
+it("a file name too long for the player is cut at its end, inside the player", async () => {
+  await renderCells();
+  setRun({ speakingSessionId: `doc:acme/${"long-name-".repeat(20)}.md` });
+  const name = player().querySelector("b")!;
+  expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
+  expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
+  expect(box(name).right).toBeLessThan(box(player()).right);
+  expect(isVisible(player().querySelector("small")!)).toBe(true);
+});
+
 it("the window slot is centred, clear of the composers, and takes no click beside the player", async () => {
   await renderCells();
   setRun({ speakingSessionId: "elsewhere" });

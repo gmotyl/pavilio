@@ -23,6 +23,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -30,14 +31,17 @@ import {
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
+import { matchProjectFromPath, matchProjectFromViewPath } from "../projects/matchProjectFromPath";
 import {
   alertOnAnswer,
+  arriveAtCell,
   drawerShowsProject,
   focusedVisibleSessionIdFor,
   isLookedAt,
   type AnswerAlertDeps,
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
+import { playerSource, type PlayerSourcePort } from "./playerSource";
 import { createSpeakingAlert } from "./speakingAlert";
 import { SpeechPlayer } from "./SpeechPlayer";
 import { useMediaSessionTransport, type TransportArrival } from "./useMediaSessionTransport";
@@ -96,6 +100,8 @@ interface Props {
   children: ReactNode;
   /** The session's project and names at the moment of asking, or undefined. */
   sessionOf: AnswerAlertDeps["sessionOf"];
+  /** Calls `onChange` whenever what `sessionOf` answers may have changed; for the player's label. */
+  subscribeSessions?: (onChange: () => void) => () => void;
   /** Whether the session is still open, for the idle transport. */
   isSessionOpen: (sessionId: string) => boolean;
   focusedCell: FocusedCellPort;
@@ -143,10 +149,13 @@ function RouterBridge({
   return null;
 }
 
+const NEVER_CHANGES = () => () => {};
+
 /** Mount once, above every terminals surface. See `App.tsx`. */
 export function SpeechHostProvider({
   children,
   sessionOf,
+  subscribeSessions = NEVER_CHANGES,
   isSessionOpen,
   focusedCell,
   drawerVisible,
@@ -223,8 +232,12 @@ export function SpeechHostProvider({
   // the route (RouterBridge), the drawer, a focus change anywhere, the
   // standalone page's focus, and the tab going hidden/visible.
   const recheckSpeakingAlert = speakingAlert.recheck;
+  // The project the route shows, for the player's "elsewhere" accent; state, so a navigation reaches it.
+  const [projectOnScreen, setProjectOnScreen] = useState<string | null>(null);
   const recheckLookedAt = useCallback(() => {
     recheckSpeakingAlert();
+    const { pathname } = routerView.current;
+    setProjectOnScreen(matchProjectFromPath(pathname)?.name ?? matchProjectFromViewPath(pathname));
     setLookedAtSessionId(document.visibilityState === "visible" ? readFocusedVisible() : null);
   }, [readFocusedVisible, recheckSpeakingAlert]);
   useEffect(() => {
@@ -251,6 +264,25 @@ export function SpeechHostProvider({
         ? openPagesRef.current.has(sessionId)
         : isSessionOpen(sessionId),
     [isSessionOpen],
+  );
+
+  const playerPort = useMemo<PlayerSourcePort>(
+    () => ({
+      sourceFor: (key) =>
+        playerSource(key, {
+          sessionOf,
+          isPageOpen: (page) => openPagesRef.current.has(page),
+          projectOnScreen,
+        }),
+      subscribe: subscribeSessions,
+      openSource: (key) => {
+        // A page's run ends with its viewer, so a speaking page is on screen
+        // already, and a navigation could only silence it.
+        const project = sessionOf(key)?.project;
+        if (project !== undefined) arriveAtCell(key, project, cellPlumbing);
+      },
+    }),
+    [cellPlumbing, projectOnScreen, sessionOf, subscribeSessions],
   );
 
   const speech = useSpeechHost({
@@ -324,7 +356,7 @@ export function SpeechHostProvider({
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
           {children}
-          <SpeechPlayer speech={speech} />
+          <SpeechPlayer speech={speech} port={playerPort} />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>

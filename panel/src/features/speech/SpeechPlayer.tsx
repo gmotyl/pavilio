@@ -8,6 +8,8 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 import { usePlayerSlot, usePlayerSlots } from "./playerSlots";
+import type { PlayerSourcePort } from "./playerSource";
+import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
 import type { SpeechHost } from "./speechHostTypes";
 
 /** The gap under the player when no composer lines the bottom edge, in px. */
@@ -59,7 +61,7 @@ function WindowSlot({ overLayer, children }: { overLayer: boolean; children: Rea
   );
 }
 
-export function SpeechPlayer({ speech }: { speech: SpeechHost }) {
+export function SpeechPlayer({ speech, port }: { speech: SpeechHost; port: PlayerSourcePort }) {
   const sourceKey = speech.speakingSessionId ?? speech.pausedSessionId ?? null;
   const registered = usePlayerSlot(sourceKey);
   const layerOpen = useFullscreenLayerActive();
@@ -67,19 +69,37 @@ export function SpeechPlayer({ speech }: { speech: SpeechHost }) {
 
   // A slot outside an open fullscreen layer is covered by it.
   const covered = layerOpen && !registered?.closest("[data-terminal-fullscreen]");
-  const player = (
+  return registered && !covered ? (
+    createPortal(<PlayerBar sourceKey={sourceKey} port={port} inOwnSlot />, registered)
+  ) : (
+    <WindowSlot overLayer={layerOpen}>
+      <PlayerBar sourceKey={sourceKey} port={port} inOwnSlot={false} />
+    </WindowSlot>
+  );
+}
+
+interface PlayerBarProps {
+  sourceKey: string;
+  port: PlayerSourcePort;
+  inOwnSlot: boolean;
+}
+
+function PlayerBar({ sourceKey, port, inOwnSlot }: PlayerBarProps) {
+  const source = usePlayerSource(sourceKey, port);
+  // In its own slot the source is in view, whatever the route is (`/terminals` shows every project).
+  const elsewhere = !inOwnSlot && !source.onScreenProject;
+  return (
     <div
       role="group"
       aria-label="Speech player"
-      data-speech-player={sourceKey}
+      data-elsewhere={elsewhere ? "" : undefined}
       className="pointer-events-auto w-full max-w-[540px] overflow-hidden rounded-xl border border-(--border-strong) bg-(--bg-elevated) shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+      data-speech-player={sourceKey}
+      style={elsewhere ? { borderColor: source.project?.color ?? "var(--accent)" } : undefined}
     >
-      <div className="flex h-12 items-center gap-[2px] px-[6px] py-1" />
+      <div className="flex h-12 items-center gap-[2px] px-[6px] py-1">
+        <PlayerSourceLabel sourceKey={sourceKey} source={source} openSource={port.openSource} />
+      </div>
     </div>
-  );
-  return registered && !covered ? (
-    createPortal(player, registered)
-  ) : (
-    <WindowSlot overLayer={layerOpen}>{player}</WindowSlot>
   );
 }

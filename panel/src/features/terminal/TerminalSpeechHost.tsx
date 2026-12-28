@@ -170,6 +170,7 @@ export function TerminalSpeechHost({ children }: { children: ReactNode }) {
   return (
     <SpeechHostProvider
       sessionOf={sessionOf}
+      subscribeSessions={subscribeSessionList}
       isSessionOpen={isSessionOpen}
       focusedCell={focusedCell}
       drawerVisible={drawerVisible}
