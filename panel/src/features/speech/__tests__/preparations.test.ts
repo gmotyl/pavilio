@@ -95,6 +95,15 @@ describe("preparations", () => {
     expect(preparations.held("gone-real")).toBeUndefined();
   });
 
+  it("lets go of the last run's units with its answer", () => {
+    const preparations = createPreparations();
+    const { units } = preparations.prepareRun(utterance("u1"), "en");
+    preparations.dropUnqueued((_sessionId, id) => id === "u1");
+    expect(preparations.runUnitsOf("u1")).toBe(units);
+    preparations.dropUnqueued(() => false);
+    expect(preparations.runUnitsOf("u1")).toEqual([]);
+  });
+
   it("unitsOf falls back to the provisional preparation", () => {
     const preparations = createPreparations();
     expect(preparations.unitsOf("u1")).toEqual([]);
