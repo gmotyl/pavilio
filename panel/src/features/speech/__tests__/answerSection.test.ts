@@ -54,4 +54,33 @@ describe("splitAtSection", () => {
     // Both fences are closed, so a heading after them counts.
     expect(splitAtSection(`${quoted}\n\n## 80/20\n- a`).section).toBe("## 80/20\n- a");
   });
+
+  // As the page renders them: a comment opens on its own line and hides everything to its `-->`.
+  it.each([
+    ["on one line", md("Body.", "", "<!-- ## 80/20 -->", "", "After.")],
+    ["over several lines", md("Body.", "", "<!--", "## 80/20", "", "Hidden.", "-->", "", "After.")],
+    ["right under a paragraph", md("Body.", "<!--", "## 80/20", "-->", "After.")],
+    ["in a list item", md("- Item", "", "  <!--", "  ## 80/20", "  -->", "", "After.")],
+    ["on a list item's first line", md("- <!--", "  ## 80/20", "  -->", "", "After.")],
+    ["that never closes", md("Body.", "", "<!-- open", "", "## 80/20", "", "After.")],
+  ])("ignores an 80/20 heading inside a comment %s", (_label, text) => {
+    expect(splitAtSection(text)).toEqual({ body: text, section: null });
+  });
+
+  it.each([
+    ["after a comment", md("Body.", "", "<!-- note -->")],
+    ["after a comment closed by --!>", md("Body.", "", "<!--", "hidden", "--!> Text.", "")],
+    ["after a comment with a fence in it", md("Body.", "", "<!--", "```", "-->")],
+    ["after an empty comment", md("Body.", "", "<!-->")],
+    ["after a comment shown in a fence", md("```html", "<!--", "```")],
+    ["after a comment opened in indented code", md("Body.", "", "    <!-- open", "")],
+    ["after a comment opened in a nested fence", md("1. Step", "   - Add:", "", "     ```html", "     <!--", "     ```", "", "     Text.", "")],
+    ["after a comment closed in a nested fence", md("1. Step", "   - Add:", "", "     ```html", "     <!--", "     -->", "     ```", "", "     Text.", "")],
+    // Mid-line, the comment is inline, and a heading ends the paragraph it opened in.
+    ["after a comment opened in a line of text", md("Body <!-- open")],
+    ["after a list item whose comment never closes", md("- <!-- open", "", "Text.", "")],
+  ])("cuts at an 80/20 heading %s", (_label, before) => {
+    const section = md("## 80/20", "", "- Short. -->");
+    expect(splitAtSection(`${before}\n${section}`)).toEqual({ body: `${before}\n`, section });
+  });
 });

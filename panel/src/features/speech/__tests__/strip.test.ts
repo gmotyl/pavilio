@@ -131,6 +131,100 @@ describe("stripToSpeakableText", () => {
     expect(stripToSpeakableText(markdown)).toBe(spoken);
   });
 
+  // The page shows nothing where a comment stood, so nothing names it either.
+  it.each<Row>([
+    ["on a line of its own", lines("Before.", "<!-- note -->", "After."), "Before.\n\nAfter."],
+    ["over several lines, fence and heading included", lines("Before.", "", "<!--", "## Hidden", "", "```", "-->", "", "After."), "Before.\n\nAfter."],
+    ["with text after its end", lines("<!--", "hidden", "--> shown <!-- too --> here", "After."), "shown here\n\nAfter."],
+    ["that never closes hides the rest", lines("Before.", "", "<!-- open", "", "Hidden."), "Before."],
+    ["in a list item", lines("- Item", "", "  <!-- hidden", "  too -->", "", "After."), "Item.\n\nAfter."],
+    ["that never closes in a list item is read", lines("- a", "  - b", "", "  <!-- open", "", "After."), "a.\n\nb.\n\n <!-- open\n\nAfter."],
+    ["inside a line", "Body <!-- note --> text.", "Body text."],
+    ["opened inside a line and not closed there is text", "Body <!-- open", "Body <!-- open"],
+    ["quoted as inline code stays", "Use `<!-- x -->` here.", "Use <!-- x --> here."],
+    ["escaped stays", "Use \\<!-- x --> here.", "Use \\<!-- x --> here."],
+    ["shown in a fence is code", lines("Before.", "```html", "<!--", "```", "After."), "Before.\n\n⟦code⟧\n\nAfter."],
+    ["and nothing else", "<!-- note -->", ""],
+  ])("drops a comment: %s", (_label, markdown, spoken) => {
+    expect(stripToSpeakableText(markdown)).toBe(spoken);
+  });
+
+  // None of these fences is seen as one, so their `<!--` may be code. When in doubt, speak.
+  it.each([
+    ["in a nested item", lines("1. Step", "   - Add:", "", "     ```html", "     <!--", "     ```", "", "     Shown text.", "", "End.")],
+    ["in a tight nested item", lines("1. Step", "   - Add:", "     ```html", "     <!--", "     ```", "     Shown text.", "", "End.")],
+    ["under a wide marker", lines("10. Add:", "", "    ```html", "    <!--", "    ```", "", "    Shown text.", "", "End.")],
+    ["set deeper than its item's text", lines("- Add:", "", "     ```html", "     <!--", "     ```", "", "  Shown text.", "", "End.")],
+    ["with its end in a later fence", lines("10. Open:", "    ```html", "    <!--", "    ```", "    Shown text.", "    ```html", "    -->", "    ```", "", "End.")],
+    ["on an item's first line", lines("- ```html", "  <!--", "  ```", "  ```js", "  x", "  ```", "", "  Shown text.", "", "End.")],
+    ["in a fence within a longer fence", lines("````md", "```", "<!--", "```", "````", "", "Shown text.", "", "End.")],
+    ["closed in the fence", lines("10. Add:", "", "    ```html", "    <!--", "    note", "    -->", "    ```", "", "    Shown text.", "", "End.")],
+  ])("a comment opener in a fence hides no text after it: %s", (_label, markdown) => {
+    expect(stripToSpeakableText(markdown)).toContain("Shown text.");
+    expect(stripToSpeakableText(markdown)).toContain("End.");
+  });
+
+  it("keeps the comments of such a fence, as code", () => {
+    const text = lines("10. Add:", "    ```html", "    <!--", "    one", "    -->", "    <!-- two -->", "    ```");
+    expect(stripToSpeakableText(text)).toMatch(/one[^]*two/);
+    expect(stripToSpeakableText(lines("- ```html", "  <!-- three -->", "  ```"))).toContain("three");
+  });
+
+  it.each<Row>([
+    ["an empty comment", "A <!--> x --> y", "A x --> y"],
+    ["an empty comment with a dash", "A <!---> x -->", "A x -->"],
+    ["a comment ended by --!>", "A <!-- a --!> x -->", "A x -->"],
+  ])("hides nothing past the end of %s", (_label, markdown, spoken) => {
+    expect(stripToSpeakableText(markdown)).toBe(spoken);
+  });
+
+  it.each<Row>([
+    ["over several lines", lines("<!--", "hidden", "--!> visible", "After."), "visible\n\nAfter."],
+    ["on its first line", lines("<!-- hidden --!> x", "y --> z", "", "After."), "x\n\ny --> z\n\nAfter."],
+    ["when it is empty", lines("<!--> x", "y --> z"), "x\n\ny --> z"],
+    ["when it is empty, with a dash", lines("<!---> x", "y --> z"), "x\n\ny --> z"],
+  ])("a comment block ends where the page ends it: %s", (_label, markdown, spoken) => {
+    expect(stripToSpeakableText(markdown)).toBe(spoken);
+  });
+
+  it.each<Row>([
+    ["over several lines", lines("Visible prefix <!-- hidden", "secret detail", "--> visible suffix"), "Visible prefix visible suffix"],
+    ["over an item's lines", lines("- One <!-- hidden", "  too --> two", "- Three"), "One two.\n\nThree."],
+    ["with a code span in it", "Before <!-- `x` --> After", "Before After"],
+    ["with a lone backtick in it", "Before <!-- ` --> After `x`", "Before After x"],
+  ])("drops a comment inside a paragraph: %s", (_label, markdown, spoken) => {
+    expect(stripToSpeakableText(markdown)).toBe(spoken);
+  });
+
+  it.each([
+    ["starts in a code span", "`a <!--` shown --> b"],
+    ["starts in a code span over two lines", lines("`a", "b <!--` shown --> c")],
+    ["would cross a blank line", lines("a <!-- b", "", "shown --> c")],
+    ["would cross a heading", lines("a <!-- b", "## shown", "c --> d")],
+    ["would cross into the next item", lines("- a <!-- b", "- shown --> c")],
+    ["would cross table cells", lines("a <!-- | b", "--- | ---", "shown --> | c")],
+    ["would cross the rows of a table", lines("| a |", "| - |", "| b |", "c <!-- d", "shown --> e")],
+    ["would cross out of an HTML block", lines("<details>", "a", "</details>", "<!--", "b", "", "shown", "-->")],
+    ["would cross out of an unclosed one's item", lines("- <!-- a", "shown <!-- b", "--> c")],
+    ["has no `-->`", "a <!-- shown --!> b"],
+  ])("keeps the text of what is no comment, as it %s", (_label, markdown) => {
+    expect(stripToSpeakableText(markdown)).toContain("shown");
+  });
+
+  // As below: a scan to the end of the text, or of the item, per opener takes many seconds here.
+  it.each([
+    ["in the text", " <!-- open\n".repeat(40_000)],
+    ["in an item", `- a\n${"  <!-- open\n".repeat(40_000)}\nEnd. -->`],
+  ])("reads many unclosed comment lines in one go: %s", (_label, markdown) => {
+    expect(stripToSpeakableText(markdown).length).toBeGreaterThan(400_000);
+  });
+
+  // Looking for an end again from each opener runs for many seconds here, past the test's limit.
+  it("reads a long line of unclosed comment openers in one go", () => {
+    const line = `A ${"<!-- ".repeat(100_000)}`.trim();
+    expect(stripToSpeakableText(line) === line).toBe(true);
+  });
+
   // List items are paragraphs: a tight list used to be ONE paragraph, so a unit
   // cut out of it carried the whole list as its source and the answer pane could
   // not tell which items that unit speaks.

@@ -84,6 +84,5 @@ it("keeps the answer being spoken past its place in the queue, until its run is 
   expect(isKept()).toBe(true);
 
   await settle(() => result.current.onClose());
-  await emitUtterance("cell-a", "a-last", response(2, "Last"), 99);
   expect(isKept()).toBe(false);
 });

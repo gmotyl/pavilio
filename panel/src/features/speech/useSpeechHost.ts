@@ -257,6 +257,7 @@ export function useSpeechHost({
     lookedAtSessionId,
     portChanges,
     preparations,
+    runEnds,
     store,
     visibleReturns,
   });

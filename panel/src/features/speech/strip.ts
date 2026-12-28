@@ -339,6 +339,94 @@ export function htmlBlockEnd(lines: readonly string[], from: number): number | n
   return from + 1;
 }
 
+/** The markers that open a list item, nested ones on one line included. */
+const ITEM_MARKERS_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+/;
+
+/**
+ * Where the text of the list item `line` stands in starts, 0 outside an item;
+ * `indent` is the answer for the line before it.
+ */
+export function itemIndentAt(line: string, indent: number): number {
+  const markers = ITEM_MARKERS_RE.exec(line);
+  if (markers) return markers[0].length;
+  return /\S/.test(line.slice(0, indent)) ? 0 : indent;
+}
+
+/** Where a comment ends, as HTML has it; searched from inside its `<!--`, as `<!-->` and `<!--->` are whole comments. */
+const COMMENT_END_RE = /--!?>/;
+
+/**
+ * Finds the HTML comment blocks of `lines`, asked line by line from the top: the
+ * index just past the one starting at `from`, or `null` when none starts there.
+ * As in CommonMark, one opens at the start of a line, counted from the `indent`
+ * of its list item. It runs through the line that ends it; without one it hides
+ * the rest of its item, or of the text.
+ *
+ * What a scan found is kept for the lines before it, so many unclosed openers
+ * do not each read on to the end.
+ */
+export function commentBlocks(lines: readonly string[]): (from: number, indent: number) => number | null {
+  const nextLine = (matches: (line: string) => boolean): ((from: number) => number) => {
+    let found = -1;
+    return (from) => {
+      if (found < from) for (found = from; found < lines.length && !matches(lines[found]); ) found += 1;
+      return found;
+    };
+  };
+  const nextEnd = nextLine((line) => COMMENT_END_RE.test(line));
+  let itemIndent = 0;
+  let nextOutsideItem = nextLine(() => false);
+
+  return (from, indent) => {
+    if (!/^ {0,3}<!--/.test(lines[from].slice(indent))) return null;
+    if (indent !== itemIndent) {
+      itemIndent = indent;
+      nextOutsideItem = nextLine((line) => /\S/.test(line.slice(0, indent)));
+    }
+    return Math.min(nextEnd(from) + 1, nextOutsideItem(from + 1), lines.length);
+  };
+}
+
+/**
+ * Drops the comments inside a paragraph, over its line breaks too. One that
+ * opens in a code span is code, and one without a `-->` ahead is text.
+ */
+function dropInlineComments(paragraph: string): string {
+  const lastEnd = paragraph.lastIndexOf("-->");
+  const unpaired = new Set<number>(); // lengths of backtick runs that no later run closes
+  // What decides where a comment stands: an escape, a backtick run, an opener.
+  const token = /\\[^]|`+|<!--/g;
+  let out = "";
+  let cursor = 0;
+
+  for (let match = token.exec(paragraph); match && match.index < lastEnd; match = token.exec(paragraph)) {
+    const [found] = match;
+    if (found === "<!--") {
+      const inside = match.index + 2;
+      if (inside > lastEnd) break;
+      const end = COMMENT_END_RE.exec(paragraph.slice(inside))!;
+      out += paragraph.slice(cursor, match.index);
+      cursor = token.lastIndex = inside + end.index + end[0].length;
+    } else if (found.startsWith("`") && !unpaired.has(found.length)) {
+      const run = /`+/g;
+      run.lastIndex = token.lastIndex;
+      let closing = run.exec(paragraph);
+      while (closing && closing[0].length !== found.length) closing = run.exec(paragraph);
+      if (closing) token.lastIndex = run.lastIndex;
+      else unpaired.add(found.length);
+    }
+  }
+  return out + paragraph.slice(cursor);
+}
+
+/** A list item's first line: a paragraph above it ends there. */
+const ITEM_START_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
+/** A line read for comments alone: blank, or one that is or may be a block, a table row or a rule. */
+const LONE_LINE_RE = /^\s*[#><]|\||^[\s=:*_-]*$/;
+
+/** A line set deeper than {@link FENCE_RE} looks: it may stand in a fence nobody saw open. */
+const DEEP_LINE_RE = /^(?: {4}| {0,3}\t)/;
+
 /**
  * Drops fenced code blocks, markdown tables and HTML blocks, leaving a named
  * sentinel on a line of its own where each one stood, with a blank line either
@@ -352,13 +440,32 @@ export function htmlBlockEnd(lines: readonly string[], from: number): number | n
  * sentinel emitted and forgets it the moment a line with anything spoken on it
  * is kept — a blank line does not forget it, because a blank line between two
  * fences is not something a listener hears.
+ *
+ * A comment goes without a sentinel: the page shows nothing in its place. Text
+ * after its `-->` is shown, as a block of its own. Where this pass may have
+ * missed a fence, in deep lines, in an item that starts with one and after one
+ * it closed in the wrong place, a `<!--` may be code and stays. So does one
+ * right under a table or an HTML block, which its line may belong to. A comment
+ * read aloud is the cheap failure, hiding text the page shows is not.
  */
 function removeBlocks(lines: readonly string[]): string[] {
   const kept: string[] = [];
   let pendingKind: RemovedBlockKind | null = null;
   let i = 0;
+  let itemIndent = 0;
+  let itemOpensFence = false;
+  let fenceMisread = false;
+  let underBlock = false; // right under a table or an HTML block, whose rows or raw text go on to a blank line
+  const commentBlockEnd = commentBlocks(lines);
+  /** The lines of the paragraph being read: a comment in it may span them. */
+  let paragraph: string[] = [];
 
+  const endParagraph = (): void => {
+    if (paragraph.length > 0) kept.push(...dropInlineComments(paragraph.join("\n")).split("\n"));
+    paragraph = [];
+  };
   const name = (kind: RemovedBlockKind): void => {
+    endParagraph();
     if (kind === pendingKind) return;
     kept.push("", SENTINEL[kind], "");
     pendingKind = kind;
@@ -369,6 +476,8 @@ function removeBlocks(lines: readonly string[]): string[] {
 
     if (opening) {
       const marker = opening[1][0];
+      // Such a line is inline code, so the fence after it is taken for its end.
+      if (marker === "`" && opening[2].includes("`")) fenceMisread = true;
       i += 1;
       while (i < lines.length) {
         const closing = FENCE_RE.exec(lines[i]);
@@ -377,7 +486,11 @@ function removeBlocks(lines: readonly string[]): string[] {
         // unclosed fence (a truncated response) simply runs to the end here,
         // which is what we want — no raw code leaks into the output, and the
         // whole run is one removal, so it is still one sentinel.
-        if (closing && closing[1][0] === marker && closing[2].trim() === "") break;
+        if (closing && closing[1][0] === marker && closing[2].trim() === "") {
+          // A shorter fence is content, so the real one is still open.
+          if (closing[1].length < opening[1].length) fenceMisread = true;
+          break;
+        }
       }
       name("code");
       continue;
@@ -386,6 +499,7 @@ function removeBlocks(lines: readonly string[]): string[] {
     if (isTableLine(lines[i])) {
       while (i < lines.length && isTableLine(lines[i])) i += 1;
       name("table");
+      underBlock = true;
       continue;
     }
 
@@ -393,13 +507,36 @@ function removeBlocks(lines: readonly string[]): string[] {
     if (htmlEnd !== null) {
       i = htmlEnd;
       name("html");
+      underBlock = true;
+      continue;
+    }
+
+    itemIndent = itemIndentAt(lines[i], itemIndent);
+    if (ITEM_MARKERS_RE.test(lines[i])) itemOpensFence = FENCE_RE.test(lines[i].slice(itemIndent));
+    if (lines[i].trim() === "") underBlock = false;
+    const maybeCode =
+      fenceMisread || underBlock || DEEP_LINE_RE.test(lines[i]) || (itemIndent > 0 && itemOpensFence);
+    const commentEnd = maybeCode ? null : commentBlockEnd(i, itemIndent);
+    // Never closed, it hides text up to where its item ends, and for that this pass has only an estimate.
+    const end = commentEnd === null ? null : COMMENT_END_RE.exec(lines[commentEnd - 1]);
+    if (commentEnd !== null && (end || lines[i].startsWith("<!--"))) {
+      endParagraph();
+      const tail = end ? lines[commentEnd - 1].slice(end.index + end[0].length).trim() : "";
+      if (tail !== "") pendingKind = null;
+      kept.push("", dropInlineComments(tail), "");
+      i = commentEnd;
       continue;
     }
 
     if (lines[i].trim() !== "") pendingKind = null;
-    kept.push(lines[i]);
+    const alone = maybeCode || commentEnd !== null || LONE_LINE_RE.test(lines[i]);
+    if (alone || ITEM_START_RE.test(lines[i])) endParagraph();
+    if (maybeCode) kept.push(lines[i]);
+    else paragraph.push(lines[i]);
+    if (alone) endParagraph();
     i += 1;
   }
+  endParagraph();
 
   return kept;
 }

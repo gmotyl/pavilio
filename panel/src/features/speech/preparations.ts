@@ -76,7 +76,7 @@ export function createPreparations(): Preparations {
   const real = new Map<string, Kept>();
   const provisional = new Map<string, Kept>();
   /** One slot, as there is one run. */
-  let run: { readonly id: string; readonly units: readonly SpeechUnit[] } | null = null;
+  let run: { readonly id: string; readonly sessionId: string; readonly units: readonly SpeechUnit[] } | null = null;
 
   const prepare: Preparations["prepare"] = (utterance, language) => {
     const { id, sessionId } = utterance;
@@ -105,7 +105,7 @@ export function createPreparations(): Preparations {
     prepareRun(utterance, language) {
       const prepared = prepare(utterance, language);
       // Nothing to say starts no run, and leaves the one going on.
-      if (prepared.units.length > 0) run = { id: utterance.id, units: prepared.units };
+      if (prepared.units.length > 0) run = { id: utterance.id, sessionId: utterance.sessionId, units: prepared.units };
       return prepared;
     },
 
@@ -121,6 +121,7 @@ export function createPreparations(): Preparations {
     },
 
     dropUnqueued(isQueued) {
+      if (run && !isQueued(run.sessionId, run.id)) run = null;
       for (const kept of [real, provisional]) {
         for (const [id, { sessionId }] of [...kept]) {
           if (!isQueued(sessionId, id)) kept.delete(id);
