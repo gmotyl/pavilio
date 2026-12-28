@@ -4,12 +4,14 @@
  * foot of a page with no cell on it.
  */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { FloatingActionProvider, Layout } from "../../shell/Layout";
+import { holdFullscreenLayer } from "../../shell/Layout/fullscreenLayer";
 import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../../terminal/answerPaneState";
 import { TerminalView } from "../../terminal/TerminalView";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
@@ -17,8 +19,8 @@ import { answerSpeech } from "../../terminal/__tests__/answerPane.harness";
 import { PagePlayFromHere } from "../PagePlayFromHere";
 import { PlayerSlotOnScreen } from "../PlayerSlot";
 import type { SpeechHost } from "../speechHostTypes";
-import { emptyUtteranceQueue } from "../utteranceQueue";
-import { PlayerHost, setRun } from "./playerHost.harness";
+import { emptyUtteranceQueue, type UtteranceQueue } from "../utteranceQueue";
+import { INERT_ANSWER_WAITING, PlayerHost, setRun } from "./playerHost.harness";
 
 // Browser-mode mocks must keep every named export, so each spreads the original.
 vi.mock("../../terminal/terminalInstances", async (importOriginal) => ({
@@ -40,6 +42,8 @@ vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
 vi.mock("../../shell/LeftSidebar", () => ({ default: () => null }));
 vi.mock("../../shell/RightSidebar", () => ({ default: () => null }));
 
+const onArrival = vi.fn();
+const answerWaiting = { ...INERT_ANSWER_WAITING, transport: vi.fn() };
 const SESSIONS: Record<string, { name: string; project: string }> = {
   "cell-a": { name: "Player design", project: "acme" },
   "cell-b": { name: "Release status", project: "demo" },
@@ -52,12 +56,17 @@ const speak = (key: string, over: Partial<SpeechHost> = {}) =>
   setRun({ speakingSessionId: key, unitsFor: () => UNITS, queueFor: () => QUEUED, ...over });
 
 /** Cell A on screen and cell B mounted behind it, as a phone shows a project's cells. */
-async function renderCell({ width = 390, open = true, row = true }: { width?: number; open?: boolean; row?: boolean } = {}) {
+async function renderCell({
+  width = 390,
+  open = true,
+  row = true,
+  queue = QUEUED,
+}: { width?: number; open?: boolean; row?: boolean; queue?: UtteranceQueue } = {}) {
   setAnswerPaneOpen("cell-a", open, { byUser: true });
-  const { speech } = answerSpeech("An answer.\n\nIts second line.", { queueFor: () => QUEUED });
+  const { speech } = answerSpeech("An answer.\n\nIts second line.", { queueFor: () => queue });
   await renderAtWidth(
     <MemoryRouter>
-      <PlayerHost sessionOf={(id) => SESSIONS[id]}>
+      <PlayerHost sessionOf={(id) => SESSIONS[id]} answerWaiting={answerWaiting} onArrival={onArrival}>
         {Object.keys(SESSIONS).map((id) => (
           <PlayerSlotOnScreen.Provider key={id} value={id === "cell-a"}>
             <div data-testid={`grid-${id}`} className="absolute inset-0" style={{ visibility: id === "cell-a" ? "visible" : "hidden" }}>
@@ -119,6 +128,22 @@ it("the dock order is source line, unit steps around play/pause, rate, eye", asy
   expect(box(underline).top).toBeGreaterThanOrEqual(box(buttons(controls)[1]).bottom);
   expect(box(underline).width).toBe(box(dock()).width);
   expect(box(buttons(controls)[0]).top).toBeGreaterThanOrEqual(box(buttons(source)[0]).bottom);
+});
+
+it("play/pause on the dock is a press of its source's transport, a page's only an arrival", async () => {
+  await renderCell();
+  const PAGE = "doc:acme/notes/page.md";
+  const press = (name: string) => fireEvent.click(within(dock()).getByRole("button", { name }));
+  answerWaiting.transport.mockClear();
+  onArrival.mockClear();
+  speak("cell-b");
+  press("Pause");
+  speak("cell-b", { speakingSessionId: null, pausedSessionId: "cell-b" });
+  press("Play");
+  speak(PAGE);
+  press("Pause");
+  expect(answerWaiting.transport.mock.calls).toEqual([["cell-b"], ["cell-b"]]);
+  expect(onArrival.mock.calls).toEqual([["cell-b"], ["cell-b"], [PAGE]]);
 });
 
 it("the dock's eye toggles the visible cell's answer pane", async () => {
@@ -229,25 +254,73 @@ it("a cell whose row is hidden still gets a dock, over the terminal and with no 
   expect(dock().contains(document.elementFromPoint(pause.left + 20, pause.top + 20))).toBe(true);
 });
 
-it("a page on a phone has the dock at its foot, below what scrolls", async () => {
+/** The page in the real shell. */
+async function renderInShell(content: ReactNode, viewport: number) {
   const { wrapper: Wrapper } = queryWrapper();
   await renderAtWidth(
     <Wrapper>
       <MemoryRouter initialEntries={["/view/acme/notes/page.md"]}>
         <FloatingActionProvider>
           <TerminalDrawerProvider>
-            <PlayerHost sessionOf={(id) => SESSIONS[id]}>
-              <Layout>
-                <PagePlayFromHere docKey="doc:acme/notes/page.md" text="A page.">
-                  <p style={{ height: 2000 }}>A page.</p>
-                </PagePlayFromHere>
-              </Layout>
+            <PlayerHost sessionOf={(id) => SESSIONS[id]} answerWaiting={answerWaiting} onArrival={onArrival}>
+              <Layout>{content}</Layout>
             </PlayerHost>
           </TerminalDrawerProvider>
         </FloatingActionProvider>
       </MemoryRouter>
     </Wrapper>,
-    { viewport: 350 },
+    { viewport },
+  );
+}
+
+const onTop = (el: Element) => {
+  const { left, top, width, height } = box(el);
+  return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
+
+it("a cell in the shell on a phone has the only dock, whatever speaks", async () => {
+  setAnswerPaneOpen("cell-a", false, { byUser: true });
+  const { speech } = answerSpeech("An answer.");
+  await renderInShell(
+    <div data-testid="grid-cell-a" className="relative h-[600px]">
+      <TerminalView sessionId="cell-a" speech={speech} focused />
+    </div>,
+    390,
+  );
+  for (const source of ["cell-a", "cell-b", "doc:acme/notes/page.md"]) {
+    speak(source);
+    expect(docks(), source).toHaveLength(1);
+    expect(cell().contains(dock()), source).toBe(true);
+  }
+});
+
+it("the dock stays in reach over a fullscreen mockup on a phone", async () => {
+  await renderInShell(<div data-testid="mockup" className="fixed inset-0 z-[90] bg-black" />, 390);
+  const release = holdFullscreenLayer();
+  try {
+    speak("cell-b");
+    for (const button of buttons(dock())) expect(onTop(button), button.title).toBe(true);
+    expect(onTop(screen.getByTestId("mockup"))).toBe(true);
+  } finally {
+    act(release);
+  }
+});
+
+it("the boot legend goes while the dock is there, with the row it names", async () => {
+  await renderCell({ queue: emptyUtteranceQueue });
+  expect(screen.getByTestId("boot-legend-cell-a")).toBeInTheDocument();
+  speak("cell-b");
+  expect(screen.queryByTestId("boot-legend-cell-a")).toBeNull();
+  setRun({});
+  expect(screen.getByTestId("boot-legend-cell-a")).toBeInTheDocument();
+});
+
+it("a page on a phone has the dock at its foot, below what scrolls", async () => {
+  await renderInShell(
+    <PagePlayFromHere docKey="doc:acme/notes/page.md" text="A page.">
+      <p style={{ height: 2000 }}>A page.</p>
+    </PagePlayFromHere>,
+    350,
   );
   const scroller = document.querySelector("[data-page-scroller]")!;
   // The page itself, or a terminal of another project.
