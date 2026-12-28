@@ -162,6 +162,7 @@ export function SpeechControlBar({
   const progress = useSyncExternalStore(speech.subscribeProgress, () =>
     speech.progressFor(sessionId),
   );
+  const runs = useSyncExternalStore(speech.subscribeProgress, () => speech.runRangeFor(sessionId) !== null);
 
   // Ten seconds from the moment this answer became ready — see the play
   // button's `data-pulse` below for why it is capped. Keyed on the utterance
@@ -316,10 +317,15 @@ export function SpeechControlBar({
   // The position, where there is one. With no units the derivation would read
   // "Answer, unit 1 of 0" — see the note on the component for why the fallback
   // is a sentence rather than a shorter number.
+  // A run with no place in these units (another split, see `progressFor`) gets
+  // their number alone, not a place it is not at.
+  const unplaced = progress === null && runs;
   const eyeLabel =
-    units.length > 0
-      ? `Answer, unit ${(progress?.unitIndex ?? 0) + 1} of ${units.length}`
-      : "Answer, nothing spoken yet";
+    units.length === 0
+      ? "Answer, nothing spoken yet"
+      : unplaced
+        ? `Answer, ${units.length} units`
+        : `Answer, unit ${(progress?.unitIndex ?? 0) + 1} of ${units.length}`;
 
   // A press of either start is a transport press whatever it resolves to, and
   // even when it resolves to nothing: the pane's body goes back to the text

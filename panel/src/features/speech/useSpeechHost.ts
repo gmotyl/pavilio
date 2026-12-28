@@ -30,7 +30,7 @@ import { createSpeechHostStore, type HostEffect, type SpeechHostStore } from "./
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
 import { usePageSpeech } from "./usePageSpeech";
-import { usePlayhead } from "./usePlayhead";
+import { usePlayhead, useProgressIn } from "./usePlayhead";
 import { useSpeechPlayer, type SpeechPlaybackError } from "./useSpeechPlayer";
 import { useSynthesisAhead } from "./useSynthesisAhead";
 import { useTransportControls } from "./useTransportControls";
@@ -188,7 +188,7 @@ export function useSpeechHost({
     utteranceFor,
   } = channel;
   // The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`.
-  const { handOver, progressFor, runRangeFor, runReadings, subscribeProgress, unitDurationsFor } =
+  const { handOver, progressFor: runProgressIn, runRangeFor, runReadings, subscribeProgress, unitDurationsFor } =
     usePlayhead(player, queueFor, preparations.runUnitsOf);
 
   /** Runs one effect of the machine; a playback that settles comes back as an event. */
@@ -323,6 +323,7 @@ export function useSpeechHost({
     },
     [languageOf, preparations, queueFor],
   );
+  const progressFor = useProgressIn(unitsFor, runProgressIn, runReadings.unitsFor);
   const hasSectionFor = useCallback(
     (sessionId: string): boolean => {
       const utterance = utteranceUnderCursor(queueFor(sessionId));
