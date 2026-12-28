@@ -39,7 +39,13 @@ import { voiceForProject } from "../../speech/voices";
 import { LIVE_VOICES, OPENAI_VOICES_URL, PL_FEMALE, voicesBody } from "../../speech/__tests__/openaiVoiceFixtures";
 import { TerminalSpeechHost } from "../TerminalSpeechHost";
 import { dismissAttentionOnArrival } from "../attentionArrival";
-import { __resetAnswerWaitingForTests, getAnswerWaiting, isAnswerHeld } from "../answerWaiting";
+import {
+  __resetAnswerWaitingForTests,
+  dispatch,
+  getAnswerWaiting,
+  isAnswerHeld,
+  subscribeAnswerWaiting,
+} from "../answerWaiting";
 import { voiceForSession } from "../sessionVoice";
 import { readTerminalFocus, TERMINAL_FOCUS_EVENT } from "../useTerminalSessions";
 import {
@@ -124,6 +130,70 @@ describe("TerminalSpeechHost", () => {
     } finally {
       __resetAnswerWaitingForTests();
     }
+  });
+
+  describe("the run holds its cell's body", () => {
+    afterEach(() => __resetAnswerWaitingForTests());
+
+    const send = (id: string) => dispatch(id, { type: "beginWaiting", sentOn: "u-1" });
+    const waiting = (id: string) => getAnswerWaiting(id).waiting;
+    const mount = () => {
+      const view = render(<TerminalSpeechHost>{null}</TerminalSpeechHost>);
+      return { ...view, run: state.props!.onRunChange! };
+    };
+
+    it("from its start to its end, a pause included", () => {
+      const { run } = mount();
+      run({ type: "start", sessionId: "cell-a" });
+      send("cell-a");
+      expect(waiting("cell-a")).toBe(false);
+      run({ type: "pause" });
+      expect(waiting("cell-a")).toBe(false);
+      run({ type: "resume" });
+      expect(waiting("cell-a")).toBe(false);
+      run({ type: "end" });
+      expect(waiting("cell-a")).toBe(true);
+    });
+
+    it("another cell is not held", () => {
+      const { run } = mount();
+      run({ type: "start", sessionId: "cell-a" });
+      send("cell-b");
+      expect(waiting("cell-b")).toBe(true);
+    });
+
+    it("a run superseded in the same cell never lets the wave in between", () => {
+      const { run } = mount();
+      run({ type: "start", sessionId: "cell-a" });
+      send("cell-a");
+      const seen: boolean[] = [];
+      const stop = subscribeAnswerWaiting(() => seen.push(waiting("cell-a")));
+      run({ type: "start", sessionId: "cell-a" });
+      expect(seen).toEqual([]);
+      stop();
+      run({ type: "end" });
+      expect(waiting("cell-a")).toBe(true);
+    });
+
+    it("a run superseded by another cell or by a page ends the hold", () => {
+      const { run } = mount();
+      for (const next of ["cell-b", "doc:demo/page.md"]) {
+        run({ type: "start", sessionId: "cell-a" });
+        dispatch("cell-a", { type: "forget" });
+        send("cell-a");
+        expect(waiting("cell-a")).toBe(false);
+        run({ type: "start", sessionId: next });
+        expect(waiting("cell-a")).toBe(true);
+      }
+    });
+
+    it("the host going away ends the hold", () => {
+      const { run, unmount } = mount();
+      run({ type: "start", sessionId: "cell-a" });
+      send("cell-a");
+      unmount();
+      expect(waiting("cell-a")).toBe(true);
+    });
   });
 
   it("hands the provider the session-to-project lookup the player's rate needs", () => {

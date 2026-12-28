@@ -25,13 +25,17 @@
  *
  * There are FOUR triggers, and they are independent:
  *
- * - **a draft was sent** (`beginWaiting`) — the body hands over at once,
+ * - **a draft was sent** (`beginWaiting`) — the body hands over without a
+ *   window,
  * - **the agent was asked to start** (`agentStarting`) — a launcher
- *   pill was pressed, and the body hands over at once,
+ *   pill was pressed, and the body hands over without a window,
  * - **the session went busy** — the agent started working on its own,
  * - **the user asked for the wave** (`showWave`) — the attention filter
  *   on a busy session grants the third trigger's claim without its window,
- *   still deferred behind a sentence being read, and ending as it does.
+ *   and ending as it does.
+ *
+ * All four wait while the cell has a run: see "The wave waits behind the
+ * player" below.
  *
  * `pending` belongs to the first of them only: it is the mark that says *the
  * reply to what you sent has not landed yet*, and neither an agent working on
@@ -103,8 +107,8 @@
  * It applies to the AGENT's trigger only. A send and a launcher press are the
  * user's own action and delaying their feedback would make the panel feel
  * broken, so `beginWaiting` and `agentStarting` hand over on the
- * frame they are called and CANCEL any pending window: the user's decision is a
- * better answer to *is this real?* than any clock. The window each of them
+ * frame they are called (unless the player holds the body) and CANCEL any
+ * pending window: the user's decision is a better answer to *is this real?* than any clock. The window each of them
  * spends is owed back when its own wait ends, which is the next section.
  *
  * The debounce composes BEFORE the playback deferral below, and the two are
@@ -282,18 +286,19 @@
  * there is deliberate: the alternative is releasing the hold onto the answer
  * they had stepped back to, which makes the arrival invisible.
  *
- * ## Why the two triggers differ on playback
+ * ## The wave waits behind the player
  *
- * A send is a decision to move on — you typed, you pressed Enter, the previous
- * answer is behind you. The voice keeps reading, but the body switches at once,
- * because that is what you asked for.
+ * While the cell has a run, playing or PAUSED, the answer on screen is the one
+ * the user is listening to, and taking it away pulls the text out from under
+ * them. So every trigger, the user's own included, is **deferred** behind the
+ * run: noted when it fires, and handed over when the run ends, however it
+ * ends. It is dropped unused if the agent stops first (idle, the quiet window,
+ * an arriving answer), because then there is nothing left to wait for; a send
+ * keeps its mark after an arrival until the cursor reaches the reply.
  *
- * An agent going busy is NOT your decision. If the voice is reading when it
- * happens, the answer on screen is the one you are listening to, and taking it
- * away pulls the text out from under a sentence you are halfway through
- * hearing. So that trigger is **deferred**: armed at the transition, and
- * released when the playback ends — or dropped unused if the agent finishes
- * first, because then there is nothing left to wait for.
+ * Two things the deferral does not do: it never takes a user's wave off the
+ * body when a run starts later, and it never blocks the user's own step
+ * onto the wave (Next, or the *Next answer* control), which spends it.
  *
  * **No timer decides how long an agent ought to take.** The two clocks here
  * both ask whether a BROADCAST meant what it said — was that output work, was
@@ -317,9 +322,10 @@
  * pauses or seeks anything.
  *
  * That holds for the deferral too, which needs to know whether the voice is
- * reading. It does not go and ask: `speaking` is PUSHED in by the surface
- * that already holds the host as a prop, exactly as `beginWaiting`,
- * `utterance` and `transport` are. Every arrow into this module points
+ * reading. It does not go and ask: `speaking` is PUSHED in by
+ * `TerminalSpeechHost` off the host's run events, as `beginWaiting`,
+ * `utterance` and `transport` are by the surfaces. Every arrow into this
+ * module points
  * the same way, and the module's own imports stay {react, the activity
  * channel, the debounce leaf} — a read of the speech host would be a coupling
  * just as surely as a command would. `answerWaveDebounce` is a leaf that
@@ -364,6 +370,11 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+/**
+ * The sessions with a run, kept apart from the entries: the host tells a run
+ * once, at its start, and the cell may be opened only later.
+ */
+const speakingSessions = new Set<string>();
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -462,7 +473,10 @@ function runEffects(sessionId: string, entry: Entry, effects: readonly Effect[])
 function ensureEntry(sessionId: string): Entry {
   const existing = entries.get(sessionId);
   if (existing) return existing;
-  const facts = initialFacts(getActivityState(sessionId));
+  const { facts } = step(initialFacts(getActivityState(sessionId)), {
+    type: "speaking",
+    speaking: speakingSessions.has(sessionId),
+  });
   const entry: Entry = {
     facts,
     debounce: null,
@@ -547,6 +561,10 @@ type NewestAnswerEvent = Extract<AnswerPaneEvent, { type: "newestAnswer" }>;
 export function dispatch(sessionId: string, event: NewestAnswerEvent): { wasHeld: boolean };
 export function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"];
 export function dispatch(sessionId: string, event: AnswerPaneEvent): StepResult["outcome"] {
+  if (event.type === "speaking") {
+    if (event.speaking) speakingSessions.add(sessionId);
+    else speakingSessions.delete(sessionId);
+  }
   const entry = createsEntry(event)
     ? ensureEntry(sessionId)
     : entries.get(sessionId);
@@ -626,5 +644,6 @@ export function useAnswerWaiting(sessionId: string): AnswerWaitingSnapshot {
 
 export function __resetAnswerWaitingForTests(): void {
   for (const sessionId of [...entries.keys()]) drop(sessionId);
+  speakingSessions.clear();
   notify();
 }

@@ -148,12 +148,22 @@ describe("answerPaneMachine.store: entry creation", () => {
     ).toBeUndefined();
   });
 
-  it("a voice told to an unknown session does not survive into the entry opened later", () => {
-    // Had `speaking` opened the entry, the claim below would be deferred.
+  it("a run told to an unknown session opens no entry, and holds the entry opened later", () => {
+    // The host tells a run once, at its start; the cell may be opened after it.
     dispatch(SESSION, { type: "speaking", speaking: true });
+    expect(subscribed).toEqual([]);
     dispatch(SESSION, { type: "watch" });
     activity("busy");
     vi.advanceTimersByTime(DEBOUNCE);
+    expect(handedOver()).toBe(false);
+    dispatch(SESSION, { type: "speaking", speaking: false });
+    expect(handedOver()).toBe(true);
+  });
+
+  it("a run that ended before the entry was opened holds nothing", () => {
+    dispatch(SESSION, { type: "speaking", speaking: true });
+    dispatch(SESSION, { type: "speaking", speaking: false });
+    dispatch(SESSION, { type: "beginWaiting", sentOn: "u1" });
     expect(handedOver()).toBe(true);
   });
 });

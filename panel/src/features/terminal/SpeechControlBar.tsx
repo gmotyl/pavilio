@@ -262,41 +262,12 @@ export function SpeechControlBar({
   //
   // `wasHeld` back means that arrival released a hold, and the cursor is then
   // ours to move: the store owns the hold, this row owns the cursor, and
-  // neither reaches into the other. Declared BEFORE the speaking effect below
-  // so the session's entry exists by the time that one pushes into it.
+  // neither reaches into the other.
   useEffect(() => {
     if (dispatch(sessionId, { type: "newestAnswer", id: newestAnswerId }).wasHeld) {
       speech.onNewestAnswer(sessionId);
     }
   }, [sessionId, newestAnswerId, speech]);
-
-  /**
-   * Whether this cell's voice is reading — the one fact `answerWaiting` needs
-   * and may not go and get (see its header: every arrow into that module
-   * points the same way).
-   *
-   * `speaking` and `stalled` both count. A stalled run is a run the listener
-   * is inside: more of the same answer is coming, the pause is still theirs to
-   * press, and an agent going busy behind it must not pull the text out from
-   * under the sentence. `paused` does NOT count — a held run is not
-   * mid-sentence, so there is nothing for the handover to be patient about.
-   */
-  const voiceIsReading = state === "speaking" || state === "stalled";
-
-  // The DEPENDENCY is the predicate, not the state: `speaking → stalled` is
-  // the same answer to this question, and re-running the effect across it
-  // would push a `false` through the cleanup and drop a deferral that is still
-  // waiting on a sentence that has not finished.
-  useEffect(() => {
-    dispatch(sessionId, { type: "speaking", speaking: voiceIsReading });
-    // A cell torn out of the grid mid-sentence — a layout change, a preset, a
-    // maximize — must not leave a `true` standing behind it: nothing would
-    // ever push the matching `false`, and every later handover for that
-    // session would defer against a playback no surface is watching.
-    return () => {
-      dispatch(sessionId, { type: "speaking", speaking: false });
-    };
-  }, [sessionId, voiceIsReading]);
 
   // The row's first control shows the cell's speech mode and steps it round
   // `off → armed → autoplay → off`. See {@link SPEECH_MODE_CONTROL}.

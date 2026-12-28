@@ -66,6 +66,7 @@ describe("SpeechHostProvider", () => {
     };
     const voiceFor = vi.fn(() => "a-voice");
     const onArrival = vi.fn();
+    const onRunChange = vi.fn();
     const isSessionOpen = vi.fn(() => true);
     const unsubscribe = vi.fn();
     const focusedCell: FocusedCellPort = {
@@ -87,6 +88,7 @@ describe("SpeechHostProvider", () => {
         drawerVisible={false}
         onArrival={onArrival}
         answerWaiting={answerWaiting}
+        onRunChange={onRunChange}
         voiceFor={voiceFor}
         languageFor={() => "en"}
       >
@@ -98,6 +100,8 @@ describe("SpeechHostProvider", () => {
     const args = seen.hostArgs.at(-1);
     expect(args?.answerWaiting).toBe(answerWaiting);
     expect(args?.voiceFor).toBe(voiceFor);
+    (args?.onRunChange as (event: unknown) => void)({ type: "end" });
+    expect(onRunChange).toHaveBeenCalledWith({ type: "end" });
     // Handed through behind the page wrapper: a cell's session is asked of
     // the panel's port as before.
     expect((args?.isSessionOpen as (id: string) => boolean)("sess-1")).toBe(true);
