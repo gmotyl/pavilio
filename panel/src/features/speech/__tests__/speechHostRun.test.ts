@@ -35,7 +35,8 @@ const playRequested = (
   type: "playRequested",
   sessionId,
   utteranceId,
-  unitCount: 3,
+  part: "whole",
+  range: { from: 0, to: 3 },
   fromUnit: 0,
   ...overrides,
 });
@@ -94,11 +95,21 @@ describe("event: playRequested", () => {
       runId,
       sessionId: "cell-a",
       utteranceId: "a-1",
+      part: "whole",
+      range: { from: 0, to: 3 },
       outcome: "pending",
     });
     expect(effects).toEqual([
       { type: "notifyRun", event: { type: "start", sessionId: "cell-a" } },
-      { type: "startPlayback", runId, sessionId: "cell-a", utteranceId: "a-1", fromUnit: 0 },
+      {
+        type: "startPlayback",
+        runId,
+        sessionId: "cell-a",
+        utteranceId: "a-1",
+        from: 0,
+        to: 3,
+        fromUnit: 0,
+      },
     ]);
     expect(view(facts).lastSpokenSessionId).toBe("cell-a");
   });
@@ -141,7 +152,7 @@ describe("event: playRequested", () => {
 
   it("with no units, marks the cell heard, counts an ended run and leaves the current run", () => {
     const before = speaking();
-    const { facts, effects } = step(before, playRequested("cell-b", "b-1", { unitCount: 0 }));
+    const { facts, effects } = step(before, playRequested("cell-b", "b-1", { range: { from: 0, to: 0 } }));
     expect(effects).toEqual([{ type: "markHeard", sessionId: "cell-b" }]);
     expect(view(facts).runEnds).toBe(view(before).runEnds + 1);
     expect(facts.run).toEqual(before.run);
@@ -149,7 +160,7 @@ describe("event: playRequested", () => {
 
   it("with no units, leaves the stepped cell, the last-spoken cell and a pending end untouched", () => {
     const before = stepped(play(speaking(), settle(speaking())).facts, "cell-b");
-    const { facts } = step(before, playRequested("cell-b", "b-1", { unitCount: 0 }));
+    const { facts } = step(before, playRequested("cell-b", "b-1", { range: { from: 0, to: 0 } }));
     expect(view(facts)).toEqual({ ...view(before), runEnds: view(before).runEnds + 1 });
     expect(step(facts, silence).effects).toEqual([{ type: "notifyRun", event: { type: "end" } }]);
   });

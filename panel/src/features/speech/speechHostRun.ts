@@ -9,10 +9,11 @@
  * synthesizer gave up. Only the first one means the answer was heard. So the
  * outcome is not read off the promise: a run starts `pending`, whoever ends it
  * early stamps it, and only a run still `pending` when its playback settles is
- * a natural end. Every other ending leaves the cell `ready`. The stamps stay
+ * a natural end: it reached the last unit of its part. Every other ending leaves the cell `ready`. The stamps stay
  * distinct although they share a destination, to show that the endings were
  * told apart deliberately.
  */
+import type { RunPart, UnitRange } from "./runPart";
 import { takenOver, withoutCut } from "./speechHostAutoplay";
 import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
 import type { SpeechRunEvent } from "./speechHostTypes";
@@ -32,6 +33,10 @@ interface Run {
    * from a pause on one that a newer answer has replaced.
    */
   readonly utteranceId: string;
+  /** What it was started for: a unit step goes on with the same part. */
+  readonly part: RunPart;
+  /** The units it speaks, fixed at its start: its last unit is `range.to - 1`. */
+  readonly range: UnitRange;
   readonly outcome: RunOutcome;
 }
 
@@ -50,12 +55,13 @@ export interface RunFacts {
 }
 
 export type RunEvent =
-  /** Speak one utterance, prepared to `unitCount` units, from `fromUnit`. */
+  /** Speak one part of an utterance, `range` in its prepared units, from `fromUnit`. */
   | {
       type: "playRequested";
       sessionId: string;
       utteranceId: string;
-      unitCount: number;
+      part: RunPart;
+      range: UnitRange;
       fromUnit: number;
     }
   /** The playback started for `runId` is over, whatever ended it. */
@@ -81,6 +87,9 @@ export type RunEffect =
       runId: number;
       sessionId: string;
       utteranceId: string;
+      /** The run's range, half-open; `fromUnit` is inside it. */
+      from: number;
+      to: number;
       fromUnit: number;
     }
   | { type: "stopPlayback" }
@@ -126,8 +135,8 @@ function spokenIn(view: HostView, sessionId: string): HostView {
 }
 
 export const runHandlers: StepHandlers<RunEvent> = {
-  playRequested(facts, { sessionId, utteranceId, unitCount, fromUnit }) {
-    if (unitCount === 0) {
+  playRequested(facts, { sessionId, utteranceId, part, range, fromUnit }) {
+    if (range.from === range.to) {
       // Defence in depth: the channel never announces an answer that prepares
       // to nothing. One that gets here is marked heard, so the cell does not
       // pulse for ever, and counts as an ended run, so an autoplay queue that
@@ -143,7 +152,7 @@ export const runHandlers: StepHandlers<RunEvent> = {
         ...takenOver(facts, sessionId),
         run: {
           ...facts.run,
-          current: { runId, sessionId, utteranceId, outcome: "pending" },
+          current: { runId, sessionId, utteranceId, part, range, outcome: "pending" },
           lastRunId: runId,
           // The voice goes on, in this cell: whatever ended before is not an end.
           endPending: false,
@@ -157,9 +166,12 @@ export const runHandlers: StepHandlers<RunEvent> = {
           runId,
           sessionId,
           utteranceId,
+          from: range.from,
+          to: range.to,
           // Clamped: the index comes off a rendered scrubber, and a stale
           // render can name a unit a newer, shorter utterance does not have.
-          fromUnit: Math.min(Math.max(0, fromUnit), unitCount - 1),
+          // It also puts a start from the top, 0, on the range's first unit.
+          fromUnit: Math.min(Math.max(range.from, fromUnit), range.to - 1),
         },
       ],
     };

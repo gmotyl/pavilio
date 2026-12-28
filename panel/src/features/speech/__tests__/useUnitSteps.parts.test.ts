@@ -1,0 +1,142 @@
+/**
+ * The unit steps and the buffering underline keep to the units of the run's
+ * part, whatever else the answer holds.
+ */
+import { render, renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { makeSpeech, resetSpeechHarness, selectSynth, synthMock } from "./speech.harness";
+
+vi.mock("../synth", () => synthMock());
+
+import { createPreparations } from "../preparations";
+import { partRange, type RunPart, type UnitRange } from "../runPart";
+import { createSpeechHostStore } from "../speechHostStore";
+import { SpeechRow } from "../SpeechRow";
+import type { Utterance } from "../types";
+import { useTransportControls } from "../useTransportControls";
+import { useUnitSteps } from "../useUnitSteps";
+import { emptyUtteranceQueue } from "../utteranceQueue";
+
+const ANSWER: Utterance = {
+  id: "a-1",
+  sessionId: "cell-a",
+  text: "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.",
+  at: 1,
+};
+const preparations = createPreparations();
+const PREPARED = preparations.prepare(ANSWER, "en");
+const BODY = partRange(PREPARED, "body");
+const SECTION = partRange(PREPARED, "section");
+
+/** A host with a run over `range`, the playhead in `unitIndex`. */
+function speechAt(range: UnitRange | null, unitIndex: number | null) {
+  const progress = unitIndex === null ? null : { unitIndex, unitTime: 0, unitDuration: 2 };
+  return makeSpeech({
+    stateFor: () => "speaking",
+    unitsFor: () => PREPARED.units,
+    progressFor: () => progress,
+    runRangeFor: () => range,
+  });
+}
+
+beforeEach(resetSpeechHarness);
+
+describe("unit steps over a run's part", () => {
+  const stepsAt = (range: UnitRange | null, unit: number | null) => {
+    const { canPrevUnit, canNextUnit } = renderHook(() =>
+      useUnitSteps(speechAt(range, unit), "cell-a", "voice"),
+    ).result.current;
+    return { canPrevUnit, canNextUnit };
+  };
+
+  it("unit steps stop at the ends of the run's range", () => {
+    expect(PREPARED.units).toHaveLength(5);
+    expect(stepsAt(BODY, 0)).toEqual({ canPrevUnit: false, canNextUnit: true });
+    expect(stepsAt(BODY, 2)).toEqual({ canPrevUnit: true, canNextUnit: false });
+    expect(stepsAt(SECTION, 3)).toEqual({ canPrevUnit: false, canNextUnit: true });
+    expect(stepsAt(SECTION, 4)).toEqual({ canPrevUnit: true, canNextUnit: false });
+    // Before the playhead is known, a run is at its own first unit.
+    expect(stepsAt(SECTION, null)).toEqual({ canPrevUnit: false, canNextUnit: true });
+    // With no run, the whole answer.
+    expect(stepsAt(null, null)).toEqual({ canPrevUnit: false, canNextUnit: true });
+  });
+
+  /** The host's presses over a live run of `part`, the playhead in `unitIndex`. */
+  function pressesDuring(part: RunPart, unitIndex: number) {
+    const store = createSpeechHostStore();
+    store.connect(
+      () => {},
+      () => {},
+    );
+    store.dispatch({
+      type: "playRequested",
+      sessionId: "cell-a",
+      utteranceId: "a-1",
+      part,
+      range: partRange(PREPARED, part),
+      fromUnit: unitIndex,
+    });
+    const speakUtterance = vi.fn();
+    type Input = Parameters<typeof useTransportControls>[0];
+    const queue = { ...emptyUtteranceQueue, current: ANSWER };
+    const { result } = renderHook(() =>
+      useTransportControls({
+        channel: { queueFor: () => queue } as Partial<Input["channel"]> as Input["channel"],
+        player: { unlock: () => {} } as Partial<Input["player"]> as Input["player"],
+        answerWaitingRef: { current: null } as unknown as Input["answerWaitingRef"],
+        languageOf: () => "en",
+        preparations,
+        progressFor: () => ({ unitIndex, unitTime: 0, unitDuration: null }),
+        speak: () => {},
+        speakDocument: () => {},
+        speakUtterance,
+        store,
+      }),
+    );
+    return { controls: result.current, speakUtterance };
+  }
+
+  it("a step past an end of the run's range starts nothing", () => {
+    const body = pressesDuring("body", 2);
+    body.controls.onNextUnit("cell-a");
+    expect(body.speakUtterance).not.toHaveBeenCalled();
+
+    const section = pressesDuring("section", 3);
+    section.controls.onPrevUnit("cell-a");
+    expect(section.speakUtterance).not.toHaveBeenCalled();
+  });
+
+  it("a step inside the range goes on with the run's part", () => {
+    const { controls, speakUtterance } = pressesDuring("body", 1);
+    controls.onNextUnit("cell-a");
+    expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "body", 2]]);
+  });
+});
+
+describe("the underline over a run's part", () => {
+  const blocks = (range: UnitRange | null, unit: number) => {
+    const { container } = render(
+      createElement(SpeechRow, {
+        speechKey: "cell-a",
+        speech: speechAt(range, unit),
+        voice: "voice",
+        lead: null,
+        trail: null,
+        testIdPrefix: "speech-bar",
+      }),
+    );
+    const found = [...container.querySelectorAll<HTMLElement>("[data-segment]")];
+    return found.map((el) => ({ state: el.dataset.segment, width: el.style.width, title: el.title }));
+  };
+
+  it("the underline shows only the run's units", () => {
+    selectSynth("simple", "never");
+    expect(blocks(BODY, 1).map(({ state }) => state)).toEqual(["played", "playing", "cold"]);
+    expect(blocks(SECTION, 4)).toEqual([
+      { state: "played", width: "50%", title: "Unit 1 of 2" },
+      { state: "playing", width: "50%", title: "Unit 2 of 2" },
+    ]);
+    expect(blocks(null, 0)).toHaveLength(5);
+  });
+});

@@ -1798,3 +1798,117 @@ describe("useSpeechPlayer playback rate", () => {
     expect(elements[elements.length - 1].playbackRate).toBe(1.2);
   });
 });
+
+/** A run over part of the answer: `[from, to)` indexes the whole answer's units. */
+describe("a run over a unit range", () => {
+  const startRange = async (
+    player: SpeechPlayer,
+    count: number,
+    range: { from: number; to: number },
+    fromUnit = range.from,
+  ) => {
+    let ended = false;
+    await act(async () => {
+      void player.play("cell-a", manyUnits(count), fromUnit, range).then(() => (ended = true));
+      await drain();
+    });
+    return () => ended;
+  };
+  const renderPlayer = () => {
+    const onError = vi.fn();
+    const { result } = renderHook(() => useSpeechPlayer({ onError, voiceFor: voiceForSession }));
+    return { result, onError };
+  };
+
+  it("ends at the range's last unit and synthesizes nothing past it", async () => {
+    const { result, onError } = renderPlayer();
+    const ended = await startRange(result.current, 6, { from: 0, to: 3 });
+    await endCurrentUnit();
+    await endCurrentUnit();
+    expect(ended()).toBe(false);
+    await endCurrentUnit();
+
+    expect(ended()).toBe(true);
+    expect(played).toEqual(["blob:unit-0", "blob:unit-1", "blob:unit-2"]);
+    expect(requested()).toEqual(["unit-0", "unit-1", "unit-2"]);
+    expect(result.current.speakingSessionId).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("starts at the range's first unit, which keeps its index in the answer", async () => {
+    const { result } = renderPlayer();
+    await startRange(result.current, 5, { from: 3, to: 5 }, 0);
+
+    expect(played).toEqual(["blob:unit-3"]);
+    expect(result.current.progress?.unitIndex).toBe(3);
+    expect(requested()).toEqual(["unit-3", "unit-4"]);
+  });
+
+  it("a paused run resumes inside its range and still ends there", async () => {
+    const { result } = renderPlayer();
+    const ended = await startRange(result.current, 4, { from: 0, to: 2 });
+    await endCurrentUnit();
+    await settle(() => result.current.pause());
+    await endCurrentUnit();
+    expect(ended()).toBe(false);
+    await settle(() => result.current.resume());
+
+    expect(ended()).toBe(true);
+    expect(requested()).toEqual(["unit-0", "unit-1"]);
+  });
+
+  it("skipping a failed last unit ends the run instead of leaving the range", async () => {
+    synth.failOn("unit-1");
+    const { result, onError } = renderPlayer();
+    const ended = await startRange(result.current, 4, { from: 0, to: 2 });
+    await endCurrentUnit();
+
+    expect(ended()).toBe(true);
+    expect(played).toEqual(["blob:unit-0"]);
+    expect(requested()).not.toContain("unit-2");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("a range whose every unit fails is reported, with the range's count", async () => {
+    synth.failOn("unit-0");
+    synth.failOn("unit-1");
+    const { result, onError } = renderPlayer();
+    await startRange(result.current, 4, { from: 0, to: 2 });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0].message).toContain("all 2 units failed");
+    expect(requested()).not.toContain("unit-2");
+  });
+
+  it("seeking back stops at the range's first unit", async () => {
+    const { result } = renderPlayer();
+    await startRange(result.current, 5, { from: 2, to: 5 });
+    await loadDuration(20);
+    await reportTime(4);
+    await settle(() => result.current.seekBackward(10));
+
+    expect(played).toEqual(["blob:unit-2"]);
+    expect(currentElement().currentTime).toBe(0);
+    expect(result.current.progress?.unitIndex).toBe(2);
+  });
+
+  it("a seek that restarts the run keeps its range, and a later run brings its own", async () => {
+    const { result } = renderPlayer();
+    const range = { from: 0, to: 2 };
+    await startRange(result.current, 4, range);
+    await loadDuration(20);
+    await endCurrentUnit();
+    await reportTime(1);
+    await settle(() => result.current.seekBackward(5));
+    expect(played).toEqual(["blob:unit-0", "blob:unit-1", "blob:unit-0"]);
+    await endCurrentUnit();
+    await endCurrentUnit();
+    expect(played).toHaveLength(4);
+    expect(requested()).toEqual(["unit-0", "unit-1"]);
+
+    // The same units again, whole this time.
+    await startPlay(result.current, "cell-a", manyUnits(4), 1);
+    await endCurrentUnit();
+    expect(played[played.length - 1]).toBe("blob:unit-2");
+  });
+});

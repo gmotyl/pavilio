@@ -2,6 +2,7 @@ import { Pause, Play } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { PRIMARY_BUTTON, SILENT_PHONE_HIDDEN } from "./rowClasses";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
+import type { UnitRange } from "./runPart";
 import type { CellSpeechState, SpeechUnit } from "./types";
 import type { SpeechProgress } from "./useSpeechPlayer";
 
@@ -14,12 +15,14 @@ export interface SpeechTransportProps {
   id: string;
   /** The run's state for this key, from the host's `stateFor`. */
   state: CellSpeechState;
-  /** The units of the utterance under the cursor — one underline block each. */
+  /** The units of the utterance under the cursor. */
   units: readonly SpeechUnit[];
   /** Measured unit lengths in seconds, from the host's `unitDurationsFor`. */
   durations: ReadonlyMap<number, number>;
   /** The playhead, from the host's `progressFor`; `null` when nothing plays. */
   progress: SpeechProgress | null;
+  /** The units the run speaks — one underline block each; every unit when null. */
+  range: UnitRange | null;
   /**
    * The voice the units were synthesized in. The cache keys on voice + text,
    * so a segment read under any other voice would always look cold.
@@ -156,7 +159,8 @@ function transportIntent(state: CellSpeechState): "speak" | "pause" | "resume" |
  * Returns a fragment, not a wrapper: the two controls sit directly in the
  * host's flex row, which is what the row's layout expects.
  *
- * The underline is a read-out, not a control: N equal blocks, one per unit,
+ * The underline is a read-out, not a control: N equal blocks, one per unit
+ * of the run's part (of the whole answer when nothing runs),
  * coloured by `segmentStateFor` (what is buffered, what plays, what is being
  * synthesized). It takes no pointer input and is hidden from assistive tech.
  */
@@ -166,6 +170,7 @@ export function SpeechTransport({
   units,
   durations,
   progress,
+  range,
   voice,
   onPlay,
   onPause,
@@ -188,6 +193,7 @@ export function SpeechTransport({
   useSyncExternalStore(subscribeCacheVersion, readCacheVersion);
 
   const intent = transportIntent(state);
+  const { from, to } = range ?? { from: 0, to: units.length };
 
   /** Nothing under the cursor yet — see the play button's `disabled`. */
   const silent = state === "empty";
@@ -266,7 +272,8 @@ export function SpeechTransport({
         // mean one item per unit, and an answer runs to fifteen of them.
         aria-hidden="true"
       >
-        {units.map((_unit, index) => {
+        {units.slice(from, to).map((_unit, offset) => {
+          const index = from + offset;
           const segment = segmentStateAt(index);
 
           return (
@@ -277,13 +284,13 @@ export function SpeechTransport({
               // No `role`, no `tabIndex`, no `aria-label`, no handlers: this is
               // a graphic, not a control. `title` stays as a hover tooltip; an
               // `aria-hidden` subtree never announces it.
-              title={`Unit ${index + 1} of ${units.length}`}
+              title={`Unit ${offset + 1} of ${to - from}`}
               data-testid={`speech-bar-segment-${id}-${index}`}
               data-segment={segment}
               data-hint={index === hintUnit ? "1" : undefined}
               className={SEG}
               // Equal blocks: the axis is units, whatever their lengths.
-              style={{ width: `${100 / units.length}%` }}
+              style={{ width: `${100 / (to - from)}%` }}
             />
           );
         })}

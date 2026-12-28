@@ -49,11 +49,12 @@ const EVENTS: readonly RunEvent[] = [
   ...SESSIONS.flatMap((sessionId) =>
     UTTERANCES[sessionId].flatMap((utteranceId) =>
       [0, 2].map(
-        (unitCount): RunEvent => ({
+        (to): RunEvent => ({
           type: "playRequested",
           sessionId,
           utteranceId,
-          unitCount,
+          part: "whole",
+          range: { from: 0, to },
           fromUnit: 0,
         }),
       ),
@@ -98,7 +99,7 @@ function normalise(facts: Facts): Facts {
 }
 
 function heldAfter({ facts, held, pausedIn }: State, event: RunEvent): Held {
-  if (event.type === "playRequested" && event.unitCount > 0) {
+  if (event.type === "playRequested" && event.range.to > 0) {
     return pausedIn === event.sessionId ? "replayed" : "neither";
   }
   if (event.type === "runSettled" && event.runId === facts.run.current?.runId) return "neither";
@@ -148,7 +149,7 @@ const INVARIANTS: Readonly<
   atMostOneRunIsCurrent({ facts }, event, result) {
     const started = count(result.effects, "startPlayback");
     const replaced = result.facts.run.current?.runId !== facts.run.current?.runId;
-    if (event.type !== "playRequested" || event.unitCount === 0) {
+    if (event.type !== "playRequested" || event.range.to === 0) {
       return started > 0 || (replaced && result.facts.run.current !== null);
     }
     if (started !== 1 || !replaced) return true;
@@ -168,7 +169,7 @@ const INVARIANTS: Readonly<
       event.type === "runSettled" &&
       event.runId === current?.runId &&
       current.outcome === "pending";
-    const empty = event.type === "playRequested" && event.unitCount === 0;
+    const empty = event.type === "playRequested" && event.range.to === 0;
     return (
       count(result.effects, "finishUtterance") !== (natural ? 1 : 0) ||
       count(result.effects, "markHeard") !== (empty ? 1 : 0)
@@ -182,7 +183,7 @@ const INVARIANTS: Readonly<
     if (result.facts.run.endPending && result.facts.run.current) return true;
     const ended = event.type === "runSettled" && event.runId === facts.run.current?.runId;
     const cleared =
-      event.type === "silenceChecked" || (event.type === "playRequested" && event.unitCount > 0);
+      event.type === "silenceChecked" || (event.type === "playRequested" && event.range.to > 0);
     const owed = ended || (facts.run.endPending && !cleared);
     if (result.facts.run.endPending !== owed) return true;
     const due = event.type === "silenceChecked" && facts.run.endPending;
@@ -200,7 +201,7 @@ const INVARIANTS: Readonly<
   },
   runEndsRisesOnlyWithAnEnding({ facts }, event, result) {
     const ending =
-      event.type === "runSettled" || (event.type === "playRequested" && event.unitCount === 0);
+      event.type === "runSettled" || (event.type === "playRequested" && event.range.to === 0);
     return view(result.facts).runEnds - view(facts).runEnds !== (ending ? 1 : 0);
   },
 };

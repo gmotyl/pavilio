@@ -20,15 +20,16 @@
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { alerts } from "../alerts/store";
 import { speechFailureAlert } from "./failureAlert";
-import { createPlayhead, type Playhead } from "./playhead";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
+import { partRange, type RunPart, type SpeakUtterance } from "./runPart";
 import type { AutoplayCell } from "./speechHostAutoplay";
 import type { HostView } from "./speechHostMachine";
 import { createSpeechHostStore, type HostEffect, type SpeechHostStore } from "./speechHostStore";
 import type { SpeechHost, SpeechHostOptions } from "./speechHostTypes";
 import type { SpeechUnit, Utterance } from "./types";
 import { usePageSpeech } from "./usePageSpeech";
-import { useSpeechPlayer, type SpeechPlaybackError, type SpeechProgress } from "./useSpeechPlayer";
+import { usePlayhead } from "./usePlayhead";
+import { useSpeechPlayer, type SpeechPlaybackError } from "./useSpeechPlayer";
 import { useSynthesisAhead } from "./useSynthesisAhead";
 import { useTransportControls } from "./useTransportControls";
 import { useUtteranceChannel } from "./useUtteranceChannel";
@@ -112,8 +113,6 @@ export function useSpeechHost({
   /** What React shows of the store's facts; set only when it changed. */
   const [{ lastSpokenSessionId, preparingSessionIds, steppedSessionId, runEnds }, setView] =
     useState<HostView>(() => store.facts().view);
-  /** The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`. */
-  const [playhead] = useState<Playhead>(createPlayhead);
   /**
    * Times the tab came back into view: a socket that stayed OPEN while it was
    * hidden publishes no reconnect frame, so `reconnects` would miss the return.
@@ -148,12 +147,10 @@ export function useSpeechHost({
   const {
     pausedSessionId,
     play: playUnits,
-    progress,
     // No session to guard on: a seek can only mean the run in the element.
     seekBackward: onSeekBackward,
     speakingSessionId,
     stop: stopPlayback,
-    unitDurations,
     unlock,
     unlocked,
     waitingForSynthesis,
@@ -188,6 +185,11 @@ export function useSpeechHost({
     stateFor,
     utteranceFor,
   } = channel;
+  // The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`.
+  const { handOver, progressFor, runRangeFor, subscribeProgress, unitDurationsFor } = usePlayhead(
+    player,
+    queueFor,
+  );
 
   /** Runs one effect of the machine; a playback that settles comes back as an event. */
   const runEffect = (effect: HostEffect): void => {
@@ -196,11 +198,12 @@ export function useSpeechHost({
         onRunChangeRef.current?.(effect.event);
         return;
       case "startPlayback": {
-        const { runId, sessionId, utteranceId, fromUnit } = effect;
-        playhead.handOver(utteranceId);
+        const { runId, sessionId, utteranceId, from, to, fromUnit } = effect;
+        const range = { from, to };
+        handOver(utteranceId, range);
         // However it ended: the machine knows, the promise does not say.
         const settled = (): void => store.dispatch({ type: "runSettled", runId });
-        void playUnits(sessionId, preparations.unitsOf(utteranceId), fromUnit)
+        void playUnits(sessionId, preparations.unitsOf(utteranceId), fromUnit, range)
           .then(settled)
           .catch(settled);
         return;
@@ -220,7 +223,7 @@ export function useSpeechHost({
         dispatchQueue(effect.sessionId, { type: effect.command, from: effect.from });
         return;
       case "speak":
-        speak(effect.sessionId);
+        speak(effect.sessionId, "whole");
         return;
       case "unlock":
         unlock();
@@ -276,14 +279,14 @@ export function useSpeechHost({
    * Named rather than looked up: a page speaks an utterance that the
    * `utteranceFor` of the render the click happened in has not seen yet.
    */
-  const speakUtterance = useCallback(
-    (sessionId: string, utterance: Utterance, fromUnit = 0): void => {
-      const { units } = preparations.prepare(utterance, languageOf(utterance));
+  const speakUtterance = useCallback<SpeakUtterance>(
+    (sessionId, utterance, part, fromUnit = 0) => {
       store.dispatch({
         type: "playRequested",
         sessionId,
         utteranceId: utterance.id,
-        unitCount: units.length,
+        part,
+        range: partRange(preparations.prepare(utterance, languageOf(utterance)), part),
         fromUnit,
       });
     },
@@ -291,10 +294,10 @@ export function useSpeechHost({
   );
 
   const speak = useCallback(
-    (sessionId: string): void => {
+    (sessionId: string, part: RunPart): void => {
       const utterance = utteranceFor(sessionId);
       if (!utterance) return;
-      speakUtterance(sessionId, utterance);
+      speakUtterance(sessionId, utterance, part);
     },
     [speakUtterance, utteranceFor],
   );
@@ -319,27 +322,6 @@ export function useSpeechHost({
       return preparations.prepare(utterance, languageOf(utterance)).units;
     },
     [languageOf, preparations, queueFor],
-  );
-
-  useEffect(() => {
-    playhead.mirror({ progress, unitDurations, speakingSessionId });
-  }, [playhead, progress, speakingSessionId, unitDurations]);
-
-  const subscribeProgress = playhead.subscribe;
-
-  // Both depend on `queueFor`: a reading belongs to an utterance, not to a cell,
-  // and the cursor says which one the bar is on. It moves with a queue, not on
-  // the clock.
-  const progressFor = useCallback(
-    (sessionId: string): SpeechProgress | null =>
-      playhead.progressFor(sessionId, utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
-    [playhead, queueFor],
-  );
-
-  const unitDurationsFor = useCallback(
-    (sessionId: string): ReadonlyMap<number, number> =>
-      playhead.durationsFor(utteranceUnderCursor(queueFor(sessionId))?.id ?? null),
-    [playhead, queueFor],
   );
 
   const controls = useTransportControls({
@@ -438,6 +420,7 @@ export function useSpeechHost({
       unitsFor,
       subscribeProgress,
       progressFor,
+      runRangeFor,
       unitDurationsFor,
       onJumpToUnit: controls.onJumpToUnit,
       onNextUnit: controls.onNextUnit,
@@ -479,6 +462,7 @@ export function useSpeechHost({
       preparingSessionIds,
       progressFor,
       queueFor,
+      runRangeFor,
       speakDocument,
       speakingSessionId,
       speechModeOf,

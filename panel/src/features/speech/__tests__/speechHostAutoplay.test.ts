@@ -91,7 +91,8 @@ const withRun = (facts: Facts): Facts =>
     type: "playRequested",
     sessionId: "cell-z",
     utteranceId: "z-1",
-    unitCount: 3,
+    part: "whole",
+    range: { from: 0, to: 3 },
     fromUnit: 0,
   }).facts;
 const settle = (facts: Facts): Facts => {
@@ -279,7 +280,8 @@ describe("a run cut by another cell's", () => {
     type: "playRequested",
     sessionId,
     utteranceId,
-    unitCount: 1,
+    part: "whole",
+    range: { from: 0, to: 1 },
     fromUnit: 0,
   });
   /** `a-1` runs, with `a-2` queued behind it. */

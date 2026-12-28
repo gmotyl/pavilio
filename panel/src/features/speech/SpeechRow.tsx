@@ -186,6 +186,7 @@ export function SpeechRow({
   const progress = useSyncExternalStore(speech.subscribeProgress, () =>
     speech.progressFor(speechKey),
   );
+  const range = useSyncExternalStore(speech.subscribeProgress, () => speech.runRangeFor(speechKey));
   // Sourced apart from `progress`: a finished run has no playhead and still
   // has a timeline.
   const durations = useSyncExternalStore(speech.subscribeProgress, () =>
@@ -238,6 +239,7 @@ export function SpeechRow({
           units={units}
           durations={durations}
           progress={progress}
+          range={range}
           voice={voice}
           onPlay={() => speech.onSpeak(speechKey)}
           onPause={() => speech.onPause(speechKey)}
