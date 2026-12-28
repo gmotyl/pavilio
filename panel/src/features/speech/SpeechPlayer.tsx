@@ -7,7 +7,7 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
-import { usePlayerSlot, usePlayerSlots } from "./playerSlots";
+import { coveredByLayer, usePlayerSlot, usePlayerSlots } from "./playerSlots";
 import type { PlayerSourcePort } from "./playerSource";
 import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
 import type { SpeechHost } from "./speechHostTypes";
@@ -15,21 +15,46 @@ import type { SpeechHost } from "./speechHostTypes";
 /** The gap under the player when no composer lines the bottom edge, in px. */
 const WINDOW_GAP = 16;
 
+/** The player's height, border included, in px. */
+const PLAYER_HEIGHT = 50;
+
 /**
  * How far above the window's bottom edge the player clears the composers there.
- * Every cell's slot ends where its composer begins, so the slots in the lower
- * half of the window say how high those reach.
+ * Only the cells along the bottom edge count, and of those only an open answer
+ * pane has a composer: it reaches from the slot's foot to the pane's. A pane
+ * dragged short leaves the player room under its composer.
  */
+function composerLift(slots: readonly { element: HTMLElement }[]): number {
+  const cells = slots.flatMap(({ element }) => {
+    const area = element.closest("[data-terminal-area]");
+    const pane = element.closest("[data-answer-pane]");
+    return area
+      ? [{
+          edge: area.getBoundingClientRect().bottom,
+          top: element.getBoundingClientRect().bottom,
+          foot: pane?.getBoundingClientRect().bottom ?? null,
+        }]
+      : [];
+  });
+  // Within a pixel or so: a grid's tracks round apart.
+  const bottomEdge = Math.max(...cells.map(({ edge }) => edge)) - 2;
+  const composers = cells
+    .flatMap(({ edge, top, foot }) => (foot !== null && edge >= bottomEdge ? [{ top, foot }] : []))
+    .sort((a, b) => b.foot - a.foot);
+  let lift = 0;
+  // Lowest first: clearing one composer may raise the player into the next.
+  for (const { top, foot } of composers) {
+    const playerTop = window.innerHeight - lift - WINDOW_GAP - PLAYER_HEIGHT;
+    if (foot > playerTop) lift = Math.max(lift, window.innerHeight - top);
+  }
+  return lift;
+}
+
 function useComposerLift(): number {
   const slots = usePlayerSlots();
   const [lift, setLift] = useState(0);
   useLayoutEffect(() => {
-    const measure = (): void => {
-      const bottoms = slots
-        .map(({ element }) => element.getBoundingClientRect().bottom)
-        .filter((bottom) => bottom > window.innerHeight / 2);
-      setLift(Math.max(0, ...bottoms.map((bottom) => window.innerHeight - bottom)));
-    };
+    const measure = (): void => setLift(composerLift(slots));
     measure();
     window.addEventListener("resize", measure);
     // A composer that grows takes its height from the answer body, the box before the slot's own.
@@ -67,9 +92,7 @@ export function SpeechPlayer({ speech, port }: { speech: SpeechHost; port: Playe
   const layerOpen = useFullscreenLayerActive();
   if (sourceKey === null) return null;
 
-  // A slot outside an open fullscreen layer is covered by it.
-  const covered = layerOpen && !registered?.closest("[data-terminal-fullscreen]");
-  return registered && !covered ? (
+  return registered && !coveredByLayer(layerOpen, registered) ? (
     createPortal(<PlayerBar sourceKey={sourceKey} port={port} inOwnSlot />, registered)
   ) : (
     <WindowSlot overLayer={layerOpen}>

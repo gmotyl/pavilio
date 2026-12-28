@@ -38,12 +38,19 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** The source's slot right now, for a caller outside render; see {@link usePlayerSlot}. */
+export function playerSlotOf(sourceKey: string | null): HTMLElement | null {
+  return registrations.filter((entry) => entry.sourceKey === sourceKey).at(-1)?.element ?? null;
+}
+
+/** Whether an open fullscreen layer covers the source: it has no slot inside the layer. */
+export function coveredByLayer(layerOpen: boolean, slot: HTMLElement | null): boolean {
+  return layerOpen && !slot?.closest("[data-terminal-fullscreen]");
+}
+
 /** The source's slot; null when it offers none, which means the window slot. */
 export function usePlayerSlot(sourceKey: string | null): HTMLElement | null {
-  return useSyncExternalStore(
-    subscribe,
-    () => registrations.filter((entry) => entry.sourceKey === sourceKey).at(-1)?.element ?? null,
-  );
+  return useSyncExternalStore(subscribe, () => playerSlotOf(sourceKey));
 }
 
 /** Every slot on offer; the same array until one comes or goes. */

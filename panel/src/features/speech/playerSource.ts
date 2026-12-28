@@ -32,10 +32,16 @@ export interface PlayerSourcePort {
   openSource: (sourceKey: string) => void;
 }
 
-/** A pull request description is a page too, keyed `…//pr/<repo>/<number>`: its last segment is no file. */
+/**
+ * A pull request's pages are keyed `…//pr/<repo>/<number>` (`prSpeechKey`): bare for its description,
+ * with `/c/<id>` for a comment, `/t/<id>` for a thread and `/f/<path>` for a rendered file. Only the
+ * last one is a file.
+ */
+const PR_PAGE = /\/\/pr\/.+?\/(\d+)(?:\/[ct]\/[^/]+|(\/f\/.+))?$/;
+
 function pageTitle(key: string): string {
-  const name = key.slice(key.lastIndexOf("/") + 1);
-  return key.includes("//pr/") ? `PR ${name}` : name;
+  const [, number, file] = PR_PAGE.exec(key) ?? [];
+  return number !== undefined && file === undefined ? `PR ${number}` : key.slice(key.lastIndexOf("/") + 1);
 }
 
 export function playerSource(key: string, deps: PlayerSourceDeps): PlayerSource {

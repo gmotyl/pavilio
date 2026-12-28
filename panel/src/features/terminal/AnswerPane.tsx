@@ -604,6 +604,7 @@ export function AnswerPane({
     <div
       ref={setRoot}
       className={PANE}
+      data-answer-pane=""
       data-testid={`answer-pane-${sessionId}`}
       role="region"
       aria-label="Answer"

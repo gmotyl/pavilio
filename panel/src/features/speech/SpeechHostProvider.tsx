@@ -28,10 +28,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
+import { useInRouterContext, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { matchProjectFromPath, matchProjectFromViewPath } from "../projects/matchProjectFromPath";
+import { isFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 import {
   alertOnAnswer,
   arriveAtCell,
@@ -41,6 +42,7 @@ import {
   type AnswerAlertDeps,
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
+import { coveredByLayer, playerSlotOf } from "./playerSlots";
 import { playerSource, type PlayerSourcePort } from "./playerSource";
 import { createSpeakingAlert } from "./speakingAlert";
 import { SpeechPlayer } from "./SpeechPlayer";
@@ -120,14 +122,16 @@ interface Props {
   languageFor: (sessionId: string) => VoiceLanguage | undefined;
 }
 
-/** What the answer alert reads off the router, kept current by {@link RouterBridge}. */
+/** What the speech alerts and the player's label read off the router, kept current by {@link RouterBridge}. */
 interface RouterView {
-  navigate: ((path: string) => void) | null;
+  navigate: NavigateFunction | null;
   pathname: string;
+  search: string;
+  hash: string;
 }
 
 /**
- * Mirrors the router's navigate and pathname into the provider's ref. A child
+ * Mirrors the router's navigate and location into the provider's ref. A child
  * rather than hooks in the provider itself, because the provider is also
  * mounted without a router — a surface's own suite — and the router hooks throw
  * there; this is only rendered when a router is above.
@@ -140,12 +144,12 @@ function RouterBridge({
   onRouteChange: () => void;
 }): null {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
   // In an effect, so a render React throws away never runs the mirror ahead.
   useEffect(() => {
-    view.current = { navigate, pathname };
+    view.current = { navigate, pathname, search, hash };
     onRouteChange();
-  }, [navigate, pathname, view, onRouteChange]);
+  }, [navigate, pathname, search, hash, view, onRouteChange]);
   return null;
 }
 
@@ -169,7 +173,7 @@ export function SpeechHostProvider({
   // the moment it lands — what is on screen then, the session list then. The
   // speaking alert below shares its plumbing.
   const inRouter = useInRouterContext();
-  const routerView = useRef<RouterView>({ navigate: null, pathname: "" });
+  const routerView = useRef<RouterView>({ navigate: null, pathname: "", search: "", hash: "" });
   // The readers are called from callbacks made once per provider, so they are
   // read through a ref rather than captured; mirrored in an effect, like the
   // router view, so a render React throws away never runs the mirror ahead.
@@ -276,10 +280,17 @@ export function SpeechHostProvider({
         }),
       subscribe: subscribeSessions,
       openSource: (key) => {
-        // A page's run ends with its viewer, so a speaking page is on screen
-        // already, and a navigation could only silence it.
+        // A page's run ends with its viewer, so a speaking page is on this very
+        // route, as is a cell of the drawer on screen.
         const project = sessionOf(key)?.project;
+        const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
+        const covered = coveredByLayer(isFullscreenLayerActive(), playerSlotOf(key));
         if (project !== undefined) arriveAtCell(key, project, cellPlumbing);
+        if (!onThisRoute || !covered) return;
+        // Every fullscreen layer closes on a navigation, and one to the same URL keeps the page
+        // mounted, so its run goes on. The entry's state is dropped: a fullscreen mockup is in it.
+        const { navigate, pathname, search, hash } = routerView.current;
+        void navigate?.({ pathname, search, hash }, { replace: true });
       },
     }),
     [cellPlumbing, projectOnScreen, sessionOf, subscribeSessions],

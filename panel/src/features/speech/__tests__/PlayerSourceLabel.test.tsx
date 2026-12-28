@@ -21,9 +21,12 @@ let sessions: Record<string, Session | undefined> = {};
 let changed = (): void => {};
 
 let path = "";
+let locationKey = "";
 let pages: ReturnType<typeof usePageSpeech>;
 function Probe() {
-  path = useLocation().pathname;
+  const location = useLocation();
+  path = location.pathname;
+  locationKey = location.key;
   pages = usePageSpeech();
   return null;
 }
@@ -64,6 +67,7 @@ it("shows the project mark, the terminal title and the project name", () => {
   const button = screen.getByRole("button", { name: "Go to Release status in acme" });
   expect(within(button).getByText("Release status")).toBeInTheDocument();
   expect(within(button).getByText("acme").tagName).toBe("SMALL");
+  expect(button.querySelector("svg.lucide-arrow-up-right")).toBeInTheDocument();
 
   // The identity is live: a colour or mark set while it speaks reaches the player.
   act(() => {
@@ -89,8 +93,10 @@ it("shows a page's file name", () => {
   expect(label()).toHaveAccessibleName("Go to speech-row.md in acme");
   expect(player()).not.toHaveAttribute("data-elsewhere");
   // A speaking page is on screen by construction, and leaving it would end its run.
+  const before = locationKey;
   fireEvent.click(label()!);
   expect(path).toBe("/view/acme/notes/speech-row.md");
+  expect(locationKey).toBe(before);
 });
 
 it("shows no part and no unit count", () => {
