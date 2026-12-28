@@ -28,10 +28,17 @@ export interface Preparations {
    * reused, so a read per render does not hand out new units each time.
    */
   prepare(utterance: Utterance, language: VoiceLanguage | undefined): PreparedSpeech;
+  /**
+   * {@link prepare} for a run that starts afresh: its split is the run's from
+   * here on. The session may be placed, or a page's voice change, while it is
+   * spoken, and another language can cut the text into other units, where the
+   * run's range and unit indices would name other sentences.
+   */
+  prepareRun(utterance: Utterance, language: VoiceLanguage | undefined): PreparedSpeech;
+  /** The units the utterance's latest run started with; before any, {@link unitsOf}. */
+  runUnitsOf(utteranceId: string): readonly SpeechUnit[];
   /** The real preparation, if there is one; never a provisional one. */
   held(utteranceId: string): PreparedSpeech | undefined;
-  /** The utterance itself, for as long as a preparation of it is kept. */
-  utteranceOf(utteranceId: string): Utterance | undefined;
   /** The units prepared so far: the real ones, else the provisional, else none. */
   unitsOf(utteranceId: string): readonly SpeechUnit[];
   /**
@@ -48,9 +55,9 @@ export interface Preparations {
   dropUnqueued(isQueued: (sessionId: string, id: string) => boolean): void;
 }
 
-/** With its utterance, whose session's queue says how long it is kept. */
+/** With its session, whose queue says how long it is kept. */
 interface Kept {
-  readonly utterance: Utterance;
+  readonly sessionId: string;
   readonly prepared: PreparedSpeech;
 }
 
@@ -68,34 +75,45 @@ function prepareFor({ sessionId, text }: Utterance, language: VoiceLanguage): Pr
 export function createPreparations(): Preparations {
   const real = new Map<string, Kept>();
   const provisional = new Map<string, Kept>();
+  /** One slot, as there is one run. */
+  let run: { readonly id: string; readonly units: readonly SpeechUnit[] } | null = null;
+
+  const prepare: Preparations["prepare"] = (utterance, language) => {
+    const { id, sessionId } = utterance;
+    const cached = real.get(id);
+    if (cached) return cached.prepared;
+
+    if (language === undefined) {
+      const existing = provisional.get(id);
+      if (existing) return existing.prepared;
+      const made = prepareFor(utterance, "en");
+      provisional.set(id, { sessionId, prepared: made });
+      return made;
+    }
+
+    provisional.delete(id);
+    const prepared = prepareFor(utterance, language);
+    real.set(id, { sessionId, prepared });
+    return prepared;
+  };
+  const unitsOf: Preparations["unitsOf"] = (utteranceId) =>
+    (real.get(utteranceId) ?? provisional.get(utteranceId))?.prepared.units ?? NO_UNITS;
 
   return {
-    prepare(utterance, language) {
-      const { id } = utterance;
-      const cached = real.get(id);
-      if (cached) return cached.prepared;
+    prepare,
 
-      if (language === undefined) {
-        const existing = provisional.get(id);
-        if (existing) return existing.prepared;
-        const made = prepareFor(utterance, "en");
-        provisional.set(id, { utterance, prepared: made });
-        return made;
-      }
-
-      provisional.delete(id);
-      const prepared = prepareFor(utterance, language);
-      real.set(id, { utterance, prepared });
+    prepareRun(utterance, language) {
+      const prepared = prepare(utterance, language);
+      // Nothing to say starts no run, and leaves the one going on.
+      if (prepared.units.length > 0) run = { id: utterance.id, units: prepared.units };
       return prepared;
     },
 
+    runUnitsOf: (utteranceId) => (run?.id === utteranceId ? run.units : unitsOf(utteranceId)),
+
     held: (utteranceId) => real.get(utteranceId)?.prepared,
 
-    utteranceOf: (utteranceId) =>
-      (real.get(utteranceId) ?? provisional.get(utteranceId))?.utterance,
-
-    unitsOf: (utteranceId) =>
-      (real.get(utteranceId) ?? provisional.get(utteranceId))?.prepared.units ?? NO_UNITS,
+    unitsOf,
 
     forget(utteranceId) {
       real.delete(utteranceId);
@@ -104,8 +122,8 @@ export function createPreparations(): Preparations {
 
     dropUnqueued(isQueued) {
       for (const kept of [real, provisional]) {
-        for (const [id, { utterance }] of [...kept]) {
-          if (!isQueued(utterance.sessionId, id)) kept.delete(id);
+        for (const [id, { sessionId }] of [...kept]) {
+          if (!isQueued(sessionId, id)) kept.delete(id);
         }
       }
     },

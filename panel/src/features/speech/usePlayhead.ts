@@ -22,7 +22,7 @@ interface PlayheadReadings
 export function usePlayhead(
   { progress, speakingSessionId, unitDurations }: SpeechPlayer,
   queueFor: GridSpeech["queueFor"],
-  unitsOf: Preparations["unitsOf"],
+  runUnitsOf: Preparations["runUnitsOf"],
 ): PlayheadReadings {
   const [playhead] = useState<Playhead>(createPlayhead);
   useEffect(() => {
@@ -57,10 +57,10 @@ export function usePlayhead(
       unitDurationsFor: (key) => playhead.durationsFor(spokenIn(key)),
       unitsFor: (key) => {
         const id = spokenIn(key);
-        return id === null ? NO_UNITS : unitsOf(id);
+        return id === null ? NO_UNITS : runUnitsOf(id);
       },
     };
-  }, [playhead, unitsOf]);
+  }, [playhead, runUnitsOf]);
 
   return {
     handOver: playhead.handOver,

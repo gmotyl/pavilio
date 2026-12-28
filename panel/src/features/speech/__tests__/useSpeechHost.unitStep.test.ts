@@ -1,10 +1,10 @@
 /**
  * Unit steps — `onNextUnit` / `onPrevUnit` — seen from the host.
  *
- * A step is a jump to the neighbouring unit of the run's utterance (the one
- * under the cursor for a key that is not running),
- * so it travels the same path as `onJumpToUnit`: `unlock()`, the outgoing run
- * stamped superseded, a sound even for a cell that never spoke in this tab.
+ * A step of a run starts it again at the neighbouring unit, in the same part
+ * and the same units. A key that is not running steps the utterance under its
+ * cursor, as `onJumpToUnit` does. Both spend the gesture (`unlock()`) and
+ * supersede the outgoing run.
  */
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import {
   played,
   resetSpeechHarness,
   response,
+  setVoiceLanguage,
   settle,
   synthMock,
   unlocks,
@@ -30,6 +31,7 @@ vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
 
 import { voiceForSession } from "../../terminal/sessionVoice";
 import { docSpeechKey } from "../docKey";
+import { prepare } from "../prepare";
 import { useSpeechHost } from "../useSpeechHost";
 import { useUnitSteps } from "../useUnitSteps";
 import { storeAnswerWaiting } from "./answerWaitingPort";
@@ -149,17 +151,82 @@ describe("useSpeechHost unit steps", () => {
 
     await settle(() => result.current.onNextUnit(PAGE));
     expect(played.slice(before)).toEqual([`blob:${units[2]}`]);
-    // Only `speakDocument` lists and prunes the page's cache (a cell jump
-    // does not), so these calls prove the page went the document path, with
-    // its own stored text's units.
-    expect(pageCache.loadPageList.mock.calls.slice(listsBefore)).toEqual([[PAGE]]);
+    // The page's Play listed and pruned its cache; a step of that run is no new Play.
     await drain();
-    const prunes = pageCache.prunePage.mock.calls.slice(prunesBefore);
-    expect(prunes.length).toBe(1);
-    expect(prunes[0][0]).toBe(PAGE);
-    expect(prunes[0][1].map((unit) => unit.text)).toEqual(units);
+    expect(pageCache.loadPageList.mock.calls).toHaveLength(listsBefore);
+    expect(pageCache.prunePage.mock.calls).toHaveLength(prunesBefore);
 
     await settle(() => result.current.onPrevUnit(PAGE));
     expect(played[played.length - 1]).toBe(`blob:${units[1]}`);
+  });
+});
+
+/*
+ * The first sentence is over the unit ceiling in Polish alone ("identyfikator"
+ * for "identifier"), so every later unit has another index there.
+ */
+describe("useSpeechHost unit steps when the language is known only during the run", () => {
+  const ID = "0a1b2c3d-0000-4000-8000-000000000000";
+  const TEXT = `Ids: ${Array(36).fill(ID).join(" ")}.\n\nTwo.\n\nThree.\n\nFour.`;
+  const [EN, PL] = (["en", "pl"] as const).map((language) =>
+    prepare(TEXT, { language }).units.map((unit) => unit.text),
+  );
+  let language: "en" | "pl" | undefined;
+
+  beforeEach(() => {
+    language = undefined;
+    setVoiceLanguage(() => language);
+  });
+
+  /** A host with a run in the provisional split, whose session is then placed. */
+  async function placedDuringTheRun() {
+    expect([EN.length, PL.length]).toEqual([4, 5]);
+    const view = renderHook(() => ({
+      host: useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
+    }));
+    const host = () => view.result.current.host;
+    await emitUtterance("cell-a", "u-1", TEXT);
+    await settle(() => host().onSpeak("cell-a"));
+    expect(played.at(-1)).toBe(`blob:${EN[0]}`);
+    language = "pl";
+    await settle(() => view.rerender());
+    expect(host().unitsFor("cell-a").map((unit) => unit.text)).toEqual(PL);
+    return host;
+  }
+
+  it("every step lands on the neighbouring sentence of the split the run started with", async () => {
+    const host = await placedDuringTheRun();
+    await settle(() => host().onNextUnit("cell-a"));
+    expect(played.at(-1)).toBe(`blob:${EN[1]}`);
+    await settle(() => host().onNextUnit("cell-a"));
+    expect(played.at(-1)).toBe(`blob:${EN[2]}`);
+    await settle(() => host().onPrevUnit("cell-a"));
+    expect(played.at(-1)).toBe(`blob:${EN[1]}`);
+  });
+
+  it("the run's readings stay in that split, and a fresh start takes the real one", async () => {
+    const host = await placedDuringTheRun();
+    const read = () => host().runReadings.unitsFor("cell-a").map((unit) => unit.text);
+    expect(read()).toEqual(EN);
+    await settle(() => host().onNextUnit("cell-a"));
+    expect(read()).toEqual(EN);
+    expect(host().runReadings.runRangeFor("cell-a")).toEqual({ from: 0, to: EN.length });
+
+    await settle(() => host().onSpeak("cell-a"));
+    expect(played.at(-1)).toBe(`blob:${PL[0]}`);
+    expect(read()).toEqual(PL);
+    await settle(() => host().onNextUnit("cell-a"));
+    expect(played.at(-1)).toBe(`blob:${PL[1]}`);
+  });
+
+  it("a page's step stays in its split over a voice change, and its next Play does not", async () => {
+    language = "en";
+    const result = renderHost();
+    await settle(() => result.current.speakDocument({ key: PAGE, text: TEXT }));
+    language = "pl";
+    await settle(() => result.current.onNextUnit(PAGE));
+    expect(played.at(-1)).toBe(`blob:${EN[1]}`);
+    await settle(() => result.current.speakDocument({ key: PAGE, text: TEXT }));
+    expect(played.at(-1)).toBe(`blob:${PL[0]}`);
   });
 });
