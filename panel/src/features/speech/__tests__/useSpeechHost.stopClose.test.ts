@@ -1,0 +1,291 @@
+/**
+ * Stop and Close on the real host: the machine's decision joined to the real
+ * player, whose own settling follows the press, and to the real channel, which
+ * says what each cell is still owed.
+ */
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  drain,
+  elements,
+  emitUtterance,
+  endRun,
+  languageFor,
+  pageCacheMock,
+  played,
+  resetSpeechHarness,
+  response,
+  selectSynth,
+  settle,
+  synthMock,
+  tieredSynth,
+  unitsOf,
+  useWebSocketMock,
+} from "./speech.harness";
+
+vi.mock("../synth", () => synthMock());
+vi.mock("../pageCache", () => pageCacheMock());
+vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
+
+const listeners = vi.hoisted(() => new Set<(frame: Record<string, unknown>) => void>());
+vi.mock("../../realtime/channel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../realtime/channel")>()),
+  subscribeRealtime: (listener: (frame: Record<string, unknown>) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+}));
+
+import { REALTIME_RECONNECT_FRAME } from "../../realtime/channel";
+import { docSpeechKey } from "../docKey";
+import { unplayedSinceLastPlayed } from "../unreadAnswers";
+import { type SpeechHost, type SpeechRunEvent, useSpeechHost } from "../useSpeechHost";
+import { utteranceUnderCursor } from "../utteranceQueue";
+import { DEFAULT_SPEECH_VOICE } from "../voices";
+import { storeAnswerWaiting } from "./answerWaitingPort";
+
+const PAGE = docSpeechKey("p/wiki/page.md");
+/** What the element is given for a one-unit answer of this word. */
+const audioOf = (word: string): string => `blob:${unitsOf(response(1, word))[0]}`;
+const answer = (sessionId: string, id: string, word: string, at: number): Promise<void> =>
+  emitUtterance(sessionId, id, response(1, word), at);
+const waiting = (host: SpeechHost, sessionId: string): number =>
+  unplayedSinceLastPlayed(host.queueFor(sessionId), host.heardFor(sessionId));
+const underId = (host: SpeechHost, sessionId: string): string | undefined =>
+  utteranceUnderCursor(host.queueFor(sessionId))?.id;
+
+async function mountAutoplay(...sessionIds: string[]) {
+  const events: SpeechRunEvent[] = [];
+  const { result } = renderHook(() =>
+    useSpeechHost({
+      voiceFor: () => DEFAULT_SPEECH_VOICE,
+      languageFor,
+      answerWaiting: storeAnswerWaiting,
+      onRunChange: (event) => events.push(event),
+    }),
+  );
+  const cycle = (sessionId: string, times: number) =>
+    settle(() => {
+      for (let i = 0; i < times; i += 1) result.current.cycleSpeechMode(sessionId);
+    });
+  for (const sessionId of sessionIds) await cycle(sessionId, 2);
+  return { host: () => result.current, events, cycle };
+}
+
+/** A reconnect whose catch-up reads these answers off `/latest`. */
+async function reconnect(...latest: [sessionId: string, id: string, word: string, at: number][]) {
+  const utterances = latest.map(([sessionId, id, word, at]) => ({ id, sessionId, text: response(1, word), at }));
+  global.fetch = vi.fn(
+    async () => ({ ok: true, json: async () => ({ utterances }) }) as Response,
+  ) as unknown as typeof fetch;
+  await act(async () => {
+    for (const listener of [...listeners]) listener({ ...REALTIME_RECONNECT_FRAME });
+    await drain();
+  });
+}
+
+beforeEach(() => {
+  resetSpeechHarness();
+  listeners.clear();
+});
+
+describe("useSpeechHost — Stop", () => {
+  it.each(["playing", "paused"])("marks the answer heard and starts the queued one (%s)", async (how) => {
+    const { host, events } = await mountAutoplay("cell-a", "cell-b");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-b", "b-1", "Other", 2);
+    if (how === "paused") await settle(() => host().onPause("cell-a"));
+    await settle(() => host().onDone());
+
+    expect(played).toEqual(["First", "Other"].map(audioOf));
+    expect(host().speakingSessionId).toBe("cell-b");
+    expect(host().stateFor("cell-a")).toBe("heard");
+    expect(waiting(host(), "cell-a")).toBe(0);
+    expect(events.map(({ type }) => type).filter((type) => type !== "pause")).toEqual(["start", "start"]);
+  });
+
+  it("goes on to the answer waiting in the same cell, and leaves that one unheard", async () => {
+    const { host } = await mountAutoplay("cell-a");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-a", "a-2", "Second", 2);
+    await settle(() => host().onDone());
+
+    expect(played).toEqual(["First", "Second"].map(audioOf));
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
+  });
+
+  it("on a replay two answers back, returns to the newest answer as a natural end does", async () => {
+    const { host } = await mountAutoplay();
+    for (const [index, word] of ["First", "Second", "Third"].entries()) {
+      await answer("cell-a", `a-${index + 1}`, word, index + 1);
+    }
+    await settle(() => host().onPrevious("cell-a"));
+    await settle(() => host().onPrevious("cell-a"));
+    await settle(() => host().onSpeak("cell-a"));
+    await settle(() => host().onDone());
+
+    expect(played).toEqual([audioOf("First")]);
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
+    expect(underId(host(), "cell-a")).toBe("a-3");
+  });
+
+  it("with nothing queued, the voice ends and the answer can be played again", async () => {
+    const { host, events } = await mountAutoplay("cell-a");
+    await answer("cell-a", "a-1", "First", 1);
+    await settle(() => host().onDone());
+
+    expect(host().speakingSessionId).toBeNull();
+    expect(events.map(({ type }) => type)).toEqual(["start", "end"]);
+    await settle(() => host().onSpeak("cell-a"));
+    expect(played).toEqual(["First", "First"].map(audioOf));
+  });
+
+  it("pressed twice in one tick ends one run only", async () => {
+    const { host } = await mountAutoplay("cell-a", "cell-b");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-b", "b-1", "Other", 2);
+    await settle(() => {
+      host().onDone();
+      host().onDone();
+    });
+
+    expect(host().speakingSessionId).toBe("cell-b");
+    expect(host().heardFor("cell-b").size).toBe(0);
+  });
+
+  it("in the same tick as the natural end, the queue moves on once", async () => {
+    const { host } = await mountAutoplay("cell-a");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-a", "a-2", "Second", 2);
+    await answer("cell-a", "a-3", "Third", 3);
+    await settle(() => {
+      elements[elements.length - 1].dispatchEvent(new Event("ended"));
+      host().onDone();
+    });
+
+    expect(played).toEqual(["First", "Second"].map(audioOf));
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
+  });
+
+  it("ends a page's run as its natural end does", async () => {
+    const { host } = await mountAutoplay("cell-b");
+    const text = response(1, "Page");
+    await settle(() => host().speakDocument({ key: PAGE, text }));
+    await endRun();
+    const natural = { state: host().stateFor(PAGE), queue: host().queueFor(PAGE) };
+    expect(natural.state).toBe("heard");
+
+    await settle(() => host().speakDocument({ key: PAGE, text }));
+    await answer("cell-b", "b-1", "Other", 2);
+    await settle(() => host().onDone());
+
+    expect(host().stateFor(PAGE)).toBe(natural.state);
+    expect(host().queueFor(PAGE)).toEqual(natural.queue);
+    expect(host().speakingSessionId).toBe("cell-b");
+  });
+});
+
+describe("useSpeechHost — Close", () => {
+  /** A speaking `a-1` with `a-2` behind it, `b-1` waiting in B; then Close. */
+  async function closed(how: "playing" | "paused" = "playing") {
+    const mounted = await mountAutoplay("cell-a", "cell-b");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-b", "b-1", "Other", 2);
+    if (how === "paused") await settle(() => mounted.host().onPause("cell-a"));
+    else await answer("cell-a", "a-2", "Second", 3);
+    await settle(() => mounted.host().onClose());
+    return mounted;
+  }
+
+  it.each(["playing", "paused"] as const)("falls silent and leaves every answer waiting (%s)", async (how) => {
+    const { host, events } = await closed(how);
+
+    expect(played).toEqual([audioOf("First")]);
+    expect(host().speakingSessionId).toBeNull();
+    expect(host().pausedSessionId).toBeNull();
+    expect(events.at(-1)).toEqual({ type: "end" });
+    expect(waiting(host(), "cell-a")).toBe(how === "playing" ? 2 : 1);
+    expect(waiting(host(), "cell-b")).toBe(1);
+    expect(host().autoplaySessionIds).toEqual(["cell-a", "cell-b"]);
+  });
+
+  it("the dropped answers stay silent through a reconnect, a tab return and a mode change", async () => {
+    const { host, cycle } = await closed();
+    await reconnect(["cell-a", "a-2", "Second", 3], ["cell-b", "b-1", "Other", 2]);
+    await settle(() => document.dispatchEvent(new Event("visibilitychange")));
+    await cycle("cell-b", 1); // off
+    await cycle("cell-b", 2); // autoplay again
+    await cycle("cell-a", 3); // round, in one batch
+    // Another run's end is a turn too.
+    await answer("cell-c", "c-1", "Manual", 4);
+    await settle(() => host().onSpeak("cell-c"));
+    await endRun();
+
+    expect(played).toEqual(["First", "Manual"].map(audioOf));
+    expect(waiting(host(), "cell-a")).toBe(2);
+    expect(waiting(host(), "cell-b")).toBe(1);
+  });
+
+  it.each([
+    ["cell-a", "a-9"],
+    ["cell-b", "b-9"],
+  ])("the next answer to arrive in %s is spoken, and only that one", async (sessionId, id) => {
+    const { host } = await closed();
+    await answer(sessionId, id, "Fresh", 9);
+    await endRun();
+
+    expect(played).toEqual(["First", "Fresh"].map(audioOf));
+    expect([...host().heardFor(sessionId)]).toEqual([id]);
+  });
+
+  it("in the same tick as the natural end, no queued answer starts", async () => {
+    const { host } = await mountAutoplay("cell-a", "cell-b");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-b", "b-1", "Other", 2);
+    await settle(() => {
+      elements[elements.length - 1].dispatchEvent(new Event("ended"));
+      host().onClose();
+    });
+
+    expect(played).toEqual([audioOf("First")]);
+    expect(waiting(host(), "cell-b")).toBe(1);
+  });
+});
+
+describe("useSpeechHost — before any audio", () => {
+  /** A run in A still waiting for its first unit, `b-1` queued behind it. */
+  async function synthesizing() {
+    selectSynth("tiered");
+    tieredSynth.hold(unitsOf(response(1, "First"))[0]);
+    const mounted = await mountAutoplay("cell-a", "cell-b");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-b", "b-1", "Other", 2);
+    expect(mounted.host().stateFor("cell-a")).toBe("stalled");
+    expect(played).toEqual([]);
+    return mounted;
+  }
+
+  it("Stop does not wait for the synthesis before the queue takes its turn", async () => {
+    const { host } = await synthesizing();
+    await settle(() => host().onDone());
+
+    expect(played).toEqual([audioOf("Other")]);
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
+  });
+
+  it("Close ends the voice at once, and nothing starts when the unit lands", async () => {
+    const { host, events } = await synthesizing();
+    await settle(() => host().onClose());
+    expect(events.map(({ type }) => type)).toEqual(["start", "end"]);
+    expect(host().heardFor("cell-a").size).toBe(0);
+    await settle(() => {
+      // Its last caller may have gone with the run; then there is nothing to land.
+      try {
+        tieredSynth.release(unitsOf(response(1, "First"))[0]);
+      } catch {
+        // Called off.
+      }
+    });
+    expect(played).toEqual([]);
+  });
+});

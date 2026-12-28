@@ -1,5 +1,5 @@
 /**
- * The speech host's presses on a cell: play, stop, hold and continue, the
+ * The speech host's presses: play, stop, Stop and Close, hold and continue, the
  * answer steps, the cursor's way home, a segment click, the unit steps and the
  * speech mode.
  *
@@ -23,6 +23,8 @@ import type { VoiceLanguage } from "./voiceLanguage";
 type TransportControls = Pick<
   SpeechHost,
   | "cycleSpeechMode"
+  | "onClose"
+  | "onDone"
   | "onJumpToUnit"
   | "onNewestAnswer"
   | "onNext"
@@ -94,6 +96,9 @@ export function useTransportControls({
     },
     [store],
   );
+
+  const onDone = useCallback((): void => store.dispatch({ type: "doneRequested" }), [store]);
+  const onClose = useCallback((): void => store.dispatch({ type: "closeRequested" }), [store]);
 
   const onPause = useCallback(
     (sessionId: string): void => {
@@ -263,6 +268,8 @@ export function useTransportControls({
 
   return {
     cycleSpeechMode,
+    onClose,
+    onDone,
     onJumpToUnit,
     onNewestAnswer,
     onNext,

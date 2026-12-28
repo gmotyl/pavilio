@@ -136,12 +136,21 @@ export interface GridSpeech {
    * Tear the run down. It does NOT mark the session heard: a run the user cut
    * short never reached its last unit, so the cell falls back to `ready`.
    *
-   * No control raises this any more — the amendment replaced the stop control
-   * with the pause above, and the only other way to end a run is to play a
-   * different cell. It stays on the contract because it is the panel's one
-   * programmatic "stop talking", and the host keeps it wired.
+   * No control raises this: it is the panel's programmatic "stop talking", for
+   * a page being closed. The user's own endings are the two below.
    */
   onStop: (sessionId: string) => void;
+  /**
+   * Stop: done with this answer. The current run ends, its answer counts as
+   * heard, and the autoplay queue takes its turn as after a natural end. Names
+   * no cell, because the panel has one run at most; without one it does nothing.
+   */
+  onDone: () => void;
+  /**
+   * Close: the current run ends and the autoplay queue is emptied. Nothing is
+   * marked heard, and every cell keeps its speech mode.
+   */
+  onClose: () => void;
   /**
    * Step the transport back onto the answer before the one the cursor is on,
    * and play it from its first unit. The history is five answers deep, so this

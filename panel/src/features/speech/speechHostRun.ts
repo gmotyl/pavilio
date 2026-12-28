@@ -6,25 +6,27 @@
  *
  * The player's `play()` resolves the same way for every ending: the last unit
  * finished, another cell barged in, the user hit stop, the browser refused, the
- * synthesizer gave up. Only the first one means the answer was heard. So the
+ * synthesizer gave up. Only some of them mean the answer was heard. So the
  * outcome is not read off the promise: a run starts `pending`, whoever ends it
  * early stamps it, and only a run still `pending` when its playback settles is
- * a natural end: it reached the last unit of its part. Every other ending
- * leaves the cell `ready`. The stamps stay distinct although they share a
- * destination, to show that the endings were told apart deliberately. A seek
- * that restarts the voice inside the player is no ending: the run goes on.
+ * a natural end: it reached the last unit of its part. The user's Stop, `done`,
+ * is heard too, at the press. Every other ending leaves the cell `ready`. Those
+ * stamps stay distinct although they share a destination, to show that the
+ * endings were told apart deliberately. A seek that restarts the voice inside
+ * the player is no ending: the run goes on.
  */
 import type { RunPart, UnitRange } from "./runPart";
-import { takenOver, withoutCut } from "./speechHostAutoplay";
+import { takenOver, withoutCut, withoutWaiting } from "./speechHostAutoplay";
 import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
 import type { SpeechRunEvent } from "./speechHostTypes";
 import type { SpeechPlaybackError } from "./useSpeechPlayer";
 
 /**
  * How a playback ended; `pending` until something ends it early. `failed` is
- * the run the synthesizer killed, `refused` the one the browser declined.
+ * the run the synthesizer killed, `refused` the one the browser declined, and
+ * `done` the one the user ended with Stop, whose answer is already marked heard.
  */
-export type RunOutcome = "pending" | "superseded" | "stopped" | "refused" | "failed";
+export type RunOutcome = "pending" | "superseded" | "stopped" | "refused" | "failed" | "done";
 
 interface Run {
   readonly runId: number;
@@ -70,6 +72,10 @@ export type RunEvent =
   | { type: "playbackFailed"; sessionId: string; kind: SpeechPlaybackError["kind"] }
   /** `onlyOwnRun`: leave a run in another cell alone. */
   | { type: "stopRequested"; sessionId: string; onlyOwnRun: boolean }
+  /** Stop: the run's answer counts as heard, and the autoplay queue takes its turn. */
+  | { type: "doneRequested" }
+  /** Close: the run ends unheard, and no queued answer follows it. */
+  | { type: "closeRequested" }
   /** The paused cell's queue, whenever the pause or the queue moved. */
   | {
       type: "heldRunChecked";
@@ -98,7 +104,12 @@ export type RunEffect =
   | { type: "finishUtterance"; sessionId: string }
   | { type: "markHeard"; sessionId: string }
   /** `from`: only while that answer is still under the cursor. */
-  | { type: "moveQueue"; sessionId: string; command: "previous" | "next"; from?: string }
+  | {
+      type: "moveQueue";
+      sessionId: string;
+      command: "previous" | "next" | "newest";
+      from?: string;
+    }
   | { type: "notifyRun"; event: SpeechRunEvent };
 
 export const initialRunFacts: RunFacts = {
@@ -133,6 +144,18 @@ function countEnd(view: HostView): HostView {
 function spokenIn(view: HostView, sessionId: string): HostView {
   if (view.lastSpokenSessionId === sessionId && view.steppedSessionId === null) return view;
   return { ...view, lastSpokenSessionId: sessionId, steppedSessionId: null };
+}
+
+/** What the settling of a run owes its own cell, by how the run ended. */
+function settledEffects({ outcome, sessionId, utteranceId }: Run): StepResult["effects"] {
+  if (outcome === "pending") return [{ type: "finishUtterance", sessionId }];
+  if (outcome !== "done") return [];
+  // `finishUtterance` without its mark, which went out with the Stop: on to the
+  // answer waiting behind this one, or home from a replay, however deep it was.
+  return [
+    { type: "moveQueue", sessionId, command: "next", from: utteranceId },
+    { type: "moveQueue", sessionId, command: "newest" },
+  ];
 }
 
 export const runHandlers: StepHandlers<RunEvent> = {
@@ -187,10 +210,7 @@ export const runHandlers: StepHandlers<RunEvent> = {
     if (current?.runId !== runId) return { facts: { ...facts, view }, effects: [] };
     return {
       facts: { ...withRun(facts, { current: null, endPending: true }), view },
-      effects:
-        current.outcome === "pending"
-          ? [{ type: "finishUtterance", sessionId: current.sessionId }]
-          : [],
+      effects: settledEffects(current),
     };
   },
 
@@ -212,6 +232,26 @@ export const runHandlers: StepHandlers<RunEvent> = {
       return { facts, effects: onlyOwnRun ? [] : [{ type: "stopPlayback" }] };
     }
     // A run the user cut short was not listened to.
+    return { facts: stamp(facts, current, "stopped"), effects: [{ type: "stopPlayback" }] };
+  },
+
+  doneRequested(facts) {
+    const { current } = facts.run;
+    // Only a run still going can be done with: one already ending keeps its
+    // ending, so a second press, or one after Close, marks nothing.
+    if (current?.outcome !== "pending") return same(facts);
+    return {
+      facts: stamp(facts, current, "done"),
+      effects: [{ type: "stopPlayback" }, { type: "markHeard", sessionId: current.sessionId }],
+    };
+  },
+
+  closeRequested(before) {
+    // Without a run too: a press between two runs must still keep the next one
+    // from starting.
+    const facts = withoutWaiting(before);
+    const { current } = facts.run;
+    if (!current) return same(facts);
     return { facts: stamp(facts, current, "stopped"), effects: [{ type: "stopPlayback" }] };
   },
 

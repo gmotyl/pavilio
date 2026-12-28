@@ -112,6 +112,16 @@ export function withoutCut(facts: Facts, sessionId: string): Facts {
   return withAutoplay(facts, { cut });
 }
 
+/**
+ * No answer has a turn any more. The records stay: they hold every id that was
+ * queued, so a dropped answer its cell is still owed never reads as an arrival.
+ */
+export function withoutWaiting(facts: Facts): Facts {
+  const { queue, cut } = facts.autoplay;
+  if (queue.length === 0 && cut.size === 0) return facts;
+  return withAutoplay(facts, { queue: [], cut: new Map() });
+}
+
 /** A run starts in `sessionId`: notes the run it cuts short in another cell. */
 export function takenOver(facts: Facts, sessionId: string): Facts {
   const { current, heldSessionId } = facts.run;
