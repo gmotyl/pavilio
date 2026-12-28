@@ -8,7 +8,10 @@
  * held-run check and the autoplay effects.
  */
 import { useEffect, useRef } from "react";
+import { preferences } from "../../preferences/declarations";
+import { readPreference } from "../../preferences/store";
 import type { Preparations } from "./preparations";
+import { partRange } from "./runPart";
 import type { SpeechHostStore } from "./speechHostStore";
 import type { CellWork } from "./speechHostSynthesis";
 import type { Utterance } from "./types";
@@ -99,14 +102,18 @@ export function useSynthesisAhead({
   // three are read by nothing in the body: they are listed only so each
   // opportunity re-runs it, and a run that finds nothing new requests nothing.
   useEffect(() => {
+    // Read per pass and not subscribed to: a change is no opportunity of its own.
+    const part = readPreference(preferences.speechArmPreloadPart);
     const entries = warmableUtterances.flatMap(({ utterance, mode, newest }) => {
       // Left out while the port does not know the language: see `warmingPass`.
       const language = languageOf(utterance);
       if (language === undefined) return [];
       const { id: utteranceId, sessionId, at } = utterance;
       const heard = heardForRef.current(sessionId).has(utteranceId);
-      const unitCount = preparations.prepare(utterance, language).units.length;
-      return [{ utteranceId, sessionId, at, mode, newest, heard, unitCount }];
+      const prepared = preparations.prepare(utterance, language);
+      const unitCount = prepared.units.length;
+      const preloadRange = partRange(prepared, part);
+      return [{ utteranceId, sessionId, at, mode, newest, heard, unitCount, preloadRange }];
     });
     store.dispatch({ type: "warmingPass", entries });
   }, [
