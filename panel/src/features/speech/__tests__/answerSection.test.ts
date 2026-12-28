@@ -73,6 +73,8 @@ describe("splitAtSection", () => {
     ["after an empty comment", md("Body.", "", "<!-->")],
     ["after a comment shown in a fence", md("```html", "<!--", "```")],
     ["after a comment opened in indented code", md("Body.", "", "    <!-- open", "")],
+    ["after a comment opened in a nested fence", md("1. Step", "   - Add:", "", "     ```html", "     <!--", "     ```", "", "     Text.", "")],
+    ["after a comment closed in a nested fence", md("1. Step", "   - Add:", "", "     ```html", "     <!--", "     -->", "     ```", "", "     Text.", "")],
     // Mid-line, the comment is inline, and a heading ends the paragraph it opened in.
     ["after a comment opened in a line of text", md("Body <!-- open")],
     ["after a list item whose comment never closes", md("- <!-- open", "", "Text.", "")],

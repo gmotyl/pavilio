@@ -370,12 +370,28 @@ export function commentBlockEnd(lines: readonly string[], from: number, indent: 
   return lines.length;
 }
 
-/** A comment closed on its own line, inside a line of text; an escaped `\<!--` opens none. */
-const INLINE_COMMENT_RE = /(?<!\\)<!--.*?-->/g;
+/** Where a comment ends. The search starts inside its `<!--`, as `<!-->` and `<!--->` are whole comments. */
+const COMMENT_END_RE = /--!?>/g;
 
+/** Drops the comments closed inside a line of text; an escaped `\<!--` opens none. */
 function dropInlineComments(line: string): string {
-  return outsideCodeSpans(line, (text) => text.replace(INLINE_COMMENT_RE, ""));
+  return outsideCodeSpans(line, (text) => {
+    let out = "";
+    let cursor = 0;
+    for (const { index } of text.matchAll(/(?<!\\)<!--/g)) {
+      if (index < cursor) continue;
+      COMMENT_END_RE.lastIndex = index + 2;
+      // No end ahead of this opener is none ahead of any later one.
+      if (!COMMENT_END_RE.test(text)) break;
+      out += text.slice(cursor, index);
+      cursor = COMMENT_END_RE.lastIndex;
+    }
+    return out + text.slice(cursor);
+  });
 }
+
+/** A line set deeper than {@link FENCE_RE} looks: it may stand in a fence nobody saw open. */
+const DEEP_LINE_RE = /^(?: {4}| {0,3}\t)/;
 
 /**
  * Drops fenced code blocks, markdown tables and HTML blocks, leaving a named
@@ -392,13 +408,18 @@ function dropInlineComments(line: string): string {
  * fences is not something a listener hears.
  *
  * A comment goes without a sentinel: the page shows nothing in its place. Text
- * after its `-->` is shown, as a block of its own.
+ * after its `-->` is shown, as a block of its own. Where this pass may have
+ * missed a fence, in deep lines, in an item that starts with one and after one
+ * it closed in the wrong place, a `<!--` may be code and stays: a comment read aloud is the cheap failure, hiding text
+ * the page shows is not.
  */
 function removeBlocks(lines: readonly string[]): string[] {
   const kept: string[] = [];
   let pendingKind: RemovedBlockKind | null = null;
   let i = 0;
   let itemIndent = 0;
+  let itemOpensFence = false;
+  let fenceMisread = false;
 
   const name = (kind: RemovedBlockKind): void => {
     if (kind === pendingKind) return;
@@ -411,6 +432,8 @@ function removeBlocks(lines: readonly string[]): string[] {
 
     if (opening) {
       const marker = opening[1][0];
+      // Such a line is inline code, so the fence after it is taken for its end.
+      if (marker === "`" && opening[2].includes("`")) fenceMisread = true;
       i += 1;
       while (i < lines.length) {
         const closing = FENCE_RE.exec(lines[i]);
@@ -419,7 +442,11 @@ function removeBlocks(lines: readonly string[]): string[] {
         // unclosed fence (a truncated response) simply runs to the end here,
         // which is what we want — no raw code leaks into the output, and the
         // whole run is one removal, so it is still one sentinel.
-        if (closing && closing[1][0] === marker && closing[2].trim() === "") break;
+        if (closing && closing[1][0] === marker && closing[2].trim() === "") {
+          // A shorter fence is content, so the real one is still open.
+          if (closing[1].length < opening[1].length) fenceMisread = true;
+          break;
+        }
       }
       name("code");
       continue;
@@ -439,18 +466,22 @@ function removeBlocks(lines: readonly string[]): string[] {
     }
 
     itemIndent = itemIndentAt(lines[i], itemIndent);
-    const commentEnd = commentBlockEnd(lines, i, itemIndent);
-    if (commentEnd !== null) {
+    if (ITEM_MARKERS_RE.test(lines[i])) itemOpensFence = FENCE_RE.test(lines[i].slice(itemIndent));
+    const maybeCode = fenceMisread || DEEP_LINE_RE.test(lines[i]) || (itemIndent > 0 && itemOpensFence);
+    const commentEnd = maybeCode ? null : commentBlockEnd(lines, i, itemIndent);
+    // Never closed, it hides text up to where its item ends, and for that this pass has only an estimate.
+    const closed = commentEnd !== null && lines[commentEnd - 1].includes("-->");
+    if (commentEnd !== null && (closed || lines[i].startsWith("<!--"))) {
       const [, ...shown] = lines[commentEnd - 1].split("-->");
       const tail = shown.join("-->").trim();
       if (tail !== "") pendingKind = null;
-      kept.push("", tail, "");
+      kept.push("", dropInlineComments(tail), "");
       i = commentEnd;
       continue;
     }
 
     if (lines[i].trim() !== "") pendingKind = null;
-    kept.push(lines[i]);
+    kept.push(maybeCode ? lines[i] : dropInlineComments(lines[i]));
     i += 1;
   }
 
@@ -718,7 +749,7 @@ export function stripPieceToSpeakableText(markdown: string): string {
   const lines = removeBlocks(markdown.replace(/\r\n?/g, "\n").split("\n"));
 
   const spoken = lines.map((line) =>
-    listItemToSentence(tidySpacing(elideLongPaths(reduceInlineCode(reduceAddresses(dropInlineComments(line)))))),
+    listItemToSentence(tidySpacing(elideLongPaths(reduceInlineCode(reduceAddresses(line))))),
   );
 
   // Collapse the blank lines the removed blocks and the list items left behind
