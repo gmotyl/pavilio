@@ -147,11 +147,12 @@ export function minPaneHeight(composerHeight: number): number {
  * bottom edge by construction and the open pane IS the terminal area, composer
  * on its bottom edge whatever the answer's length. The bottom-edge drag gives
  * the last inset up at runtime (`height`, `bottom: auto`, inline), so nothing
- * here declares a height. `z-4` puts it over the xterm; the boot legend's 6 is
+ * here declares a height. On a phone the top gives way to the lower part of the
+ * speech player's dock (`--dock-overhang`). `z-4` puts it over the xterm; the boot legend's 6 is
  * over it. Transparent, so the body's bottom-edge fade shows the terminal
  * through; the solid ground goes back inline at 100.
  */
-const PANE = "absolute inset-0 z-4 flex flex-col bg-transparent [outline:none]";
+const PANE = "absolute inset-0 top-[var(--dock-overhang,0px)] z-4 flex flex-col bg-transparent [outline:none]";
 
 /*
  * The scroll container. Positioned, so it ends the offset-parent chain a

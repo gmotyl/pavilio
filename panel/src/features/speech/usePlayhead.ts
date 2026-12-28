@@ -2,12 +2,13 @@
  * The speech host's side of the playhead store (`playhead.ts`): mirrors the
  * player's readings in, and hands them out per cell.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPlayhead, type Playhead } from "./playhead";
 import { NO_UNITS, type Preparations } from "./preparations";
+import { unitInSplit } from "./runUnit";
 import type { RunReadings } from "./speechHostTypes";
 import type { GridSpeech } from "./types";
-import type { SpeechPlayer } from "./useSpeechPlayer";
+import type { SpeechPlayer, SpeechProgress } from "./useSpeechPlayer";
 import { utteranceUnderCursor } from "./utteranceQueue";
 
 interface PlayheadReadings
@@ -70,4 +71,32 @@ export function usePlayhead(
     subscribeProgress: playhead.subscribe,
     unitDurationsFor,
   };
+}
+
+/**
+ * A cell's progress in the units the cell shows: the run may speak another
+ * split of the answer (`runUnit.ts`). Null as well while no shown unit is
+ * surely the one spoken.
+ */
+export function useProgressIn(
+  unitsFor: GridSpeech["unitsFor"],
+  progressFor: GridSpeech["progressFor"],
+  runUnitsFor: GridSpeech["unitsFor"],
+): GridSpeech["progressFor"] {
+  // A store snapshot: one object for as long as the playhead's own stands.
+  const last = useRef<{ from: SpeechProgress; to: SpeechProgress } | null>(null);
+  return useCallback(
+    (sessionId) => {
+      const progress = progressFor(sessionId);
+      if (!progress) return null;
+      const unitIndex = unitInSplit(unitsFor(sessionId), runUnitsFor(sessionId), progress.unitIndex);
+      if (unitIndex === null) return null;
+      if (unitIndex === progress.unitIndex) return progress;
+      if (last.current?.from !== progress || last.current.to.unitIndex !== unitIndex) {
+        last.current = { from: progress, to: { ...progress, unitIndex } };
+      }
+      return last.current.to;
+    },
+    [progressFor, runUnitsFor, unitsFor],
+  );
 }

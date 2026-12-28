@@ -43,6 +43,7 @@ import {
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
 import { coveredByLayer, playerSlotOf } from "./playerSlots";
+import { PlayerContext, type Player } from "./playerParts";
 import { playerSource, type PlayerSourcePort } from "./playerSource";
 import { createSpeakingAlert } from "./speakingAlert";
 import { SpeechPlayer } from "./SpeechPlayer";
@@ -54,6 +55,7 @@ import {
   type PageSpeech,
   type SpeechRunEvent,
 } from "./useSpeechHost";
+import { forgetStopFocus } from "./usePlayerFocus";
 import { useSpeechKeys } from "./useSpeechKeys";
 import type { GridSpeech, Utterance } from "./types";
 import type { VoiceLanguage } from "./voiceLanguage";
@@ -312,6 +314,7 @@ export function SpeechHostProvider({
     onAnswer,
     isSessionOpen: isKeyOpen,
     onRunChange: (event) => {
+      if (event.type === "end") forgetStopFocus();
       speakingAlert.onRunChange(event);
       onRunChange?.(event);
     },
@@ -376,22 +379,28 @@ export function SpeechHostProvider({
     },
   }));
 
+  const player = useMemo<Player>(
+    () => ({
+      speech,
+      port: playerPort,
+      voiceFor,
+      onPlayPause: (sourceKey) => {
+        // A page has no waiting state to give a body back from.
+        if (!isDocSpeechKey(sourceKey)) answerWaiting.transport(sourceKey);
+        onArrival(sourceKey);
+      },
+      onArrival,
+    }),
+    [speech, playerPort, voiceFor, answerWaiting, onArrival],
+  );
+
   return (
     <SpeechHostContext.Provider value={speech}>
       <PageSpeechContext.Provider value={pageSpeech}>
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
-          {children}
-          <SpeechPlayer
-            speech={speech}
-            port={playerPort}
-            voiceFor={voiceFor}
-            onPlayPause={(sourceKey) => {
-              // A page has no waiting state to give a body back from.
-              if (!isDocSpeechKey(sourceKey)) answerWaiting.transport(sourceKey);
-              onArrival(sourceKey);
-            }}
-          />
+          <PlayerContext.Provider value={player}>{children}</PlayerContext.Provider>
+          <SpeechPlayer player={player} />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>

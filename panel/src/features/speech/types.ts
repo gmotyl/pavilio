@@ -232,13 +232,18 @@ export interface GridSpeech {
    * A playhead, never a timeline: it is null again the moment a run ends, while
    * {@link GridSpeech.unitDurationsFor} keeps the measurements. Anything the
    * bar must still draw after the audio stops belongs to that one, not to this.
+   *
+   * `unitIndex` indexes {@link GridSpeech.unitsFor}. A run keeps the split it
+   * started with, so it is null too while the cell shows another split and no
+   * unit of it is surely the one spoken.
    */
   progressFor: (sessionId: string) => SpeechProgress | null;
   /**
-   * The units the cell's run speaks, as indices into {@link GridSpeech.unitsFor}
-   * — a run may speak one part of the answer. Null exactly when
-   * {@link GridSpeech.progressFor} has no run to report; the cell then stands
-   * for its whole answer. A store snapshot, like the two beside it.
+   * The units the cell's run speaks — a run may speak one part of the answer —
+   * as indices into the split the run started with, which may not be the one in
+   * {@link GridSpeech.unitsFor}. Null exactly when the cell has no run to
+   * report; the cell then stands for its whole answer. A store snapshot, like
+   * the two beside it.
    */
   runRangeFor: (sessionId: string) => UnitRange | null;
   /**

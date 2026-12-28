@@ -175,7 +175,7 @@ it.each([768, 900, 960, 1024])("every control takes the press beside a file list
   expect(box(player()).right).toBeLessThanOrEqual(box(main()).right);
   await waitFor(() => {
     const buttons = within(player()).getAllByRole("button");
-    expect(buttons).toHaveLength(4);
+    expect(buttons).toHaveLength(6);
     for (const button of buttons) {
       const b = box(button);
       const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);

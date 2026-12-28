@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 describe("the speech player's controls", () => {
-  it("the player order is source, unit steps around play/pause, rate, queue", async () => {
+  it("the player order is source, unit steps around play/pause, rate, queue, Stop, Close", async () => {
     renderPanel();
     await emitUtterance("cell-a", "a-1", BOTH);
     await pressRow("play");
@@ -103,6 +103,9 @@ describe("the speech player's controls", () => {
       "Next sentence",
       expect.stringContaining("speed"),
       "+1",
+      "",
+      expect.stringMatching(/^Stop/),
+      expect.stringMatching(/^Close/),
     ]);
     // It counts what the row's own pill counts.
     expect(screen.getByTestId("speech-bar-queue-cell-a")).toHaveTextContent("+1");
@@ -172,6 +175,21 @@ describe("the speech player's controls", () => {
     expect(played.at(-1)).toBe(url(BOTH, 2));
     await press("Previous sentence");
     expect(played.at(-1)).toBe(url(BOTH, 1));
+  });
+
+  it("Stop is an arrival at the source and no press of its transport, Close is neither", async () => {
+    const transport = vi.spyOn(storeAnswerWaiting, "transport");
+    renderPanel();
+    await emitUtterance("cell-a", "a-1", BOTH);
+    await pressRow("play");
+    onArrival.mockClear();
+    await press("Close — stop and clear the queue");
+    expect(onArrival).not.toHaveBeenCalled();
+    await pressRow("play");
+    onArrival.mockClear();
+    await press("Stop — done with this answer");
+    expect(onArrival.mock.calls).toEqual([["cell-a"]]);
+    expect(transport).not.toHaveBeenCalled();
   });
 
   it("play/pause on the player holds the queue when paused", async () => {

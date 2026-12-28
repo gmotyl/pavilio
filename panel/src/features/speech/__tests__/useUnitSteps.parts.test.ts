@@ -9,6 +9,7 @@ import { makeSpeech, resetSpeechHarness, selectSynth, synthMock } from "./speech
 
 vi.mock("../synth", () => synthMock());
 
+import { playPressCount } from "../playPresses";
 import { createPreparations } from "../preparations";
 import { partRange, type RunPart, type UnitRange } from "../runPart";
 import { createSpeechHostStore } from "../speechHostStore";
@@ -97,12 +98,13 @@ describe("unit steps over a run's part", () => {
     });
     starts.length = 0;
     const speakUtterance = vi.fn();
+    const unlock = vi.fn();
     type Input = Parameters<typeof useTransportControls>[0];
     const queue = { ...emptyUtteranceQueue, current: ANSWER, previous: [OLDER] };
     const { result } = renderHook(() =>
       useTransportControls({
         channel: { queueFor: () => queue } as Partial<Input["channel"]> as Input["channel"],
-        player: { unlock: () => {} } as Partial<Input["player"]> as Input["player"],
+        player: { unlock } as Partial<Input["player"]> as Input["player"],
         answerWaitingRef: { current: null } as unknown as Input["answerWaitingRef"],
         languageOf: () => "en",
         preparations,
@@ -113,7 +115,7 @@ describe("unit steps over a run's part", () => {
         store,
       }),
     );
-    return { controls: result.current, speakUtterance, starts, store };
+    return { controls: result.current, speakUtterance, starts, store, unlock };
   }
 
   it("a step past an end of the run's range starts nothing", () => {
@@ -131,6 +133,14 @@ describe("unit steps over a run's part", () => {
     controls.onNextUnit("cell-a");
     expect(starts).toEqual([{ sessionId: "cell-a", utteranceId: "a-1", ...BODY, fromUnit: 2 }]);
     expect(store.facts().run.current?.part).toBe("body");
+  });
+
+  it("a step of a run is a play press, and spends its gesture on the element", () => {
+    const { controls, unlock } = pressesDuring("body", 1);
+    const before = playPressCount("cell-a");
+    controls.onNextUnit("cell-a");
+    expect(playPressCount("cell-a")).toBe(before + 1);
+    expect(unlock).toHaveBeenCalledTimes(1);
   });
 
   it("a run of another answer in the cell is stepped, in its own part", () => {

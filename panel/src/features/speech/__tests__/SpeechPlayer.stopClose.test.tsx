@@ -1,0 +1,208 @@
+/**
+ * Stop and Close on the player, end to end: the real host and terminal stores
+ * under the real cells, with only the audio, the socket and the terminals stubbed.
+ */
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  emitUtterance,
+  endRun,
+  pageCacheMock,
+  resetSpeechHarness,
+  response,
+  settle,
+  synthMock,
+  useWebSocketMock,
+} from "./speech.harness";
+
+vi.mock("../synth", () => synthMock());
+vi.mock("../pageCache", () => pageCacheMock());
+vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
+vi.mock("../useMediaSessionTransport", () => ({ useMediaSessionTransport: () => {} }));
+vi.mock("../../shell/vscode", () => ({ openInVSCode: vi.fn() }));
+vi.mock("../../terminal/useMobileReconnect", () => ({ useMobileReconnect: () => {} }));
+vi.mock("../../terminal/terminalInstances", async () =>
+  (await import("../../terminal/__tests__/answerPane.mocks")).terminalViewInstancesMock(),
+);
+vi.mock("../../terminal/sessionStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../terminal/sessionStore")>()),
+  getSessions: () => [
+    { id: "cell-a", project: "acme", name: "Player design" },
+    { id: "cell-b", project: "acme", name: "Release status" },
+  ],
+}));
+
+import { StubResizeObserver } from "../../../test-utils";
+import MarkdownRenderer from "../../markdown/MarkdownRenderer";
+import ViewerActions from "../../projects/ViewerActions";
+import { __resetAnswerWaitingForTests, dispatch } from "../../terminal/answerWaiting";
+import { forgetAnswerPane, setAnswerPaneOpen } from "../../terminal/answerPaneState";
+import { TerminalSpeechHost } from "../../terminal/TerminalSpeechHost";
+import { TerminalView } from "../../terminal/TerminalView";
+import { PagePlayFromHere } from "../PagePlayFromHere";
+import { PageStage } from "../PageStage";
+import { usePanelSpeech } from "../SpeechHostProvider";
+import type { GridSpeech } from "../types";
+import { unplayedSinceLastPlayed } from "../unreadAnswers";
+
+const CELLS = ["cell-a", "cell-b"];
+const PAGE = "doc:acme/notes/page.md";
+const STOP = "Stop — done with this answer";
+const CLOSE = "Close — stop and clear the queue";
+
+let speech: GridSpeech;
+
+function Cells() {
+  speech = usePanelSpeech();
+  return CELLS.map((id) => (
+    <div key={id} data-testid={`grid-${id}`}>
+      <TerminalView sessionId={id} speech={speech} focused={id === "cell-a"} />
+    </div>
+  ));
+}
+
+function Page() {
+  return (
+    <PageStage>
+      <ViewerActions
+        absolutePath="/x/page.md"
+        relativePath="projects/acme/notes/page.md"
+        content="A page."
+        speech={{ key: PAGE, text: "A page." }}
+      />
+      <PagePlayFromHere docKey={PAGE} text="A page.">
+        <MarkdownRenderer content="A page." />
+      </PagePlayFromHere>
+    </PageStage>
+  );
+}
+
+/** Both cells on autoplay. */
+async function mount() {
+  render(
+    <MemoryRouter initialEntries={["/project/acme"]}>
+      <TerminalSpeechHost>
+        <Cells />
+        <Page />
+      </TerminalSpeechHost>
+    </MemoryRouter>,
+  );
+  for (const id of CELLS) {
+    setAnswerPaneOpen(id, true, { byUser: true });
+    await settle(() => speech.cycleSpeechMode(id));
+    await settle(() => speech.cycleSpeechMode(id));
+  }
+}
+
+const answer = (cell: string, id: string, at: number) => emitUtterance(cell, id, response(1, id), at);
+const player = () => screen.queryByRole("group", { name: "Speech player" });
+const control = (name: string) => within(player()!).getByRole("button", { name });
+const grid = (id: string) => screen.getByTestId(`grid-${id}`);
+const owed = (id: string) => unplayedSinceLastPlayed(speech.queueFor(id), speech.heardFor(id));
+const pageButton = () => screen.getByTestId("file-viewer-play");
+/** As a person at the keyboard: the control has the focus when it is pressed. */
+const press = (el: HTMLElement) =>
+  settle(() => {
+    el.focus();
+    fireEvent.click(el);
+  });
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  resetSpeechHarness();
+  __resetAnswerWaitingForTests();
+});
+afterEach(() => {
+  CELLS.forEach(forgetAnswerPane);
+  vi.unstubAllGlobals();
+});
+
+it("the player ends with Stop and Close after a separator", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await answer("cell-a", "a-2", 2);
+  const line = [...player()!.firstElementChild!.children].slice(-4);
+  expect(line[0].textContent).toBe("+1");
+  expect(line[1]).toHaveAttribute("role", "separator");
+  expect(line.slice(2)).toEqual([control(STOP), control(CLOSE)]);
+});
+
+it("Stop and Close are named for what they do", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  for (const name of [STOP, CLOSE]) expect(control(name)).toHaveAttribute("title", name);
+});
+
+it("Stop moves the player to the next queued source", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await answer("cell-b", "b-1", 2);
+  expect(grid("cell-a").contains(player())).toBe(true);
+  await press(control(STOP));
+  expect(owed("cell-a")).toBe(0);
+  expect(speech.stateFor("cell-b")).toBe("speaking");
+  expect(grid("cell-b").contains(player())).toBe(true);
+  expect(control("Go to Release status in acme")).toBeInTheDocument();
+  // The keyboard stays on Stop, so the next answer is one press away.
+  expect(control(STOP)).toHaveFocus();
+  await press(control(STOP));
+  expect(player()).toBeNull();
+
+  // The voice has ended: a later player leaves the keyboard where it is.
+  await answer("cell-a", "a-2", 3);
+  expect(grid("cell-a").contains(player())).toBe(true);
+  expect(player()!.contains(document.activeElement)).toBe(false);
+});
+
+it("Stop with nothing queued removes the player", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await press(control(STOP));
+  expect(player()).toBeNull();
+  expect(speech.stateFor("cell-a")).toBe("heard");
+  expect(owed("cell-a")).toBe(0);
+});
+
+it("Close removes the player and leaves the answers waiting", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await answer("cell-a", "a-2", 2);
+  await answer("cell-b", "b-1", 3);
+  await press(control(CLOSE));
+  expect(player()).toBeNull();
+  expect(CELLS.map(owed)).toEqual([2, 1]);
+});
+
+it("Stop on a page ends its run", async () => {
+  await mount();
+  await settle(() => void fireEvent.click(pageButton()));
+  expect(player()).toHaveAttribute("data-speech-player", PAGE);
+  await press(control(STOP));
+  expect(player()).toBeNull();
+});
+
+it.each([STOP, CLOSE])("a session still at work shows the waiting state after %s", async (name) => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await settle(() => dispatch("cell-a", { type: "beginWaiting", sentOn: "a-1" }));
+  expect(screen.queryByTestId("answer-pane-waiting-cell-a")).toBeNull();
+  await press(control(name));
+  expect(screen.getByTestId("answer-pane-waiting-cell-a")).toBeInTheDocument();
+});
+
+it("the focus rests where the player stood once it is gone, and is not taken from anywhere else", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await press(control(CLOSE));
+  expect(document.activeElement).toHaveAttribute("data-player-slot", "cell-a");
+
+  // The next player does not take it, nor does one that ends while the user types.
+  await settle(() => speech.onSpeak("cell-a"));
+  expect(player()!.contains(document.activeElement)).toBe(false);
+  const field = grid("cell-b").querySelector("textarea")!;
+  field.focus();
+  await endRun();
+  expect(player()).toBeNull();
+  expect(field).toHaveFocus();
+});

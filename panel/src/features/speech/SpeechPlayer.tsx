@@ -2,20 +2,14 @@
  * The speech player: the panel's one transport surface, there while a run
  * exists, playing or paused. `SpeechHostProvider` mounts it once; it portals
  * into the slot of the run's source, so moving between slots never touches the
- * run.
+ * run. This is its form from 768px up; see `PlayerDock` for the narrow one.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
+import { useIsMobile } from "../shell/useIsMobile";
+import { playerSourceKey, usePlayerParts, type Player } from "./playerParts";
 import { coveredByLayer, usePlayerSlot, usePlayerSlots } from "./playerSlots";
-import type { PlayerSourcePort } from "./playerSource";
-import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
-import { usePlayHint } from "./playHint";
-import { RateButton } from "./RateButton";
-import { QUEUE_PILL } from "./rowClasses";
-import type { SpeechHost } from "./speechHostTypes";
-import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
-import { useVoiceChanges } from "./useVoiceChanges";
 
 /** The gap under the player when no composer lines the bottom edge, in px. */
 const WINDOW_GAP = 16;
@@ -28,16 +22,15 @@ const PLAYER_HEIGHT = 50;
  * between two open sidebars), on two: the source and the count over the
  * controls. The same elements either way, moved by `order`: the spacer becomes
  * the line break. There the buttons shrink evenly once 40px no longer fit; the
- * 17px are the gaps, the padding and the border around the four of them.
+ * 24px are the gaps, the separator, the padding and the border around the six of them.
  */
 const LINE =
   "flex h-12 items-center gap-x-[2px] px-[6px] py-1 [--speech-btn:40px] " +
   "@max-[360px]/player:h-auto @max-[360px]/player:flex-wrap @max-[360px]/player:justify-center " +
   "@max-[360px]/player:px-1 @max-[360px]/player:pb-[6px] " +
-  "@max-[360px]/player:[--speech-btn:clamp(24px,calc((100cqw-17px)/4),40px)] " +
+  "@max-[360px]/player:[--speech-btn:clamp(24px,calc((100cqw-24px)/6),40px)] " +
   "@max-[360px]/player:[&>:first-child]:-order-3 @max-[360px]/player:[&>:first-child]:h-[34px] @max-[360px]/player:[&>:first-child]:flex-[1_1_0]";
 const SPACER = "flex-1 @max-[360px]/player:-order-1 @max-[360px]/player:basis-full";
-const COUNT = `${QUEUE_PILL} bg-[rgba(255,255,255,0.08)] @max-[360px]/player:-order-2`;
 
 /**
  * Publishes how much of the page's foot the player covers from its place
@@ -141,18 +134,9 @@ function WindowSlot({ overLayer, children }: { overLayer: boolean; children: Rea
   );
 }
 
-interface SpeechPlayerProps {
-  speech: SpeechHost;
-  port: PlayerSourcePort;
-  /** The voice the host synthesizes a key in; the underline reads the cache by it. */
-  voiceFor: (sourceKey: string) => string;
-  /** A press of play/pause: a person at the source, and a press of its transport. */
-  onPlayPause: (sourceKey: string) => void;
-}
-
-export function SpeechPlayer(props: SpeechPlayerProps) {
-  const { speech } = props;
-  const sourceKey = speech.speakingSessionId ?? speech.pausedSessionId ?? null;
+export function SpeechPlayer({ player }: { player: Player }) {
+  // Below 768px the player is a dock (`PlayerDock`), and nothing floats.
+  const sourceKey = useIsMobile() ? null : playerSourceKey(player);
   const registered = usePlayerSlot(sourceKey);
   const layerOpen = useFullscreenLayerActive();
   const slot = coveredByLayer(layerOpen, registered) ? null : registered;
@@ -161,65 +145,35 @@ export function SpeechPlayer(props: SpeechPlayerProps) {
   if (sourceKey === null) return null;
 
   return slot ? (
-    createPortal(<PlayerBar {...props} sourceKey={sourceKey} inOwnSlot />, slot)
+    createPortal(<PlayerBar player={player} sourceKey={sourceKey} inView />, slot)
   ) : (
     <WindowSlot overLayer={layerOpen}>
-      <PlayerBar {...props} sourceKey={sourceKey} inOwnSlot={false} />
+      <PlayerBar player={player} sourceKey={sourceKey} inView={false} />
     </WindowSlot>
   );
 }
 
-interface PlayerBarProps extends SpeechPlayerProps {
-  sourceKey: string;
-  inOwnSlot: boolean;
-}
-
-function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inOwnSlot }: PlayerBarProps) {
+function PlayerBar({ player, sourceKey, inView }: { player: Player; sourceKey: string; inView: boolean }) {
+  const { box, label, controls, queue, ends, underline } = usePlayerParts(player, sourceKey, {
+    inView,
+    place: sourceKey,
+  });
   const line = useRef<HTMLDivElement>(null);
   usePlayerHeight(line);
-  useVoiceChanges();
-  const source = usePlayerSource(sourceKey, port);
-  const hintUnit = usePlayHint(sourceKey);
-  // In its own slot the source is in view, whatever the route is (`/terminals` shows every project).
-  const elsewhere = !inOwnSlot && !source.onScreenProject;
-  const queued = speech.queueFor(sourceKey).pending.length;
-  const paused = speech.pausedSessionId === sourceKey;
-  const transport = {
-    speechKey: sourceKey,
-    // The run's own readings: the cell may be showing another of its answers.
-    speech: { ...speech, ...speech.runReadings },
-    voice: voiceFor(sourceKey),
-  };
   return (
     <div
-      role="group"
-      aria-label="Speech player"
-      data-elsewhere={elsewhere ? "" : undefined}
+      {...box}
       className="relative pointer-events-auto w-full max-w-[540px] overflow-hidden rounded-xl border border-(--border-strong) bg-(--bg-elevated) shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
-      data-speech-player={sourceKey}
-      style={elsewhere ? { borderColor: source.project?.color ?? "var(--accent)" } : undefined}
     >
       <div ref={line} className={LINE}>
-        <PlayerSourceLabel sourceKey={sourceKey} source={source} openSource={port.openSource} />
+        {label}
         <span className={SPACER} />
-        <SpeechTransport
-          {...transport}
-          state={paused ? "paused" : speech.stateFor(sourceKey) === "stalled" ? "stalled" : "speaking"}
-          onPress={() => onPlayPause(sourceKey)}
-        />
-        {source.project && (
-          <RateButton project={source.project.name} testId={`speech-player-rate-${sourceKey}`} />
-        )}
-        {queued > 0 && (
-          <span
-            data-testid={`speech-player-queue-${sourceKey}`}
-            className={COUNT}
-          >
-            +{queued}
-          </span>
-        )}
+        {controls}
+        {queue}
+        <span role="separator" aria-orientation="vertical" className="mx-1 @max-[360px]/player:mx-0 h-[22px] w-px flex-none bg-(--border-strong)" />
+        {ends}
       </div>
-      <BufferingUnderline {...transport} hintUnit={hintUnit} />
+      {underline}
     </div>
   );
 }
