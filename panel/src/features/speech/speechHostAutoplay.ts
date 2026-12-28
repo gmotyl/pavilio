@@ -15,6 +15,7 @@
  */
 import { dropSession, enqueue, next } from "./autoplayQueue";
 import type { QueuedAnswer } from "./autoplayQueue";
+import type { RunPart } from "./runPart";
 import type { Facts, StepHandlers, StepResult } from "./speechHostMachine";
 import type { TransportStep } from "./speechHostTypes";
 import { MAX_PENDING, MAX_PREVIOUS } from "./utteranceQueue";
@@ -64,9 +65,15 @@ export type AutoplayEvent =
   | { type: "autoplayCellsChanged"; cells: readonly AutoplayCell[] }
   /**
    * What the cells are owed moved, a run ended, or the element was unlocked.
-   * `unlocked`: a gesture has reached the element.
+   * `unlocked`: a gesture has reached the element. `part`: what a run this turn
+   * starts will speak.
    */
-  | { type: "autoplayTurn"; cells: readonly AutoplayCell[]; unlocked: boolean }
+  | {
+      type: "autoplayTurn";
+      cells: readonly AutoplayCell[];
+      unlocked: boolean;
+      part: RunPart;
+    }
   /** The catch-up after a reconnect recovered an answer: shown, never spoken (ADR 0017). */
   | { type: "autoplayRecorded"; sessionId: string; utteranceId: string }
   /**
@@ -78,7 +85,7 @@ export type AutoplayEvent =
 
 export type AutoplayEffect =
   /** Prepare the answer and play it. No play press: nobody pressed. */
-  | { type: "speak"; sessionId: string; utteranceId: string }
+  | { type: "speak"; sessionId: string; utteranceId: string; part: RunPart }
   /** Spend the press's gesture on the element: the browser's grant to autoplay. */
   | { type: "unlock" };
 
@@ -225,7 +232,7 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
     return same(withAutoplay(stayed, { records, queue: leaving.reduce(dropSession, before.queue) }));
   },
 
-  autoplayTurn(facts, { cells, unlocked }) {
+  autoplayTurn(facts, { cells, unlocked, part }) {
     const taken = takeArrivals(pruneCut(facts, cells), cells, unlocked);
     // Turns are given between runs only. A paused run is still a run, and so is
     // a manual play: it barges in, and the queue goes on after its end.
@@ -248,7 +255,9 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
     if (!turn) return same(after);
     const { sessionId, utteranceId } = turn;
     const underId = cells.find((cell) => cell.sessionId === sessionId)?.underId;
-    if (underId === utteranceId) return { facts: after, effects: [{ type: "speak", ...turn }] };
+    if (underId === utteranceId) {
+      return { facts: after, effects: [{ type: "speak", ...turn, part }] };
+    }
     // The step first, and the answer keeps the head of the queue until it is under
     // the cursor: one that arrived meanwhile takes the cursor, and this turn with it.
     return {

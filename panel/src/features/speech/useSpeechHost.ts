@@ -18,6 +18,8 @@
  * and runs the effects the store (`speechHostStore.ts`) does not run itself.
  */
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
+import { preferences } from "../../preferences/declarations";
+import { readPreference } from "../../preferences/store";
 import { alerts } from "../alerts/store";
 import { speechFailureAlert } from "./failureAlert";
 import { createPreparations, NO_UNITS, type Preparations } from "./preparations";
@@ -223,7 +225,7 @@ export function useSpeechHost({
         dispatchQueue(effect.sessionId, { type: effect.command, from: effect.from });
         return;
       case "speak":
-        speak(effect.sessionId, "whole");
+        speak(effect.sessionId, effect.part);
         return;
       case "unlock":
         unlock();
@@ -365,7 +367,9 @@ export function useSpeechHost({
 
   // After the effect above, so a cell that just entered has its record.
   useEffect(() => {
-    store.dispatch({ type: "autoplayTurn", cells: autoplayCells, unlocked });
+    // Read per turn and not subscribed to: a change is for the next turn, never one of its own.
+    const part = readPreference(preferences.speechAutoplayPart);
+    store.dispatch({ type: "autoplayTurn", cells: autoplayCells, unlocked, part });
     // Keyed on `autoplayKey`, which folds in what every autoplay cell is owed,
     // and on `runEnds`, the queue's turn signal. The cells are this render's,
     // which is the render either of them moved in.
