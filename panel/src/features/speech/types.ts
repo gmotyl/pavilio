@@ -48,8 +48,9 @@ export type SpeechMode = "off" | "armed" | "autoplay";
  * - `paused`    — a run the user is holding. Outranks `speaking`, because the
  *                 player keeps naming a paused run as the speaking one: a
  *                 pause suspends the element rather than ending the ladder.
- * - `heard`     — the **final unit played to its end**, and nothing else. A
- *                 barge-in, a pause, a deliberate stop and a systemic synthesis
+ * - `heard`     — a run **reached the end of its part, or the user pressed
+ *                 Stop** (`onDone`), and nothing else. A barge-in, a pause,
+ *                 Close, a silence through `onStop` and a systemic synthesis
  *                 failure all leave the cell `ready`, because something in it
  *                 has still not been listened to.
  *
@@ -97,7 +98,8 @@ export interface GridSpeech {
    */
   queueFor: (sessionId: string) => UtteranceQueue;
   /**
-   * The ids of this cell's answers that have been played to their end.
+   * The ids of this cell's answers that are heard: a run played its part to
+   * the end, or the user pressed Stop.
    *
    * Per UTTERANCE and not per session, deliberately: a cell can hold a heard
    * answer in its history and an unheard one under the cursor at the same

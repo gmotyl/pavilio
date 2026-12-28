@@ -345,8 +345,8 @@ export interface Channel {
   /** The cell's whole queue: its history, the cursor, and what waits. */
   queueFor(sessionId: string): UtteranceQueue;
   /**
-   * The ids of the cell's answers that have been played to their end, narrowed
-   * to what the queue can still reach. Handed out so the unread count can be a
+   * The ids of the cell's answers that are heard (played out, or ended with
+   * Stop), narrowed to what the queue can still reach. Handed out so the unread count can be a
    * derivation over it — see `unreadAnswers.ts`.
    */
   heardFor(sessionId: string): ReadonlySet<string>;
@@ -777,7 +777,7 @@ export function useUtteranceChannel({
   );
 
   /**
-   * Which of the cell's answers have been played to their end.
+   * Which of the cell's answers are heard: played out, or ended with Stop.
    *
    * Handed out because the unread count is a DERIVATION over it and the queue
    * — see `unreadAnswers.ts`. A surface that kept its own tally would have to
