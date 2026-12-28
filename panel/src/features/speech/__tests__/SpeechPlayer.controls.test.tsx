@@ -177,6 +177,21 @@ describe("the speech player's controls", () => {
     expect(played.at(-1)).toBe(url(BOTH, 1));
   });
 
+  it("Stop is an arrival at the source and no press of its transport, Close is neither", async () => {
+    const transport = vi.spyOn(storeAnswerWaiting, "transport");
+    renderPanel();
+    await emitUtterance("cell-a", "a-1", BOTH);
+    await pressRow("play");
+    onArrival.mockClear();
+    await press("Close — stop and clear the queue");
+    expect(onArrival).not.toHaveBeenCalled();
+    await pressRow("play");
+    onArrival.mockClear();
+    await press("Stop — done with this answer");
+    expect(onArrival.mock.calls).toEqual([["cell-a"]]);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
   it("play/pause on the player holds the queue when paused", async () => {
     renderPanel();
     // Autoplay in both cells.

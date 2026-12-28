@@ -1,7 +1,8 @@
 /** Stop and Close on both forms of the player: their fit in real Chromium against the shipped stylesheet. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { CellDock } from "../PlayerDock";
 import { PlayerSlot } from "../PlayerSlot";
@@ -70,7 +71,7 @@ it("seven dock buttons fit 350px", async () => {
   expect(overflowsX(line)).toBe(false);
 });
 
-it("the player keeps every control in the narrowest slot it stands in", async () => {
+it("the player keeps every control in the narrowest slot of its one line, and under it on two", async () => {
   await renderAtWidth(
     <MemoryRouter>
       <PlayerHost sessionOf={() => ({ name: "Player design", project: "acme" })}>
@@ -89,8 +90,20 @@ it("the player keeps every control in the narrowest slot it stands in", async ()
   expect(isVisible(within(player()).getByText("+12"))).toBe(true);
   expect(box(within(player()).getByRole("button", { name: CLOSE })).right).toBeLessThanOrEqual(box(player()).right);
 
-  // One pixel less, and it takes the window's place.
+  const height = box(player()).height;
+
+  // One pixel less, and it takes two.
   place.style.width = "379px";
-  await waitFor(() => expect(place.contains(player())).toBe(false));
+  expect(place.contains(player())).toBe(true);
+  expect(box(player()).height).toBeGreaterThan(height);
   expect(buttons(player()).every(takesPress)).toBe(true);
+});
+
+it("holding Enter on Stop stops one answer", async () => {
+  await renderDock(390);
+  const onDone = vi.fn();
+  setRun({ speakingSessionId: "cell-a", queueFor: () => QUEUED, onDone });
+  act(() => within(player()).getByRole("button", { name: STOP }).focus());
+  await userEvent.keyboard("{Enter>5/}");
+  expect(onDone).toHaveBeenCalledTimes(1);
 });

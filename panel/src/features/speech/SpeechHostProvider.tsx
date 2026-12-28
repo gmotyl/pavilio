@@ -389,6 +389,7 @@ export function SpeechHostProvider({
         if (!isDocSpeechKey(sourceKey)) answerWaiting.transport(sourceKey);
         onArrival(sourceKey);
       },
+      onArrival,
     }),
     [speech, playerPort, voiceFor, answerWaiting, onArrival],
   );

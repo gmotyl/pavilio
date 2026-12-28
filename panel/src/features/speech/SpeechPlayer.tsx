@@ -22,13 +22,13 @@ const PLAYER_HEIGHT = 50;
  * between two open sidebars), on two: the source and the count over the
  * controls. The same elements either way, moved by `order`: the spacer becomes
  * the line break. There the buttons shrink evenly once 40px no longer fit; the
- * 17px are the gaps, the padding and the border around the four of them.
+ * 24px are the gaps, the separator, the padding and the border around the six of them.
  */
 const LINE =
   "flex h-12 items-center gap-x-[2px] px-[6px] py-1 [--speech-btn:40px] " +
   "@max-[360px]/player:h-auto @max-[360px]/player:flex-wrap @max-[360px]/player:justify-center " +
   "@max-[360px]/player:px-1 @max-[360px]/player:pb-[6px] " +
-  "@max-[360px]/player:[--speech-btn:clamp(24px,calc((100cqw-17px)/4),40px)] " +
+  "@max-[360px]/player:[--speech-btn:clamp(24px,calc((100cqw-24px)/6),40px)] " +
   "@max-[360px]/player:[&>:first-child]:-order-3 @max-[360px]/player:[&>:first-child]:h-[34px] @max-[360px]/player:[&>:first-child]:flex-[1_1_0]";
 const SPACER = "flex-1 @max-[360px]/player:-order-1 @max-[360px]/player:basis-full";
 
@@ -170,7 +170,7 @@ function PlayerBar({ player, sourceKey, inView }: { player: Player; sourceKey: s
         <span className={SPACER} />
         {controls}
         {queue}
-        <span role="separator" aria-orientation="vertical" className="mx-1 h-[22px] w-px flex-none bg-(--border-strong)" />
+        <span role="separator" aria-orientation="vertical" className="mx-1 @max-[360px]/player:mx-0 h-[22px] w-px flex-none bg-(--border-strong)" />
         {ends}
       </div>
       {underline}

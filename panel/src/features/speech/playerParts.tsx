@@ -18,6 +18,8 @@ export interface Player {
   voiceFor: (sourceKey: string) => string;
   /** A press of play/pause: a person at the source, and a press of its transport. */
   onPlayPause: (sourceKey: string) => void;
+  /** A person at the source, with no press of its transport. */
+  onArrival: (sourceKey: string) => void;
 }
 
 /** The panel's player, for the docks; null without a host above. */
@@ -38,7 +40,7 @@ const STOP = "Stop — done with this answer";
 const CLOSE = "Close — stop and clear the queue";
 
 export function usePlayerParts(
-  { speech, port, voiceFor, onPlayPause }: Player,
+  { speech, port, voiceFor, onPlayPause, onArrival }: Player,
   sourceKey: string,
   { inView, place }: PartsOptions,
 ) {
@@ -102,7 +104,16 @@ export function usePlayerParts(
           aria-label={STOP}
           data-testid={`speech-player-stop-${sourceKey}`}
           className={ROW_BUTTON}
-          onClick={speech.onDone}
+          // The focus follows to the next player's Stop, so a held Enter would
+          // mark the whole queue heard.
+          onKeyDown={(e) => {
+            if (e.repeat) e.preventDefault();
+          }}
+          onClick={() => {
+            // Done with the answer: a person is at the source.
+            onArrival(sourceKey);
+            speech.onDone();
+          }}
         >
           <Square size={14} fill="currentColor" />
         </button>

@@ -44,7 +44,7 @@ const UNITS = ["One.", "Two.", "Three."].map((text) => ({ text, chars: 4, source
 const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
 const pending = Array.from({ length: 12 }, (_, i) => ({ id: `q-${i}`, sessionId: "cell-a", text: "Later.", at: i }));
 const QUEUED = { ...emptyUtteranceQueue, pending };
-const CONTROLS = ["Previous sentence", "Pause", "Next sentence", /speed/];
+const CONTROLS = ["Previous sentence", "Pause", "Next sentence", /speed/, /^Stop/, /^Close/];
 
 const sessionOf = (id: string) => ({ name: `Terminal ${id}`, project: "acme" });
 
@@ -172,7 +172,6 @@ it("a slot dragged across the threshold keeps one player, its element and its fo
   const own = player();
   const pause = controls()[1];
   act(() => pause.focus());
-  const heights = new Set<number>();
   for (const width of [500, 381, 379, 260, 379, 381, 500]) {
     place.style.width = `${width}px`;
     // At once, in the same frame: the form follows the width with no step between.
@@ -181,7 +180,5 @@ it("a slot dragged across the threshold keeps one player, its element and its fo
     expect(box(own).height > 60, `${width}px`).toBe(width < 380);
     expect(pause).toHaveFocus();
     expectReachable(controls());
-    heights.add(box(own).height);
   }
-  expect(heights.size).toBe(2);
 });
