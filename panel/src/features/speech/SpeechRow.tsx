@@ -5,7 +5,7 @@ export interface SpeechRowProps {
   speechKey: string;
   /** The row's first control: the cell's speech-mode switch, the page's cache toggle. */
   lead: ReactNode;
-  /** After the lead: the cell's answer steps and starts, the page's transport. */
+  /** After the lead: the cell's answer steps and starts. */
   children?: ReactNode;
   /** Before the trail: the cell's launchers, the page's cached share. */
   middleExtra?: ReactNode;
@@ -20,8 +20,6 @@ export interface SpeechRowProps {
   answerOpen?: boolean;
   /** The cell has never spoken (state `empty`): `data-silent="1"` on the row root. Cell only. */
   silent?: boolean;
-  /** The row's ground: the cell's dark rail over the terminal, or the page's card. Defaults to `cell`. */
-  surface?: "cell" | "page";
 }
 
 /*
@@ -67,16 +65,8 @@ export interface SpeechRowProps {
  * exactly where it was and lets the row's background paint through, because a
  * background fills the border box.
  */
-const CELL_ROOT =
+const ROOT =
   "group/bar flex-none @container bg-(--speech-surface) border-b border-b-(--border-strong) data-[answer-open=1]:border-b-transparent";
-
-/*
- * The document speech bar under a viewer's action row. The cell's dark
- * ground and xterm seam mean nothing on a page, so here the bar is a surface
- * card in the panel's own tokens, and its buttons hover to `--bg-hover`.
- */
-const PAGE_ROOT =
-  "group/bar flex-none @container bg-(--bg-surface) border border-(--border-subtle) rounded-lg [--speech-btn-hover:var(--bg-hover)]";
 
 /*
  * The cell's six buttons fit at every width, so no width hides one: below 410px
@@ -90,8 +80,8 @@ const ROW =
  * The one speech row: the root and its flex row, and the gesture isolation that
  * keeps a press on the row from reaching a draggable/focusing container. The
  * surfaces are slot-filling adapters — `SpeechControlBar` on a cell,
- * `DocumentSpeechBar` on a page. A cell's transport is not here: it is on the
- * speech player (`SpeechPlayer`).
+ * `DocumentSpeechBar` on a page. No transport is here: it is on the speech
+ * player (`SpeechPlayer`).
  */
 export function SpeechRow({
   speechKey,
@@ -102,11 +92,10 @@ export function SpeechRow({
   testIdPrefix,
   answerOpen,
   silent,
-  surface = "cell",
 }: SpeechRowProps) {
   return (
     <div
-      className={surface === "page" ? PAGE_ROOT : CELL_ROOT}
+      className={ROOT}
       data-testid={`${testIdPrefix}-${speechKey}`}
       data-answer-open={answerOpen === undefined ? undefined : answerOpen ? "1" : "0"}
       // Present or absent, never "0": the row keys on presence, and a

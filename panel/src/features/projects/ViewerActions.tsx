@@ -14,7 +14,7 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { DocumentSpeechBar } from "../speech/DocumentSpeechBar";
 import { useLanguageFor, usePageSpeech } from "../speech/SpeechHostProvider";
 import { usePageSpeechRowHost } from "../speech/PageSpeechRowHost";
-import { usePlayFromHereHandler, usePlayHint } from "../speech/PagePlayFromHere";
+import { usePlayFromHereHandler } from "../speech/PagePlayFromHere";
 import { pageHasSpeech } from "../speech/pageText";
 import { openInVSCode } from "../shell/vscode";
 import type { DocSpeech } from "./docSpeech";
@@ -265,8 +265,6 @@ export function SpeakingToolbar({
     setOpenKey(speech.key);
     pageSpeech.speakDocument({ key: speech.key, text: speech.text, startUnit });
   });
-  // The unit a hovered block would start at: its segment is outlined.
-  const hintUnit = usePlayHint(speech.key);
 
   // A page that prepares to nothing — still loading, code blocks only,
   // frontmatter only — offers no Play. Prepared once per text and voice
@@ -317,7 +315,7 @@ export function SpeakingToolbar({
   // width would only cap it.
   const row = open ? (
     <div className={rowHost ? "w-auto min-w-0" : "w-0 min-w-full"}>
-      <DocumentSpeechBar docKey={speech.key} hintUnit={hintUnit} />
+      <DocumentSpeechBar docKey={speech.key} />
     </div>
   ) : null;
 

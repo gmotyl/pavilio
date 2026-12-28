@@ -154,7 +154,6 @@ describe("the underline over a run's part", () => {
         speechKey: "cell-a",
         speech: speechAt(range, unit),
         voice: "voice",
-        testIdPrefix: "speech-bar",
       }),
     );
     const found = [...container.querySelectorAll<HTMLElement>("[data-segment]")];

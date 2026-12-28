@@ -31,6 +31,14 @@ export function registerPlayerSlot(sourceKey: string, element: HTMLElement): () 
   };
 }
 
+/**
+ * Says the slots may stand elsewhere than they did: two cells of one size that
+ * trade places change no box a ResizeObserver could see.
+ */
+export function notePlayerSlotsMoved(): void {
+  if (registrations.length > 0) publish([...registrations]);
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -53,7 +61,7 @@ export function usePlayerSlot(sourceKey: string | null): HTMLElement | null {
   return useSyncExternalStore(subscribe, () => playerSlotOf(sourceKey));
 }
 
-/** Every slot on offer; the same array until one comes or goes. */
+/** Every slot on offer; the same array until one comes, goes or moves. */
 export function usePlayerSlots(): readonly Registration[] {
   return useSyncExternalStore(subscribe, () => registrations);
 }

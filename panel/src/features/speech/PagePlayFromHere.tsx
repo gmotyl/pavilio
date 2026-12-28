@@ -1,43 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { PagePlayerSlot } from "./PageStage";
 import { preparePage } from "./pageText";
 import { PlayFromHere } from "./PlayFromHere";
+import { setPlayHint } from "./playHint";
 import { useLanguageFor, usePanelSpeechIfMounted } from "./SpeechHostProvider";
 import type { SpeechUnit } from "./types";
 
 /*
  * Play from here on a page: the surface-agnostic `PlayFromHere` fed the page's
  * units, the host's progress for the page's key, and the page's crossing to
- * its toolbar.
+ * its toolbar — and the page's place for the speech player.
  *
  * The bar is not here: the toolbar (`ViewerActions`) owns it, in the
- * breadcrumb slot — another subtree. So a press and a hover cross over through
- * the small per-key store below: a press asks the toolbar to unfold its bar and
- * start the run there; a hover names the unit whose scrubber segment the bar
- * outlines. A pinned Pause goes to the host directly: pausing needs no bar.
+ * breadcrumb slot — another subtree. So a press crosses over through the small
+ * per-key store below and asks the toolbar to unfold its bar and start the run
+ * there. A hover names the unit whose block the player outlines (`playHint`).
+ * A pinned Pause goes to the host directly: pausing needs no bar.
  */
 
 // ── the store between the page and its toolbar ───────────────────────────────
 
-const hints = new Map<string, number>();
-const hintListeners = new Set<() => void>();
 const playHandlers = new Map<string, Set<(unit: number) => void>>();
-
-function setHint(key: string, unit: number | null): void {
-  if ((hints.get(key) ?? null) === unit) return;
-  if (unit === null) hints.delete(key);
-  else hints.set(key, unit);
-  for (const listener of hintListeners) listener();
-}
-
-function subscribeHints(listener: () => void): () => void {
-  hintListeners.add(listener);
-  return () => hintListeners.delete(listener);
-}
-
-/** The unit a hovered or focused block of `key`'s page would start at; null when none. */
-export function usePlayHint(key: string): number | null {
-  return useSyncExternalStore(subscribeHints, () => hints.get(key) ?? null);
-}
 
 /**
  * Handles a ▶ press on `key`'s page: `handler` gets the unit to start at. The
@@ -127,23 +110,26 @@ export function PagePlayFromHere({ docKey, text, children }: PagePlayFromHerePro
   }, [speech, docKey]);
   const onHint = useCallback(
     (unit: number | null) => {
-      if (docKey) setHint(docKey, unit);
+      if (docKey) setPlayHint(docKey, unit);
     },
     [docKey],
   );
 
   return (
-    <PlayFromHere
-      speechKey={docKey}
-      units={units}
-      playingUnit={playingUnit}
-      paused={paused}
-      onPlay={onPlay}
-      onPause={onPause}
-      onHint={onHint}
-    >
-      {children}
-    </PlayFromHere>
+    <>
+      <PlayFromHere
+        speechKey={docKey}
+        units={units}
+        playingUnit={playingUnit}
+        paused={paused}
+        onPlay={onPlay}
+        onPause={onPause}
+        onHint={onHint}
+      >
+        {children}
+      </PlayFromHere>
+      {docKey && <PagePlayerSlot sourceKey={docKey} />}
+    </>
   );
 }
 

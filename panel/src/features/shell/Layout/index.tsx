@@ -19,6 +19,7 @@ import {
 } from "./FloatingActionProvider";
 import { ScrollContainerContext } from "./ScrollContainer";
 import { PageSpeechRowSlot } from "../../speech/PageSpeechRowHost";
+import { PageStage } from "../../speech/PageStage";
 import { useFullscreenLayerActive } from "./fullscreenLayer";
 import { LAYOUT_ORDER } from "./order";
 import TerminalDrawer from "../../terminal/TerminalDrawer";
@@ -78,7 +79,7 @@ function FloatingOverlay() {
   if (!action) return null;
 
   return (
-    <div className="absolute bottom-4 right-4 z-50 pointer-events-none">
+    <div className="absolute bottom-[calc(1rem+var(--player-room,0px))] right-4 z-50 pointer-events-none">
       <div className="pointer-events-auto">{action}</div>
     </div>
   );
@@ -231,24 +232,27 @@ export function Layout({ children }: LayoutProps) {
 
       <main
         data-testid="layout-main"
-        className="flex-1 min-w-0 relative"
+        className="flex-1 min-w-0 relative flex flex-col"
         style={{ order: LAYOUT_ORDER.main }}
       >
-        <ScrollContainerContext.Provider value={scrollRef as React.RefObject<HTMLElement>}>
-          <div
-            ref={scrollRef}
-            className={`overflow-auto h-full${fullscreenLayer ? "" : " isolate"}`}
-          >
-            {/* One slot over the breadcrumb bar and the routed page: a page's
-                speech row unfolds from a toolbar in either, and is drawn in
-                the sticky host its viewer mounts. */}
-            <PageSpeechRowSlot>
-              {!hideBreadcrumbs && <Breadcrumbs trailing={<FocusToggle />} />}
-              {children}
-            </PageSpeechRowSlot>
-          </div>
-        </ScrollContainerContext.Provider>
-        <FloatingOverlay />
+        <PageStage>
+          <ScrollContainerContext.Provider value={scrollRef as React.RefObject<HTMLElement>}>
+            <div
+              ref={scrollRef}
+              data-page-scroller=""
+              className={`overflow-auto pb-[var(--player-room,0px)] h-full${fullscreenLayer ? "" : " isolate"}`}
+            >
+              {/* One slot over the breadcrumb bar and the routed page: a page's
+                  speech row unfolds from a toolbar in either, and is drawn in
+                  the sticky host its viewer mounts. */}
+              <PageSpeechRowSlot>
+                {!hideBreadcrumbs && <Breadcrumbs trailing={<FocusToggle />} />}
+                {children}
+              </PageSpeechRowSlot>
+            </div>
+          </ScrollContainerContext.Provider>
+          <FloatingOverlay />
+        </PageStage>
       </main>
 
       <TerminalDrawer />

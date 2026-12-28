@@ -173,7 +173,7 @@ function playOf(container: HTMLElement, el: HTMLElement): HTMLButtonElement | nu
   return container.querySelector<HTMLButtonElement>(`button[data-speak-index="${index}"]`);
 }
 
-const segment = (index: number) => screen.getByTestId(`speech-bar-segment-${KEY}-${index}`);
+const segment = (index: number) => screen.getByTestId(`speech-player-segment-${KEY}-${index}`);
 const bar = () => screen.queryByTestId(`document-speech-bar-${KEY}`);
 
 beforeEach(() => {
@@ -351,10 +351,9 @@ describe("PlayFromHere", () => {
     expect(playOf(container, both)).toBeNull();
   });
 
-  it("hovering a block outlines its scrubber segment", async () => {
+  it("hovering a block outlines its block of the player's underline", async () => {
+    stub.host = makeSpeech({ ...stub.host!, speakingSessionId: KEY });
     const { container } = render(<Page />);
-    fireEvent.click(screen.getByTestId("file-viewer-play"));
-    expect(bar()).not.toBeNull();
 
     const para = block(container, "The second example paragraph");
     const unit = Number(para.getAttribute("data-speak-unit"));

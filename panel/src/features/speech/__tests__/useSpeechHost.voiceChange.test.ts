@@ -59,7 +59,6 @@ function Harness() {
     speechKey: "cell-a",
     speech: host,
     voice,
-    testIdPrefix: "speech-bar",
   });
 }
 
@@ -74,7 +73,7 @@ async function loads(seconds: number): Promise<void> {
 }
 const segments = (): (string | null)[] =>
   UNITS.map((_, index) =>
-    screen.getByTestId(`speech-bar-segment-cell-a-${index}`).getAttribute("data-segment"),
+    screen.getByTestId(`speech-player-segment-cell-a-${index}`).getAttribute("data-segment"),
   );
 
 describe("useSpeechHost — unit lengths after a voice change", () => {

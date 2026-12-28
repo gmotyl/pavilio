@@ -7,6 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
 import { forgetAnswerPane, setAnswerPaneOpen } from "../../terminal/answerPaneState";
+import { TerminalLayoutGrid } from "../../terminal/TerminalLayoutGrid";
 import { TerminalView } from "../../terminal/TerminalView";
 import { answerSpeech } from "../../terminal/__tests__/answerPane.harness";
 import { PlayerHost, setRun } from "./playerHost.harness";
@@ -175,4 +176,36 @@ it("a pane dragged short takes its composer off the bottom edge", async () => {
   }
   await waitFor(() => expect(box(player()).bottom).toBeCloseTo(window.innerHeight - GAP, 0));
   for (const id of CELLS) expect(overlaps(box(player()), box(chips(id)))).toBe(false);
+});
+
+it("two cells of one size trading places move the window slot", async () => {
+  // The composer along the bottom edge belongs to whichever cell stands there.
+  setAnswerPaneOpen("cell-a", true, { byUser: true });
+  setAnswerPaneOpen("cell-b", false, { byUser: true });
+  const { speech } = answerSpeech(ANSWER);
+  const grid = (order: string[]) => (
+    <MemoryRouter>
+      <PlayerHost>
+        <div style={{ height: "100vh" }}>
+          <TerminalLayoutGrid
+            sessions={CELLS.map((id, i) => ({ id, name: id, project: "acme", cwd: "/v", pid: i + 1, createdAt: "2026-11-14T00:00:00Z" }))}
+            focusedId="cell-a"
+            maximized={false}
+            onFocus={() => {}}
+            onExit={() => {}}
+            speech={speech}
+            tiles={order.map((sessionId, i) => ({ sessionId, x: 0, y: i * 24, w: 48, h: 24 }))}
+          />
+        </div>
+      </PlayerHost>
+    </MemoryRouter>
+  );
+  const view = await renderAtWidth(grid(["cell-a", "cell-b"]), { viewport: 1280 });
+  setRun({ speakingSessionId: "elsewhere" });
+  await waitFor(() => expect(box(player()).bottom).toBeCloseTo(window.innerHeight - GAP, 0));
+  view.rerender(grid(["cell-b", "cell-a"]));
+  const composer = document.querySelector('[data-pane-row="chips"]')!;
+  await waitFor(() => expect(box(player()).bottom).toBeLessThanOrEqual(box(composer).top));
+  view.rerender(grid(["cell-a", "cell-b"]));
+  await waitFor(() => expect(box(player()).bottom).toBeCloseTo(window.innerHeight - GAP, 0));
 });

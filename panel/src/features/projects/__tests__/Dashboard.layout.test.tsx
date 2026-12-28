@@ -45,7 +45,7 @@ async function tiles() {
   await screen.findByTestId("project-tile-tailspin-01");
   return screen.getAllByTestId(/^project-tile-tailspin/);
 }
-const pageScroller = () => screen.getByTestId("layout-main").firstElementChild as HTMLElement;
+const pageScroller = () => screen.getByTestId("layout-main").querySelector<HTMLElement>("[data-page-scroller]")!;
 const scrolls = (el: HTMLElement) => el.scrollHeight > el.clientHeight;
 
 beforeEach(() => {
