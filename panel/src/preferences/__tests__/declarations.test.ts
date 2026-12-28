@@ -54,6 +54,8 @@ const PORTABLE = [
   "shell.starredOrder",
   "speech.answerPane.autoOpen",
   "speech.answerPane.opacityBottom",
+  "speech.armPreloadPart",
+  "speech.autoplayPart",
   "speech.engine",
   "speech.cascadeOrder",
   "speech.engineByProject",
@@ -233,6 +235,8 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
   ["speech.answerPane.height", 4000, "project"],
   // Fully opaque: an untouched project renders today's solid answer pane.
   ["speech.answerPane.opacityBottom", 100, "global"],
+  ["speech.armPreloadPart", "whole", "global"],
+  ["speech.autoplayPart", "section", "global"],
   ["speech.armedCell", null, "global"],
   ["speech.modes", null, "global"],
   ["speech.engine", "edge", "global"],

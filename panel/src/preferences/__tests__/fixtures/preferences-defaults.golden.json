@@ -46,6 +46,8 @@
   "speech.answerPane.autoOpen": true,
   "speech.answerPane.height@golden-project": 4000,
   "speech.answerPane.opacityBottom": 100,
+  "speech.armPreloadPart": "whole",
+  "speech.autoplayPart": "section",
   "speech.cascadeOrder": [{"id":"openai","on":true},{"id":"pocket","on":true},{"id":"kokoro","on":true},{"id":"elevenlabs","on":true},{"id":"cartesia","on":true},{"id":"speechify","on":true},{"id":"azure","on":true},{"id":"edge","on":true},{"id":"pocket-pl","on":false}],
   "speech.engine": "edge",
   "speech.engineByProject": {},
