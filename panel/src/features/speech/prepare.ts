@@ -28,8 +28,9 @@
  * switches), so a unit's `text` is the text as written.
  */
 import { firstSentence, packUnits } from "anytts/text";
+import { splitAtSection } from "./answerSection";
 import { HEADING_LINE_RE, removeMarkers } from "./markers";
-import { SENTINEL, stripToSpeakableText } from "./strip";
+import { SENTINEL, stripPieceToSpeakableText, stripToSpeakableText } from "./strip";
 import type { PreparedSpeech, SpeechUnit } from "./types";
 
 export { removeMarkers };
@@ -458,11 +459,14 @@ function splitSentences(text: string): string[] {
  * of block `b` is `units.findIndex((u) => u.block === b)`. A rendered code
  * block, mermaid diagram or table never text-matches a placeholder's source, so
  * it gets no ▶; frontmatter never reaches here (`pageSpeechText` strips it).
+ *
+ * `firstBlock` is where the count starts when the paragraphs continue a text
+ * whose first part is already prepared.
  */
-function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en"): Packed[] {
+function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en", firstBlock = 0): Packed[] {
   const blocks = paragraphs.flatMap(splitBlockLines);
   const units: Packed[] = [];
-  let index = 0;
+  let index = firstBlock;
 
   for (const block of blocks) {
     const text = toSpokenText(block.spoken, language);
@@ -478,9 +482,33 @@ function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en"): Pa
   return units;
 }
 
+/** Whether a unit has words of its own: a rule (`---`) or a lone placeholder has none. */
+function hasWords({ source }: Packed): boolean {
+  return /[\p{L}\p{N}\p{S}]/u.test(source.replace(SENTINEL_RE, ""));
+}
+
+/**
+ * The 80/20 section is stripped and cut into units apart from the text before
+ * it, so no unit can span the two, whatever a later stage merges.
+ *
+ * A section with no words under its heading is no section. Text before it with
+ * no words is no Answer body, so the section then starts at unit 0; its units
+ * are spoken either way.
+ */
 export function prepare(markdown: string, opts?: PrepareOptions): PreparedSpeech {
   const language = opts?.language ?? "en";
-  const paragraphs = splitParagraphs(stripToSpeakableText(markdown));
+  const { body, section } = splitAtSection(markdown);
+  if (section === null) {
+    const packed = prepareBlocks(splitParagraphs(stripToSpeakableText(body)), language);
+    return { units: toUnits(packed, language), language, sectionStart: null };
+  }
 
-  return { units: toUnits(prepareBlocks(paragraphs, language), language), language };
+  const before = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(body)), language);
+  const nextBlock = (before.at(-1)?.block ?? -1) + 1;
+  const under = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(section)), language, nextBlock);
+  // The heading is the section's first unit, whole.
+  const hasSection = under.slice(1).some(hasWords);
+  const start = before.some(hasWords) ? before.length : 0;
+
+  return { units: toUnits([...before, ...under], language), language, sectionStart: hasSection ? start : null };
 }
