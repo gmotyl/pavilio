@@ -40,7 +40,10 @@ export function PlayerDock(props: PlayerDockProps) {
 }
 
 function Dock({ cellId, eye, player, sourceKey }: PlayerDockProps & { player: Player; sourceKey: string }) {
-  const { box, label, queue, controls, underline } = usePlayerParts(player, sourceKey, sourceKey === cellId);
+  const { box, label, queue, controls, ends, underline } = usePlayerParts(player, sourceKey, {
+    inView: sourceKey === cellId,
+    place: cellId ?? sourceKey,
+  });
   return (
     <div
       {...box}
@@ -56,6 +59,7 @@ function Dock({ cellId, eye, player, sourceKey }: PlayerDockProps & { player: Pl
       <div className="flex h-12 items-center gap-[2px] px-1 pt-[2px] pb-[6px] [--speech-btn:40px]">
         {controls}
         <span className="flex-1" />
+        {ends}
         {eye}
       </div>
       {underline}

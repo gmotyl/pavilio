@@ -26,7 +26,9 @@ export function PlayerSlot({ sourceKey }: { sourceKey: string }) {
     <div
       ref={ref}
       data-player-slot={sourceKey}
-      className="@container/player absolute inset-x-0 bottom-0 z-4 flex justify-center px-[min(10px,3%)] pb-[10px] pointer-events-none"
+      // Where the focus rests when a player that had it goes (`usePlayerFocus`).
+      tabIndex={-1}
+      className="@container/player absolute inset-x-0 bottom-0 z-4 flex justify-center px-[min(10px,3%)] pb-[10px] pointer-events-none outline-none"
     />
   );
 }

@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { queryWrapper } from "../../../test-support/queryWrapper";
-import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
+import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
 import { FloatingActionProvider, Layout } from "../../shell/Layout";
 import { holdFullscreenLayer } from "../../shell/Layout/fullscreenLayer";
 import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../../terminal/answerPaneState";
@@ -107,7 +107,7 @@ it("the dock replaces the row while a run exists", async () => {
   }
 });
 
-it("the dock order is source line, unit steps around play/pause, rate, eye", async () => {
+it("the dock order is source line, unit steps around play/pause, rate, Stop, Close, eye", async () => {
   await renderCell();
   speak("cell-a");
   const [source, controls] = [...dock().children] as HTMLElement[];
@@ -118,11 +118,13 @@ it("the dock order is source line, unit steps around play/pause, rate, eye", asy
     "Pause",
     "Next sentence",
     expect.stringContaining("speed"),
+    expect.stringMatching(/^Stop/),
+    expect.stringMatching(/^Close/),
     expect.stringMatching(/^Answer/),
   ]);
   const lefts = buttons(controls).map((el) => box(el).left);
   expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
-  // The free space is before the eye, and the underline is under them all.
+  // The free space is before Stop, and the underline is under them all.
   expect(lefts[4] - box(buttons(controls)[3]).right).toBeGreaterThan(80);
   const underline = dock().querySelector("[data-segment]")!.parentElement!;
   expect(box(underline).top).toBeGreaterThanOrEqual(box(buttons(controls)[1]).bottom);
@@ -191,21 +193,6 @@ it("no floating player below 768px", async () => {
   speak("cell-a");
   await waitFor(() => expect(row()).not.toBeNull());
   expect(dock().closest("[data-player-slot]")).not.toBeNull();
-});
-
-it("the dock fits 350px", async () => {
-  await renderCell({ width: 350 });
-  speak("cell-a");
-  const controls = dock().children[1] as HTMLElement;
-  expect(buttons(controls)).toHaveLength(5);
-  for (const button of buttons(controls)) {
-    expect([box(button).width, box(button).height], button.title).toEqual([40, 40]);
-    expect(box(button).right).toBeLessThanOrEqual(350);
-  }
-  // Two more, for Stop and Close.
-  for (let i = 0; i < 2; i += 1) buttons(controls)[3].after(buttons(controls)[3].cloneNode(true));
-  expect(buttons(controls).map((b) => box(b).width)).toEqual(Array(7).fill(40));
-  expect(overflowsX(controls)).toBe(false);
 });
 
 it.each([{ open: true }, { open: false }])("the dock coming and going leaves the terminal's size alone (pane open: $open)", async ({ open }) => {

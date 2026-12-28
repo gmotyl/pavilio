@@ -1,12 +1,14 @@
 /** What the speech player is made of, whichever form it takes: the floating bar or the dock. */
+import { Square, X } from "lucide-react";
 import { createContext } from "react";
 import { usePlayHint } from "./playHint";
 import type { PlayerSourcePort } from "./playerSource";
 import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
 import { RateButton } from "./RateButton";
-import { QUEUE_PILL } from "./rowClasses";
+import { QUEUE_PILL, ROW_BUTTON } from "./rowClasses";
 import type { SpeechHost } from "./speechHostTypes";
 import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
+import { usePlayerFocus } from "./usePlayerFocus";
 import { useVoiceChanges } from "./useVoiceChanges";
 
 export interface Player {
@@ -25,7 +27,22 @@ export const PlayerContext = createContext<Player | null>(null);
 export const playerSourceKey = ({ speech }: Player): string | null =>
   speech.speakingSessionId ?? speech.pausedSessionId ?? null;
 
-export function usePlayerParts({ speech, port, voiceFor, onPlayPause }: Player, sourceKey: string, inView: boolean) {
+interface PartsOptions {
+  /** The source is on screen, whatever the route says. */
+  inView: boolean;
+  /** Whose slot the player stands in or by. */
+  place: string;
+}
+
+const STOP = "Stop — done with this answer";
+const CLOSE = "Close — stop and clear the queue";
+
+export function usePlayerParts(
+  { speech, port, voiceFor, onPlayPause }: Player,
+  sourceKey: string,
+  { inView, place }: PartsOptions,
+) {
+  const focus = usePlayerFocus(place);
   useVoiceChanges();
   const source = usePlayerSource(sourceKey, port);
   const hintUnit = usePlayHint(sourceKey);
@@ -41,6 +58,7 @@ export function usePlayerParts({ speech, port, voiceFor, onPlayPause }: Player, 
   return {
     /** The player's box: its name, and the accent of a source from another project. */
     box: {
+      ref: focus.box,
       role: "group",
       "aria-label": "Speech player",
       "data-speech-player": sourceKey,
@@ -74,6 +92,31 @@ export function usePlayerParts({ speech, port, voiceFor, onPlayPause }: Player, 
       >
         +{queued}
       </span>
+    ),
+    ends: (
+      <>
+        <button
+          ref={focus.stop}
+          type="button"
+          title={STOP}
+          aria-label={STOP}
+          data-testid={`speech-player-stop-${sourceKey}`}
+          className={ROW_BUTTON}
+          onClick={speech.onDone}
+        >
+          <Square size={14} fill="currentColor" />
+        </button>
+        <button
+          type="button"
+          title={CLOSE}
+          aria-label={CLOSE}
+          data-testid={`speech-player-close-${sourceKey}`}
+          className={ROW_BUTTON}
+          onClick={speech.onClose}
+        >
+          <X size={18} />
+        </button>
+      </>
     ),
     underline: <BufferingUnderline {...transport} hintUnit={hintUnit} />,
   };

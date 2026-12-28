@@ -1,0 +1,53 @@
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { playerSlotOf } from "./playerSlots";
+
+/**
+ * The focus was on Stop when its player went, and the voice may go on: between
+ * two runs the player is gone for a commit or two. Until the voice's end.
+ */
+let onStop = false;
+
+/** The voice fell silent: the next player is not this one's successor. */
+export function forgetStopFocus(): void {
+  onStop = false;
+}
+
+/** The focus is nowhere the user put it: dropped, or at rest on a slot. */
+const adrift = (): boolean =>
+  document.activeElement === document.body || document.activeElement?.hasAttribute("data-player-slot") === true;
+
+/**
+ * Keeps the keyboard in place when a player goes, which would drop the focus
+ * to `body`. A Stop that moves the voice to another source keeps it on the new
+ * player's Stop. With no player left it rests on the slot of `place`, where the
+ * player stood: Tab goes on from there, and a second Enter presses nothing.
+ */
+export function usePlayerFocus(place: string): {
+  box: RefObject<HTMLDivElement | null>;
+  stop: RefObject<HTMLButtonElement | null>;
+} {
+  const box = useRef<HTMLDivElement>(null);
+  const stop = useRef<HTMLButtonElement>(null);
+  const placeRef = useRef(place);
+  useEffect(() => {
+    placeRef.current = place;
+  }, [place]);
+  useLayoutEffect(() => {
+    const player = box.current;
+    const button = stop.current;
+    if (onStop && adrift()) button?.focus({ preventScroll: true });
+    onStop = false;
+    // The clean-up runs while the focus is still inside.
+    return () => {
+      if (!player?.contains(document.activeElement)) return;
+      onStop = document.activeElement === button;
+      // Once the commit is done, unless a new player took it.
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) {
+          playerSlotOf(placeRef.current)?.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, []);
+  return { box, stop };
+}

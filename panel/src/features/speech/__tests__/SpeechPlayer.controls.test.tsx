@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 describe("the speech player's controls", () => {
-  it("the player order is source, unit steps around play/pause, rate, queue", async () => {
+  it("the player order is source, unit steps around play/pause, rate, queue, Stop, Close", async () => {
     renderPanel();
     await emitUtterance("cell-a", "a-1", BOTH);
     await pressRow("play");
@@ -103,6 +103,9 @@ describe("the speech player's controls", () => {
       "Next sentence",
       expect.stringContaining("speed"),
       "+1",
+      "",
+      expect.stringMatching(/^Stop/),
+      expect.stringMatching(/^Close/),
     ]);
     // It counts what the row's own pill counts.
     expect(screen.getByTestId("speech-bar-queue-cell-a")).toHaveTextContent("+1");

@@ -55,6 +55,7 @@ import {
   type PageSpeech,
   type SpeechRunEvent,
 } from "./useSpeechHost";
+import { forgetStopFocus } from "./usePlayerFocus";
 import { useSpeechKeys } from "./useSpeechKeys";
 import type { GridSpeech, Utterance } from "./types";
 import type { VoiceLanguage } from "./voiceLanguage";
@@ -313,6 +314,7 @@ export function SpeechHostProvider({
     onAnswer,
     isSessionOpen: isKeyOpen,
     onRunChange: (event) => {
+      if (event.type === "end") forgetStopFocus();
       speakingAlert.onRunChange(event);
       onRunChange?.(event);
     },

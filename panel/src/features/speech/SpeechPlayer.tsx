@@ -154,7 +154,10 @@ export function SpeechPlayer({ player }: { player: Player }) {
 }
 
 function PlayerBar({ player, sourceKey, inView }: { player: Player; sourceKey: string; inView: boolean }) {
-  const { box, label, controls, queue, underline } = usePlayerParts(player, sourceKey, inView);
+  const { box, label, controls, queue, ends, underline } = usePlayerParts(player, sourceKey, {
+    inView,
+    place: sourceKey,
+  });
   const line = useRef<HTMLDivElement>(null);
   usePlayerHeight(line);
   return (
@@ -167,6 +170,8 @@ function PlayerBar({ player, sourceKey, inView }: { player: Player; sourceKey: s
         <span className={SPACER} />
         {controls}
         {queue}
+        <span role="separator" aria-orientation="vertical" className="mx-1 h-[22px] w-px flex-none bg-(--border-strong)" />
+        {ends}
       </div>
       {underline}
     </div>
