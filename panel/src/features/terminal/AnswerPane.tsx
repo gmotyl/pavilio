@@ -24,6 +24,7 @@ import { AnswerWaiting, AnswerWaitingNext } from "./AnswerWaitingView";
 import { noteRetrySentOn } from "./answerRetry";
 import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import { usePlayPressCount } from "../speech/playPresses";
+import { PlayerSlot } from "../speech/PlayerSlot";
 import { PlayFromHere } from "../speech/PlayFromHere";
 import { projectOfSession } from "./sessionProject";
 import { useActivityState } from "./useTerminalActivityChannel";
@@ -159,9 +160,12 @@ const PANE = "absolute inset-0 z-4 flex flex-col bg-transparent [outline:none]";
  * claimant of free space: a short answer leaves empty ground here rather than
  * floating the composer up; a long one scrolls in this box — `min-h-0` lets a
  * flex item shrink under its content. Its ground is inline (solid, or faded by
- * the project's answer opacity).
+ * the project's answer opacity). While the speech player stands over its foot
+ * the bottom padding grows, so the last line scrolls clear of the player.
  */
-const BODY = "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px]";
+const BODY =
+  "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px] " +
+  "[&:has(+*_[data-speech-player])]:pb-[72px]";
 
 /*
  * The left padding is Play from here's: its 22px ▶ sits 4px left of a block's
@@ -600,6 +604,7 @@ export function AnswerPane({
     <div
       ref={setRoot}
       className={PANE}
+      data-answer-pane=""
       data-testid={`answer-pane-${sessionId}`}
       role="region"
       aria-label="Answer"
@@ -685,6 +690,11 @@ export function AnswerPane({
           </div>
           </>
         )}
+      </div>
+      {/* The player's slot: a row of no height, so its foot is the composer's top at any composer
+          height. A 4, under the command picker the composer opens upward (5). */}
+      <div className="relative flex-none h-0 z-4">
+        <PlayerSlot sourceKey={sessionId} />
       </div>
       {/* Copy as Markdown: the answer's SOURCE, with its `#`, links and fences
           intact. Pinned to the pane's corner OUTSIDE the scroll box, so it

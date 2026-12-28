@@ -39,10 +39,13 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+/** Whether a layer is held right now, for a caller outside render. */
+export const isFullscreenLayerActive = (): boolean => holds > 0;
+
 export function useFullscreenLayerActive(): boolean {
   return useSyncExternalStore(
     subscribe,
-    () => holds > 0,
+    isFullscreenLayerActive,
     () => false,
   );
 }

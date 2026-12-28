@@ -23,22 +23,29 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
+import { useInRouterContext, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
+import { matchProjectFromPath, matchProjectFromViewPath } from "../projects/matchProjectFromPath";
+import { isFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 import {
   alertOnAnswer,
+  arriveAtCell,
   drawerShowsProject,
   focusedVisibleSessionIdFor,
   isLookedAt,
   type AnswerAlertDeps,
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
+import { coveredByLayer, playerSlotOf } from "./playerSlots";
+import { playerSource, type PlayerSourcePort } from "./playerSource";
 import { createSpeakingAlert } from "./speakingAlert";
+import { SpeechPlayer } from "./SpeechPlayer";
 import { useMediaSessionTransport, type TransportArrival } from "./useMediaSessionTransport";
 import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
 import { useSpeechHost, type AnswerWaitingPort, type PageSpeech } from "./useSpeechHost";
@@ -95,6 +102,8 @@ interface Props {
   children: ReactNode;
   /** The session's project and names at the moment of asking, or undefined. */
   sessionOf: AnswerAlertDeps["sessionOf"];
+  /** Calls `onChange` whenever what `sessionOf` answers may have changed; for the player's label. */
+  subscribeSessions?: (onChange: () => void) => () => void;
   /** Whether the session is still open, for the idle transport. */
   isSessionOpen: (sessionId: string) => boolean;
   focusedCell: FocusedCellPort;
@@ -113,14 +122,16 @@ interface Props {
   languageFor: (sessionId: string) => VoiceLanguage | undefined;
 }
 
-/** What the answer alert reads off the router, kept current by {@link RouterBridge}. */
+/** What the speech alerts and the player's label read off the router, kept current by {@link RouterBridge}. */
 interface RouterView {
-  navigate: ((path: string) => void) | null;
+  navigate: NavigateFunction | null;
   pathname: string;
+  search: string;
+  hash: string;
 }
 
 /**
- * Mirrors the router's navigate and pathname into the provider's ref. A child
+ * Mirrors the router's navigate and location into the provider's ref. A child
  * rather than hooks in the provider itself, because the provider is also
  * mounted without a router — a surface's own suite — and the router hooks throw
  * there; this is only rendered when a router is above.
@@ -133,19 +144,22 @@ function RouterBridge({
   onRouteChange: () => void;
 }): null {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
   // In an effect, so a render React throws away never runs the mirror ahead.
   useEffect(() => {
-    view.current = { navigate, pathname };
+    view.current = { navigate, pathname, search, hash };
     onRouteChange();
-  }, [navigate, pathname, view, onRouteChange]);
+  }, [navigate, pathname, search, hash, view, onRouteChange]);
   return null;
 }
+
+const NEVER_CHANGES = () => () => {};
 
 /** Mount once, above every terminals surface. See `App.tsx`. */
 export function SpeechHostProvider({
   children,
   sessionOf,
+  subscribeSessions = NEVER_CHANGES,
   isSessionOpen,
   focusedCell,
   drawerVisible,
@@ -159,7 +173,7 @@ export function SpeechHostProvider({
   // the moment it lands — what is on screen then, the session list then. The
   // speaking alert below shares its plumbing.
   const inRouter = useInRouterContext();
-  const routerView = useRef<RouterView>({ navigate: null, pathname: "" });
+  const routerView = useRef<RouterView>({ navigate: null, pathname: "", search: "", hash: "" });
   // The readers are called from callbacks made once per provider, so they are
   // read through a ref rather than captured; mirrored in an effect, like the
   // router view, so a render React throws away never runs the mirror ahead.
@@ -222,8 +236,12 @@ export function SpeechHostProvider({
   // the route (RouterBridge), the drawer, a focus change anywhere, the
   // standalone page's focus, and the tab going hidden/visible.
   const recheckSpeakingAlert = speakingAlert.recheck;
+  // The project the route shows, for the player's "elsewhere" accent; state, so a navigation reaches it.
+  const [projectOnScreen, setProjectOnScreen] = useState<string | null>(null);
   const recheckLookedAt = useCallback(() => {
     recheckSpeakingAlert();
+    const { pathname } = routerView.current;
+    setProjectOnScreen(matchProjectFromPath(pathname)?.name ?? matchProjectFromViewPath(pathname));
     setLookedAtSessionId(document.visibilityState === "visible" ? readFocusedVisible() : null);
   }, [readFocusedVisible, recheckSpeakingAlert]);
   useEffect(() => {
@@ -250,6 +268,36 @@ export function SpeechHostProvider({
         ? openPagesRef.current.has(sessionId)
         : isSessionOpen(sessionId),
     [isSessionOpen],
+  );
+
+  const playerPort = useMemo<PlayerSourcePort>(
+    () => ({
+      sourceFor: (key) =>
+        playerSource(key, {
+          sessionOf,
+          isPageOpen: (page) => openPagesRef.current.has(page),
+          projectOnScreen,
+        }),
+      subscribe: subscribeSessions,
+      openSource: (key) => {
+        // A page's run ends with its viewer, so a speaking page is on this very
+        // route, as is a cell of the drawer on screen.
+        const project = sessionOf(key)?.project;
+        const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
+        const slot = playerSlotOf(key);
+        const covered = coveredByLayer(isFullscreenLayerActive(), slot);
+        // A cell in view is only focused: a navigation, even to this very URL, would close its layer.
+        const inView = slot !== null && !covered;
+        const plumbing = inView ? { ...cellPlumbing, navigate: () => {} } : cellPlumbing;
+        if (project !== undefined) arriveAtCell(key, project, plumbing);
+        if (!onThisRoute || !covered) return;
+        // Every fullscreen layer closes on a navigation, and one to the same URL keeps the page
+        // mounted, so its run goes on. The entry's state is dropped: a fullscreen mockup is in it.
+        const { navigate, pathname, search, hash } = routerView.current;
+        void navigate?.({ pathname, search, hash }, { replace: true });
+      },
+    }),
+    [cellPlumbing, projectOnScreen, sessionOf, subscribeSessions],
   );
 
   const speech = useSpeechHost({
@@ -323,6 +371,7 @@ export function SpeechHostProvider({
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
           {children}
+          <SpeechPlayer speech={speech} port={playerPort} />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>

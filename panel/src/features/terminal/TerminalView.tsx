@@ -24,6 +24,7 @@ import { viewportLooksBlank } from "./viewportBlank";
 import { useIsMobile } from "../shell/useIsMobile";
 import { usePanelShortcut } from "../shell/usePanelShortcut";
 import { getStoredAutoOpenAnswer } from "../speech/autoOpenAnswer";
+import { PlayerSlot } from "../speech/PlayerSlot";
 import type { GridSpeech } from "../speech/types";
 import { utteranceUnderCursor, type UtteranceQueue } from "../speech/utteranceQueue";
 
@@ -496,6 +497,9 @@ export function TerminalView({
             send={send}
             focusTerminal={focusTerminal}
           />
+        ) : speech ? (
+          // The pane offers the slot itself while it is open, above its composer.
+          <PlayerSlot sourceKey={sessionId} />
         ) : null}
       </div>
     </div>

@@ -74,6 +74,8 @@ describe("TerminalSpeechHost", () => {
     expect(props.sessionOf("s1")).toBeUndefined();
     state.sessions = [{ id: "s1", project: "alpha", name: "one" }];
     expect(props.sessionOf("s1")).toEqual({ id: "s1", project: "alpha", name: "one" });
+    // The player's label follows the list.
+    expect(props.subscribeSessions?.(() => {})).toBeTypeOf("function");
     // An empty list is "not loaded yet" and rules nothing out.
     state.sessions = [];
     expect(props.isSessionOpen("gone")).toBe(true);
