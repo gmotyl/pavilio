@@ -37,7 +37,8 @@ const playRequested = (sessionId: string, utteranceId: string): Event => ({
   type: "playRequested",
   sessionId,
   utteranceId,
-  unitCount: 2,
+  part: "whole",
+  range: { from: 0, to: 2 },
   fromUnit: 0,
 });
 

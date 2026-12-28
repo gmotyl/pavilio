@@ -85,7 +85,8 @@ const speak = (utteranceId: string): Event => ({
   type: "playRequested",
   sessionId: "cell-a",
   utteranceId,
-  unitCount: 3,
+  part: "whole",
+  range: { from: 0, to: 3 },
   fromUnit: 0,
 });
 const preparing = (facts: Facts): string[] => [...view(facts).preparingSessionIds];

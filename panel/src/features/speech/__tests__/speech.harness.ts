@@ -445,6 +445,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     unitsFor: () => NO_UNITS,
     subscribeProgress: () => () => {},
     progressFor: () => null,
+    runRangeFor: () => null,
     unitDurationsFor: () => NO_DURATIONS,
     speechModeOf: () => "off",
     onSpeak: vi.fn(),

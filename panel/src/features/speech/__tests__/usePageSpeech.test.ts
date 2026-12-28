@@ -126,4 +126,24 @@ describe("usePageSpeech", () => {
     result.current.stopDocument(PAGE);
     expect(heldIds()).toEqual([]);
   });
+
+  it("a page run is whole", () => {
+    const speakUtterance = vi.fn();
+    type Input = Parameters<typeof usePageSpeech>[0];
+    const { result } = renderHook(() =>
+      usePageSpeech({
+        channel: { arriveLocal: () => {}, drop: () => {} } as Partial<Input["channel"]> as Input["channel"],
+        languageOf: () => "en",
+        preparations: createPreparations(),
+        speakUtterance,
+        store: { dispatch: () => {} } as Partial<Input["store"]> as Input["store"],
+        unlock: () => {},
+      }),
+    );
+    result.current.speakDocument({ key: PAGE, text: "One.\n\n## 80/20\n\nShort.", startUnit: 1 });
+
+    expect(speakUtterance.mock.calls).toEqual([
+      [PAGE, expect.objectContaining({ sessionId: PAGE }), "whole", 1],
+    ]);
+  });
 });

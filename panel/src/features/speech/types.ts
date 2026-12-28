@@ -13,6 +13,7 @@
  * `terminal → speech/types`, `speech/* → speech/types` — and nothing under
  * `features/speech/` imports `features/terminal/` any more.
  */
+import type { UnitRange } from "./runPart";
 import type { SpeechProgress } from "./useSpeechPlayer";
 import type { UtteranceQueue } from "./utteranceQueue";
 
@@ -218,6 +219,13 @@ export interface GridSpeech {
    */
   progressFor: (sessionId: string) => SpeechProgress | null;
   /**
+   * The units the cell's run speaks, as indices into {@link GridSpeech.unitsFor}
+   * — a run may speak one part of the answer. Null exactly when
+   * {@link GridSpeech.progressFor} has no run to report; the cell then stands
+   * for its whole answer. A store snapshot, like the two beside it.
+   */
+  runRangeFor: (sessionId: string) => UnitRange | null;
+  /**
    * Real per-unit durations of the utterance this cell last ran, by index. It
    * is what corrects a segment's width from the `SpeechUnit.chars` estimate to
    * the truth, one unit at a time, so the bar sharpens as the synthesis ladder
@@ -295,8 +303,8 @@ export interface SpeechUnit {
 
 /**
  * One response, turned into something speakable. `units` is the whole response,
- * and the whole response is what a run plays: nothing caps the spoken length,
- * so no unit is ever held back.
+ * and a run plays it all or one part of it (`runPart.ts`), to that part's end:
+ * nothing caps the spoken length.
  *
  * `language` is the language the response was prepared in — every unit's
  * `lang`. It is the voice language, handed *to* preparation rather than

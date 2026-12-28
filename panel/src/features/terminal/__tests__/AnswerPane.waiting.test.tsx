@@ -77,6 +77,7 @@ const READERS = new Set([
   "unitsFor",
   "subscribeProgress",
   "progressFor",
+  "runRangeFor",
   "unitDurationsFor",
   "speechModeOf",
 ]);
