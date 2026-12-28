@@ -30,6 +30,16 @@ export interface PageSpeech {
 }
 
 /**
+ * The readings {@link GridSpeech} has under the same names, of the answer a
+ * key's run SPEAKS. The grid's are of the answer the cell shows, and an answer
+ * step moves that one without stopping the voice. Empty for a key with no run.
+ */
+export type RunReadings = Pick<
+  GridSpeech,
+  "progressFor" | "runRangeFor" | "unitDurationsFor" | "unitsFor"
+>;
+
+/**
  * What the host adds to {@link GridSpeech}: which cells are still *getting*
  * their audio, and the run-level readings the OS transport needs. The
  * grid-facing contract in `./types` stays as it is — it is consumed by
@@ -56,6 +66,8 @@ export interface SpeechHost extends GridSpeech, MediaSessionTransportTarget, Pag
    * question — "is the audio here yet?" — has the same answer.
    */
   preparingSessionIds: ReadonlySet<string>;
+  /** What the speech player draws; {@link GridSpeech.subscribeProgress} notifies on it too. */
+  runReadings: RunReadings;
 }
 
 export interface SpeechHostOptions {

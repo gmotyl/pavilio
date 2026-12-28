@@ -41,12 +41,15 @@ export interface Playhead {
   mirror(reading: PlayheadReading): void;
   /** Returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
+  /** The utterance the cell's speaking run speaks, whichever answer the cell shows. */
+  runUtteranceIn(sessionId: string): string | null;
   /**
    * The playhead of the cell's speaking run — and only while that run is the
    * utterance under the cell's cursor (`underId`). An answer-step moves the
    * cursor without stopping the voice, so the cell can show B while A is still
-   * at unit 2; A's index means nothing for B's units, and every reader (the
-   * unit steps, the scrubber) draws B.
+   * at unit 2; A's index means nothing for B's units, and the readers
+   * that draw the cell (the eye's label, the answer pane) draw B. The player draws
+   * the run: it passes {@link runUtteranceIn} instead.
    */
   progressFor(sessionId: string, underId: string | null): SpeechProgress | null;
   /**
@@ -124,6 +127,8 @@ export function createPlayhead(): Playhead {
         listeners.delete(listener);
       };
     },
+
+    runUtteranceIn: (sessionId) => (speakingSessionId === sessionId ? measuredId : null),
 
     progressFor(sessionId, underId) {
       return isRunOf(sessionId, underId) ? progress : null;

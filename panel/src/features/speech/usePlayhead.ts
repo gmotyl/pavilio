@@ -2,8 +2,10 @@
  * The speech host's side of the playhead store (`playhead.ts`): mirrors the
  * player's readings in, and hands them out per cell.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPlayhead, type Playhead } from "./playhead";
+import { NO_UNITS, type Preparations } from "./preparations";
+import type { RunReadings } from "./speechHostTypes";
 import type { GridSpeech } from "./types";
 import type { SpeechPlayer } from "./useSpeechPlayer";
 import { utteranceUnderCursor } from "./utteranceQueue";
@@ -14,11 +16,13 @@ interface PlayheadReadings
     "progressFor" | "runRangeFor" | "subscribeProgress" | "unitDurationsFor"
   > {
   handOver: Playhead["handOver"];
+  runReadings: RunReadings;
 }
 
 export function usePlayhead(
   { progress, speakingSessionId, unitDurations }: SpeechPlayer,
   queueFor: GridSpeech["queueFor"],
+  unitsOf: Preparations["unitsOf"],
 ): PlayheadReadings {
   const [playhead] = useState<Playhead>(createPlayhead);
   useEffect(() => {
@@ -45,9 +49,23 @@ export function usePlayhead(
     [playhead, underIn],
   );
 
+  const runReadings = useMemo<RunReadings>(() => {
+    const spokenIn = playhead.runUtteranceIn;
+    return {
+      progressFor: (key) => playhead.progressFor(key, spokenIn(key)),
+      runRangeFor: (key) => playhead.rangeFor(key, spokenIn(key)),
+      unitDurationsFor: (key) => playhead.durationsFor(spokenIn(key)),
+      unitsFor: (key) => {
+        const id = spokenIn(key);
+        return id === null ? NO_UNITS : unitsOf(id);
+      },
+    };
+  }, [playhead, unitsOf]);
+
   return {
     handOver: playhead.handOver,
     progressFor,
+    runReadings,
     runRangeFor,
     subscribeProgress: playhead.subscribe,
     unitDurationsFor,

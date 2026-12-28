@@ -59,6 +59,7 @@ export function readySpeech(overrides: Partial<GridSpeech> = {}): GridSpeech {
     lastSpokenSessionId: _lastSpoken,
     onSeekBackward: _seekBackward,
     preparingSessionIds: _preparing,
+    runReadings: _runReadings,
     ...grid
   } = makeSpeech({ stateFor: () => "ready", ...overrides });
   return grid;

@@ -21,8 +21,7 @@ export interface LauncherPillsProps {
 }
 
 /*
- * The launchers, which fill the row until the cell has spoken — where the
- * scrubber sits afterwards, and taking its place in the flex line: `1 1 auto`,
+ * The launchers, which fill the row's free space until the cell has spoken: `1 1 auto`,
  * so the pills occupy the rail rather than huddling beside the arm switch.
  *
  * It SCROLLS rather than wraps. The row is a fixed 56px, spent at mount so a

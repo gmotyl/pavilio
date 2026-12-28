@@ -5,12 +5,12 @@ import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { formatBytes } from "./formatBytes";
 import { clearPage, loadPageList, pageCachedShare, subscribePageCache } from "./pageCache";
+import { RateButton } from "./RateButton";
 import { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } from "./rowClasses";
 import { SpeechRow } from "./SpeechRow";
 import { usePageSpeech, usePanelSpeech } from "./SpeechHostProvider";
-import { useUnitSteps } from "./useUnitSteps";
-import { usePocketVoicesSnapshot } from "./usePocketVoices";
-import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
+import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
+import { useVoiceChanges } from "./useVoiceChanges";
 import { projectOfDocVoice, voiceForDocKey } from "./voices";
 
 /**
@@ -31,7 +31,7 @@ export interface DocumentSpeechBarProps {
 
 /**
  * The page's speech row: a slot-filling adapter over `SpeechRow`. Lead is the
- * page cache toggle (`speech.pageCacheEnabled`), then play/pause + scrubber,
+ * page cache toggle (`speech.pageCacheEnabled`), then the transport and underline,
  * then the page audio cache's share of the page — "N of M cached · size" — and
  * last the clear-cache icon. A page is not a terminal cell — it is never armed,
  * has no answer queue to step through (only ◀ ▶ over its units) and no answer pane to open — so the cell row's
@@ -43,7 +43,7 @@ export interface DocumentSpeechBarProps {
  * ordinary actions on that key.
  *
  * The cache controls are the page's alone: a cell's answers are never cached
- * on disk, so the cell row (which shares only the transport) has neither.
+ * on disk, so the cell row has neither.
  * The clear-cache icon is always on the row — a control that comes and goes
  * moves the row — and is disabled while nothing is cached, unless a clear
  * failed: that clear emptied the listing, which then no longer says what is on
@@ -60,17 +60,11 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
   // The voice the page's units were synthesized in — its project's, else the
   // default — or a cached unit reads as cold: the cache keys on voice + text.
   // Resolved by the same speech-side rule the terminal's `voiceForSession`
-  // uses for a `doc:` key (speech may not import terminal); both voice
-  // preferences are subscribed to only so a change re-reads it.
-  // So is the live OmniVoice list, which a saved openai voice waits for.
-  usePreference(preferences.speechVoice);
-  usePreference(preferences.speechVoiceByProject);
-  usePreference(preferences.speechEngine);
-  usePreference(preferences.speechEngineByProject);
-  useOpenaiVoicesSnapshot();
-  usePocketVoicesSnapshot();
+  // uses for a `doc:` key (speech may not import terminal).
+  useVoiceChanges();
   const voice = voiceForDocKey(docKey);
-  const unitSteps = useUnitSteps(speech, docKey, voice);
+  const project = projectOfDocVoice(docKey);
+  const transport = { speechKey: docKey, speech, voice, testIdPrefix: "speech-bar" };
 
   // One string snapshot, so `useSyncExternalStore` sees an unchanged share as
   // equal — `pageCachedShare` answers a fresh object on every call.
@@ -126,13 +120,8 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
   return (
     <SpeechRow
       speechKey={docKey}
-      speech={speech}
-      voice={voice}
-      project={projectOfDocVoice(docKey)}
       testIdPrefix="document-speech-bar"
       surface="page"
-      hintUnit={hintUnit}
-      stepControls={unitSteps}
       lead={
         <button
           type="button"
@@ -172,7 +161,11 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
           <Trash2 size={17} />
         </button>
       }
-    />
+    >
+      <SpeechTransport {...transport} state={speech.stateFor(docKey)} />
+      <BufferingUnderline {...transport} hintUnit={hintUnit} />
+      {project ? <RateButton project={project} /> : null}
+    </SpeechRow>
   );
 }
 

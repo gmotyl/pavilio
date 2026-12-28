@@ -8,9 +8,8 @@ import { PlayerSourceLabel } from "../PlayerSourceLabel";
 import { PlayerSlot } from "../PlayerSlot";
 import { usePageSpeech } from "../SpeechHostProvider";
 import { PlayerHost, setRun } from "./playerHost.harness";
-import { synthMock } from "./speech.harness";
 
-vi.mock("../synth", () => synthMock());
+vi.mock("../synth", async () => (await import("./speech.harness")).synthMock());
 vi.mock("../useSpeechHost", async () => (await import("./playerHost.stub")).stubHostModule());
 vi.mock("../useMediaSessionTransport", () => ({ useMediaSessionTransport: () => {} }));
 vi.mock("../useSpeechKeys", () => ({ useSpeechKeys: () => {} }));
@@ -101,8 +100,10 @@ it("shows a page's file name", () => {
 
 it("shows no part and no unit count", () => {
   renderPanel("/project/acme/iterm");
-  setRun({ speakingSessionId: "s1", runRangeFor: () => ({ from: 2, to: 5 }) });
-  expect(player()).toHaveTextContent(/^Release statusacme$/);
+  const range = { from: 2, to: 5 };
+  setRun({ speakingSessionId: "s1", runRangeFor: () => range });
+  // The rate is the only text the controls add.
+  expect(player()).toHaveTextContent(/^Release statusacme1\.0×$/);
 });
 
 it("marks a source from another project", () => {
@@ -151,5 +152,8 @@ it("a vanished source is plain text", () => {
   sessions = {};
   act(() => changed());
   expect(player()).toHaveTextContent("Terminal");
-  expect(within(player()).queryByRole("button")).toBeNull();
+  expect(label()).toBeNull();
+  // Its run can still be held; with no project there is no rate to step.
+  expect(within(player()).getByRole("button", { name: "Pause" })).toBeEnabled();
+  expect(within(player()).queryByRole("button", { name: /speed/ })).toBeNull();
 });

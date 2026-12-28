@@ -382,7 +382,7 @@ export function SpeechHostProvider({
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
           {children}
-          <SpeechPlayer speech={speech} port={playerPort} />
+          <SpeechPlayer speech={speech} port={playerPort} voiceFor={voiceFor} onArrival={onArrival} />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>
@@ -460,7 +460,7 @@ export function usePanelSpeechIfMounted(): GridSpeech | null {
  * everything the answer depends on — the engine, the default and per-project
  * voices, the cascade order, and the live OmniVoice list (which lands after a
  * reload and turns a saved openai voice from "unknown" into a known locale) —
- * as the terminal's `useVoiceForSession` does. A voice changed in Settings or
+ * as `useVoiceChanges` does. A voice changed in Settings or
  * on the project card then re-renders a mounted page, which re-prepares its
  * units in the new language. The values are discarded: subscribing IS the point.
  */

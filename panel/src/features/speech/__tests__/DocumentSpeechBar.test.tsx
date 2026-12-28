@@ -146,9 +146,9 @@ describe("DocumentSpeechBar", () => {
     const progress = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(4), progressFor: () => progress });
 
-    const prev = screen.getByTestId(`document-speech-bar-prev-unit-${KEY}`);
+    const prev = screen.getByTestId(`speech-bar-prev-unit-${KEY}`);
     const play = screen.getByTestId(`speech-bar-playpause-${KEY}`);
-    const next = screen.getByTestId(`document-speech-bar-next-unit-${KEY}`);
+    const next = screen.getByTestId(`speech-bar-next-unit-${KEY}`);
     // ◀ play ▶, in that order.
     expect(prev.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(play.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -636,7 +636,7 @@ describe("DocumentSpeechBar", () => {
       />,
     );
 
-    expect(screen.getByTestId(`speech-bar-scrubber-${CELL}`)).toBeTruthy();
+    expect(screen.getByTestId(`speech-bar-play-${CELL}`)).toBeEnabled();
     expect(screen.queryByTestId(`speech-bar-cached-${CELL}`)).toBeNull();
     expect(screen.queryByTestId(`speech-bar-clear-cache-${CELL}`)).toBeNull();
     expect(screen.queryByText(/cached/)).toBeNull();

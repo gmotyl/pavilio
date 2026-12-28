@@ -188,10 +188,8 @@ export function useSpeechHost({
     utteranceFor,
   } = channel;
   // The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`.
-  const { handOver, progressFor, runRangeFor, subscribeProgress, unitDurationsFor } = usePlayhead(
-    player,
-    queueFor,
-  );
+  const { handOver, progressFor, runRangeFor, runReadings, subscribeProgress, unitDurationsFor } =
+    usePlayhead(player, queueFor, preparations.unitsOf);
 
   /** Runs one effect of the machine; a playback that settles comes back as an event. */
   const runEffect = (effect: HostEffect): void => {
@@ -340,7 +338,7 @@ export function useSpeechHost({
     languageOf,
     player,
     preparations,
-    progressFor,
+    runProgressFor: runReadings.progressFor,
     speak,
     speakDocument,
     speakUtterance,
@@ -436,6 +434,7 @@ export function useSpeechHost({
       subscribeProgress,
       progressFor,
       runRangeFor,
+      runReadings,
       unitDurationsFor,
       onJumpToUnit: controls.onJumpToUnit,
       onNextUnit: controls.onNextUnit,
@@ -481,6 +480,7 @@ export function useSpeechHost({
       progressFor,
       queueFor,
       runRangeFor,
+      runReadings,
       speakDocument,
       speakingSessionId,
       speechModeOf,

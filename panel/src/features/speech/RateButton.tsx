@@ -1,7 +1,7 @@
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { nextRatePreset, rateFor, setProjectRate } from "./rate";
-import { ROW_BUTTON, SILENT_PHONE_HIDDEN } from "./rowClasses";
+import { ROW_BUTTON } from "./rowClasses";
 
 /** `1.0×`-style label: one decimal, so 1 reads `1.0×` and 1.3 reads `1.3×`. */
 export function rateLabel(rate: number): string {
@@ -9,7 +9,7 @@ export function rateLabel(rate: number): string {
 }
 
 /**
- * The project's playback speed on a speech row or in the picker: shows the
+ * The project's playback speed on the speech player, a page's row or in the picker: shows the
  * speed and a click steps to the next preset. Read through `usePreference` so
  * every mounted button for the project follows a change from anywhere.
  */
@@ -25,7 +25,7 @@ export function RateButton({ project, testId }: { project: string; testId?: stri
       title={name}
       aria-label={name}
       data-testid={testId ?? `speech-bar-rate-${project}`}
-      className={`${ROW_BUTTON} ${SILENT_PHONE_HIDDEN} text-[12px] tabular-nums`}
+      className={`${ROW_BUTTON} text-[12px] tabular-nums`}
       onClick={() => setProjectRate(project, nextRatePreset(rate))}
     >
       {label}

@@ -71,6 +71,7 @@ export const INERT_SPEECH_HOST: SpeechHost = {
   lastSpokenSessionId: null,
   onSeekBackward: () => {},
   preparingSessionIds: new Set<string>(),
+  runReadings: INERT_SPEECH,
   speakDocument: () => {},
   stopDocument: () => {},
 };

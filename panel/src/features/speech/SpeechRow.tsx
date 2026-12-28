@@ -1,76 +1,18 @@
-import { ChevronLeft, ChevronRight, Play, SkipBack, SkipForward } from "lucide-react";
-import { useSyncExternalStore, type ReactNode } from "react";
-import { RateButton } from "./RateButton";
-import { ROW_BUTTON, SECTION_BUTTON, SILENT_PHONE_HIDDEN, UNIT_STEP_BUTTON } from "./rowClasses";
-import { SpeechTransport } from "./SpeechTransport";
-import type { GridSpeech } from "./types";
-
-/**
- * Steps around play/pause. The unit steps (◀ ▶) walk the units of the playing
- * utterance and exist on a cell and on a page; the answer steps (⏮ ⏭) walk the
- * cell's answer queue — a page has none, so it omits them.
- */
-export interface SpeechRowStepControls {
-  onPrevious?: () => void;
-  onNext?: () => void; // answer steps — cell only
-  canPrevious?: boolean;
-  canNext?: boolean;
-  onPrevUnit: () => void;
-  onNextUnit: () => void; // unit steps — cell and page
-  canPrevUnit: boolean;
-  canNextUnit: boolean;
-  /** The next unit is still synthesizing: ▶ turns red (still clickable). */
-  nextUnitLoading?: boolean;
-}
+import type { ReactNode } from "react";
 
 export interface SpeechRowProps {
   /** The host key the row speaks for — a session id on a cell, a `doc:` key on a page. */
   speechKey: string;
-  /**
-   * The panel's one speech host. Passed rather than read from context because
-   * the cell bar is handed its host as a prop (and its suites mount it bare);
-   * a page adapter passes `usePanelSpeech()`.
-   */
-  speech: GridSpeech;
-  /**
-   * The voice the key's units were synthesized in. Resolved by the adapter:
-   * a cell's voice comes from terminal-side state speech may not import.
-   */
-  voice: string;
   /** The row's first control: the cell's speech-mode switch, the page's cache toggle. */
   lead: ReactNode;
+  /** After the lead: the cell's answer steps and starts, the page's transport. */
+  children?: ReactNode;
+  /** Before the trail: the cell's launchers, the page's cached share. */
+  middleExtra?: ReactNode;
   /** The row's last control(s): the cell's eye (+ queue pill), the page's clear-cache icon. */
   trail: ReactNode;
-  /**
-   * The project whose playback speed the row's rate button shows, right after
-   * the scrubber. Resolved by the adapter (a cell's comes from terminal-side
-   * state); absent — a page outside any project — means no button.
-   */
-  project?: string;
-  /** Between the scrubber and the trail: the cell's launchers, the page's cached share. */
-  middleExtra?: ReactNode;
-  /** Transport extras: the cell passes previous/next; a page passes none. */
-  stepControls?: SpeechRowStepControls;
-  /**
-   * The "80/20" start, directly after play, which then is the Answer body's
-   * start and is named so. Cell only: a page has no parts.
-   */
-  sectionStart?: { enabled: boolean; onPlay: () => void };
-  /** The unit a hovered block would start at (`PlayFromHere`): its segment is outlined. */
-  hintUnit?: number | null;
-  /**
-   * Prefix of the row's own test ids — the root is `<prefix>-<key>`, the answer
-   * steps `<prefix>-previous-<key>` / `<prefix>-next-<key>` and the unit steps
-   * `<prefix>-prev-unit-<key>` / `<prefix>-next-unit-<key>`. `"speech-bar"`
-   * keeps the cell's ids.
-   */
+  /** The root's test id is `<prefix>-<key>`. */
   testIdPrefix: string;
-  /** Every play/pause press, before its intent resolves — see `SpeechTransport`. */
-  onPress?: () => void;
-  /** Whether the play button pulses. */
-  pulse?: boolean;
-  /** Whether a reply is on its way. */
-  pending?: boolean;
   /**
    * Whether an answer pane sits under the row (`data-answer-open`): the
    * row drops the hairline against the terminal on it. Cell only.
@@ -110,7 +52,7 @@ export interface SpeechRowProps {
  * `@container`: the row's compaction keys off THIS box, not the viewport: a
  * tile in a many-column grid is far narrower than the screen and its cell
  * clips (`overflow-hidden`), so a viewport query would leave a 160-400px tile
- * wearing the ~500px desktop row and cut the eye off. Inline-size only: the
+ * wearing the full-size desktop row and cut the eye off. Inline-size only: the
  * width never depends on the row's content, which is what makes it safe.
  *
  * `data-[answer-open=1]`: the hairline is the row's seam against the XTERM;
@@ -137,72 +79,30 @@ const PAGE_ROOT =
   "group/bar flex-none @container bg-(--bg-surface) border border-(--border-subtle) rounded-lg [--speech-btn-hover:var(--bg-hover)]";
 
 /*
- * The cell's nine buttons, with the separators hidden (below 510px) and the
- * underline out of flow: 9 x 44 + 8 gaps x 6 + 16 padding = 460px, so below
- * that the row is compact: 9 x 40 + 8 x 2 + 8 = 384px, and below that 9 x 36 +
- * 8 x 2 + 8 = 348px, so everything stays down to 350px. Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on
- * the answer pane replaces them and the unit steps (◀ ▶) remain.
+ * The cell's six buttons fit at every width, so none is ever hidden: below
+ * 410px they are 40px with a 2px gap, 6 x 40 + 5 x 2 + 8 = 258px in all.
  */
-const ROW = "relative flex items-center gap-1.5 px-2 py-1.5 h-14 @max-[460px]:gap-0.5 @max-[460px]:px-1";
-
-const ANSWER_STEP = `${ROW_BUTTON} @max-[350px]:hidden ${SILENT_PHONE_HIDDEN}`;
-const UNIT_STEP = `${UNIT_STEP_BUTTON} ${SILENT_PHONE_HIDDEN}`;
-
-/*
- * The two separators are 1px items that each add a gap: with them and the
- * "80/20" start's play glyph the row's fixed content is about 500px. Below
- * 510px both go, and the buttons' own gaps do the separating (the mockup draws
- * no separators).
- */
-const SEP = `w-px h-[22px] flex-none bg-(--border-subtle) @max-[510px]:hidden ${SILENT_PHONE_HIDDEN}`;
+const ROW =
+  "relative flex items-center gap-1.5 px-2 py-1.5 h-14 @max-[410px]:gap-0.5 @max-[410px]:px-1 @max-[410px]:[--speech-btn:40px]";
 
 /**
- * The one speech row: the root and its flex row, the gesture isolation
- * that keeps a press on the row from reaching a draggable/focusing container,
- * and the transport + scrubber read from the host by `speechKey`.
- *
- * Order inside the row: lead, separator, [⏮ previous answer], [◀ previous
- * unit], play/pause, ["80/20" start], [▶ next unit], [⏭ next answer, separator], scrubber,
- * [rate button], middleExtra, trail. The surfaces are slot-filling
- * adapters — `SpeechControlBar` on a cell, `DocumentSpeechBar` on a page.
+ * The one speech row: the root and its flex row, and the gesture isolation that
+ * keeps a press on the row from reaching a draggable/focusing container. The
+ * surfaces are slot-filling adapters — `SpeechControlBar` on a cell,
+ * `DocumentSpeechBar` on a page. A cell's transport is not here: it is on the
+ * speech player (`SpeechPlayer`).
  */
 export function SpeechRow({
   speechKey,
-  speech,
-  voice,
   lead,
-  trail,
+  children,
   middleExtra,
-  project,
-  stepControls,
-  sectionStart,
-  hintUnit = null,
+  trail,
   testIdPrefix,
-  onPress,
-  pulse,
-  pending,
   answerOpen,
   silent,
   surface = "cell",
 }: SpeechRowProps) {
-  const state = speech.stateFor(speechKey);
-  const units = speech.unitsFor(speechKey);
-  // External stores, not fields: the playhead moves ~4 times a second and one
-  // host serves the whole panel, so each row takes its own snapshot and an
-  // unchanged one re-renders nothing.
-  const progress = useSyncExternalStore(speech.subscribeProgress, () =>
-    speech.progressFor(speechKey),
-  );
-  const range = useSyncExternalStore(speech.subscribeProgress, () => speech.runRangeFor(speechKey));
-  // Sourced apart from `progress`: a finished run has no playhead and still
-  // has a timeline.
-  const durations = useSyncExternalStore(speech.subscribeProgress, () =>
-    speech.unitDurationsFor(speechKey),
-  );
-
-  // Disabled wins: a button with no next unit is never the loading red.
-  const loadingNext = !!stepControls?.nextUnitLoading && !!stepControls.canNextUnit;
-
   return (
     <div
       className={surface === "page" ? PAGE_ROOT : CELL_ROOT}
@@ -224,109 +124,7 @@ export function SpeechRow({
       <div className={ROW}>
         {lead}
 
-        <span className={SEP} data-sep="" />
-
-        {stepControls?.onPrevious ? (
-          <button
-            type="button"
-            title="Previous answer"
-            aria-label="Previous answer"
-            data-testid={`${testIdPrefix}-previous-${speechKey}`}
-            className={ANSWER_STEP}
-            disabled={!stepControls.canPrevious}
-            onClick={stepControls.onPrevious}
-          >
-            <SkipBack size={16} />
-          </button>
-        ) : null}
-
-        <SpeechTransport
-          id={speechKey}
-          state={state}
-          units={units}
-          durations={durations}
-          progress={progress}
-          range={range}
-          voice={voice}
-          playLabel={sectionStart ? "Play answer body" : undefined}
-          onPlay={() => speech.onSpeak(speechKey)}
-          onPause={() => speech.onPause(speechKey)}
-          onResume={() => speech.onResume(speechKey)}
-          onPress={onPress}
-          pulse={pulse}
-          pending={pending}
-          hintUnit={hintUnit}
-          // ◀ sits before play/pause and ▶, ⏭ after it, so they ride in the
-          // transport's slots.
-          before={
-            stepControls ? (
-              <button
-                type="button"
-                title="Previous unit"
-                aria-label="Previous unit"
-                data-testid={`${testIdPrefix}-prev-unit-${speechKey}`}
-                className={UNIT_STEP}
-                disabled={!stepControls.canPrevUnit}
-                onClick={stepControls.onPrevUnit}
-              >
-                <ChevronLeft size={18} />
-              </button>
-            ) : undefined
-          }
-          between={
-            <>
-              {sectionStart ? (
-                <button
-                  type="button"
-                  title="Play 80/20 section"
-                  aria-label="Play 80/20 section"
-                  data-testid={`${testIdPrefix}-section-${speechKey}`}
-                  className={SECTION_BUTTON}
-                  disabled={!sectionStart.enabled}
-                  onClick={sectionStart.onPlay}
-                >
-                  <Play size={14} />
-                  <span>80/20</span>
-                </button>
-              ) : null}
-
-              {stepControls ? (
-                <>
-                  <button
-                    type="button"
-                    title={loadingNext ? "Next unit (still loading)" : "Next unit"}
-                    aria-label="Next unit"
-                    data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
-                    data-loading={loadingNext ? "true" : undefined}
-                    className={UNIT_STEP}
-                    disabled={!stepControls.canNextUnit}
-                    onClick={stepControls.onNextUnit}
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-
-                  {stepControls.onNext ? (
-                    <button
-                      type="button"
-                      title="Next answer"
-                      aria-label="Next answer"
-                      data-testid={`${testIdPrefix}-next-${speechKey}`}
-                      className={ANSWER_STEP}
-                      disabled={!stepControls.canNext}
-                      onClick={stepControls.onNext}
-                    >
-                      <SkipForward size={16} />
-                    </button>
-                  ) : null}
-
-                  <span className={SEP} data-sep="" />
-                </>
-              ) : null}
-            </>
-          }
-        />
-
-        {project ? <RateButton project={project} /> : null}
+        {children}
 
         {middleExtra}
 

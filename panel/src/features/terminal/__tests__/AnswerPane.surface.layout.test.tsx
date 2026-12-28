@@ -74,7 +74,6 @@ vi.mock("../imagePaste", async (importOriginal) => ({
 
 const KEY = "cell-a";
 // One object, so the progress snapshot is stable across reads.
-const PLAYING_FIRST = { unitIndex: 0, unitTime: 0, unitDuration: 4 };
 const PROJECT = "alpha";
 
 const SHORT = "# Deploy plan\n\nThe migration has to finish before traffic moves.\n";
@@ -449,19 +448,12 @@ describe("the composer's chips and strip (real browser)", () => {
 describe("the waiting wave (real browser)", () => {
   const crestsOf = (ornament: Element) => Array.from(ornament.firstElementChild!.children);
 
-  it("paints in the scrubber's playing-segment colour", async () => {
-    await renderCell(
-      answerSpeech(SHORT, {
-        stateFor: vi.fn(() => "speaking" as const),
-        progressFor: vi.fn(() => PLAYING_FIRST),
-      }).speech,
-    );
-    const segment = screen.getByTestId(`speech-bar-segment-${KEY}-0`);
-    expect(segment.dataset.segment).toBe("playing");
+  it("paints in the playing segment's token", async () => {
+    await renderCell(answerSpeech(SHORT).speech);
     act(() => dispatch(KEY, { type: "beginWaiting", sentOn: "u-1" }));
     const crests = crestsOf(screen.getByTestId(`answer-pane-wave-${KEY}`));
     expect(crests.length).toBeGreaterThan(2);
-    for (const crest of crests) expect(style(crest).backgroundColor).toBe(style(segment).backgroundColor);
+    for (const crest of crests) expect(style(crest).backgroundColor).toBe(token("--speech-seg"));
   });
 
   /** Moving, or still with a shape that is a wave: tallest in the middle, symmetric. */

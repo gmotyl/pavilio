@@ -1,8 +1,8 @@
 /**
  * The cell's speech control bar — layout A of
  * `projects/pavilio/mockups/2026-09-14-speech-control-bar-options.html`: one
- * 56px rail carrying autoplay, previous, play/pause, next, the segmented
- * scrubber and the position.
+ * 56px rail carrying autoplay, the answer steps, the two starts, the queue
+ * count and the eye.
  *
  * The bar is a ROW IN FLOW above the xterm, reserved from mount — not an
  * overlay. `TerminalView` runs `new ResizeObserver(() => inst.fit())` with no
@@ -24,10 +24,8 @@ import type { CellSpeechState, GridSpeech, SpeechUnit } from "../../speech/types
 import { emptyUtteranceQueue, type UtteranceQueue } from "../../speech/utteranceQueue";
 import { READY_PULSE_MS } from "../../speech/useReadyPulseWindow";
 import type { Utterance } from "../../speech/types";
-import { DEFAULT_SPEECH_VOICE, setProjectVoice } from "../../speech/voices";
 import { speechPulse } from "../CellSpeakButton";
 import { getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
-import { refreshSessions } from "../sessionStore";
 import { SpeechControlBar } from "../SpeechControlBar";
 import { StubResizeObserver } from "../../../test-utils";
 
@@ -94,69 +92,6 @@ vi.mock("../terminalInstances", () => {
 
 vi.mock("../useMobileReconnect", () => ({ useMobileReconnect: () => {} }));
 
-/**
- * The synthesis cache the bar peeks into, made writable. A `ready` segment
- * means "this unit's audio is in hand, so clicking it starts with no wait",
- * and the cache is filled from two places the bar cannot see — the host's
- * arrival warm and the player's ladder — so the only honest way to drive that
- * state here is to say what is warm. Everything else in `synth` stays real.
- */
-const warm = vi.hoisted(() => new Set<string>());
-/**
- * Requested, socket open, audio not here yet — the half of "cached" the peek
- * used to swallow into `ready`. Held apart from {@link warm} so a test can walk
- * a unit across the transition the bar exists to show.
- */
-const warming = vi.hoisted(() => new Set<string>());
-/**
- * Units in hand in ONE voice: text → the voice they were synthesized in. The
- * real cache keys on voice + text, so these read `ready` only to a peek that
- * names the same voice, and `cold` to any other.
- */
-const voiced = vi.hoisted(() => new Map<string, string>());
-/** Whoever `subscribeSpeechCache` handed an unsubscribe to. */
-const cacheListeners = vi.hoisted(() => new Set<() => void>());
-
-vi.mock("../../speech/synth", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../speech/synth")>()),
-  // Unchanged meaning — the dedupe question, which an in-flight entry answers
-  // yes to. Kept faithful so no test here can accidentally pass while the bar
-  // is still reading it for readiness.
-  isSpeechSynthesized: (text: string) => warm.has(text) || warming.has(text),
-  speechCacheState: (text: string, options: { voice?: string } = {}) =>
-    voiced.has(text)
-      ? voiced.get(text) === options.voice
-        ? "ready"
-        : "cold"
-      : warm.has(text)
-        ? "ready"
-        : warming.has(text)
-          ? "warming"
-          : "cold",
-  subscribeSpeechCache: (listener: () => void) => {
-    cacheListeners.add(listener);
-    return () => {
-      cacheListeners.delete(listener);
-    };
-  },
-}));
-
-/**
- * The cache announcing that a peek would now answer differently — what the real
- * one fires on an add, a settle and an eviction. Nothing else in these tests
- * publishes: `subscribeProgress` is inert, which is the whole point.
- */
-function cacheChanged(): void {
-  for (const listener of [...cacheListeners]) listener();
-}
-
-/** One unit's synthesis landing, announced. */
-function landSynthesis(text: string): void {
-  warming.delete(text);
-  warm.add(text);
-  cacheChanged();
-}
-
 // Imported after the mocks so it picks them up.
 const { TerminalView } = await import("../TerminalView");
 
@@ -219,25 +154,6 @@ function speechWith(over: SpeechOverrides = {}): GridSpeech {
   });
 }
 
-/** The rendered width of a segment, as a number of percent. */
-function widthOf(sessionId: string, index: number): number {
-  const segment = screen.getByTestId(`speech-bar-segment-${sessionId}-${index}`);
-  return Number.parseFloat(segment.style.width);
-}
-
-/** What a segment says it is: played, playing, ready or cold. */
-function segmentAt(sessionId: string, index: number): string | null {
-  return screen
-    .getByTestId(`speech-bar-segment-${sessionId}-${index}`)
-    .getAttribute("data-segment");
-}
-
-/** Gives a segment a real box, which jsdom otherwise reports as 0×0. */
-function boxFor(element: HTMLElement, left: number, width: number): void {
-  element.getBoundingClientRect = () =>
-    ({ left, width, right: left + width, top: 0, bottom: 26, height: 26, x: left, y: 0 }) as DOMRect;
-}
-
 /** Lets the mount effect's rAF and its 300ms settle timer run. */
 async function settleTerminal(): Promise<void> {
   await act(async () => {
@@ -249,10 +165,6 @@ beforeEach(() => {
   // Fake clock, still advancing in real time so `waitFor` polls as before;
   // settleTerminal steps it instead of sleeping.
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  warm.clear();
-  warming.clear();
-  voiced.clear();
-  cacheListeners.clear();
   term.fit.mockClear();
   term.sent.length = 0;
   StubResizeObserver.observed.length = 0;
@@ -345,460 +257,123 @@ describe("SpeechControlBar", () => {
     expect(screen.getByTestId("speech-bar-cell-a")).toHaveAttribute("data-answer-open", "1");
   });
 
-  it("underline has one equal-width block per unit", () => {
+  it("the answer steps are reachable by keyboard and named", () => {
     const speech = speechWith({
       state: "ready",
-      queue: queueWith({ current: utterance("u-1") }),
-      // Nothing synthesized, nothing playing, no duration known anywhere.
-      units: units(100, 300, 100),
-      progress: null,
-      durations: new Map<number, number>(),
+      queue: queueWith({ previous: [utterance("u-0")], current: utterance("u-1") }),
+      units: units(200, 200, 200),
     });
 
     render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
 
-    expect(screen.getAllByTestId(/^speech-bar-segment-cell-a-/)).toHaveLength(3);
-    // Equal blocks from arrival, whatever the units' lengths (100/300/100).
-    expect(widthOf("cell-a", 0)).toBeCloseTo(100 / 3, 1);
-    expect(widthOf("cell-a", 1)).toBeCloseTo(100 / 3, 1);
-    expect(widthOf("cell-a", 2)).toBeCloseTo(100 / 3, 1);
-    // And none of them claims to be in hand.
-    expect(screen.getByTestId("speech-bar-segment-cell-a-0")).toHaveAttribute(
-      "data-segment",
-      "cold",
-    );
-  });
+    const previous = screen.getByRole("button", { name: "Previous answer" });
+    const next = screen.getByRole("button", { name: "Next answer" });
+    expect(previous).not.toBeDisabled();
+    expect(previous.tabIndex).toBe(0);
+    expect(next.tabIndex).toBe(0);
 
-  it("underline blocks stay equal once durations are known", () => {
-    const speech = speechWith({
-      state: "speaking",
-      queue: queueWith({ current: utterance("u-1") }),
-      // Unequal measured durations; the blocks must not follow them.
-      units: units(200, 200),
-      progress: { unitIndex: 1, unitTime: 1, unitDuration: 3 },
-      durations: new Map([
-        [0, 1],
-        [1, 3],
-      ]),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    expect(widthOf("cell-a", 0)).toBeCloseTo(50, 1);
-    expect(widthOf("cell-a", 1)).toBeCloseTo(50, 1);
-  });
-
-  it("a unit in the synthesis cache is drawn ready, not cold", () => {
-    const all = units(200, 240, 280);
-    // Only the middle unit is warm. Nothing has played, so `ready` can only
-    // come from the cache — which is the entire reason `isSpeechSynthesized`
-    // exists: "clicking this segment starts with no wait".
-    warm.add(all[1].text);
-
-    const speech = speechWith({
-      state: "ready",
-      queue: queueWith({ current: utterance("u-1") }),
-      units: all,
-      progress: null,
-      durations: new Map<number, number>(),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    expect(segmentAt("cell-a", 0)).toBe("cold");
-    expect(segmentAt("cell-a", 1)).toBe("ready");
-    expect(segmentAt("cell-a", 2)).toBe("cold");
-  });
-
-  it("a unit that has been heard stays played even while it is still warm", () => {
-    const all = units(200, 240);
-    // Warm AND measured. The run is over, so nothing is playing — the segment
-    // must report the stronger fact, which is that it was spoken.
-    warm.add(all[0].text);
-
-    const speech = speechWith({
-      state: "heard",
-      queue: queueWith({ current: utterance("u-1") }),
-      units: all,
-      progress: null,
-      durations: new Map([[0, 3]]),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    expect(segmentAt("cell-a", 0)).toBe("played");
-    expect(segmentAt("cell-a", 1)).toBe("cold");
+    fireEvent.click(previous);
+    expect(speech.onPrevious).toHaveBeenCalledWith("cell-a");
   });
 
   /**
-   * The ladder, made watchable.
-   *
-   * `isSpeechSynthesized` answers "is there an entry under this key", and the
-   * cache stores the in-flight promise — so it says yes the moment the socket
-   * opens. `cascadeWarm` opens three slots in one tick, which made three
-   * segments flip to `ready` together and the ladder read as a single step.
-   * The states were not wrong about what they measured; they measured the
-   * wrong thing.
+   * The eye: the button that opens the answer pane, standing where the
+   * `n/N` readout used to. Its accessible name carries the position, so a
+   * screen reader is still told "unit 2 of 3" — from a control it can
+   * press, instead of a span it could only hear.
    */
-  describe("warming", () => {
-    const barFor = (all: SpeechUnit[], over: SpeechOverrides = {}): GridSpeech =>
-      speechWith({
-        state: "ready",
-        queue: queueWith({ current: utterance("u-1") }),
-        units: all,
-        progress: null,
-        durations: new Map<number, number>(),
-        ...over,
-      });
-
-    it("a unit whose synthesis is in flight is drawn warming", () => {
-      const all = units(200, 240, 280);
-      warming.add(all[1].text); // requested, socket open, no audio yet
-      warm.add(all[2].text); // landed
-
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor(all)} />);
-
-      expect(segmentAt("cell-a", 0)).toBe("cold");
-      expect(segmentAt("cell-a", 1)).toBe("warming");
-      expect(segmentAt("cell-a", 2)).toBe("ready");
-    });
-
-    it("the bar reads cache state in the session's project voice", async () => {
-      const EMMA = "en-US-EmmaMultilingualNeural";
-      setProjectVoice("p", EMMA);
-      // The session list, loaded through the store's own fetch — which is where
-      // `voiceForSession` places the cell in its project.
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => ({
-          ok: true,
-          status: 200,
-          json: async () => [
-            { id: "cell-p", name: "cell-p", project: "p", cwd: "/srv/git/p", pid: 1, createdAt: "" },
-          ],
-        })),
-      );
-      try {
-        await refreshSessions();
-      } finally {
-        vi.unstubAllGlobals();
-      }
-      const all = units(200, 240);
-      voiced.set(all[0].text, EMMA); // the host warmed it in the project's voice
-      voiced.set(all[1].text, DEFAULT_SPEECH_VOICE); // a default-voice entry: not this cell's
-
-      render(<SpeechControlBar sessionId="cell-p" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor(all)} />);
-
-      expect(segmentAt("cell-p", 0)).toBe("ready");
-      expect(segmentAt("cell-p", 1)).toBe("cold");
-    });
-
-    it("the bar redraws its cache state when the project's voice changes", async () => {
-      const EMMA = "en-US-EmmaMultilingualNeural";
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => ({
-          ok: true,
-          status: 200,
-          json: async () => [
-            { id: "cell-p", name: "cell-p", project: "p", cwd: "/srv/git/p", pid: 1, createdAt: "" },
-          ],
-        })),
-      );
-      try {
-        await refreshSessions();
-      } finally {
-        vi.unstubAllGlobals();
-      }
-      const all = units(200);
-      voiced.set(all[0].text, EMMA); // warmed in Emma, which the project does not use yet
-
-      render(<SpeechControlBar sessionId="cell-p" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor(all)} />);
-      expect(segmentAt("cell-p", 0)).toBe("cold");
-
-      // The override lands while the bar is mounted — from the Overview, or
-      // another tab. Nothing else re-renders the bar, so it must subscribe.
-      act(() => setProjectVoice("p", EMMA));
-
-      expect(segmentAt("cell-p", 0)).toBe("ready");
-    });
-
-    it("a warming segment settles to ready with no progress tick", () => {
-      const all = units(200, 240);
-      warming.add(all[0].text);
-
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor(all)} />);
-      expect(segmentAt("cell-a", 0)).toBe("warming");
-
-      // The audio lands while the run is paused or stalled. `subscribeProgress`
-      // publishes nothing in either state — and `cascadeWarm` keeps warming
-      // through a pause, because a pause does not clear `run.active` — so the
-      // cache's own notification is the only thing that can move this segment.
-      act(() => landSynthesis(all[0].text));
-
-      expect(segmentAt("cell-a", 0)).toBe("ready");
-    });
-
-    it("the cascade's window warms together and settles one at a time", () => {
-      // Distinct lengths, so distinct texts: the cache is keyed by text, and
-      // four identical units would be one entry with one state.
-      const all = units(200, 210, 220, 230);
-      // Three of the cascade's requests in flight in the same tick.
-      for (const unit of all.slice(0, 3)) warming.add(unit.text);
-
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor(all)} />);
-
-      const row = () => all.map((_unit, index) => segmentAt("cell-a", index));
-      expect(row()).toEqual(["warming", "warming", "warming", "cold"]);
-
-      // One landing is one step of the ladder, not the whole staircase.
-      act(() => landSynthesis(all[0].text));
-      expect(row()).toEqual(["ready", "warming", "warming", "cold"]);
-
-      act(() => landSynthesis(all[1].text));
-      expect(row()).toEqual(["ready", "ready", "warming", "cold"]);
-    });
-
-    it("played still wins over warming", () => {
-      const all = units(200, 240);
-      // Measured — so it has been through the element — and warming again,
-      // which a re-prepare or a neighbouring voice can do. Spoken is the
-      // stronger fact.
-      warming.add(all[0].text);
-
+  describe("the eye", () => {
+    const speaking = (answerOpen: boolean, onToggleAnswer = noop, progress = true) =>
       render(
         <SpeechControlBar
           sessionId="cell-a"
-          answerOpen={false}
-          onToggleAnswer={noop}
+          answerOpen={answerOpen}
+          onToggleAnswer={onToggleAnswer}
           send={noSend}
-          speech={barFor(all, { state: "heard", durations: new Map([[0, 3]]) })}
-        />,
-      );
-
-      expect(segmentAt("cell-a", 0)).toBe("played");
-      expect(segmentAt("cell-a", 1)).toBe("cold");
-    });
-
-    it("the playing segment still wins over warming", () => {
-      const all = units(200, 240, 280);
-      // Everything in flight at once, including the unit in the element.
-      for (const unit of all) warming.add(unit.text);
-
-      render(
-        <SpeechControlBar
-          sessionId="cell-a"
-          answerOpen={false}
-          onToggleAnswer={noop}
-          send={noSend}
-          speech={barFor(all, {
+          speech={speechWith({
             state: "speaking",
-            progress: { unitIndex: 1, unitTime: 1, unitDuration: 3 },
+            queue: queueWith({ current: utterance("u-1") }),
+            units: units(200, 200, 200, 200, 200),
+            progress: progress ? { unitIndex: 1, unitTime: 1, unitDuration: 3 } : null,
           })}
         />,
       );
 
-      expect(segmentAt("cell-a", 0)).toBe("played");
-      expect(segmentAt("cell-a", 1)).toBe("playing");
-      expect(segmentAt("cell-a", 2)).toBe("warming");
+    it("the eye replaces the position readout", () => {
+      speaking(false);
+
+      const eye = screen.getByTestId("speech-bar-eye-cell-a");
+      expect(eye.tagName).toBe("BUTTON");
+      expect(eye).toHaveAttribute("type", "button");
+      expect(screen.queryByTestId("speech-bar-position-cell-a")).toBeNull();
+      // Announced, unlike the scrubber beside it.
+      expect(eye.closest("[aria-hidden='true']")).toBeNull();
     });
 
-    it("a cell with no utterance is still empty and still inert while warming", () => {
-      // Nothing to warm, nothing to draw: a cache notification for some other
-      // cell must not conjure a scrubber here.
-      const speech = speechWith({ state: "empty", queue: emptyUtteranceQueue, units: [] });
+    it("the eye's name is stable and carries the position", () => {
+      // WAI-ARIA toggle button: the name never changes, `aria-pressed` does.
+      // A name that said "Show" or "Hide" on top of it would announce the
+      // state twice.
+      const closed = speaking(false);
+      const shut = screen.getByRole("button", { name: "Answer, unit 2 of 5" });
+      expect(shut).toHaveAttribute("title", "Answer, unit 2 of 5");
+      expect(shut).toHaveAttribute("aria-pressed", "false");
+      closed.unmount();
 
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-      act(() => cacheChanged());
-
-      expect(screen.queryAllByTestId(/^speech-bar-segment-cell-a-/)).toHaveLength(0);
-      // Nor a live transport. The strip is on the row from mount now — the eye
-      // beside it has a pane to open before the first answer — but a cell with
-      // nothing under the cursor has nothing for the cache notification to
-      // wake, so the play control stays disabled and the launchers stay put.
-      expect(screen.getByTestId("speech-bar-playpause-cell-a")).toBeDisabled();
-      expect(screen.getByTestId("speech-bar-launchers-cell-a")).toBeInTheDocument();
-    });
-  });
-
-  /**
-   * The scrubber is a POINTER affordance, and it says so.
-   *
-   * It used to carry `role="button"` with `tabIndex={-1}` and a keyboard
-   * handler nowhere — a role WAI-ARIA defines as focusable and Enter/Space
-   * operable, on an element that was neither. That advertises an action to a
-   * screen reader and then does not expose it, which is worse than not
-   * advertising it: the announcement is the promise.
-   *
-   * Making the segments genuinely operable was the other honest option and was
-   * rejected on the grid. An answer of fifteen units would put fifteen tab
-   * stops inside ONE cell's bar, in a panel that tiles many cells — crossing
-   * the grid by keyboard would mean tabbing through every unit of every answer
-   * on screen. The function is not lost by dropping the role: `previous` /
-   * `next` are real buttons with accessible names, and `Ctrl+Shift+←/→` walks
-   * the queue from anywhere (`features/speech/useSpeechKeys`). What the
-   * segments add over those is per-unit jumping and a drag-seek, both of which
-   * are pointer gestures refining a function the keyboard already reaches.
-   *
-   * So: no role, no tab stop, and the graphic is hidden from assistive tech
-   * rather than announced as a row of phantom buttons. The position readout
-   * next to it — "3/7" — stays visible to a screen reader, which is the part
-   * that carries information rather than affordance.
-   */
-  describe("the scrubber is a pointer affordance, not a row of buttons", () => {
-    const barWithUnits = () =>
-      speechWith({
-        state: "ready",
-        queue: queueWith({ current: utterance("u-1") }),
-        units: units(200, 200, 200),
-        progress: null,
-        durations: new Map<number, number>(),
-      });
-
-    it("no segment claims a role it does not implement", () => {
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barWithUnits()} />);
-
-      for (const segment of screen.getAllByTestId(/^speech-bar-segment-cell-a-/)) {
-        expect(segment).not.toHaveAttribute("role");
-        // Not even -1: a non-interactive graphic has no business in the focus
-        // order, programmatic or otherwise.
-        expect(segment).not.toHaveAttribute("tabindex");
-        expect(segment).not.toHaveAttribute("aria-label");
-      }
-    });
-
-    it("the segments are not announced at all", () => {
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barWithUnits()} />);
-
-      expect(screen.getByTestId("speech-bar-scrubber-cell-a")).toHaveAttribute(
-        "aria-hidden",
+      const open = speaking(true);
+      expect(screen.getByRole("button", { name: "Answer, unit 2 of 5" })).toHaveAttribute(
+        "aria-pressed",
         "true",
       );
-      // Fifteen units would otherwise be fifteen announcements per cell.
-      expect(screen.queryAllByRole("button", { name: /^Unit \d/ })).toHaveLength(0);
+      open.unmount();
+
+      // No run yet: the position is the first unit, as the readout said.
+      speaking(false, noop, false);
+      expect(screen.getByRole("button", { name: "Answer, unit 1 of 5" })).toBeInTheDocument();
     });
 
-    it("the transport the scrubber refines is still reachable by keyboard", () => {
-      // The trade-off's other half: dropping the role is only honest because
-      // the function has a keyboard route. These are real buttons with names,
-      // and `useSpeechKeys` binds Ctrl+Shift+←/→ to the same two handlers.
-      const speech = speechWith({
-        state: "ready",
-        queue: queueWith({ previous: [utterance("u-0")], current: utterance("u-1") }),
-        units: units(200, 200, 200),
-      });
+    it("the eye reports its pressed state", () => {
+      const closed = speaking(false);
+      const shut = screen.getByTestId("speech-bar-eye-cell-a");
+      expect(shut).toHaveAttribute("aria-pressed", "false");
+      expect(shut).toHaveAttribute("data-open", "0");
+      closed.unmount();
 
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-      const previous = screen.getByRole("button", { name: "Previous answer" });
-      const next = screen.getByRole("button", { name: "Next answer" });
-      expect(previous).not.toBeDisabled();
-      expect(previous.tabIndex).toBe(0);
-      expect(next.tabIndex).toBe(0);
-
-      fireEvent.click(previous);
-      expect(speech.onPrevious).toHaveBeenCalledWith("cell-a");
+      speaking(true);
+      const eye = screen.getByTestId("speech-bar-eye-cell-a");
+      expect(eye).toHaveAttribute("aria-pressed", "true");
+      expect(eye).toHaveAttribute("data-open", "1");
     });
 
-    /**
-     * The eye: the button that opens the answer pane, standing where the
-     * `n/N` readout used to. Its accessible name carries the position, so a
-     * screen reader is still told "unit 2 of 3" — from a control it can
-     * press, instead of a span it could only hear.
-     */
-    describe("the eye", () => {
-      const speaking = (answerOpen: boolean, onToggleAnswer = noop, progress = true) =>
-        render(
+    it("clicking the eye toggles and does not reach the cell", () => {
+      const onToggleAnswer = vi.fn();
+      const cellClick = vi.fn();
+
+      // The cell is the bar's parent; a click that escaped the bar root
+      // would focus the terminal under it.
+      render(
+        <div onClick={cellClick}>
           <SpeechControlBar
             sessionId="cell-a"
-            answerOpen={answerOpen}
+            answerOpen={false}
             onToggleAnswer={onToggleAnswer}
             send={noSend}
+            // `ready`, not the default `empty`: the row carries the
+            // launchers before a cell has spoken, and the eye is part of
+            // the transport that replaces them.
             speech={speechWith({
-              state: "speaking",
+              state: "ready",
               queue: queueWith({ current: utterance("u-1") }),
-              units: units(200, 200, 200, 200, 200),
-              progress: progress ? { unitIndex: 1, unitTime: 1, unitDuration: 3 } : null,
+              units: units(200, 200, 200),
             })}
-          />,
-        );
+          />
+        </div>,
+      );
 
-      it("the eye replaces the position readout", () => {
-        speaking(false);
+      fireEvent.click(screen.getByTestId("speech-bar-eye-cell-a"));
 
-        const eye = screen.getByTestId("speech-bar-eye-cell-a");
-        expect(eye.tagName).toBe("BUTTON");
-        expect(eye).toHaveAttribute("type", "button");
-        expect(screen.queryByTestId("speech-bar-position-cell-a")).toBeNull();
-        // Announced, unlike the scrubber beside it.
-        expect(eye.closest("[aria-hidden='true']")).toBeNull();
-      });
-
-      it("the eye's name is stable and carries the position", () => {
-        // WAI-ARIA toggle button: the name never changes, `aria-pressed` does.
-        // A name that said "Show" or "Hide" on top of it would announce the
-        // state twice.
-        const closed = speaking(false);
-        const shut = screen.getByRole("button", { name: "Answer, unit 2 of 5" });
-        expect(shut).toHaveAttribute("title", "Answer, unit 2 of 5");
-        expect(shut).toHaveAttribute("aria-pressed", "false");
-        closed.unmount();
-
-        const open = speaking(true);
-        expect(screen.getByRole("button", { name: "Answer, unit 2 of 5" })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
-        open.unmount();
-
-        // No run yet: the position is the first unit, as the readout said.
-        speaking(false, noop, false);
-        expect(screen.getByRole("button", { name: "Answer, unit 1 of 5" })).toBeInTheDocument();
-      });
-
-      it("the eye reports its pressed state", () => {
-        const closed = speaking(false);
-        const shut = screen.getByTestId("speech-bar-eye-cell-a");
-        expect(shut).toHaveAttribute("aria-pressed", "false");
-        expect(shut).toHaveAttribute("data-open", "0");
-        closed.unmount();
-
-        speaking(true);
-        const eye = screen.getByTestId("speech-bar-eye-cell-a");
-        expect(eye).toHaveAttribute("aria-pressed", "true");
-        expect(eye).toHaveAttribute("data-open", "1");
-      });
-
-      it("clicking the eye toggles and does not reach the cell", () => {
-        const onToggleAnswer = vi.fn();
-        const cellClick = vi.fn();
-
-        // The cell is the bar's parent; a click that escaped the bar root
-        // would focus the terminal under it.
-        render(
-          <div onClick={cellClick}>
-            <SpeechControlBar
-              sessionId="cell-a"
-              answerOpen={false}
-              onToggleAnswer={onToggleAnswer}
-              send={noSend}
-              // `ready`, not the default `empty`: the row carries the
-              // launchers before a cell has spoken, and the eye is part of
-              // the transport that replaces them.
-              speech={speechWith({
-                state: "ready",
-                queue: queueWith({ current: utterance("u-1") }),
-                units: units(200, 200, 200),
-              })}
-            />
-          </div>,
-        );
-
-        fireEvent.click(screen.getByTestId("speech-bar-eye-cell-a"));
-
-        expect(onToggleAnswer).toHaveBeenCalledTimes(1);
-        expect(cellClick).not.toHaveBeenCalled();
-      });
+      expect(onToggleAnswer).toHaveBeenCalledTimes(1);
+      expect(cellClick).not.toHaveBeenCalled();
     });
   });
 
@@ -850,7 +425,7 @@ describe("SpeechControlBar", () => {
     it("the play button pulses when an unheard utterance becomes ready", () => {
       render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("ready")} />);
 
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("1");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("1");
     });
 
     it("the play button stops pulsing after ten seconds", () => {
@@ -863,7 +438,7 @@ describe("SpeechControlBar", () => {
       // Nothing was answered by the ten seconds passing — the derivation still
       // says `ready` is asking — but the bar's copy has gone quiet.
       expect(speechPulse("ready")).toBe("1");
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
     });
 
     it("a newer utterance restarts the play button's pulse", () => {
@@ -872,38 +447,38 @@ describe("SpeechControlBar", () => {
       act(() => {
         vi.advanceTimersByTime(READY_PULSE_MS);
       });
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
 
       // A second answer takes the cursor: a new arrival, and every arrival gets
       // its own ten seconds.
       view.rerender(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("ready", "u-2")} />);
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("1");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("1");
 
       act(() => {
         vi.advanceTimersByTime(READY_PULSE_MS);
       });
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
     });
 
     it("speaking and heard never pulse, however long it has been", () => {
       const view = render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("speaking")} />);
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
 
       // The window is open — the bar mounted a moment ago — and it still does
       // not pulse, because the state is not asking for anything.
       act(() => {
         vi.advanceTimersByTime(READY_PULSE_MS * 3);
       });
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
 
       // …and once it has been listened to all the way through.
       view.rerender(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("heard")} />);
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
 
       act(() => {
         vi.advanceTimersByTime(READY_PULSE_MS);
       });
-      expect(pulseOf("speech-bar-playpause-cell-a")).toBe("0");
+      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
     });
 
     it("the play button follows the shared derivation for the first ten seconds", () => {
@@ -920,87 +495,17 @@ describe("SpeechControlBar", () => {
         // The button is rendered in every state — disabled, not absent — so
         // the loop has no case to skip: `empty` is asked the same question as
         // the rest.
-        expect(pulseOf("speech-bar-playpause-cell-a")).toBe(speechPulse(state));
+        expect(pulseOf("speech-bar-play-cell-a")).toBe(speechPulse(state));
 
         // Still the derivation a millisecond before the cap.
         act(() => {
           vi.advanceTimersByTime(READY_PULSE_MS - 1);
         });
-        expect(pulseOf("speech-bar-playpause-cell-a")).toBe(speechPulse(state));
+        expect(pulseOf("speech-bar-play-cell-a")).toBe(speechPulse(state));
 
         view.unmount();
       }
     });
-  });
-
-  it("tapping an underline block does nothing", () => {
-    const speech = speechWith({
-      state: "speaking",
-      queue: queueWith({ current: utterance("u-1") }),
-      units: units(200, 200, 200),
-      progress: { unitIndex: 1, unitTime: 0.5, unitDuration: 4 },
-      durations: new Map([[1, 4]]),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    // Other blocks and the playing one alike: no jump, and no seek by press or drag.
-    for (const index of [0, 1, 2]) {
-      const block = screen.getByTestId(`speech-bar-segment-cell-a-${index}`);
-      boxFor(block, 100, 200);
-      fireEvent.click(block);
-      fireEvent.mouseDown(block, { clientX: 150 });
-      fireEvent.mouseMove(document, { clientX: 200 });
-      fireEvent.mouseUp(document, { clientX: 200 });
-    }
-
-    expect(speech.onJumpToUnit).not.toHaveBeenCalled();
-    expect(speech.onPause).not.toHaveBeenCalled();
-    expect(speech.onResume).not.toHaveBeenCalled();
-    expect(speech.onSpeak).not.toHaveBeenCalled();
-  });
-
-  it("underline blocks carry the five segment states", () => {
-    // Distinct lengths: the stub cache keys on the unit's text.
-    const all = units(100, 120, 140, 160, 180);
-    warm.add(all[1].text); // ready
-    warming.add(all[2].text); // warming
-    const speech = speechWith({
-      state: "speaking",
-      queue: queueWith({ current: utterance("u-1") }),
-      units: all,
-      progress: { unitIndex: 0, unitTime: 0, unitDuration: 4 },
-      // Unit 4 was in the element this run: played. Unit 3 is cold.
-      durations: new Map([[4, 2]]),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    expect([0, 1, 2, 3, 4].map((index) => segmentAt("cell-a", index))).toEqual([
-      "playing",
-      "ready",
-      "warming",
-      "cold",
-      "played",
-    ]);
-  });
-
-  it("a fully buffered underline's blocks tile the strip", () => {
-    const all = units(200, 200, 200);
-    for (const unit of all) warm.add(unit.text);
-    const speech = speechWith({
-      state: "ready",
-      queue: queueWith({ current: utterance("u-1") }),
-      units: all,
-      progress: null,
-      durations: new Map<number, number>(),
-    });
-
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    // Blocks tile the strip exactly...
-    const total = [0, 1, 2].reduce((sum, index) => sum + widthOf("cell-a", index), 0);
-    expect(total).toBeCloseTo(100, 1);
   });
 
   it("a cell with no utterance carries the transport, disabled", () => {
@@ -1023,13 +528,9 @@ describe("SpeechControlBar", () => {
 
     render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
 
-    expect(screen.getByTestId("speech-bar-playpause-cell-a")).toBeDisabled();
+    expect(screen.getByTestId("speech-bar-play-cell-a")).toBeDisabled();
     expect(screen.getByTestId("speech-bar-previous-cell-a")).toBeDisabled();
     expect(screen.getByTestId("speech-bar-next-cell-a")).toBeDisabled();
-    // The scrubber is there and empty — it yields its share of the rail rather
-    // than holding a blank strip open, which is what makes room for the pills.
-    expect(screen.getByTestId("speech-bar-scrubber-cell-a")).toHaveAttribute("data-empty", "1");
-    expect(screen.queryAllByTestId(/^speech-bar-segment-cell-a-/)).toHaveLength(0);
     // The eye IS live, and its name is a sentence rather than "unit 1 of 0".
     expect(screen.getByTestId("speech-bar-eye-cell-a")).not.toBeDisabled();
     expect(screen.getByTestId("speech-bar-eye-cell-a")).toHaveAttribute(
@@ -1133,9 +634,9 @@ describe("SpeechControlBar", () => {
     });
   });
 
-  // Pressing play means the user wants to READ the answers, so a press that
-  // starts or resumes playback opens the answer pane through the same store
-  // the eye writes. A press that pauses touches nothing.
+  // Pressing play means the user wants to READ the answers, so it opens the
+  // answer pane through the same store the eye writes. Every press starts a
+  // run: holding and resuming are on the speech player.
   describe("play opens the answer pane", () => {
     const barIn = (state: CellSpeechState): GridSpeech =>
       speechWith({
@@ -1145,16 +646,18 @@ describe("SpeechControlBar", () => {
       });
 
     const press = (state: CellSpeechState) => {
+      const speech = barIn(state);
       render(
         <SpeechControlBar
           sessionId="cell-a"
           answerOpen={false}
           onToggleAnswer={noop}
           send={noSend}
-          speech={barIn(state)}
+          speech={speech}
         />,
       );
-      fireEvent.click(screen.getByTestId("speech-bar-playpause-cell-a"));
+      fireEvent.click(screen.getByTestId("speech-bar-play-cell-a"));
+      return speech;
     };
 
     afterEach(() => {
@@ -1167,15 +670,22 @@ describe("SpeechControlBar", () => {
       expect(getAnswerPaneState("cell-a")).toEqual({ open: true, hiddenByChoice: false });
     });
 
-    it("opens a hidden pane when play resumes a paused cell", () => {
-      setAnswerPaneOpen("cell-a", false);
-      press("paused");
-      expect(getAnswerPaneState("cell-a").open).toBe(true);
-    });
+    it.each(["ready", "speaking", "paused", "stalled", "heard"] as const)(
+      "a press on a %s cell starts the Answer body and opens the pane",
+      (state) => {
+        setAnswerPaneOpen("cell-a", false);
+        const speech = press(state);
+        expect(speech.onSpeak).toHaveBeenCalledExactlyOnceWith("cell-a", "body");
+        expect(speech.onPause).not.toHaveBeenCalled();
+        expect(speech.onResume).not.toHaveBeenCalled();
+        expect(getAnswerPaneState("cell-a").open).toBe(true);
+      },
+    );
 
-    it("does not open the pane when the press pauses", () => {
+    it("a press while the first unit is on its way starts and opens nothing", () => {
       setAnswerPaneOpen("cell-a", false);
-      press("speaking");
+      const speech = press("preparing");
+      expect(speech.onSpeak).not.toHaveBeenCalled();
       expect(getAnswerPaneState("cell-a").open).toBe(false);
     });
 
@@ -1183,8 +693,8 @@ describe("SpeechControlBar", () => {
       setAnswerPaneOpen("cell-a", true);
       press("ready");
       expect(getAnswerPaneState("cell-a").open).toBe(true);
-      // A pause press on an open pane does not close it either.
-      fireEvent.click(screen.getByTestId("speech-bar-playpause-cell-a"));
+      // A second press does not close it either.
+      fireEvent.click(screen.getByTestId("speech-bar-play-cell-a"));
       expect(getAnswerPaneState("cell-a").open).toBe(true);
     });
   });

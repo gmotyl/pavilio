@@ -244,7 +244,7 @@ function stubLayout(cellWidth: number, cellHeight = 400): void {
     if (testId === `boot-legend-${SESSION}` || testId === `boot-legend-${OTHER}`) {
       return box(0, 0, cellWidth, cellHeight);
     }
-    if (testId === `speech-bar-playpause-${SESSION}`) {
+    if (testId === `speech-bar-play-${SESSION}`) {
       return box(120, CONTROL_TOP, CONTROL_SIZE, CONTROL_SIZE);
     }
     if (testId === `speech-bar-eye-${SESSION}`) {
@@ -543,7 +543,7 @@ describe("the boot legend", () => {
 
     // The transport strip and the eye are both on the row from mount, so each
     // leader has a real element to terminate on.
-    const named = [`speech-bar-playpause-${SESSION}`, `speech-bar-eye-${SESSION}`];
+    const named = [`speech-bar-play-${SESSION}`, `speech-bar-eye-${SESSION}`];
 
     for (const testId of named) {
       const control = screen.getByTestId(testId);
@@ -589,7 +589,7 @@ describe("the boot legend", () => {
     // the legend is up there is no transport press for it to catch. The
     // callout still points there, because what it teaches is what the strip
     // is FOR.
-    for (const control of ["previous", "playpause", "next"]) {
+    for (const control of ["previous", "play", "next"]) {
       expect(screen.getByTestId(`speech-bar-${control}-${SESSION}`)).toBeDisabled();
     }
     expect(legend()).not.toBeNull();
@@ -624,7 +624,7 @@ describe("the boot legend", () => {
     openLegend(cellWidth);
 
     expect(calloutTargets()).toEqual(
-      [`speech-bar-playpause-${SESSION}`, `speech-bar-eye-${SESSION}`].sort(),
+      [`speech-bar-play-${SESSION}`, `speech-bar-eye-${SESSION}`].sort(),
     );
     // That they sit clear of each other, on the insets and width
     // `BOTH_CALLOUTS_MIN_CELL` is built from, is measured on the rendered boxes
@@ -688,7 +688,7 @@ describe("the boot legend and the command picker", () => {
     openLegend(720);
 
     expect(calloutTargets()).toEqual(
-      [`speech-bar-playpause-${SESSION}`, `speech-bar-eye-${SESSION}`].sort(),
+      [`speech-bar-play-${SESSION}`, `speech-bar-eye-${SESSION}`].sort(),
     );
     expect(callouts().map((c) => c.getAttribute("data-leader")).sort()).toEqual([
       "eye",

@@ -1,7 +1,8 @@
 /**
  * Unit steps — `onNextUnit` / `onPrevUnit` — seen from the host.
  *
- * A step is a jump to the neighbouring unit of the utterance under the cursor,
+ * A step is a jump to the neighbouring unit of the run's utterance (the one
+ * under the cursor for a key that is not running),
  * so it travels the same path as `onJumpToUnit`: `unlock()`, the outgoing run
  * stamped superseded, a sound even for a cell that never spoke in this tab.
  */
@@ -116,27 +117,25 @@ describe("useSpeechHost unit steps", () => {
     expect(result.current.progressFor("cell-a")?.unitIndex).toBe(2);
   });
 
-  it("steps from unit 0 of the cursor's answer while another answer of the cell is speaking", async () => {
-    const aText = response(3, "Alpha");
-    const bUnits = unitsOf(response(4, "Beta"));
+  it("steps the answer that speaks while the cell shows another of its answers", async () => {
+    const alpha = unitsOf(response(3, "Alpha"));
     const result = renderHost();
-    await emitUtterance("cell-a", "u-a", aText);
-    await settle(() => result.current.onJumpToUnit("cell-a", 2)); // A speaks at unit 2
+    await emitUtterance("cell-a", "u-a", response(3, "Alpha"));
+    await settle(() => result.current.onJumpToUnit("cell-a", 2));
     await emitUtterance("cell-a", "u-b", response(4, "Beta"));
-    // B queues behind A; the answer-step moves the cursor there silently, so A
-    // keeps playing at unit 2 while the row now shows B.
+    // Silent: the cell now shows Beta, and Alpha goes on speaking.
     await settle(() => result.current.onNext("cell-a"));
     expect(result.current.unitsFor("cell-a")).toHaveLength(4);
-    expect(result.current.progressFor("cell-a")?.unitIndex ?? 0).toBe(0);
-    // The buttons are computed for B (4 units, at its first), not A's index 2.
-    const steps = renderHook(() => useUnitSteps(result.current, "cell-a", "test-voice")).result.current;
-    expect(steps.canPrevUnit).toBe(false);
-    expect(steps.canNextUnit).toBe(true);
+    const run = { ...result.current, ...result.current.runReadings };
+    expect(run.unitsFor("cell-a")).toHaveLength(3);
+    const steps = renderHook(() => useUnitSteps(run, "cell-a", "test-voice")).result.current;
+    expect(steps).toMatchObject({ canPrevUnit: true, canNextUnit: false });
     const before = played.length;
 
     await settle(() => result.current.onNextUnit("cell-a"));
-
-    expect(played.slice(before)).toEqual([`blob:${bUnits[1]}`]);
+    expect(played).toHaveLength(before);
+    await settle(() => result.current.onPrevUnit("cell-a"));
+    expect(played.slice(before)).toEqual([`blob:${alpha[1]}`]);
   });
 
   it("a unit step on a doc key restarts the page at the neighbouring unit", async () => {

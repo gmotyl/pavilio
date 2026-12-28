@@ -54,9 +54,9 @@ vi.mock("../../realtime/channel", async () => {
 
 import { REALTIME_RECONNECT_FRAME } from "../../realtime/channel";
 
-import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { prepare } from "../prepare";
 import type { GridSpeech } from "../types";
+import { BufferingUnderline } from "../SpeechTransport";
 import { useSpeechHost, type SpeechHost } from "../useSpeechHost";
 import { voiceForSession } from "../../terminal/sessionVoice";
 import { storeAnswerWaiting } from "./answerWaitingPort";
@@ -96,14 +96,8 @@ let host: GridSpeech;
 function ScrubberHarness({ sessionId }: { sessionId: string }) {
   const speech = useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting });
   host = speech;
-  return createElement(SpeechControlBar, {
-    sessionId,
-    speech,
-    answerOpen: false,
-    onToggleAnswer: () => {},
-    // No terminal here, and nothing in this file clicks a launcher.
-    send: () => true,
-  });
+  const voice = voiceForSession(sessionId);
+  return createElement(BufferingUnderline, { speechKey: sessionId, speech, voice, testIdPrefix: "speech-bar" });
 }
 
 beforeEach(resetSpeechHarness);
@@ -1158,7 +1152,7 @@ async function playMeasuredThrough(): Promise<void> {
  * nothing without the utterance it indexes into. Unit 0 of the answer that just
  * finished and unit 0 of the answer that just arrived are both "0", so a map
  * kept across the change paints the new answer with the old one's timings — and
- * `SpeechControlBar` reads `durations.has(index)` as "played", which makes the
+ * `BufferingUnderline` reads `durations.has(index)` as "played", which makes the
  * first segment of an answer **nobody has heard** render as already spoken.
  * That is the one thing a scrubber must never get wrong.
  *

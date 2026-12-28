@@ -25,7 +25,7 @@ export function usePlayerSource(sourceKey: string, port: PlayerSourcePort): Play
   return useMemo(() => JSON.parse(json) as PlayerSource, [json]);
 }
 
-const LABEL = "flex h-10 min-w-0 items-center gap-[7px] rounded-lg border-none bg-transparent pl-1 pr-2 text-left text-[12px] text-(--text-secondary)";
+const LABEL = "flex h-10 min-w-0 items-center gap-[7px] overflow-hidden rounded-lg border-none bg-transparent pl-1 pr-2 text-left text-[12px] text-(--text-secondary)";
 const LINE = "block truncate";
 
 /** Who is speaking, and the way there; plain text once the source is gone. */

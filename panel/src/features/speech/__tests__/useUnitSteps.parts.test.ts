@@ -12,7 +12,7 @@ vi.mock("../synth", () => synthMock());
 import { createPreparations } from "../preparations";
 import { partRange, type RunPart, type UnitRange } from "../runPart";
 import { createSpeechHostStore } from "../speechHostStore";
-import { SpeechRow } from "../SpeechRow";
+import { BufferingUnderline } from "../SpeechTransport";
 import type { Utterance } from "../types";
 import { useTransportControls } from "../useTransportControls";
 import { useUnitSteps } from "../useUnitSteps";
@@ -24,7 +24,9 @@ const ANSWER: Utterance = {
   text: "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.",
   at: 1,
 };
+const OLDER: Utterance = { ...ANSWER, id: "a-0" };
 const preparations = createPreparations();
+preparations.prepare(OLDER, "en");
 const PREPARED = preparations.prepare(ANSWER, "en");
 const BODY = partRange(PREPARED, "body");
 const SECTION = partRange(PREPARED, "section");
@@ -89,7 +91,7 @@ describe("unit steps over a run's part", () => {
     });
     const speakUtterance = vi.fn();
     type Input = Parameters<typeof useTransportControls>[0];
-    const queue = { ...emptyUtteranceQueue, current: ANSWER };
+    const queue = { ...emptyUtteranceQueue, current: ANSWER, previous: [OLDER] };
     const { result } = renderHook(() =>
       useTransportControls({
         channel: { queueFor: () => queue } as Partial<Input["channel"]> as Input["channel"],
@@ -97,7 +99,7 @@ describe("unit steps over a run's part", () => {
         answerWaitingRef: { current: null } as unknown as Input["answerWaitingRef"],
         languageOf: () => "en",
         preparations,
-        progressFor: () => ({ unitIndex, unitTime: 0, unitDuration: null }),
+        runProgressFor: () => ({ unitIndex, unitTime: 0, unitDuration: null }),
         speak: () => {},
         speakDocument: () => {},
         speakUtterance,
@@ -123,11 +125,14 @@ describe("unit steps over a run's part", () => {
     expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "body", 2]]);
   });
 
-  it.each([
-    ["another answer in this cell", { utteranceId: "a-0" }],
-    ["another cell", { sessionId: "cell-b" }],
-  ])("a run of %s lends the step neither its part nor its range", (_whose, runOf) => {
-    const { controls, speakUtterance } = pressesDuring("body", 2, runOf);
+  it("a run of another answer in the cell is stepped, in its own part", () => {
+    const { controls, speakUtterance } = pressesDuring("body", 1, { utteranceId: "a-0" });
+    controls.onNextUnit("cell-a");
+    expect(speakUtterance.mock.calls).toEqual([["cell-a", OLDER, "body", 2]]);
+  });
+
+  it("a run of another cell lends the step neither its part nor its range", () => {
+    const { controls, speakUtterance } = pressesDuring("body", 2, { sessionId: "cell-b" });
     controls.onNextUnit("cell-a");
     expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "whole", 3]]);
   });
@@ -136,12 +141,10 @@ describe("unit steps over a run's part", () => {
 describe("the underline over a run's part", () => {
   const blocks = (range: UnitRange | null, unit: number) => {
     const { container } = render(
-      createElement(SpeechRow, {
+      createElement(BufferingUnderline, {
         speechKey: "cell-a",
         speech: speechAt(range, unit),
         voice: "voice",
-        lead: null,
-        trail: null,
         testIdPrefix: "speech-bar",
       }),
     );

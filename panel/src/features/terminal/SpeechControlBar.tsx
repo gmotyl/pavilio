@@ -1,20 +1,26 @@
-import { Crosshair, Eye, Radio, Volume2 } from "lucide-react";
+import { Crosshair, Eye, Play, Radio, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { setAnswerPaneOpen } from "./answerPaneState";
 import { SpeechRow } from "../speech/SpeechRow";
-import { EYE_OPEN_LOOK, ROW_BUTTON, SPEECH_MODE_LOOKS, TRAIL } from "../speech/rowClasses";
+import {
+  EYE_OPEN_LOOK,
+  PRIMARY_BUTTON,
+  QUEUE_PILL,
+  ROW_BUTTON,
+  SECTION_BUTTON,
+  SILENT_PHONE_HIDDEN,
+  SPEECH_MODE_LOOKS,
+  TRAIL,
+} from "../speech/rowClasses";
 import { LauncherPills } from "./LauncherPills";
 import { noteRetryUtterance } from "./answerRetry";
 import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
-import type { SegmentState } from "./segmentState";
 import { dismissAttentionOnArrival } from "./attentionArrival";
 import { speechPulse } from "./CellSpeakButton";
 import { useReadyPulseWindow } from "../speech/useReadyPulseWindow";
 import { newestUtteranceId, utteranceUnderCursor } from "../speech/utteranceQueue";
-import { useUnitSteps } from "../speech/useUnitSteps";
+import type { RunPart } from "../speech/runPart";
 import type { GridSpeech, SpeechMode } from "../speech/types";
-import { projectOfSession } from "./sessionProject";
-import { useVoiceForSession } from "./sessionVoice";
 
 export interface SpeechControlBarProps {
   sessionId: string;
@@ -53,6 +59,8 @@ const SPEECH_MODE_CONTROL: Record<SpeechMode, { Icon: typeof Radio; label: strin
 };
 
 const MODE_BUTTON = `${ROW_BUTTON} ${SPEECH_MODE_LOOKS}`;
+const ANSWER_STEP = `${ROW_BUTTON} ${SILENT_PHONE_HIDDEN}`;
+const PLAY_BUTTON = `${PRIMARY_BUTTON} ${SILENT_PHONE_HIDDEN}`;
 const EYE_BUTTON = `${ROW_BUTTON} ${EYE_OPEN_LOOK}`;
 
 /** The eye and the answers waiting behind this one: the pill's containing block on phones, a flex pair wider. */
@@ -63,20 +71,21 @@ const EYE_WRAP = `relative flex items-center gap-1.5 flex-none ${TRAIL}`;
  * the eye's top-right corner — CSS only, so the markup, the test id and the
  * count never move. It is taken out of flow, so the row loses nothing to it.
  */
-const QUEUE_PILL =
-  'font-[family-name:"JetBrains_Mono",monospace] text-[12px] px-[7px] py-px rounded-[9px] ' +
-  "bg-(--bg-elevated) text-(--text-secondary) whitespace-nowrap flex-none " +
+const QUEUE_COUNT =
+  `${QUEUE_PILL} bg-(--bg-elevated) ` +
   "@max-[768px]:absolute @max-[768px]:top-px @max-[768px]:right-0 @max-[768px]:min-w-4 @max-[768px]:h-4 " +
   "@max-[768px]:px-1 @max-[768px]:py-0 @max-[768px]:rounded-[8px] @max-[768px]:bg-(--speech-seg) " +
   "@max-[768px]:text-[#10200a] @max-[768px]:font-[ui-sans-serif,system-ui,sans-serif] @max-[768px]:text-[10px] " +
   "@max-[768px]:font-bold @max-[768px]:leading-[16px] @max-[768px]:text-center @max-[768px]:pointer-events-none";
 
 /**
- * The cell's speech transport: layout **A** of
- * `projects/pavilio/mockups/2026-09-14-speech-control-bar-options.html` — one
- * 56px rail with 44px tap targets carrying, in this order, autoplay, previous,
- * play/pause, the "80/20" start, next, the segmented scrubber, and the position inside the
- * utterance.
+ * The cell's speech row: one 56px rail with 44px tap targets carrying, in this
+ * order, the speech mode, the answer steps, the two starts — play for the
+ * Answer body, "80/20" for the section — the queued count and the eye.
+ *
+ * It starts and picks answers. Holding, stepping through and speeding up the
+ * voice belong to the run, and are on the speech player (`SpeechPlayer`): play
+ * here always starts a new run, over the cell's own run too.
  *
  * ## Why it is a row in flow, reserved from mount
  *
@@ -98,59 +107,26 @@ const QUEUE_PILL =
  * `TerminalView.speechRow.test.tsx` assert that against the real `fit`.
  *
  * What changes on a first utterance is therefore the row's CONTENTS, not its
- * existence — and since the strip stopped being conditional (see the note on
- * the transport below) the only content that comes and goes is the launcher
- * pills the row carries while the cell's state is `empty`. They share the line
- * with the strip rather than replacing it, and the scrubber yields them the
- * rail while it has nothing to draw. See the JSX, `LauncherPills.test.tsx` and
- * `SpeechControlBar.surface.layout.test.tsx`, which measures the row's height
- * and its fit in both states in a real browser.
+ * existence, and the only content that comes and goes is the launcher pills the
+ * row carries while the cell's state is `empty`. See the JSX,
+ * `LauncherPills.test.tsx` and `SpeechControlBar.surface.layout.test.tsx`, which
+ * measures the row's height and its fit in both states in a real browser.
  *
- * ## Why the scrubber is segmented
+ * ## Why the eye's name carries the position
  *
- * A response is many synthesized units swapped through one `<audio>` element,
- * not one file, so there is no single timeline and no total duration until
- * everything has been synthesized — which is exactly the up-front cost the fast
- * start exists to avoid. The axis is therefore **units**, one segment each,
- * present from the moment the utterance arrives.
- *
- * ## Why the scrubber is pointer-only, and hidden from assistive tech
- *
- * The segments carried `role="button"` with `tabIndex={-1}` and no key
- * handler. WAI-ARIA defines that role as focusable and Enter/Space operable, so
- * the markup announced an action to a screen reader and then did not expose
- * it — the announcement is the promise, and this one was not kept.
- *
- * The honest alternative was to make them real: `tabIndex={0}` plus a keydown
- * mapping Enter/Space to the jump. Rejected on the grid. An answer of fifteen
- * units is fifteen tab stops inside ONE cell's bar, and the panel tiles many
- * cells — crossing the grid by keyboard would mean tabbing through every unit
- * of every answer on screen, to reach a function the keyboard already has.
- *
- * Because it does have it. `previous` and `next` are real buttons with
- * accessible names, and `Ctrl+Shift+←/→` walks the queue from anywhere
- * (`features/speech/useSpeechKeys`, which `terminalInstances` withholds from
- * the PTY so a focused terminal cannot swallow it). What the segments add over
- * that is per-unit jumping and a drag-seek — a refinement of a reachable
- * function, and a drag has no keyboard spelling anyway.
- *
- * So the scrubber claims no role, takes no tab stop, and the whole strip is
- * `aria-hidden`: a decorative rendering of a position, not fifteen phantom
- * buttons. The position is still announced, because "unit 2 of 3" is the
- * information and the segments were only ever the affordance — but it is
- * announced from the eye, the button beside the strip that opens the answer
- * pane: its accessible name is "Answer, unit 2 of 3". That name is the ONLY
- * place the position is spoken now; the `n/N` readout it replaced is gone, so
- * the wording is not decoration and a change to it is a change to what a
- * screen reader is told. The name is STABLE across open and closed: the state
- * rides in `aria-pressed`, per the WAI-ARIA toggle-button pattern. A name that
- * flipped between "Show" and "Hide" on top of `aria-pressed` would announce
- * the state twice, and could drift from it.
+ * The player's underline is a graphic hidden from assistive tech, so "unit 2 of
+ * 3" is announced from the eye, the button that opens the answer pane: its
+ * accessible name is "Answer, unit 2 of 3". That name is the ONLY place the
+ * position is spoken, so the wording is not decoration and a change to it is a
+ * change to what a screen reader is told. The name is STABLE across open and
+ * closed: the state rides in `aria-pressed`, per the WAI-ARIA toggle-button
+ * pattern. A name that flipped between "Show" and "Hide" on top of
+ * `aria-pressed` would announce the state twice, and could drift from it.
  *
  * Before the first answer there is no position to carry, and the derivation
  * would read "Answer, unit 1 of 0" — a sentence that is not false so much as
  * meaningless. So the name falls back to "Answer, nothing spoken yet", which
- * is the same fact the transport beside it states by being disabled. It is
+ * is the same fact the starts beside it state by being disabled. It is
  * pinned, like the position, because the name is the only place either is
  * spoken.
  */
@@ -185,9 +161,8 @@ export function SpeechControlBar({
   );
 
   // Ten seconds from the moment this answer became ready — see the play
-  // button's `data-pulse` below for why the bar is capped and the header is
-  // not. Keyed on the utterance under the cursor, so a newer answer is a new
-  // arrival and gets its own window.
+  // button's `data-pulse` below for why it is capped. Keyed on the utterance
+  // under the cursor, so a newer answer is a new arrival and gets its own window.
   //
   // The `&&` below leans on an invariant of `stateFor` in
   // `features/speech/useUtteranceChannel.ts`: a session with nothing under the
@@ -296,7 +271,7 @@ export function SpeechControlBar({
   // exactly the press that was disabled.
   //
   // Deliberately NOT a `-1` cursor. Everything that reads the cursor
-  // (`utteranceUnderCursor`, the play control, the scrubber, the host's own
+  // (`utteranceUnderCursor`, the starts, the answer pane, the host's own
   // no-op guards) would grow a null-position case, and the reducer's
   // same-reference guards — what keeps a refused press from repainting the
   // grid — would each become an edge case. `held` already names the position,
@@ -343,12 +318,6 @@ export function SpeechControlBar({
       ? `Answer, unit ${(progress?.unitIndex ?? 0) + 1} of ${units.length}`
       : "Answer, nothing spoken yet";
 
-  // The voice the cell's units were synthesized in — its project's — or a
-  // cached unit reads as cold: the cache keys on voice + text. Both voice
-  // preferences and the live OmniVoice list re-read it — `useVoiceForSession`.
-  const voice = useVoiceForSession(sessionId);
-  const unitSteps = useUnitSteps(speech, sessionId, voice);
-
   // A press of either start is a transport press whatever it resolves to, and
   // even when it resolves to nothing: the pane's body goes back to the text
   // either way, because the user asked for the transport rather than for the
@@ -358,17 +327,30 @@ export function SpeechControlBar({
     // Reaching for the transport is reaching for THIS cell, so an attention LED
     // lit for it has been answered — on the CLICK, never on a change of `state`
     // (an autoplayed answer is the agent talking, not the user arriving). See
-    // `attentionArrival`. The transport calls this above its intent branch, so
-    // a press of PAUSE dismisses too.
+    // `attentionArrival`.
     dismissAttentionOnArrival(sessionId);
+  };
+
+  // Nothing to start yet: no answer, or its first unit still on its way.
+  const canStart = !silent && state !== "preparing";
+  const playLabel = silent
+    ? "Nothing to speak yet"
+    : state === "preparing"
+      ? "Preparing the audio…"
+      : "Play answer body";
+
+  // Always a new run, whatever the cell is doing, so it always shows the pane:
+  // starting an answer means the user wants to read it (`byUser`, so a pane
+  // hidden by choice reopens).
+  const start = (part: RunPart): void => {
+    noteTransportPress();
+    setAnswerPaneOpen(sessionId, true, { byUser: true });
+    speech.onSpeak(sessionId, part);
   };
 
   return (
     <SpeechRow
       speechKey={sessionId}
-      speech={speech}
-      voice={voice}
-      project={projectOfSession(sessionId) ?? undefined}
       testIdPrefix="speech-bar"
       // The pane's state, on the row, because the SEAM between them is the
       // row's to draw. The row carries a hairline against the terminal;
@@ -396,87 +378,10 @@ export function SpeechControlBar({
         </button>
       }
       /*
-        THE STRIP IS ALWAYS HERE. It used to be the other arm of a branch:
-        `empty` rendered the launcher pills INSTEAD, on three stated reasons —
-        every transport control would be disabled, the scrubber would have no
-        segments, and the eye would have no pane to open.
-
-        The third one lapsed: a launcher press hands the answer pane over to a
-        "waiting for agent" wave, so before the first answer there IS a pane to
-        open — and hiding the eye left it with no way back (a reload always
-        starts the pane closed). So the eye is LIVE from mount, and the
-        transport is DISABLED until the first answer: disabled says *not yet*
-        where hiding said *never*, and the transport's `empty` label ("Nothing
-        to speak yet") already spells that out. `previous` and `next` need no
-        new rule: they ask the cursor, and an empty queue answers no.
-      */
-      stepControls={{
-        // ONE CALL each, on purpose. The hold, the wave step and the send
-        // wait's `transport` all belong to `onPrevious`/`onNext` in the
-        // host, because the chord and the OS media keys raise the same
-        // callbacks and must behave the same way — a rule the row kept for
-        // itself would be a second transport.
-        //
-        // The one addition is the PANE, not the step: stepping back means the
-        // user wants to read an earlier answer, so the bar's Previous button
-        // shows the pane through the same store write play makes (`byUser`, so
-        // a pane hidden by choice reopens). It lives here rather than in the
-        // host because only this button should do it — the chord, swipe and
-        // media keys step without touching the layout. A disabled button is
-        // never pressed, so it opens nothing.
-        onPrevious: () => {
-          setAnswerPaneOpen(sessionId, true, { byUser: true });
-          speech.onPrevious(sessionId);
-        },
-        onNext: () => speech.onNext(sessionId),
-        canPrevious: hasPrevious,
-        canNext: hasNext,
-        ...unitSteps,
-      }}
-      // Always a new run, whatever the cell is doing, so it always shows the pane.
-      sectionStart={{
-        enabled: speech.hasSectionFor(sessionId),
-        onPlay: () => {
-          noteTransportPress();
-          setAnswerPaneOpen(sessionId, true, { byUser: true });
-          speech.onSpeak(sessionId, "section");
-        },
-      }}
-      // `speechPulse` says whether the cell is asking (only `ready` is) — not
-      // a second rule computed here. The header speak control exists only
-      // while a cell speaks, so this button is where a ready answer announces
-      // itself; it pulses with the header's own keyframes, for
-      // ten seconds. Then it stops: a 56px rail directly above the terminal
-      // that pulses forever reads as a nag over the work. The cap narrows
-      // where the derivation is read, never what it means.
-      pulse={speechPulse(state) === "1" && withinReadyPulse}
-      // A reply the cell is still waiting for. The mark is on from the moment
-      // the draft goes out until the reply lands, so it outlives both things
-      // that can take the pane's body away: a transport press, and the eye
-      // closing the pane. The arrival is noticed HERE (see the effects above),
-      // so a reply the user walked away from is visibly on its way for exactly
-      // as long as it is on its way.
-      pending={pending}
-      onPress={() => {
-        noteTransportPress();
-        // Pressing play means the user wants to read the answers: a press that
-        // STARTS or RESUMES playback shows the pane, through the same store the
-        // eye writes (`byUser`, so a pane closed by choice reopens). Pause,
-        // and the no-op presses of `empty`/`preparing`, leave it alone, and
-        // an open pane is never toggled shut. The intent mirrors
-        // `transportIntent` in `SpeechTransport`.
-        if (state !== "speaking" && state !== "stalled" && !silent && state !== "preparing") {
-          setAnswerPaneOpen(sessionId, true, { byUser: true });
-        }
-      }}
-      /*
-        The launchers, in the rail the collapsed scrubber just handed over
-        (`data-empty` on the transport's scrubber). Placed HERE rather than
-        beside the mode switch so the row reads the same way in both states —
-        fixed controls at the two ends, the one thing that stretches in the
-        middle — and so the eye stays the last control on the line whether the
-        cell has spoken or not. One direction only: `stateFor` never returns
-        to `empty`, so the pills go on the first answer and do not come back.
+        The launchers, between the fixed controls at the two ends, so the eye
+        stays the last control on the line whether the cell has spoken or not.
+        One direction only: `stateFor` never returns to `empty`, so the pills go
+        on the first answer and do not come back.
       */
       middleExtra={silent ? <LauncherPills sessionId={sessionId} send={send} /> : null}
       trail={
@@ -484,7 +389,7 @@ export function SpeechControlBar({
         // badge pinned to the eye's corner below — the switch is CSS alone.
         <span className={EYE_WRAP}>
           {queue.pending.length > 0 ? (
-            <span className={QUEUE_PILL} data-testid={`speech-bar-queue-${sessionId}`}>
+            <span className={QUEUE_COUNT} data-testid={`speech-bar-queue-${sessionId}`}>
               +{queue.pending.length}
             </span>
           ) : null}
@@ -508,9 +413,85 @@ export function SpeechControlBar({
           </button>
         </span>
       }
-    />
+    >
+      {/*
+        ALWAYS HERE, and DISABLED until the first answer: disabled says *not
+        yet* where hiding would say *never*.
+      */}
+      <button
+        type="button"
+        title="Previous answer"
+        aria-label="Previous answer"
+        data-testid={`speech-bar-previous-${sessionId}`}
+        className={ANSWER_STEP}
+        disabled={!hasPrevious}
+        // The hold, the wave step and the send wait's `transport` all belong to
+        // `onPrevious`/`onNext` in the host, because the chord and the OS media
+        // keys raise the same callbacks and must behave the same way.
+        //
+        // The one addition is the PANE: stepping back means the user wants to
+        // read an earlier answer. It lives here rather than in the host because
+        // only this button should do it — the chord and the media keys step
+        // without touching the layout.
+        onClick={() => {
+          setAnswerPaneOpen(sessionId, true, { byUser: true });
+          speech.onPrevious(sessionId);
+        }}
+      >
+        <SkipBack size={16} />
+      </button>
+
+      <button
+        type="button"
+        title="Next answer"
+        aria-label="Next answer"
+        data-testid={`speech-bar-next-${sessionId}`}
+        className={ANSWER_STEP}
+        disabled={!hasNext}
+        onClick={() => speech.onNext(sessionId)}
+      >
+        <SkipForward size={16} />
+      </button>
+
+      <button
+        type="button"
+        title={playLabel}
+        aria-label={playLabel}
+        data-testid={`speech-bar-play-${sessionId}`}
+        data-speech={state}
+        // `speechPulse` says whether the cell is asking (only `ready` is) — not
+        // a second rule computed here. This button is where a ready answer
+        // announces itself, for ten seconds: a 56px rail directly above the
+        // terminal that pulses forever reads as a nag over the work.
+        data-pulse={speechPulse(state) === "1" && withinReadyPulse ? "1" : "0"}
+        // A reply the cell is still waiting for, from the moment the draft goes
+        // out until the reply lands. The arrival is noticed HERE (see the
+        // effects above), so it outlives a transport press and a closed pane.
+        data-pending={pending ? "1" : "0"}
+        className={PLAY_BUTTON}
+        // `preparing` keeps `aria-disabled` alone: the audio IS on its way, so
+        // the button stays reachable while it lands.
+        disabled={silent}
+        aria-disabled={!canStart || undefined}
+        onClick={() => (canStart ? start("body") : noteTransportPress())}
+      >
+        <Play size={16} />
+      </button>
+
+      <button
+        type="button"
+        title="Play 80/20 section"
+        aria-label="Play 80/20 section"
+        data-testid={`speech-bar-section-${sessionId}`}
+        className={SECTION_BUTTON}
+        disabled={!speech.hasSectionFor(sessionId)}
+        onClick={() => start("section")}
+      >
+        <Play size={14} />
+        <span>80/20</span>
+      </button>
+    </SpeechRow>
   );
 }
 
 export default SpeechControlBar;
-export type { SegmentState };
