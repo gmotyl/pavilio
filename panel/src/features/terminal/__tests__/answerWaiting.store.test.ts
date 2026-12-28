@@ -287,16 +287,17 @@ describe("answerWaiting.activity", () => {
       expect(handedOver()).toBe(false);
     });
 
-    it("still hands over immediately on a send, mid-sentence", () => {
+    it("holds a send behind the player and hands over when the run ends", () => {
       dispatch(SESSION, { type: "watch" });
       dispatch(SESSION, { type: "speaking", speaking: true });
 
-      // A send is the user's own decision to move on, so it does not wait for
-      // the voice — which goes on reading, because nothing here stops it.
+      // The answer on screen is the one being heard: the mark goes up, the body
+      // stays.
       dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
+      expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
 
-      expect(handedOver()).toBe(true);
-      expect(getAnswerWaiting(SESSION).pending).toBe(true);
+      dispatch(SESSION, { type: "speaking", speaking: false });
+      expect(getAnswerWaiting(SESSION)).toEqual({ waiting: true, pending: true });
     });
 
     it("touches nothing on the speech host", async () => {
@@ -1238,11 +1239,8 @@ describe("answerWaiting.debounce", () => {
  *   account (0 timers becomes 1). `endStarting` is gone since ADR 0018 — the
  *   arrival is the agent stopping and owes no window to anyone — and the
  *   witness is kept as the rule's: an arrival schedules nothing,
- * - `noteAgentStarting`'s `entry.deferred = false` — under ADR 0016 removing it
- *   made a press made while the voice is reading over a working agent lose the
- *   wave at the moment its own arrival landed. Since ADR 0018 the arrival ends
- *   the wave anyway, and the test now pins that; the line's live witness is a
- *   press over a send shrunk to its mark, where it alone hands over the body,
+ * - a launcher press during a run is held behind the player like every other
+ *   trigger, and handed over when the run ends,
  * - `watchSessionActivity`'s `!entry.starting` — which did not exist until this
  *   file was written, and is the durable half of the rule the other two serve:
  *   a user gesture is never overtaken by a window, INCLUDING across the
@@ -1350,7 +1348,7 @@ describe("answerWaiting.guards", () => {
     });
   });
 
-  describe("a launcher press drops the playback deferral for good", () => {
+  describe("a launcher press waits behind the player", () => {
     it("the arrival ends the wave even when the press was made mid-sentence", () => {
       dispatch(SESSION, { type: "watch" });
       dispatch(SESSION, { type: "newestAnswer", id: null });
@@ -1363,17 +1361,16 @@ describe("answerWaiting.guards", () => {
       vi.advanceTimersByTime(DEBOUNCE);
       expect(handedOver()).toBe(false);
 
-      // The user presses a launcher pill anyway. The deferral is politeness
-      // towards a sentence an AGENT interrupted, and the user interrupting
-      // themselves is not that — so it is dropped, not merely outranked.
+      // The user presses a launcher pill: the run holds that handover too, and
+      // its end lets it through.
       dispatch(SESSION, { type: "agentStarting" });
+      expect(handedOver()).toBe(false);
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(handedOver()).toBe(true);
 
       // The answer the press was waiting for. It ends the STARTING wait and,
       // being the agent stopping (ADR 0018), the agent's own armed claim with
       // it: the body renders the answer although the session is still busy.
-      // (Under ADR 0016 the claim survived the arrival, and this was where the
-      // dropped deferral showed — the body passed straight to the wave.)
       dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
       expect(handedOver()).toBe(false);
 
@@ -1382,17 +1379,13 @@ describe("answerWaiting.guards", () => {
       expect(handedOver()).toBe(false);
     });
 
-    it("a press over a send shrunk to its mark hands the deferred claim the body", () => {
-      // The one corner where the line is observable today: with a send pending,
-      // `derive` asks the agent's claim as `agentArmed && !deferred`, and the
-      // press is what clears `deferred`. (`starting` is not read while a send is
-      // pending, so it cannot carry the handover on its own.)
+    it("a press over an outstanding send hands over when the run ends", () => {
       dispatch(SESSION, { type: "watch" });
       dispatch(SESSION, { type: "newestAnswer", id: "u-1" });
 
       dispatch(SESSION, { type: "speaking", speaking: true });
       dispatch(SESSION, { type: "beginWaiting", sentOn: "u-1" });
-      // A transport press SHRINKS the send to its mark: the body is the answer's.
+      // The body is the answer's already, so a transport press takes nothing back.
       dispatch(SESSION, { type: "transport" });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
 
@@ -1402,8 +1395,9 @@ describe("answerWaiting.guards", () => {
       vi.advanceTimersByTime(DEBOUNCE);
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
 
-      // The launcher press drops the deferral, and the armed claim takes the body.
       dispatch(SESSION, { type: "agentStarting" });
+      expect(getAnswerWaiting(SESSION)).toEqual({ waiting: false, pending: true });
+      dispatch(SESSION, { type: "speaking", speaking: false });
       expect(getAnswerWaiting(SESSION)).toEqual({ waiting: true, pending: true });
     });
   });
@@ -1701,7 +1695,7 @@ describe("answerWaiting.lock", () => {
       // Busy MID-SENTENCE: the handover is deferred, so the body keeps the
       // answer — and keeps it whether or not a hold is standing. `derive` has
       // one answer for both, which makes this the one configuration where the
-      // hold can move without the snapshot moving with it.
+      // hold can be taken without the snapshot moving with it.
       dispatch(SESSION, { type: "speaking", speaking: true });
       activity("busy");
       expect(handedOver()).toBe(false);
@@ -1721,13 +1715,14 @@ describe("answerWaiting.lock", () => {
       expect(isAnswerHeld(SESSION)).toBe(true);
       expect(told).toBe(1);
 
+      // The release is the user's step onto the wave: it goes there, run or no
+      // run.
       dispatch(SESSION, { type: "release" });
-      expect(getAnswerWaiting(SESSION)).toBe(settled);
+      expect(handedOver()).toBe(true);
       expect(isAnswerHeld(SESSION)).toBe(false);
       expect(told).toBe(2);
 
-      // The arrival release takes the same way out, and has the same unchanged
-      // snapshot on either side of it.
+      // The arrival release goes the other way, onto the answer.
       dispatch(SESSION, { type: "hold" });
       expect(told).toBe(3);
       expect(dispatch(SESSION, { type: "newestAnswer", id: "u-1" }).wasHeld).toBe(false);

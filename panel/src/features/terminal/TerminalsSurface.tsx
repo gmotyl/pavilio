@@ -236,9 +236,9 @@ export function TerminalsSurface({
     // A new object per press, so a repeat press asks again.
     setWaveRequest({ ids: attentionFilterWaveIds(keep, getActivityState) });
   };
-  // After the commit, not in the handler: a restored cell's speech bar pushes
-  // its real voice state from its mount effect, which runs before this one, so
-  // the wave defers behind a sentence that cell is reading.
+  // After the commit, not in the handler: the cells the press restores are
+  // mounted by then. A wave asked for a cell with a run waits behind it: the
+  // machine hears of runs from `TerminalSpeechHost`, mounted cell or not.
   useEffect(() => {
     if (!waveRequest) return;
     for (const id of waveRequest.ids) dispatch(id, { type: "showWave" });

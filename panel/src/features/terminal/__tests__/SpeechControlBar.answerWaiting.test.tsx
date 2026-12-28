@@ -8,12 +8,11 @@
  * store whose entry points have no production caller is a module, not a
  * feature.
  *
- * The bar is the caller for all of it, and not by preference: it already holds
- * `speech.stateFor(sessionId)`, it already pushes `noteUtterance` one effect
- * away, and — the load-bearing half — it OUTLIVES the pane. `TerminalView`
- * mounts the pane only inside the row's own condition, so a cell whose eye is
- * closed still has its row, still sees its answers land, and still knows
- * whether its voice is reading. A pane that owned any of this would stop
+ * The bar is the caller for the arrivals because it already pushes
+ * `noteUtterance` one effect away, and — the load-bearing half — it OUTLIVES
+ * the pane. `TerminalView` mounts the pane only inside the row's own condition,
+ * so a cell whose eye is closed still has its row and still sees its answers
+ * land. A pane that owned any of this would stop
  * knowing the moment the user closed it.
  *
  * Asserted through the real store rather than through spies on the module: the
@@ -173,62 +172,25 @@ afterEach(() => {
   delete (globalThis as { __PAVILIO_TUNING__?: unknown }).__PAVILIO_TUNING__;
 });
 
-describe("the bar tells the waiting store whether the voice is reading", () => {
-  // The bar's read of `stateFor`, pushed as `noteSpeaking`. The deferral
-  // itself is the store's (`answerWaiting.store` "waits for the voice to finish
-  // before handing the body over"); this is the bar's predicate over the states.
-  it.each([
-    // The agent went to work mid-sentence: taking the text away here pulls it
-    // out from under a sentence the listener is halfway through hearing.
-    { state: "speaking", handedOver: false },
-    // A run blocked on synthesis is still a run the listener is inside.
-    { state: "stalled", handedOver: false },
-    // A held run is not mid-sentence: nothing for the handover to wait on.
-    { state: "paused", handedOver: true },
-  ] as const)("a $state voice leaves the body handed over: $handedOver", ({ state, handedOver }) => {
-    render(barTree(cellSpeech({ state, queue: WITH_HISTORY })));
-
-    activity("busy", 2);
-
-    expect(bodyHandedOver()).toBe(handedOver);
-  });
-
-  it("keeps a deferral alive across speaking \u2192 stalled", () => {
-    const cell: Cell = { state: "speaking", queue: WITH_HISTORY };
-    const speech = cellSpeech(cell);
-    const { rerender } = render(barTree(speech));
+describe("the bar has no say in whether a run holds the body", () => {
+  // The run is told by `TerminalSpeechHost`: a cell is unmounted and mounted
+  // again by every layout change while its run goes on.
+  it("a cell torn out and mounted again mid-run keeps the answer", () => {
+    dispatch(SESSION, { type: "speaking", speaking: true });
+    const speech = cellSpeech({ state: "speaking", queue: WITH_HISTORY });
+    const { unmount } = render(barTree(speech));
 
     activity("busy", 2);
     expect(bodyHandedOver()).toBe(false);
 
-    // Synthesis fell behind mid-answer. Same answer, same sentence, same
-    // listener inside it \u2014 so the question this store was asked ("is the
-    // voice reading?") has not changed its answer, and the deferral waiting on
-    // that sentence has to survive.
-    //
-    // This is what the effect's dependency list is for. Keyed on `state`
-    // rather than on the PREDICATE, the effect re-runs across this transition
-    // and its cleanup pushes a `false` first \u2014 which drops the deferral \u2014
-    // and the `true` that follows cannot put it back, because a deferral is
-    // armed at the busy transition and at no other moment.
-    cell.state = "stalled";
-    rerender(barTree(speech));
-
-    expect(bodyHandedOver()).toBe(false);
-  });
-
-  it("pushes false when the bar unmounts while the voice is reading", () => {
-    const { unmount } = render(barTree(cellSpeech({ state: "speaking", queue: WITH_HISTORY })));
-
-    activity("busy", 2);
-    expect(bodyHandedOver()).toBe(false);
-
-    // A cell torn out of the grid — a layout change, a preset, a maximize —
-    // while its voice was reading. A `true` left standing behind it would
-    // defer every later handover for the life of the tab, against a playback
-    // that no surface is watching any more.
     unmount();
+    expect(bodyHandedOver()).toBe(false);
+    render(barTree(speech));
+    expect(bodyHandedOver()).toBe(false);
 
+    act(() => {
+      dispatch(SESSION, { type: "speaking", speaking: false });
+    });
     expect(bodyHandedOver()).toBe(true);
   });
 });

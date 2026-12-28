@@ -52,7 +52,7 @@ describe("derive", () => {
     // A send.
     ["pending send, no claim", "free", "pending", "quiet", false, false, BODY_HANDED_OVER],
     ["pending send, debouncing", "free", "pending", "debouncing", false, false, BODY_HANDED_OVER],
-    ["pending send, deferred claim", "free", "pending", "claimed", true, false, BODY_HANDED_OVER],
+    ["pending send, deferred claim", "free", "pending", "claimed", true, false, MARK_ONLY],
     ["mark-only send, no claim", "free", "markOnly", "quiet", false, false, MARK_ONLY],
     ["mark-only send, debouncing", "free", "markOnly", "debouncing", false, false, MARK_ONLY],
     ["mark-only send, claimed", "free", "markOnly", "claimed", false, false, BODY_HANDED_OVER],
@@ -75,7 +75,7 @@ describe("derive", () => {
     ["deferred claim", "free", "none", "claimed", true, false, SETTLED],
     ["deferred claim in quiet window", "free", "none", "quietWindow", true, false, SETTLED],
     ["starting", "free", "none", "quiet", false, true, AGENT_HAS_THE_BODY],
-    ["starting is never deferred", "free", "none", "claimed", true, true, AGENT_HAS_THE_BODY],
+    ["starting, deferred", "free", "none", "claimed", true, true, SETTLED],
   ];
 
   it.each(rows)(
@@ -363,8 +363,20 @@ describe("event: debounceElapsed", () => {
       [],
     ],
     [
-      "a claim re-debouncing re-asks the deferral against the voice now",
+      "a claim re-debouncing keeps a wave on the body there, though the voice is speaking",
       { activity: "busy", spell: "claimedDebouncing", voice: "speaking", deferred: false },
+      { spell: "claimed", deferred: false },
+      [],
+    ],
+    [
+      "a claim re-debouncing under a hold re-asks the deferral against the voice now",
+      {
+        activity: "busy",
+        spell: "claimedDebouncing",
+        voice: "speaking",
+        deferred: false,
+        hold: "held",
+      },
       { spell: "claimed", deferred: true },
       [],
     ],
@@ -514,6 +526,7 @@ describe("event: beginWaiting", () => {
     [
       "a send leaves starting, the voice and the newest answer alone",
       { starting: true, voice: "speaking", newest: { id: "a-1" } },
+      // The launcher's wave is on the body, so the send has nothing to wait for.
       { send: { kind: "pending", sentOn: "u-7" } },
       ["cancelDebounce"],
     ],

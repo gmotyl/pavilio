@@ -53,8 +53,8 @@ export const AGENT_HAS_THE_BODY: AnswerWaitingSnapshot = Object.freeze({
  * - `quietWindow` — still claimed, while a spell of silence is weighing
  *   whether the agent stopped,
  * - `claimedDebouncing` — still claimed, and busy came back during the quiet
- *   window: a fresh debounce runs, and its elapse re-asks the deferral against
- *   the voice at that moment,
+ *   window: a fresh debounce runs. Its elapse leaves a wave on the body where
+ *   it is, and otherwise re-asks the deferral against the run at that moment,
  * - `unclaimedQuietWindow` — no claim, yet a spell of silence is being
  *   weighed: `attention` arrived before the debounce elapsed (or on a session
  *   that never went busy), and the elapse still ends the spell — the hold and
@@ -80,12 +80,13 @@ export interface Facts {
   readonly answered: boolean;
   /** A launcher press is waiting for the agent it asked for. */
   readonly starting: boolean;
-  /** The claim waits for the sentence being read. */
+  /** The handover, whoever asked for it, waits for the cell's run to end. */
   readonly deferred: boolean;
   readonly send:
     | { readonly kind: "none" }
     | { readonly kind: "pending" | "markOnly"; readonly sentOn: string | null };
   readonly hold: "free" | "held";
+  /** Whether the cell has a run: a paused one still counts as `speaking`. */
   readonly voice: "silent" | "speaking";
   /** The boxed newest-answer id: `null` = never told (the seeding rule). */
   readonly newest: { readonly id: string | null } | null;
@@ -209,6 +210,23 @@ function endBusySpell(facts: Facts): Facts {
 }
 
 /**
+ * Whether a handover asked for now waits behind the player: the cell has a
+ * run. A wave already on the body stays there, since taking it off is not
+ * what any trigger asks for.
+ */
+function waitsBehindPlayer(facts: Facts): boolean {
+  return facts.voice === "speaking" && !derive(facts).waiting;
+}
+
+/**
+ * The agent stopped before a pending send got the body: there is nothing left
+ * to wave for, so only its mark stays. A send already on the body keeps it.
+ */
+function lapseHiddenSend(facts: Facts): Facts {
+  return derive(facts).waiting ? facts : withMark(facts);
+}
+
+/**
  * The spell with its debounce window spent (the claim, if any, kept): what
  * every user gesture does to a window weighing a question it has answered.
  * The `cancelDebounce` effect is emitted whether or not one was running — the
@@ -230,14 +248,20 @@ function endSend(facts: Facts): StepResult {
   return openDebounce(ended);
 }
 
+/** A pending send shrunk to its mark; the very facts back when none is pending. */
+function withMark(facts: Facts): Facts {
+  if (facts.send.kind !== "pending") return facts;
+  return { ...facts, send: { kind: "markOnly", sentOn: facts.send.sentOn } };
+}
+
 /**
  * A transport press, as the send wait sees it: a pending send gives the body
  * back and keeps its mark. The send wait only — giving the body back from a
- * claim is the hold. The very facts back when nothing changes.
+ * claim is the hold. A deferred send has no body to give back, and a pause
+ * pressed while it waits must not cost it the wave.
  */
 function markTransport(facts: Facts): Facts {
-  if (facts.send.kind !== "pending") return facts;
-  return { ...facts, send: { kind: "markOnly", sentOn: facts.send.sentOn } };
+  return facts.deferred ? facts : withMark(facts);
 }
 
 /**
@@ -247,6 +271,14 @@ function markTransport(facts: Facts): Facts {
  */
 function withHold(facts: Facts, hold: Facts["hold"]): Facts {
   return facts.hold === hold ? facts : { ...facts, hold };
+}
+
+/**
+ * The user's own step onto the wave: it spends the hold and the deferral, as
+ * they asked for the wave itself, not for work that raises it.
+ */
+function ontoTheWave(facts: Facts): Facts {
+  return facts.hold === "held" ? { ...facts, hold: "free", deferred: false } : facts;
 }
 
 /** One handler per event type, typed against that event's own shape. */
@@ -318,8 +350,8 @@ const stepHandlers = {
       return noEffects({ ...facts, spell: spellOf(claimed(facts), "none") });
     }
     // Still busy: the output was work. The claim is granted (or kept), and
-    // the deferral is asked against the playback running at this moment.
-    return noEffects({ ...facts, spell: "claimed", deferred: facts.voice === "speaking" });
+    // the deferral is asked against the run at this moment.
+    return noEffects({ ...facts, spell: "claimed", deferred: waitsBehindPlayer(facts) });
   },
 
   quietElapsed(facts) {
@@ -328,19 +360,19 @@ const stepHandlers = {
     if (facts.activity === "busy") {
       return noEffects({ ...facts, spell: spellOf(claimed(facts), "none") });
     }
-    return noEffects(endBusySpell(facts));
+    return noEffects(endBusySpell(lapseHiddenSend(facts)));
   },
 
   beginWaiting(facts, { sentOn }) {
-    // The user's own decision: the body hands over at once, a running window
-    // is spent (`endSend` pays it back), and neither a deferral, a standing
-    // hold nor an earlier arrival speaks for this new work.
+    // The user's own decision: no window (a running one is spent, and `endSend`
+    // pays it back), and neither a standing hold nor an earlier arrival speaks
+    // for this new work. Only the player holds the body back.
     return {
       facts: {
         ...facts,
         spell: spendDebounce(facts),
         send: { kind: "pending", sentOn },
-        deferred: false,
+        deferred: waitsBehindPlayer(facts),
         hold: "free",
         answered: false,
       },
@@ -356,7 +388,7 @@ const stepHandlers = {
         ...facts,
         spell: spendDebounce(facts),
         starting: true,
-        deferred: false,
+        deferred: waitsBehindPlayer(facts),
         hold: "free",
       },
       effects: ["cancelDebounce"],
@@ -366,14 +398,12 @@ const stepHandlers = {
   showWave(facts) {
     if (facts.activity !== "busy") return same(facts);
     // The claim is granted now rather than after the window. A wave already on
-    // the body stays there (PR #251): only an unclaimed, deferred or held
-    // session is re-asked against the voice reading now.
-    const reask = !claimed(facts) || facts.deferred || facts.hold === "held";
+    // the body stays there (PR #251); otherwise the run is asked about now.
     return {
       facts: {
         ...facts,
         spell: spellOf(true, windowOf(facts) === "debounce" ? "none" : windowOf(facts)),
-        deferred: reask ? facts.voice === "speaking" : facts.deferred,
+        deferred: waitsBehindPlayer(facts),
         hold: "free",
       },
       effects: ["cancelDebounce"],
@@ -383,8 +413,8 @@ const stepHandlers = {
   speaking(facts, { speaking }) {
     const voice = speaking ? "speaking" : "silent";
     if (voice === facts.voice) return same(facts);
-    // The playback the deferral waited on has ended. A voice starting later
-    // never defers a handover already made.
+    // The run the deferral waited on has ended. One starting later never
+    // defers a handover already made.
     return noEffects({ ...facts, voice, deferred: speaking ? facts.deferred : false });
   },
 
@@ -434,7 +464,7 @@ const stepHandlers = {
     // cursor is below the wave.
     if (!ontoWave) return { facts: marked, effects: [], outcome: { step: "moved" } };
     return {
-      facts: withHold(marked, "free"),
+      facts: ontoTheWave(marked),
       effects: [],
       outcome: { step: "ontoWave" },
     };
@@ -445,7 +475,7 @@ const stepHandlers = {
   },
 
   release(facts) {
-    return noEffects(withHold(facts, "free"));
+    return noEffects(ontoTheWave(facts));
   },
 
   newestAnswer(facts, { id }) {
@@ -457,10 +487,18 @@ const stepHandlers = {
     }
     if (id === told.id) return { facts, effects: [], outcome: { wasHeld: false } };
     // An arrival IS the agent stopping (ADR 0018): both windows go, the spell
-    // ends and nothing re-opens on its tail (`answered`). The send and the
-    // activity are left as they are.
+    // ends and nothing re-opens on its tail (`answered`). The activity is left
+    // as it is, and so is a send, unless the answer beat it to the body. The
+    // answer it was sent on is not its reply, so then it goes on waiting.
+    const stale = facts.send.kind === "pending" && id === facts.send.sentOn;
+    const ended = endBusySpell(stale ? facts : lapseHiddenSend(facts));
     return {
-      facts: { ...endBusySpell(facts), newest: { id }, answered: true },
+      facts: {
+        ...ended,
+        deferred: stale && facts.deferred,
+        newest: { id },
+        answered: true,
+      },
       effects: ["cancelDebounce", "cancelQuiet"],
       outcome: { wasHeld: facts.hold === "held" },
     };
@@ -487,23 +525,18 @@ export function step(facts: Facts, event: Event): StepResult {
 
 /** What the facts add up to, as one of the four shared snapshots. */
 export function derive(facts: Facts): AnswerWaitingSnapshot {
-  // The hold, ahead of both triggers rather than inside either: the user asked
-  // for the text, and neither the draft they sent nor the agent's own work is
-  // a reason to take it away again. A send still outstanding keeps its mark on
-  // the play button, exactly as a transport press leaves it.
+  // The hold and the deferral, ahead of every trigger rather than inside one.
+  // The hold: the user asked for the text. The deferral: the player is reading
+  // it to them. A send still outstanding keeps its mark on the play button,
+  // exactly as a transport press leaves it.
   const sent = facts.send.kind !== "none";
-  if (facts.hold === "held") return sent ? MARK_ONLY : SETTLED;
-  const sendHasTheBody = facts.send.kind === "pending";
+  if (facts.hold === "held" || facts.deferred) return sent ? MARK_ONLY : SETTLED;
   // The claim, not `activity === "busy"`: a busy spell has a claim on the body
-  // only once it has outlived the debounce window. The deferral is asked
-  // SECOND, and only of a claim the window already allowed.
-  const agentHasTheBody = claimed(facts) && !facts.deferred;
-  if (sent) return sendHasTheBody || agentHasTheBody ? BODY_HANDED_OVER : MARK_ONLY;
+  // only once it has outlived the debounce window.
+  const agentHasTheBody = claimed(facts);
+  if (sent) return facts.send.kind === "pending" || agentHasTheBody ? BODY_HANDED_OVER : MARK_ONLY;
   // The launcher press sits beside the agent's own claim and yields the same
   // snapshot, because it IS the same fact told one moment earlier: work is
-  // coming and the body has nothing to show. It is deliberately NOT subject to
-  // `deferred` — the deferral is politeness towards a sentence the agent
-  // interrupted, and this trigger is the user's own press, which is never the
-  // rude party.
+  // coming and the body has nothing to show.
   return facts.starting || agentHasTheBody ? AGENT_HAS_THE_BODY : SETTLED;
 }

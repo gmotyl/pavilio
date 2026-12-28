@@ -22,12 +22,12 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-import type { CellSpeechState, GridSpeech, SpeechUnit, Utterance } from "../../speech/types";
+import type { GridSpeech, SpeechUnit, Utterance } from "../../speech/types";
 import { prepare } from "../../speech/prepare";
 import { type UtteranceQueue } from "../../speech/utteranceQueue";
 import { AnswerPane } from "../AnswerPane";
 import { SpeechControlBar } from "../SpeechControlBar";
-import { __resetAnswerWaitingForTests, isAnswerHeld } from "../answerWaiting";
+import { __resetAnswerWaitingForTests, dispatch, isAnswerHeld } from "../answerWaiting";
 import { fakeOnNext, fakeOnPrevious } from "../../speech/__tests__/fakeTransportHost";
 import { __resetPtySubmitForTests } from "../ptySubmit";
 import { _applyEventForTests, _resetForTests } from "../useTerminalActivityChannel";
@@ -300,6 +300,22 @@ describe("the answer pane while a reply is pending", () => {
     // later turn (`ptySubmit`) — and the body stopped showing the answer that
     // is now the question's predecessor rather than its reply.
     expect(send).toHaveBeenCalledWith("ship it");
+    expect(waiting()).toBeInTheDocument();
+    expect(within(body()).queryByText(ANSWER)).toBeNull();
+  });
+
+  it("keeps the answer, with no wave, while the player has a run on the cell", () => {
+    dispatch("cell-a", { type: "speaking", speaking: true });
+    render(paneTree(waitingSpeech(() => queueOf(utterance("u-1", ANSWER)))));
+
+    sendReply();
+    expect(send).toHaveBeenCalledWith("ship it");
+    expect(waiting()).toBeNull();
+    expect(within(body()).getByText(ANSWER)).toBeInTheDocument();
+
+    act(() => {
+      dispatch("cell-a", { type: "speaking", speaking: false });
+    });
     expect(waiting()).toBeInTheDocument();
     expect(within(body()).queryByText(ANSWER)).toBeNull();
   });
@@ -714,7 +730,7 @@ describe("the way back out of a hold", () => {
   });
 
   /**
-   * The same cell, with a voice that is READING when the agent goes to work.
+   * The same cell, with a run going when the agent goes to work.
    *
    * Everything above steps back against a silent cell, where taking the hold
    * moves the body's snapshot — `AGENT_HAS_THE_BODY` to `SETTLED` — and the
@@ -723,14 +739,13 @@ describe("the way back out of a hold", () => {
    * derive to the very same frozen snapshot. The hold is the only thing that
    * moved, and it is exactly the fact this control draws.
    */
-  const speakingCell = (voice: { state: CellSpeechState }): GridSpeech => ({
-    ...waitingSpeech(() => BACKLOG),
-    stateFor: () => voice.state,
-  });
+  const renderSpeakingCell = (): void => {
+    dispatch("cell-a", { type: "speaking", speaking: true });
+    render(surfaceTree({ ...waitingSpeech(() => BACKLOG), stateFor: () => "speaking" }));
+  };
 
   it("offers a Next answer control when the hold is taken mid-sentence", () => {
-    const voice = { state: "speaking" as CellSpeechState };
-    render(surfaceTree(speakingCell(voice)));
+    renderSpeakingCell();
 
     activity("busy", 2);
 
@@ -750,9 +765,7 @@ describe("the way back out of a hold", () => {
   });
 
   it("takes the Next answer control away when it is activated mid-sentence", () => {
-    const voice = { state: "speaking" as CellSpeechState };
-    const speech = speakingCell(voice);
-    const { rerender } = render(surfaceTree(speech));
+    renderSpeakingCell();
 
     activity("busy", 2);
     fireEvent.click(previousButton());
@@ -762,20 +775,9 @@ describe("the way back out of a hold", () => {
 
     fireEvent.click(control as HTMLElement);
 
-    // Pressing it releases the hold, and nothing else on the surface says so:
-    // the pane's own control calls `releaseAnswer` and no transport command,
-    // so if the release does not reach the pane by itself the one button whose
-    // entire job is to be pressable sits there dead until the playback ends.
+    // The user's own step onto the wave: the run holds back what others hand
+    // over, not where the user goes.
     expect(nextAnswerControl()).toBeNull();
-    expect(within(body()).getByText(ANSWER)).toBeInTheDocument();
-
-    // ...and the deferral it was released into is still the deferral: when the
-    // sentence finally ends, the body hands over to the agent that is by then
-    // still working, exactly as it would have without the detour.
-    voice.state = "heard";
-    rerender(surfaceTree(speech));
-
     expect(waiting()).toBeInTheDocument();
-    expect(nextAnswerControl()).toBeNull();
   });
 });

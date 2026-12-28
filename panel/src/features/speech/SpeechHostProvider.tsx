@@ -48,7 +48,12 @@ import { createSpeakingAlert } from "./speakingAlert";
 import { SpeechPlayer } from "./SpeechPlayer";
 import { useMediaSessionTransport, type TransportArrival } from "./useMediaSessionTransport";
 import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
-import { useSpeechHost, type AnswerWaitingPort, type PageSpeech } from "./useSpeechHost";
+import {
+  useSpeechHost,
+  type AnswerWaitingPort,
+  type PageSpeech,
+  type SpeechRunEvent,
+} from "./useSpeechHost";
 import { useSpeechKeys } from "./useSpeechKeys";
 import type { GridSpeech, Utterance } from "./types";
 import type { VoiceLanguage } from "./voiceLanguage";
@@ -112,6 +117,8 @@ interface Props {
   /** What a person working the transport does to the cell: clear its attention LED. */
   onArrival: TransportArrival;
   answerWaiting: AnswerWaitingPort;
+  /** Told of every run event, after the speaking alert; see {@link SpeechRunEvent}. */
+  onRunChange?: (event: SpeechRunEvent) => void;
   voiceFor: (sessionId: string) => string;
   /** The project a session belongs to, for its playback rate. */
   projectFor?: (sessionId: string) => string | null | undefined;
@@ -165,6 +172,7 @@ export function SpeechHostProvider({
   drawerVisible,
   onArrival,
   answerWaiting,
+  onRunChange,
   voiceFor,
   projectFor,
   languageFor,
@@ -303,7 +311,10 @@ export function SpeechHostProvider({
   const speech = useSpeechHost({
     onAnswer,
     isSessionOpen: isKeyOpen,
-    onRunChange: speakingAlert.onRunChange,
+    onRunChange: (event) => {
+      speakingAlert.onRunChange(event);
+      onRunChange?.(event);
+    },
     voiceFor,
     projectFor,
     languageFor,
