@@ -243,7 +243,7 @@ export function useTransportControls({
       const { current } = store.facts().run;
       const run = current?.sessionId === key ? current : null;
       const utterance = run
-        ? [queue.current, ...queue.previous, ...queue.pending].find((held) => held?.id === run.utteranceId)
+        ? [queue.current, ...queue.previous].find((held) => held?.id === run.utteranceId)
         : utteranceUnderCursor(queue);
       if (!utterance) return;
       const { from, to } =

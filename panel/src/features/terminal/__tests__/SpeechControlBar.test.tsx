@@ -257,123 +257,125 @@ describe("SpeechControlBar", () => {
     expect(screen.getByTestId("speech-bar-cell-a")).toHaveAttribute("data-answer-open", "1");
   });
 
-  it("the answer steps are reachable by keyboard and named", () => {
-    const speech = speechWith({
-      state: "ready",
-      queue: queueWith({ previous: [utterance("u-0")], current: utterance("u-1") }),
-      units: units(200, 200, 200),
+  describe("without a pointer", () => {
+    it("the answer steps are reachable by keyboard and named", () => {
+      const speech = speechWith({
+        state: "ready",
+        queue: queueWith({ previous: [utterance("u-0")], current: utterance("u-1") }),
+        units: units(200, 200, 200),
+      });
+
+      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
+
+      const previous = screen.getByRole("button", { name: "Previous answer" });
+      const next = screen.getByRole("button", { name: "Next answer" });
+      expect(previous).not.toBeDisabled();
+      expect(previous.tabIndex).toBe(0);
+      expect(next.tabIndex).toBe(0);
+
+      fireEvent.click(previous);
+      expect(speech.onPrevious).toHaveBeenCalledWith("cell-a");
     });
 
-    render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={speech} />);
-
-    const previous = screen.getByRole("button", { name: "Previous answer" });
-    const next = screen.getByRole("button", { name: "Next answer" });
-    expect(previous).not.toBeDisabled();
-    expect(previous.tabIndex).toBe(0);
-    expect(next.tabIndex).toBe(0);
-
-    fireEvent.click(previous);
-    expect(speech.onPrevious).toHaveBeenCalledWith("cell-a");
-  });
-
-  /**
-   * The eye: the button that opens the answer pane, standing where the
-   * `n/N` readout used to. Its accessible name carries the position, so a
-   * screen reader is still told "unit 2 of 3" — from a control it can
-   * press, instead of a span it could only hear.
-   */
-  describe("the eye", () => {
-    const speaking = (answerOpen: boolean, onToggleAnswer = noop, progress = true) =>
-      render(
-        <SpeechControlBar
-          sessionId="cell-a"
-          answerOpen={answerOpen}
-          onToggleAnswer={onToggleAnswer}
-          send={noSend}
-          speech={speechWith({
-            state: "speaking",
-            queue: queueWith({ current: utterance("u-1") }),
-            units: units(200, 200, 200, 200, 200),
-            progress: progress ? { unitIndex: 1, unitTime: 1, unitDuration: 3 } : null,
-          })}
-        />,
-      );
-
-    it("the eye replaces the position readout", () => {
-      speaking(false);
-
-      const eye = screen.getByTestId("speech-bar-eye-cell-a");
-      expect(eye.tagName).toBe("BUTTON");
-      expect(eye).toHaveAttribute("type", "button");
-      expect(screen.queryByTestId("speech-bar-position-cell-a")).toBeNull();
-      // Announced, unlike the scrubber beside it.
-      expect(eye.closest("[aria-hidden='true']")).toBeNull();
-    });
-
-    it("the eye's name is stable and carries the position", () => {
-      // WAI-ARIA toggle button: the name never changes, `aria-pressed` does.
-      // A name that said "Show" or "Hide" on top of it would announce the
-      // state twice.
-      const closed = speaking(false);
-      const shut = screen.getByRole("button", { name: "Answer, unit 2 of 5" });
-      expect(shut).toHaveAttribute("title", "Answer, unit 2 of 5");
-      expect(shut).toHaveAttribute("aria-pressed", "false");
-      closed.unmount();
-
-      const open = speaking(true);
-      expect(screen.getByRole("button", { name: "Answer, unit 2 of 5" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      open.unmount();
-
-      // No run yet: the position is the first unit, as the readout said.
-      speaking(false, noop, false);
-      expect(screen.getByRole("button", { name: "Answer, unit 1 of 5" })).toBeInTheDocument();
-    });
-
-    it("the eye reports its pressed state", () => {
-      const closed = speaking(false);
-      const shut = screen.getByTestId("speech-bar-eye-cell-a");
-      expect(shut).toHaveAttribute("aria-pressed", "false");
-      expect(shut).toHaveAttribute("data-open", "0");
-      closed.unmount();
-
-      speaking(true);
-      const eye = screen.getByTestId("speech-bar-eye-cell-a");
-      expect(eye).toHaveAttribute("aria-pressed", "true");
-      expect(eye).toHaveAttribute("data-open", "1");
-    });
-
-    it("clicking the eye toggles and does not reach the cell", () => {
-      const onToggleAnswer = vi.fn();
-      const cellClick = vi.fn();
-
-      // The cell is the bar's parent; a click that escaped the bar root
-      // would focus the terminal under it.
-      render(
-        <div onClick={cellClick}>
+    /**
+     * The eye: the button that opens the answer pane, standing where the
+     * `n/N` readout used to. Its accessible name carries the position, so a
+     * screen reader is still told "unit 2 of 3" — from a control it can
+     * press, instead of a span it could only hear.
+     */
+    describe("the eye", () => {
+      const speaking = (answerOpen: boolean, onToggleAnswer = noop, progress = true) =>
+        render(
           <SpeechControlBar
             sessionId="cell-a"
-            answerOpen={false}
+            answerOpen={answerOpen}
             onToggleAnswer={onToggleAnswer}
             send={noSend}
-            // `ready`, not the default `empty`: the row carries the
-            // launchers before a cell has spoken, and the eye is part of
-            // the transport that replaces them.
             speech={speechWith({
-              state: "ready",
+              state: "speaking",
               queue: queueWith({ current: utterance("u-1") }),
-              units: units(200, 200, 200),
+              units: units(200, 200, 200, 200, 200),
+              progress: progress ? { unitIndex: 1, unitTime: 1, unitDuration: 3 } : null,
             })}
-          />
-        </div>,
-      );
+          />,
+        );
 
-      fireEvent.click(screen.getByTestId("speech-bar-eye-cell-a"));
+      it("the eye replaces the position readout", () => {
+        speaking(false);
 
-      expect(onToggleAnswer).toHaveBeenCalledTimes(1);
-      expect(cellClick).not.toHaveBeenCalled();
+        const eye = screen.getByTestId("speech-bar-eye-cell-a");
+        expect(eye.tagName).toBe("BUTTON");
+        expect(eye).toHaveAttribute("type", "button");
+        expect(screen.queryByTestId("speech-bar-position-cell-a")).toBeNull();
+        // Announced, unlike the scrubber beside it.
+        expect(eye.closest("[aria-hidden='true']")).toBeNull();
+      });
+
+      it("the eye's name is stable and carries the position", () => {
+        // WAI-ARIA toggle button: the name never changes, `aria-pressed` does.
+        // A name that said "Show" or "Hide" on top of it would announce the
+        // state twice.
+        const closed = speaking(false);
+        const shut = screen.getByRole("button", { name: "Answer, unit 2 of 5" });
+        expect(shut).toHaveAttribute("title", "Answer, unit 2 of 5");
+        expect(shut).toHaveAttribute("aria-pressed", "false");
+        closed.unmount();
+
+        const open = speaking(true);
+        expect(screen.getByRole("button", { name: "Answer, unit 2 of 5" })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        open.unmount();
+
+        // No run yet: the position is the first unit, as the readout said.
+        speaking(false, noop, false);
+        expect(screen.getByRole("button", { name: "Answer, unit 1 of 5" })).toBeInTheDocument();
+      });
+
+      it("the eye reports its pressed state", () => {
+        const closed = speaking(false);
+        const shut = screen.getByTestId("speech-bar-eye-cell-a");
+        expect(shut).toHaveAttribute("aria-pressed", "false");
+        expect(shut).toHaveAttribute("data-open", "0");
+        closed.unmount();
+
+        speaking(true);
+        const eye = screen.getByTestId("speech-bar-eye-cell-a");
+        expect(eye).toHaveAttribute("aria-pressed", "true");
+        expect(eye).toHaveAttribute("data-open", "1");
+      });
+
+      it("clicking the eye toggles and does not reach the cell", () => {
+        const onToggleAnswer = vi.fn();
+        const cellClick = vi.fn();
+
+        // The cell is the bar's parent; a click that escaped the bar root
+        // would focus the terminal under it.
+        render(
+          <div onClick={cellClick}>
+            <SpeechControlBar
+              sessionId="cell-a"
+              answerOpen={false}
+              onToggleAnswer={onToggleAnswer}
+              send={noSend}
+              // `ready`, not the default `empty`: the row carries the
+              // launchers before a cell has spoken, and the eye is part of
+              // the transport that replaces them.
+              speech={speechWith({
+                state: "ready",
+                queue: queueWith({ current: utterance("u-1") }),
+                units: units(200, 200, 200),
+              })}
+            />
+          </div>,
+        );
+
+        fireEvent.click(screen.getByTestId("speech-bar-eye-cell-a"));
+
+        expect(onToggleAnswer).toHaveBeenCalledTimes(1);
+        expect(cellClick).not.toHaveBeenCalled();
+      });
     });
   });
 

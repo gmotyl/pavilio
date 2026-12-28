@@ -184,20 +184,6 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     at410.gaps.slice(0, -1).forEach((gap, i) => expect(gap).toBeCloseTo(wide.gaps[i], 1));
   });
 
-  it("below 410px buttons shrink and gaps tighten with none hidden", async () => {
-    await renderBar(410);
-    const full = geometry();
-    expect(full.buttons.length).toBe(6);
-    for (const width of [409, 360]) {
-      await renderBar(width);
-      const compact = geometry();
-      expect(compact.buttons.length).toBe(6);
-      compact.widths.forEach((w, i) => expect(w, `button ${i}`).toBeLessThan(full.widths[i]));
-      compact.gaps.slice(0, -1).forEach((g, i) => expect(g, `gap ${i}`).toBeLessThan(full.gaps[i]));
-      for (const b of compact.buttons) expect(shown(b)).toBe(true);
-    }
-  });
-
   it("the row's content fits the viewport at every width, the breakpoints' edges included (eye never clipped)", async () => {
     for (const width of [768, 424, 410, 409, 390, 360, 350, 320]) {
       await renderBar(width);

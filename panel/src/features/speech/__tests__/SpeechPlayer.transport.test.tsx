@@ -144,6 +144,13 @@ describe("the buffering underline", () => {
   });
 });
 
+it("a run waiting for its next unit looks stalled, and can still be held", () => {
+  const host = speak(1, [], { stateFor: () => "stalled" });
+  expect(step("Pause")).toHaveAttribute("data-speech", "stalled");
+  fireEvent.click(step("Pause"));
+  expect(host.onPause).toHaveBeenCalledExactlyOnceWith(KEY);
+});
+
 describe("the unit steps", () => {
   it("call the host for the source, and stop at the ends", () => {
     let host = speak(1);

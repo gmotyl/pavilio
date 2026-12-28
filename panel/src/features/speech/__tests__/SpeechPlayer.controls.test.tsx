@@ -28,6 +28,7 @@ import { forgetAnswerPane } from "../../terminal/answerPaneState";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { nextRatePreset, rateFor } from "../rate";
 import { usePanelSpeech } from "../SpeechHostProvider";
+import { storeAnswerWaiting } from "./answerWaitingPort";
 import { PlayerHost } from "./playerHost.harness";
 
 const BOTH = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.";
@@ -57,6 +58,7 @@ const renderPanel = () =>
         sessionOf={(id) => ({ name: id, project: PROJECTS[id] })}
         projectFor={(id) => PROJECTS[id]}
         onArrival={onArrival}
+        answerWaiting={storeAnswerWaiting}
       >
         <Cells />
       </PlayerHost>
@@ -157,6 +159,10 @@ describe("the speech player's controls", () => {
     expect(played.at(-1)).toBe(url(BOTH, 1));
 
     await pressRow("previous");
+    // The cell shows the oldest answer now, and that one has no section.
+    for (const name of ["previous", "section"]) {
+      expect(screen.getByTestId(`speech-bar-${name}-cell-a`)).toBeDisabled();
+    }
     expect(segments()).toHaveLength(3);
     expect(segments()[1]).toBe("playing");
     await press("Next sentence");
