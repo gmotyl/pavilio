@@ -3,7 +3,7 @@
  * both cut here, so what is shown and what is spoken come from one heading.
  */
 import { removeMarkers } from "./markers";
-import { commentBlockEnd, FENCE_RE, htmlBlockEnd, itemIndentAt, stripToSpeakableText } from "./strip";
+import { commentBlocks, FENCE_RE, htmlBlockEnd, itemIndentAt, stripToSpeakableText } from "./strip";
 
 /** A heading line: its level in group 1, its text in group 2. */
 const HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
@@ -26,6 +26,7 @@ export interface Heading {
 /** The ATX headings of a markdown text that stand outside its code fences, HTML blocks and comments. */
 export function headingsOutsideCode(lines: readonly string[]): Heading[] {
   const headings: Heading[] = [];
+  const commentBlockEnd = commentBlocks(lines);
   let openFence = "";
   let itemIndent = 0; // where the current list item's text starts, 0 outside an item
 
@@ -44,7 +45,7 @@ export function headingsOutsideCode(lines: readonly string[]): Heading[] {
 
     itemIndent = itemIndentAt(line, itemIndent);
     // An HTML block or a comment is taken in one step, so only its first line, no heading, is looked at below.
-    next = htmlBlockEnd(lines, at) ?? commentBlockEnd(lines, at, itemIndent) ?? at + 1;
+    next = htmlBlockEnd(lines, at) ?? commentBlockEnd(at, itemIndent) ?? at + 1;
 
     const heading = HEADING_RE.exec(line);
     if (heading) {

@@ -69,6 +69,7 @@ describe("splitAtSection", () => {
 
   it.each([
     ["after a comment", md("Body.", "", "<!-- note -->")],
+    ["after a comment closed by --!>", md("Body.", "", "<!--", "hidden", "--!> Text.", "")],
     ["after a comment with a fence in it", md("Body.", "", "<!--", "```", "-->")],
     ["after an empty comment", md("Body.", "", "<!-->")],
     ["after a comment shown in a fence", md("```html", "<!--", "```")],
