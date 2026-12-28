@@ -284,8 +284,12 @@ export function SpeechHostProvider({
         // route, as is a cell of the drawer on screen.
         const project = sessionOf(key)?.project;
         const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
-        const covered = coveredByLayer(isFullscreenLayerActive(), playerSlotOf(key));
-        if (project !== undefined) arriveAtCell(key, project, cellPlumbing);
+        const slot = playerSlotOf(key);
+        const covered = coveredByLayer(isFullscreenLayerActive(), slot);
+        // A cell in view is only focused: a navigation, even to this very URL, would close its layer.
+        const inView = slot !== null && !covered;
+        const plumbing = inView ? { ...cellPlumbing, navigate: () => {} } : cellPlumbing;
+        if (project !== undefined) arriveAtCell(key, project, plumbing);
         if (!onThisRoute || !covered) return;
         // Every fullscreen layer closes on a navigation, and one to the same URL keeps the page
         // mounted, so its run goes on. The entry's state is dropped: a fullscreen mockup is in it.
