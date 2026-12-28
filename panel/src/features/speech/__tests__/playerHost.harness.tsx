@@ -6,11 +6,18 @@
 import { act } from "@testing-library/react";
 import { type ComponentProps, type ReactNode } from "react";
 import { SpeechHostProvider } from "../SpeechHostProvider";
-import type { SpeechHost } from "../useSpeechHost";
+import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
 import { setStubHost } from "./playerHost.stub";
 import { makeSpeech } from "./speech.harness";
 
 setStubHost(makeSpeech());
+
+export const INERT_ANSWER_WAITING: AnswerWaitingPort = {
+  transport: () => {},
+  transportBack: () => "none",
+  transportForward: () => "moved",
+  snapshot: () => ({ waiting: false, pending: false }),
+};
 
 /** What the host says is speaking or paused from now on. */
 export function setRun(run: Partial<SpeechHost>): void {
@@ -28,11 +35,7 @@ export function PlayerHost({
       focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
       drawerVisible={false}
       onArrival={() => {}}
-      answerWaiting={{
-        transportBack: () => "none",
-        transportForward: () => "moved",
-        snapshot: () => ({ waiting: false, pending: false }),
-      }}
+      answerWaiting={INERT_ANSWER_WAITING}
       voiceFor={() => "a-voice"}
       languageFor={() => "en"}
       {...ports}

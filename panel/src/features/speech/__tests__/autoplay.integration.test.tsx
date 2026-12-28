@@ -21,7 +21,7 @@
  * bar absent or permanently open, and every arming test here fails loudly
  * instead of quietly arming nothing.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { drain, emitUtterance, useWebSocketMock, ws } from "./speech.harness";
@@ -527,20 +527,26 @@ async function pressTransport(code: string): Promise<void> {
  * reports the same `stateFor` answer as `data-speech`.
  */
 const speakState = (sessionId: string): string | null =>
-  screen.getByTestId(`speech-bar-playpause-${sessionId}`).getAttribute("data-speech");
+  screen.getByTestId(`speech-bar-play-${sessionId}`).getAttribute("data-speech");
 
-/** The transport's other channel: what a click would do, not where the audio is. */
-const speakIcon = (sessionId: string): string | null =>
-  screen.getByTestId(`speech-bar-playpause-${sessionId}`).getAttribute("data-icon");
+/** The speech player's play/pause; its name is what a press would do. */
+const playerToggle = (): HTMLElement =>
+  within(screen.getByRole("group", { name: "Speech player" })).getByRole("button", { name: /^(Pause|Play)$/ });
+
+async function pressPlayer(): Promise<void> {
+  await act(async () => {
+    fireEvent.click(playerToggle());
+    await drain();
+  });
+}
 
 /**
- * One press of a cell's play/pause — the bar's transport, the control that
- * starts, holds and resumes a run in every state. The bar is brought out first
- * if a test hid it.
+ * One press of a cell's play, which starts its answer in every state. The bar
+ * is brought out first if a test hid it.
  */
 async function press(sessionId: string): Promise<void> {
   await openBar(sessionId);
-  await click(`speech-bar-playpause-${sessionId}`);
+  await click(`speech-bar-play-${sessionId}`);
 }
 
 /**
@@ -779,7 +785,7 @@ describe("autoplay — the armed cell", () => {
     // The pulse is the whole notification: same attribute the activity LED uses,
     // on the bar's play button — the header control stays away until it speaks.
     expect(
-      screen.getByTestId("speech-bar-playpause-cell-b").getAttribute("data-pulse"),
+      screen.getByTestId("speech-bar-play-cell-b").getAttribute("data-pulse"),
     ).toBe("1");
     expect(screen.queryByTestId("terminal-cell-speak-cell-b")).toBeNull();
   });
@@ -802,7 +808,7 @@ describe("autoplay — the armed cell", () => {
     for (const id of ["cell-a", "cell-b"]) {
       expect(speakState(id)).toBe("empty");
       expect(
-        screen.getByTestId(`speech-bar-playpause-${id}`).getAttribute("data-pulse"),
+        screen.getByTestId(`speech-bar-play-${id}`).getAttribute("data-pulse"),
       ).not.toBe("1");
       expect(screen.queryByTestId(`terminal-cell-speak-${id}`)).toBeNull();
     }
@@ -848,16 +854,15 @@ describe("autoplay — taking over and stopping", () => {
     expect(new Set(elements).size).toBe(1);
   });
 
-  it("clicking the speaking cell holds it rather than ending it", async () => {
+  it("the player's pause holds the speaking cell rather than ending it", async () => {
     await renderProjectSurface();
     await arm("cell-a");
     await emitUtterance("cell-a", "a1", "A is speaking now.");
     expect(speakState("cell-a")).toBe("speaking");
 
-    // The amendment: there is no explicit stop control any more. The same
-    // control, clicked while speaking, PAUSES — the run is not torn down, and
-    // it is certainly not heard: it never reached its last unit.
-    await press("cell-a");
+    // The run is not torn down, and it is certainly not heard: it never
+    // reached its last unit.
+    await pressPlayer();
 
     expect(speakState("cell-a")).toBe("paused");
     expect(speakState("cell-a")).not.toBe("heard");
@@ -1099,7 +1104,7 @@ describe("the row is reserved from mount", () => {
     expect(barVisible("cell-a")).toBe(true);
     // What changes is the transport inside it, and only for the cell that
     // spoke: the arrival is per cell, not per grid.
-    const play = screen.getByTestId("speech-bar-playpause-cell-a");
+    const play = screen.getByTestId("speech-bar-play-cell-a");
     expect(play).toHaveAttribute("data-speech", "ready");
     expect(play).toHaveAttribute("data-pulse", "1");
     // Both of the cells that did not speak, and both channels on them: the
@@ -1110,10 +1115,10 @@ describe("the row is reserved from mount", () => {
     // disabled until that cell's own first answer — so a silent cell's state
     // and pulse are legible as values rather than as an absence. (The header
     // speak control is absent on all three: none of them is speaking.)
-    const quiet = screen.getByTestId("speech-bar-playpause-cell-b");
+    const quiet = screen.getByTestId("speech-bar-play-cell-b");
     expect(quiet).toHaveAttribute("data-speech", "empty");
     expect(quiet).toHaveAttribute("data-pulse", "0");
-    const alsoQuiet = screen.getByTestId("speech-bar-playpause-cell-c");
+    const alsoQuiet = screen.getByTestId("speech-bar-play-cell-c");
     expect(alsoQuiet).toHaveAttribute("data-speech", "empty");
     expect(alsoQuiet).toHaveAttribute("data-pulse", "0");
     for (const id of ["cell-a", "cell-b", "cell-c"]) {
@@ -1128,8 +1133,8 @@ describe("the row is reserved from mount", () => {
     // cell that spoke from the two that did not is enablement, not presence:
     // theirs is still disabled, which is the bar's way of saying the arrival
     // did not reach this cell.
-    expect(screen.getByTestId("speech-bar-playpause-cell-b")).toBeDisabled();
-    expect(screen.getByTestId("speech-bar-playpause-cell-c")).toBeDisabled();
+    expect(screen.getByTestId("speech-bar-play-cell-b")).toBeDisabled();
+    expect(screen.getByTestId("speech-bar-play-cell-c")).toBeDisabled();
     expect(screen.getByTestId(testIdFor("bar-autoplay", "cell-a"))).toBeInTheDocument();
   });
 
@@ -1141,7 +1146,7 @@ describe("the row is reserved from mount", () => {
     // than *never* by being absent — the strip is what the live eye hangs
     // off, and the eye has a pane to open from a launcher press. Through all
     // of that, the unchanged part is that nothing here plays anything.
-    expect(screen.getByTestId("speech-bar-playpause-cell-a")).toBeDisabled();
+    expect(screen.getByTestId("speech-bar-play-cell-a")).toBeDisabled();
     expect(screen.getByTestId("speech-bar-launchers-cell-a")).toBeInTheDocument();
     // Launchers, live switch: arming ahead of the first answer is the reason
     // the row is reachable before it at all.
@@ -1319,7 +1324,6 @@ describe("the header control and the bar", () => {
     // pulsing speaker whose click holds the run.
     await press("cell-a");
     expect(speakState("cell-a")).toBe("speaking");
-    expect(speakIcon("cell-a")).toBe("pause");
     expect(played).toEqual(["blob:The speak control keeps its job."]);
     const speaker = screen.getByTestId("terminal-cell-speak-cell-a");
     expect({
@@ -1487,8 +1491,8 @@ describe("warming the first unit on arrival", () => {
 });
 
 /**
- * The control's two channels, end to end through the real host: `data-speech`
- * is the colour channel and `data-icon` the icon channel, and these drive them
+ * The state on the row (`data-speech`) and the name on the player's play/pause,
+ * end to end through the real host: these drive them
  * from the frame that arrives to the unit that ends.
  *
  * jsdom applies no stylesheet, so nothing here proves a colour. What it proves
@@ -1506,18 +1510,18 @@ describe("the control's colour and icon, end to end", () => {
 
     await press("cell-b");
     expect(speakState("cell-b")).toBe("speaking");
-    expect(speakIcon("cell-b")).toBe("pause");
+    expect(playerToggle()).toHaveAccessibleName("Pause");
     expect(played).toEqual([`blob:${unit0}`]);
 
     // The pause holds the run rather than ending it: the cell is the user's to
     // resume, so it is neither `ready` nor `heard`.
-    await press("cell-b");
+    await pressPlayer();
     expect(speakState("cell-b")).toBe("paused");
-    expect(speakIcon("cell-b")).toBe("resume");
+    expect(playerToggle()).toHaveAccessibleName("Play");
 
-    await press("cell-b");
+    await pressPlayer();
     expect(speakState("cell-b")).toBe("speaking");
-    expect(speakIcon("cell-b")).toBe("pause");
+    expect(playerToggle()).toHaveAccessibleName("Pause");
 
     // The same unit, once. One synthesis and — the sharper half — one object
     // URL: a resume that restarted the unit (the control raising `onSpeak`, or
@@ -1726,7 +1730,7 @@ describe("autoplay — the queue across cells", () => {
     await arm("cell-b");
 
     await emitUtterance("cell-a", "a1", "A first. A second.");
-    await press("cell-a");
+    await pressPlayer();
     expect(speakState("cell-a")).toBe("paused");
 
     await emitUtterance("cell-b", "b1", "From B.");
@@ -1736,7 +1740,7 @@ describe("autoplay — the queue across cells", () => {
     expect(speakState("cell-b")).toBe("ready");
 
     // Resumed and played out: then B.
-    await press("cell-a");
+    await pressPlayer();
     expect(speakState("cell-a")).toBe("speaking");
     await endCurrentUnit();
     await endCurrentUnit();

@@ -30,7 +30,8 @@ import {
 } from "../../speech/__tests__/openaiVoiceFixtures";
 import { engineVoiceKey } from "../../speech/engines";
 import { refreshSessions } from "../sessionStore";
-import { languageForSession, useVoiceForSession, voiceForSession } from "../sessionVoice";
+import { useVoiceChanges } from "../../speech/useVoiceChanges";
+import { languageForSession, voiceForSession } from "../sessionVoice";
 import type { SessionMeta } from "../useTerminalSessions";
 
 const VIVIENNE = "fr-FR-VivienneMultilingualNeural";
@@ -121,7 +122,10 @@ describe("session voice", () => {
     writePreference(preferences.speechVoice, { openai: PL_FEMALE.id });
     stubFetch({ [OPENAI_VOICES_URL]: () => jsonResponse(voicesBody(LIVE_VOICES)) });
 
-    const { result } = renderHook(() => useVoiceForSession("sess-reload"));
+    const { result } = renderHook(() => {
+      useVoiceChanges();
+      return voiceForSession("sess-reload");
+    });
     // Before the list lands the saved voice cannot be checked, but reading it loses nothing.
     expect(readPreference(preferences.speechVoice)).toEqual({ openai: PL_FEMALE.id });
 

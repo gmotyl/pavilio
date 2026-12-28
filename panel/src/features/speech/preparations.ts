@@ -28,6 +28,15 @@ export interface Preparations {
    * reused, so a read per render does not hand out new units each time.
    */
   prepare(utterance: Utterance, language: VoiceLanguage | undefined): PreparedSpeech;
+  /**
+   * {@link prepare} for a run that starts afresh: its split is the run's from
+   * here on. The session may be placed, or a page's voice change, while it is
+   * spoken, and another language can cut the text into other units, where the
+   * run's range and unit indices would name other sentences.
+   */
+  prepareRun(utterance: Utterance, language: VoiceLanguage | undefined): PreparedSpeech;
+  /** The units the utterance's latest run started with; before any, {@link unitsOf}. */
+  runUnitsOf(utteranceId: string): readonly SpeechUnit[];
   /** The real preparation, if there is one; never a provisional one. */
   held(utteranceId: string): PreparedSpeech | undefined;
   /** The units prepared so far: the real ones, else the provisional, else none. */
@@ -66,31 +75,45 @@ function prepareFor({ sessionId, text }: Utterance, language: VoiceLanguage): Pr
 export function createPreparations(): Preparations {
   const real = new Map<string, Kept>();
   const provisional = new Map<string, Kept>();
+  /** One slot, as there is one run. */
+  let run: { readonly id: string; readonly units: readonly SpeechUnit[] } | null = null;
+
+  const prepare: Preparations["prepare"] = (utterance, language) => {
+    const { id, sessionId } = utterance;
+    const cached = real.get(id);
+    if (cached) return cached.prepared;
+
+    if (language === undefined) {
+      const existing = provisional.get(id);
+      if (existing) return existing.prepared;
+      const made = prepareFor(utterance, "en");
+      provisional.set(id, { sessionId, prepared: made });
+      return made;
+    }
+
+    provisional.delete(id);
+    const prepared = prepareFor(utterance, language);
+    real.set(id, { sessionId, prepared });
+    return prepared;
+  };
+  const unitsOf: Preparations["unitsOf"] = (utteranceId) =>
+    (real.get(utteranceId) ?? provisional.get(utteranceId))?.prepared.units ?? NO_UNITS;
 
   return {
-    prepare(utterance, language) {
-      const { id, sessionId } = utterance;
-      const cached = real.get(id);
-      if (cached) return cached.prepared;
+    prepare,
 
-      if (language === undefined) {
-        const existing = provisional.get(id);
-        if (existing) return existing.prepared;
-        const made = prepareFor(utterance, "en");
-        provisional.set(id, { sessionId, prepared: made });
-        return made;
-      }
-
-      provisional.delete(id);
-      const prepared = prepareFor(utterance, language);
-      real.set(id, { sessionId, prepared });
+    prepareRun(utterance, language) {
+      const prepared = prepare(utterance, language);
+      // Nothing to say starts no run, and leaves the one going on.
+      if (prepared.units.length > 0) run = { id: utterance.id, units: prepared.units };
       return prepared;
     },
 
+    runUnitsOf: (utteranceId) => (run?.id === utteranceId ? run.units : unitsOf(utteranceId)),
+
     held: (utteranceId) => real.get(utteranceId)?.prepared,
 
-    unitsOf: (utteranceId) =>
-      (real.get(utteranceId) ?? provisional.get(utteranceId))?.prepared.units ?? NO_UNITS,
+    unitsOf,
 
     forget(utteranceId) {
       real.delete(utteranceId);

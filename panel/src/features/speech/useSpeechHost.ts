@@ -188,10 +188,8 @@ export function useSpeechHost({
     utteranceFor,
   } = channel;
   // The readings that move at 4 Hz, kept off the value this hook returns: see `playhead.ts`.
-  const { handOver, progressFor, runRangeFor, subscribeProgress, unitDurationsFor } = usePlayhead(
-    player,
-    queueFor,
-  );
+  const { handOver, progressFor, runRangeFor, runReadings, subscribeProgress, unitDurationsFor } =
+    usePlayhead(player, queueFor, preparations.runUnitsOf);
 
   /** Runs one effect of the machine; a playback that settles comes back as an event. */
   const runEffect = (effect: HostEffect): void => {
@@ -205,7 +203,7 @@ export function useSpeechHost({
         handOver(utteranceId, range);
         // However it ended: the machine knows, the promise does not say.
         const settled = (): void => store.dispatch({ type: "runSettled", runId });
-        void playUnits(sessionId, preparations.unitsOf(utteranceId), fromUnit, range)
+        void playUnits(sessionId, preparations.runUnitsOf(utteranceId), fromUnit, range)
           .then(settled)
           .catch(settled);
         return;
@@ -288,7 +286,7 @@ export function useSpeechHost({
         sessionId,
         utteranceId: utterance.id,
         part,
-        range: partRange(preparations.prepare(utterance, languageOf(utterance)), part),
+        range: partRange(preparations.prepareRun(utterance, languageOf(utterance)), part),
         fromUnit,
       });
     },
@@ -340,7 +338,7 @@ export function useSpeechHost({
     languageOf,
     player,
     preparations,
-    progressFor,
+    runProgressFor: runReadings.progressFor,
     speak,
     speakDocument,
     speakUtterance,
@@ -436,6 +434,7 @@ export function useSpeechHost({
       subscribeProgress,
       progressFor,
       runRangeFor,
+      runReadings,
       unitDurationsFor,
       onJumpToUnit: controls.onJumpToUnit,
       onNextUnit: controls.onNextUnit,
@@ -481,6 +480,7 @@ export function useSpeechHost({
       progressFor,
       queueFor,
       runRangeFor,
+      runReadings,
       speakDocument,
       speakingSessionId,
       speechModeOf,

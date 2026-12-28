@@ -111,7 +111,12 @@ describe("TerminalSpeechHost", () => {
     // with no entry answers `moved` forward and `none` back without an older
     // answer (opening nothing); a back press with one opens it and holds.
     const port = props.answerWaiting;
-    expect(Object.keys(port).sort()).toEqual(["snapshot", "transportBack", "transportForward"]);
+    expect(Object.keys(port).sort()).toEqual([
+      "snapshot",
+      "transport",
+      "transportBack",
+      "transportForward",
+    ]);
     expect(port.snapshot).toBe(getAnswerWaiting);
     try {
       expect(port.transportForward("s-port", { atNewest: true, pendingEmpty: true })).toBe("moved");
@@ -127,6 +132,9 @@ describe("TerminalSpeechHost", () => {
         "ontoWave",
       );
       expect(isAnswerHeld("s-port")).toBe(false);
+      dispatch("s-port", { type: "beginWaiting", sentOn: null });
+      port.transport("s-port");
+      expect(getAnswerWaiting("s-port")).toEqual({ waiting: false, pending: true });
     } finally {
       __resetAnswerWaitingForTests();
     }

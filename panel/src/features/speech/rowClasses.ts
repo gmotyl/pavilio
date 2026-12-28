@@ -1,7 +1,7 @@
 /**
- * The speech row's shared utility lists: every component that puts a control
- * on the row (`SpeechRow`, `SpeechTransport`, `RateButton`, the cell and page
- * adapters) composes these, so the row has one look per kind of control.
+ * The shared utility lists of the speech row's and the speech player's
+ * controls: every component that puts one there composes these, so each kind of
+ * control has one look.
  *
  * Precedence between utilities on one element is carried by selector
  * specificity, not class order: a state variant (`data-[…]:`, `disabled:`)
@@ -15,11 +15,11 @@
  * A phone cell that has never spoken (`data-silent` on the row root, set until
  * the first answer) shows only the mode switch, the launcher strip and the eye.
  * The mode switch stays because it is the only control that arms autoplay for
- * the first answer, and a new cell starts `off`. The transport is all disabled
- * at that point, yet its fixed 40-44px buttons claim the line first, and the
- * strip — `min-width: 0` so it scrolls instead of growing the row — is squeezed
- * to nothing: the pills you need before a first answer are the ones you cannot
- * see. Hiding the transport hands the strip the line; the first answer drops
+ * the first answer, and a new cell starts `off`. The starts and answer steps are
+ * all disabled at that point, yet their fixed 40-44px buttons claim the line
+ * first, and the strip — `min-width: 0` so it scrolls instead of growing the
+ * row — is squeezed: the pills you need before a first answer are the ones you
+ * cannot see. Hiding them hands the strip the line; the first answer drops
  * the attribute and the full row returns. The row keeps its 56px, so a cell
  * resizes nothing either way. A viewport query, not the bar's container: the
  * squeeze is a phone problem, and a narrow tile on a desktop keeps the row it
@@ -29,9 +29,9 @@
  */
 export const SILENT_PHONE_HIDDEN = "max-md:group-data-[silent=1]/bar:hidden";
 
-/** Sized from the row: 44px squares, 40px then 36px wide once the row is compact (see `ROW`). */
+/** 44px squares, or the size their bar sets: 40px on the compact row (see `ROW`) and the player. */
 const SQUARE =
-  "w-11 h-11 @max-[460px]:w-10 @max-[460px]:h-10 @max-[384px]:w-9 flex-none grid place-items-center border-none rounded-lg cursor-pointer " +
+  "w-(--speech-btn,2.75rem) h-(--speech-btn,2.75rem) flex-none grid place-items-center border-none rounded-lg cursor-pointer " +
   "transition-[color,background] duration-200 ease-[ease]";
 
 /*
@@ -65,9 +65,14 @@ export const ROW_BUTTON =
  * glyph beside the text where the row has room, and is a square without one.
  */
 export const SECTION_BUTTON =
-  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums @max-[384px]:text-[11px] ` +
-  "@min-[510px]:w-auto @min-[510px]:px-[9px] @min-[510px]:grid-flow-col @min-[510px]:gap-1 " +
-  `@max-[510px]:[&_svg]:hidden ${SILENT_PHONE_HIDDEN}`;
+  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums ` +
+  "@min-[410px]:w-auto @min-[410px]:px-[9px] @min-[410px]:grid-flow-col @min-[410px]:gap-1 " +
+  `@max-[410px]:[&_svg]:hidden ${SILENT_PHONE_HIDDEN}`;
+
+/** `+N`: how many answers wait behind the one the cell is on. */
+export const QUEUE_PILL =
+  'font-[family-name:"JetBrains_Mono",monospace] text-[12px] px-[7px] py-px rounded-[9px] ' +
+  "text-(--text-secondary) whitespace-nowrap flex-none";
 
 /*
  * ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one

@@ -12,7 +12,7 @@ vi.mock("../synth", () => synthMock());
 import { createPreparations } from "../preparations";
 import { partRange, type RunPart, type UnitRange } from "../runPart";
 import { createSpeechHostStore } from "../speechHostStore";
-import { SpeechRow } from "../SpeechRow";
+import { BufferingUnderline } from "../SpeechTransport";
 import type { Utterance } from "../types";
 import { useTransportControls } from "../useTransportControls";
 import { useUnitSteps } from "../useUnitSteps";
@@ -24,7 +24,9 @@ const ANSWER: Utterance = {
   text: "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.",
   at: 1,
 };
+const OLDER: Utterance = { ...ANSWER, id: "a-0" };
 const preparations = createPreparations();
+preparations.prepare(OLDER, "en");
 const PREPARED = preparations.prepare(ANSWER, "en");
 const BODY = partRange(PREPARED, "body");
 const SECTION = partRange(PREPARED, "section");
@@ -74,8 +76,14 @@ describe("unit steps over a run's part", () => {
     runOf: { sessionId?: string; utteranceId?: string } = {},
   ) {
     const store = createSpeechHostStore();
+    const starts: Array<Record<"sessionId" | "utteranceId", string> & UnitRange & { fromUnit: number }> =
+      [];
     store.connect(
-      () => {},
+      (effect) => {
+        if (effect.type !== "startPlayback") return;
+        const { sessionId, utteranceId, from, to, fromUnit } = effect;
+        starts.push({ sessionId, utteranceId, from, to, fromUnit });
+      },
       () => {},
     );
     store.dispatch({
@@ -87,9 +95,10 @@ describe("unit steps over a run's part", () => {
       range: partRange(PREPARED, part),
       fromUnit: unitIndex,
     });
+    starts.length = 0;
     const speakUtterance = vi.fn();
     type Input = Parameters<typeof useTransportControls>[0];
-    const queue = { ...emptyUtteranceQueue, current: ANSWER };
+    const queue = { ...emptyUtteranceQueue, current: ANSWER, previous: [OLDER] };
     const { result } = renderHook(() =>
       useTransportControls({
         channel: { queueFor: () => queue } as Partial<Input["channel"]> as Input["channel"],
@@ -97,37 +106,42 @@ describe("unit steps over a run's part", () => {
         answerWaitingRef: { current: null } as unknown as Input["answerWaitingRef"],
         languageOf: () => "en",
         preparations,
-        progressFor: () => ({ unitIndex, unitTime: 0, unitDuration: null }),
+        runProgressFor: () => ({ unitIndex, unitTime: 0, unitDuration: null }),
         speak: () => {},
         speakDocument: () => {},
         speakUtterance,
         store,
       }),
     );
-    return { controls: result.current, speakUtterance };
+    return { controls: result.current, speakUtterance, starts, store };
   }
 
   it("a step past an end of the run's range starts nothing", () => {
     const body = pressesDuring("body", 2);
     body.controls.onNextUnit("cell-a");
-    expect(body.speakUtterance).not.toHaveBeenCalled();
+    expect(body.starts).toEqual([]);
 
     const section = pressesDuring("section", 3);
     section.controls.onPrevUnit("cell-a");
-    expect(section.speakUtterance).not.toHaveBeenCalled();
+    expect(section.starts).toEqual([]);
   });
 
   it("a step inside the range goes on with the run's part", () => {
-    const { controls, speakUtterance } = pressesDuring("body", 1);
+    const { controls, starts, store } = pressesDuring("body", 1);
     controls.onNextUnit("cell-a");
-    expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "body", 2]]);
+    expect(starts).toEqual([{ sessionId: "cell-a", utteranceId: "a-1", ...BODY, fromUnit: 2 }]);
+    expect(store.facts().run.current?.part).toBe("body");
   });
 
-  it.each([
-    ["another answer in this cell", { utteranceId: "a-0" }],
-    ["another cell", { sessionId: "cell-b" }],
-  ])("a run of %s lends the step neither its part nor its range", (_whose, runOf) => {
-    const { controls, speakUtterance } = pressesDuring("body", 2, runOf);
+  it("a run of another answer in the cell is stepped, in its own part", () => {
+    const { controls, starts, store } = pressesDuring("body", 1, { utteranceId: "a-0" });
+    controls.onNextUnit("cell-a");
+    expect(starts).toEqual([{ sessionId: "cell-a", utteranceId: "a-0", ...BODY, fromUnit: 2 }]);
+    expect(store.facts().run.current?.part).toBe("body");
+  });
+
+  it("a run of another cell lends the step neither its part nor its range", () => {
+    const { controls, speakUtterance } = pressesDuring("body", 2, { sessionId: "cell-b" });
     controls.onNextUnit("cell-a");
     expect(speakUtterance.mock.calls).toEqual([["cell-a", ANSWER, "whole", 3]]);
   });
@@ -136,12 +150,10 @@ describe("unit steps over a run's part", () => {
 describe("the underline over a run's part", () => {
   const blocks = (range: UnitRange | null, unit: number) => {
     const { container } = render(
-      createElement(SpeechRow, {
+      createElement(BufferingUnderline, {
         speechKey: "cell-a",
         speech: speechAt(range, unit),
         voice: "voice",
-        lead: null,
-        trail: null,
         testIdPrefix: "speech-bar",
       }),
     );

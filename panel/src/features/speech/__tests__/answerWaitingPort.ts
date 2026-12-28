@@ -13,6 +13,7 @@ import type { AnswerWaitingPort } from "../useSpeechHost";
 // Built from `dispatch` exactly as `TerminalSpeechHost` builds it, including
 // what a session with no entry answers.
 export const storeAnswerWaiting: AnswerWaitingPort = {
+  transport: (sessionId) => void dispatch(sessionId, { type: "transport" }),
   transportBack(sessionId, press) {
     const outcome = dispatch(sessionId, { type: "transportBack", ...press });
     return outcome && "step" in outcome ? outcome.step : "none";

@@ -230,12 +230,12 @@ const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
  * unit of this cell plays, one more ▶ is pinned — always shown — beside the
  * line where the playing sentence starts: Pause while the voice reads, Play
  * while it is paused, which jumps back to that unit. The pinned ▶ is where
- * the voice is; the segment states live in the speech row's scrubber.
+ * the voice is; the segment states live in the speech player's underline.
  *
  * It replaced a unit rail — a vertical copy of the scrubber in a gutter, with
  * a Play per unit and a playhead — which needed its own text match and its own
  * layout pass to place segments beside blocks. With sentence units an answer
- * has many more of them than blocks, and the scrubber above already says it.
+ * has many more of them than blocks, and the player already says it.
  *
  * ## Why the body, and only the body, hands over while a reply is pending
  *
@@ -247,7 +247,7 @@ const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
  * that wait ends.
  *
  * Nothing on `speech` is touched on the way in. The voice goes on reading
- * whatever it was reading and the bar's scrubber goes on advancing, because the
+ * whatever it was reading and the player's underline goes on advancing, because the
  * wait is a fact about this BODY, not about the one run the panel has. The
  * state, its three exits and the reason none of them is a timer live in
  * `answerWaiting.ts`; what the pane owes it is two things it alone knows — the

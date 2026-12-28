@@ -57,9 +57,14 @@ export function useSynthesisAhead({
   // `warmableUtterances` with every arrival, which is exactly when an answer can
   // have been heard, evicted, disarmed or superseded.
   useEffect(() => {
+    // The answer being spoken counts as queued when the cell's bounded history
+    // has let go of it: the player still shows, steps and preloads its units.
+    // Once its run is over, the next pass drops it.
+    const { current: run } = store.facts().run;
     const queuedIn = (sessionId: string): string[] => {
       const { current, previous, pending } = queueFor(sessionId);
-      return [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
+      const ids = [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
+      return run?.sessionId === sessionId ? [...ids, run.utteranceId] : ids;
     };
     preparations.dropUnqueued((sessionId, id) => queuedIn(sessionId).includes(id));
     // Every session with work out, pages included: one left out reads as empty.

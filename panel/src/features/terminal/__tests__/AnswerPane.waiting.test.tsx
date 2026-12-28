@@ -229,7 +229,7 @@ const waiting = (): HTMLElement | null => screen.queryByTestId(`answer-pane-wait
 const field = (): HTMLTextAreaElement =>
   screen.getByTestId(`answer-pane-composer-${SESSION}`) as HTMLTextAreaElement;
 
-const playButton = (): HTMLElement => screen.getByTestId(`speech-bar-playpause-${SESSION}`);
+const playButton = (): HTMLElement => screen.getByTestId(`speech-bar-play-${SESSION}`);
 
 const previousButton = (): HTMLElement => screen.getByTestId(`speech-bar-previous-${SESSION}`);
 

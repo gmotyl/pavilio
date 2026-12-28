@@ -11,9 +11,8 @@ import { readTerminalFocus, TERMINAL_FOCUS_EVENT, writeTerminalFocus } from "../
 import { PlayerSlot, PlayerSlotOnScreen } from "../PlayerSlot";
 import { usePageSpeech } from "../SpeechHostProvider";
 import { PlayerHost, setRun } from "./playerHost.harness";
-import { synthMock } from "./speech.harness";
 
-vi.mock("../synth", () => synthMock());
+vi.mock("../synth", async () => (await import("./speech.harness")).synthMock());
 vi.mock("../useSpeechHost", async () => (await import("./playerHost.stub")).stubHostModule());
 vi.mock("../useMediaSessionTransport", () => ({ useMediaSessionTransport: () => {} }));
 vi.mock("../useSpeechKeys", () => ({ useSpeechKeys: () => {} }));

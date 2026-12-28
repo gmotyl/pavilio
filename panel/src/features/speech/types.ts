@@ -265,8 +265,8 @@ export interface GridSpeech {
    */
   onJumpToUnit: (sessionId: string, unitIndex: number) => void;
   /**
-   * Step the key's utterance one unit forward / back from the unit under the
-   * playhead (unit 0 when it is not running). `key` is a session id or a `doc:`
+   * Step the key's run one unit forward / back from the unit under the playhead
+   * (the utterance under the cursor, from unit 0, when it is not running). `key` is a session id or a `doc:`
    * key. Plays from any state; clamped at the ends, where nothing starts.
    */
   onNextUnit: (key: string) => void;

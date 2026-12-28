@@ -47,6 +47,7 @@ import { readTerminalFocus, TERMINAL_FOCUS_EVENT, type SessionMeta } from "./use
  * cursor's to move.
  */
 const answerWaiting: AnswerWaitingPort = {
+  transport: (sessionId) => void dispatch(sessionId, { type: "transport" }),
   transportBack(sessionId, press) {
     const outcome = dispatch(sessionId, { type: "transportBack", ...press });
     return outcome && "step" in outcome ? outcome.step : "none";

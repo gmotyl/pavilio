@@ -302,7 +302,7 @@ describe("the speech row", () => {
     await settleMount();
 
     // The transport is live — the arrival was seen.
-    expect(screen.getByTestId("speech-bar-playpause-cell-a")).toHaveAttribute(
+    expect(screen.getByTestId("speech-bar-play-cell-a")).toHaveAttribute(
       "data-speech",
       "ready",
     );

@@ -11,7 +11,7 @@ import { type RefObject, useCallback } from "react";
 import { isDocSpeechKey } from "./docKey";
 import { notePlayPress } from "./playPresses";
 import type { Preparations } from "./preparations";
-import { partRange, type RunPart, type SpeakUtterance } from "./runPart";
+import { partRange, type RunPart, type SpeakUtterance, type UnitRange } from "./runPart";
 import type { SpeechHostStore } from "./speechHostStore";
 import type { AnswerWaitingPort, SpeechHost } from "./speechHostTypes";
 import type { Utterance } from "./types";
@@ -37,7 +37,9 @@ type TransportControls = Pick<
   | "onStop"
 >;
 
-interface TransportControlsInput extends Pick<SpeechHost, "progressFor" | "speakDocument"> {
+interface TransportControlsInput extends Pick<SpeechHost, "speakDocument"> {
+  /** The playhead of a key's run, whichever answer the cell shows. */
+  runProgressFor: SpeechHost["progressFor"];
   channel: Channel;
   player: SpeechPlayer;
   store: SpeechHostStore;
@@ -57,7 +59,7 @@ export function useTransportControls({
   languageOf,
   player,
   preparations,
-  progressFor,
+  runProgressFor,
   speak,
   speakDocument,
   speakUtterance,
@@ -190,10 +192,8 @@ export function useTransportControls({
   );
 
   const jumpToUnit = useCallback(
-    (sessionId: string, unitIndex: number, part: RunPart): void => {
-      const utterance = utteranceUnderCursor(queueFor(sessionId));
-      if (!utterance) return;
-
+    (utterance: Utterance, unitIndex: number, part: RunPart): void => {
+      const { sessionId } = utterance;
       notePlayPress(sessionId);
       unlock();
       // NOT `player.jumpToUnit`, for two independent reasons, either of which
@@ -214,43 +214,50 @@ export function useTransportControls({
       // outgoing run before starting the new one.
       speakUtterance(sessionId, utterance, part, unitIndex);
     },
-    [queueFor, speakUtterance, unlock],
+    [speakUtterance, unlock],
   );
   // From here to the end of the answer, whatever part was playing: the block
   // pressed may lie outside it.
   const onJumpToUnit = useCallback(
-    (sessionId: string, unitIndex: number): void => jumpToUnit(sessionId, unitIndex, "whole"),
-    [jumpToUnit],
+    (sessionId: string, unitIndex: number): void => {
+      const utterance = utteranceUnderCursor(queueFor(sessionId));
+      if (utterance) jumpToUnit(utterance, unitIndex, "whole");
+    },
+    [jumpToUnit, queueFor],
   );
 
   /**
-   * Step the key's utterance one unit forward or back, from the unit under the
-   * playhead (unit 0 for a key that is not running). The run's part goes on, and
-   * past either end of it nothing starts.
-   *
-   * A cell goes through `jumpToUnit`, so `unlock()` and the superseded stamp
-   * come with it. A page restarts through `speakDocument` with its own stored
-   * text (the utterance's text is the page source already stripped, and the
-   * same text keeps the same id, so the page is not re-landed).
+   * Step the key's run one unit forward or back, from the unit under the
+   * playhead: its part goes on, and past either end of it nothing starts. The
+   * run is what is stepped even while the cell shows another of its answers,
+   * and its own range and units (`preparations.runUnitsOf`) go on with it,
+   * whatever language the utterance would be prepared in by now. A key that is
+   * not running steps the utterance under its cursor, from unit 0.
    */
   const stepUnit = useCallback(
     (key: string, delta: 1 | -1): void => {
-      const utterance = utteranceUnderCursor(queueFor(key));
-      if (!utterance) return;
-      const { current } = store.facts().run;
-      // A cell can show one answer while it speaks another: that run's part is not this one's.
-      const run = current?.sessionId === key && current.utteranceId === utterance.id ? current : null;
-      const { from, to } =
-        run?.range ?? partRange(preparations.prepare(utterance, languageOf(utterance)), "whole");
-      const target = (progressFor(key)?.unitIndex ?? from) + delta;
-      if (target < from || target >= to) return;
-      if (isDocSpeechKey(key)) {
-        speakDocument({ key, text: utterance.text, startUnit: target });
+      const targetIn = ({ from, to }: UnitRange): number | null => {
+        const target = (runProgressFor(key)?.unitIndex ?? from) + delta;
+        return target < from || target >= to ? null : target;
+      };
+      const { current: run } = store.facts().run;
+      if (run?.sessionId === key) {
+        const { utteranceId, part, range } = run;
+        const fromUnit = targetIn(range);
+        if (fromUnit === null) return;
+        notePlayPress(key);
+        unlock();
+        store.dispatch({ type: "playRequested", sessionId: key, utteranceId, part, range, fromUnit });
         return;
       }
-      jumpToUnit(key, target, run?.part ?? "whole");
+      const utterance = utteranceUnderCursor(queueFor(key));
+      if (!utterance) return;
+      const target = targetIn(partRange(preparations.prepare(utterance, languageOf(utterance)), "whole"));
+      if (target === null) return;
+      if (isDocSpeechKey(key)) speakDocument({ key, text: utterance.text, startUnit: target });
+      else jumpToUnit(utterance, target, "whole");
     },
-    [jumpToUnit, languageOf, preparations, progressFor, queueFor, speakDocument, store],
+    [jumpToUnit, languageOf, preparations, queueFor, runProgressFor, speakDocument, store, unlock],
   );
 
   const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);

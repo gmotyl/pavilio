@@ -55,6 +55,7 @@ const MOCKUP_TOTALS: PageCacheTotals = { pages: 38, units: 1204, bytes: 46.3 * 1
 const ZERO: PageCacheTotals = { pages: 0, units: 0, bytes: 0 };
 
 const answerWaiting: AnswerWaitingPort = {
+  transport: () => {},
   transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),
