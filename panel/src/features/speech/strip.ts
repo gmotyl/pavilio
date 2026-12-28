@@ -660,7 +660,8 @@ export function closeOpenFence(markdown: string): string {
   return open === null ? markdown : `${markdown}\n${open.repeat(3)}`;
 }
 
-export function stripToSpeakableText(markdown: string): string {
+/** The reduction itself, sentinels kept also when nothing else is left: for a piece of an answer. */
+export function stripPieceToSpeakableText(markdown: string): string {
   const lines = removeBlocks(markdown.replace(/\r\n?/g, "\n").split("\n"));
 
   const spoken = lines.map((line) =>
@@ -671,7 +672,11 @@ export function stripToSpeakableText(markdown: string): string {
   // to a single paragraph boundary, then trim — a response that was only code
   // must be exactly "", not whitespace. An item under a blank line arrives with
   // two boundaries in front of it; this is what makes them one.
-  const text = spoken.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return spoken.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function stripToSpeakableText(markdown: string): string {
+  const text = stripPieceToSpeakableText(markdown);
 
   // A sentinel names an omission *within* an answer; with no answer around it
   // there is nothing for it to stand beside, and waking a cell up only to say
