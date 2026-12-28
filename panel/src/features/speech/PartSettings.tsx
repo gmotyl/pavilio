@@ -72,8 +72,8 @@ export function PartSettings() {
         />
       </div>
       <p className="text-xs mt-2 text-(--text-muted)">
-        An answer without the chosen part is spoken or prepared whole. A change applies from the
-        next answer.
+        An answer without the chosen part is spoken or prepared whole. A change applies to the
+        next run and the next arriving answer.
       </p>
     </div>
   );

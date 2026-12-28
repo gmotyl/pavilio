@@ -33,6 +33,13 @@ describe("PartSettings", () => {
     expect(arming).toHaveDisplayValue("Whole answer");
   });
 
+  it("says when a change takes effect", () => {
+    render(<PartSettings />);
+    expect(
+      screen.getByText(/A change applies to the next run and the next arriving answer\.$/),
+    ).toBeInTheDocument();
+  });
+
   it("the autoplay select writes the picked part", async () => {
     const user = userEvent.setup();
     const first = render(<PartSettings />);
