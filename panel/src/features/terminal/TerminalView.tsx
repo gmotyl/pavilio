@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   acquireTerminal,
   followBottomAcrossResize,
@@ -24,6 +24,7 @@ import { viewportLooksBlank } from "./viewportBlank";
 import { useIsMobile } from "../shell/useIsMobile";
 import { usePanelShortcut } from "../shell/usePanelShortcut";
 import { getStoredAutoOpenAnswer } from "../speech/autoOpenAnswer";
+import { CellDock, DOCK_OVERHANG, usePlayerDocked } from "../speech/PlayerDock";
 import { PlayerSlot } from "../speech/PlayerSlot";
 import type { GridSpeech } from "../speech/types";
 import { utteranceUnderCursor, type UtteranceQueue } from "../speech/utteranceQueue";
@@ -202,7 +203,9 @@ export function TerminalView({
    *   per-browser "already taught" preference left to consult.
    */
   const answer = queue ? utteranceUnderCursor(queue) : null;
-  const legendShown = answerOpen && !waiting && answer === null && speechBarVisible;
+  // Nor behind the player's dock: the controls the legend names are on the row it replaces.
+  const docked = usePlayerDocked();
+  const legendShown = answerOpen && !waiting && answer === null && speechBarVisible && !docked;
 
   // The user's own toggle — the eye, or Alt+Shift+O. `byUser`, so a close
   // hides the pane by choice and an open clears that (see `answerPaneState`).
@@ -431,7 +434,12 @@ export function TerminalView({
     // cell has anything to say, so a first utterance changes no box. The row is
     // still a SIBLING of the container, never a child, so nothing inside the
     // observed box moves when its contents change.
-    <div ref={rootRef} data-terminal-view="" className="w-full h-full relative flex flex-col">
+    <div
+      ref={rootRef}
+      data-terminal-view=""
+      className="w-full h-full relative flex flex-col"
+      style={docked ? ({ "--dock-overhang": `${DOCK_OVERHANG}px` } as CSSProperties) : undefined}
+    >
       {speech && speechBarVisible ? (
         <SpeechControlBar
           sessionId={sessionId}
@@ -440,6 +448,8 @@ export function TerminalView({
           onToggleAnswer={toggleAnswer}
           send={send}
         />
+      ) : speech && docked ? (
+        <CellDock cellId={sessionId} rowHidden />
       ) : null}
       {/* THE BOOT LEGEND — a SIBLING of the row above and of the terminal area
           below, which is the entire reason it is mounted here rather than

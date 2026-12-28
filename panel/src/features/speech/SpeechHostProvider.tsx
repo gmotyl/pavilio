@@ -43,6 +43,7 @@ import {
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
 import { coveredByLayer, playerSlotOf } from "./playerSlots";
+import { PlayerContext, type Player } from "./playerParts";
 import { playerSource, type PlayerSourcePort } from "./playerSource";
 import { createSpeakingAlert } from "./speakingAlert";
 import { SpeechPlayer } from "./SpeechPlayer";
@@ -376,22 +377,27 @@ export function SpeechHostProvider({
     },
   }));
 
+  const player = useMemo<Player>(
+    () => ({
+      speech,
+      port: playerPort,
+      voiceFor,
+      onPlayPause: (sourceKey) => {
+        // A page has no waiting state to give a body back from.
+        if (!isDocSpeechKey(sourceKey)) answerWaiting.transport(sourceKey);
+        onArrival(sourceKey);
+      },
+    }),
+    [speech, playerPort, voiceFor, answerWaiting, onArrival],
+  );
+
   return (
     <SpeechHostContext.Provider value={speech}>
       <PageSpeechContext.Provider value={pageSpeech}>
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
-          {children}
-          <SpeechPlayer
-            speech={speech}
-            port={playerPort}
-            voiceFor={voiceFor}
-            onPlayPause={(sourceKey) => {
-              // A page has no waiting state to give a body back from.
-              if (!isDocSpeechKey(sourceKey)) answerWaiting.transport(sourceKey);
-              onArrival(sourceKey);
-            }}
-          />
+          <PlayerContext.Provider value={player}>{children}</PlayerContext.Provider>
+          <SpeechPlayer player={player} />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>

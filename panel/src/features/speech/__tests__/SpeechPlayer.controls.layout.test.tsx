@@ -1,6 +1,6 @@
 /**
  * The player's controls in real Chromium against the shipped stylesheet: their
- * fit from a phone up, their states and the underline's paint. Boxes and
+ * fit, their states and the underline's paint. Boxes and
  * computed styles are compared with each other.
  */
 import { screen, within } from "@testing-library/react";
@@ -63,8 +63,8 @@ const ground = (el: Element) => getComputedStyle(el).backgroundColor;
 beforeEach(() => cache.clear());
 afterEach(() => setRun({}));
 
-it("every control fits and takes the press, from a phone up", async () => {
-  for (const width of [320, 350, 390, 767, 1280]) {
+it("every control fits and takes the press", async () => {
+  for (const width of [768, 1280]) {
     const view = await renderPlayer(width);
     speak(1);
     const own = box(player());

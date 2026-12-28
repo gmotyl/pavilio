@@ -20,6 +20,7 @@ import {
 import { ScrollContainerContext } from "./ScrollContainer";
 import { PageSpeechRowSlot } from "../../speech/PageSpeechRowHost";
 import { PageStage } from "../../speech/PageStage";
+import { PageDock } from "../../speech/PlayerDock";
 import { useFullscreenLayerActive } from "./fullscreenLayer";
 import { LAYOUT_ORDER } from "./order";
 import TerminalDrawer from "../../terminal/TerminalDrawer";
@@ -161,7 +162,8 @@ export function Layout({ children }: LayoutProps) {
 
   return (
     <div
-      className="layout-container flex h-screen overflow-hidden relative"
+      // `dvh` on a phone: under the browser's own bar `100vh` puts the foot, and the dock on it, out of sight.
+      className="layout-container flex h-screen max-md:h-dvh overflow-hidden relative"
       style={{ background: "var(--bg-base)", color: "var(--text-primary)" }}
     >
       {/*
@@ -253,6 +255,7 @@ export function Layout({ children }: LayoutProps) {
           </ScrollContainerContext.Provider>
           <FloatingOverlay />
         </PageStage>
+        <PageDock />
       </main>
 
       <TerminalDrawer />

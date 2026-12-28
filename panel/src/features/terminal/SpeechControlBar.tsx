@@ -1,6 +1,7 @@
 import { Crosshair, Eye, Play, Radio, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { setAnswerPaneOpen } from "./answerPaneState";
+import { CellDock, usePlayerDocked } from "../speech/PlayerDock";
 import { SpeechRow } from "../speech/SpeechRow";
 import {
   EYE_OPEN_LOOK,
@@ -85,7 +86,8 @@ const QUEUE_COUNT =
  *
  * It starts and picks answers. Holding, stepping through and speeding up the
  * voice belong to the run, and are on the speech player (`SpeechPlayer`): play
- * here always starts a new run, over the cell's own run too.
+ * here always starts a new run, over the cell's own run too. Below 768px the
+ * player takes the row's place while a run exists, with the eye on it.
  *
  * ## Why it is a row in flow, reserved from mount
  *
@@ -137,6 +139,7 @@ export function SpeechControlBar({
   onToggleAnswer,
   send,
 }: SpeechControlBarProps) {
+  const docked = usePlayerDocked();
   const state = speech.stateFor(sessionId);
   // `pending` is only the mark: whether the pane's BODY has handed over is the
   // pane's business, and the bar draws the same fact one control smaller.
@@ -348,6 +351,30 @@ export function SpeechControlBar({
     speech.onSpeak(sessionId, part);
   };
 
+  const eye = (
+    <button
+      type="button"
+      // The position rides in the name — `(unitIndex ?? 0) + 1` — so a
+      // screen reader loses nothing to the eye replacing the readout.
+      // Before the first answer there is no position and the name says
+      // so instead. See the note on the component.
+      title={eyeLabel}
+      aria-label={eyeLabel}
+      aria-pressed={answerOpen}
+      data-testid={`speech-bar-eye-${sessionId}`}
+      // Open borrows the autoplay toggle's look (`EYE_OPEN_LOOK`).
+      data-open={answerOpen ? "1" : "0"}
+      className={EYE_BUTTON}
+      onClick={onToggleAnswer}
+    >
+      <Eye size={17} />
+    </button>
+  );
+
+  // The dock stands in for the row alone: what this component reports to the
+  // stores above goes on.
+  if (docked) return <CellDock cellId={sessionId} eye={eye} />;
+
   return (
     <SpeechRow
       speechKey={sessionId}
@@ -394,23 +421,7 @@ export function SpeechControlBar({
             </span>
           ) : null}
 
-          <button
-            type="button"
-            // The position rides in the name — `(unitIndex ?? 0) + 1` — so a
-            // screen reader loses nothing to the eye replacing the readout.
-            // Before the first answer there is no position and the name says
-            // so instead. See the note on the component.
-            title={eyeLabel}
-            aria-label={eyeLabel}
-            aria-pressed={answerOpen}
-            data-testid={`speech-bar-eye-${sessionId}`}
-            // Open borrows the autoplay toggle's look (`EYE_OPEN_LOOK`).
-            data-open={answerOpen ? "1" : "0"}
-            className={EYE_BUTTON}
-            onClick={onToggleAnswer}
-          >
-            <Eye size={17} />
-          </button>
+          {eye}
         </span>
       }
     >
