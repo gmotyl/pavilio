@@ -29,9 +29,9 @@
  */
 export const SILENT_PHONE_HIDDEN = "max-md:group-data-[silent=1]/bar:hidden";
 
-/** Sized from the row: 44px squares, 40px once the row is compact (see `ROW`). */
+/** Sized from the row: 44px squares, 40px then 36px wide once the row is compact (see `ROW`). */
 const SQUARE =
-  "w-11 h-11 @max-[410px]:w-10 @max-[410px]:h-10 flex-none grid place-items-center border-none rounded-lg cursor-pointer " +
+  "w-11 h-11 @max-[460px]:w-10 @max-[460px]:h-10 @max-[384px]:w-9 flex-none grid place-items-center border-none rounded-lg cursor-pointer " +
   "transition-[color,background] duration-200 ease-[ease]";
 
 /*
@@ -59,6 +59,15 @@ export const ROW_BUTTON =
   `${SQUARE} ${DISABLED} bg-transparent text-(--text-secondary) ` +
   "[&:hover:not([disabled])]:bg-[var(--speech-btn-hover,rgba(255,255,255,0.06))] " +
   "[&:hover:not([disabled])]:text-(--text-primary)";
+
+/**
+ * The "80/20" start: a row button that says its part. It grows to fit a play
+ * glyph beside the text where the row has room, and is a square without one.
+ */
+export const SECTION_BUTTON =
+  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums @max-[384px]:text-[11px] ` +
+  "@min-[510px]:w-auto @min-[510px]:px-[9px] @min-[510px]:grid-flow-col @min-[510px]:gap-1 " +
+  `@max-[510px]:[&_svg]:hidden ${SILENT_PHONE_HIDDEN}`;
 
 /*
  * ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one

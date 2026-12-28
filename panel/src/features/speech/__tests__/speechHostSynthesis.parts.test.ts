@@ -90,7 +90,7 @@ describe("the part an armed cell prepares", () => {
     expect(requestedTexts()).toEqual([ONE, HEADING, SHORT, TWO, THREE]);
     await endRun();
 
-    expect(played).toEqual(ALL.map((unit) => `blob:${unit}`));
+    expect(played).toEqual([ONE, TWO, THREE].map((unit) => `blob:${unit}`));
     expect(result.current.stateFor("cell-a")).toBe("heard");
   });
 

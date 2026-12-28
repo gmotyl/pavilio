@@ -162,6 +162,7 @@ const speech: GridSpeech = {
   queueFor: () => queue,
   heardFor: () => NOTHING_HEARD,
   unitsFor: () => NO_UNITS,
+  hasSectionFor: () => false,
   subscribeProgress: () => () => {},
   progressFor: () => null,
   runRangeFor: () => null,

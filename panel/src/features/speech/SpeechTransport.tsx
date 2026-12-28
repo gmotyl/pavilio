@@ -28,6 +28,8 @@ export interface SpeechTransportProps {
    * so a segment read under any other voice would always look cold.
    */
   voice: string;
+  /** Names the button while a press would start a run; omitted, the label is the state's own. */
+  playLabel?: string;
   /** A press of play/pause while the run is not playing and not paused. */
   onPlay: () => void;
   onPause: () => void;
@@ -172,6 +174,7 @@ export function SpeechTransport({
   progress,
   range,
   voice,
+  playLabel,
   onPlay,
   onPause,
   onResume,
@@ -193,6 +196,7 @@ export function SpeechTransport({
   useSyncExternalStore(subscribeCacheVersion, readCacheVersion);
 
   const intent = transportIntent(state);
+  const label = (intent === "speak" && playLabel) || PLAY_PAUSE_LABEL[state];
   const { from, to } = range ?? { from: 0, to: units.length };
 
   /** Nothing under the cursor yet — see the play button's `disabled`. */
@@ -222,8 +226,8 @@ export function SpeechTransport({
 
       <button
         type="button"
-        title={PLAY_PAUSE_LABEL[state]}
-        aria-label={PLAY_PAUSE_LABEL[state]}
+        title={label}
+        aria-label={label}
         data-testid={`speech-bar-playpause-${id}`}
         data-speech={state}
         data-icon={intent}

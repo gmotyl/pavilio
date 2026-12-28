@@ -325,6 +325,14 @@ export function useSpeechHost({
     },
     [languageOf, preparations, queueFor],
   );
+  const hasSectionFor = useCallback(
+    (sessionId: string): boolean => {
+      const utterance = utteranceUnderCursor(queueFor(sessionId));
+      if (!utterance) return false;
+      return preparations.prepare(utterance, languageOf(utterance)).sectionStart !== null;
+    },
+    [languageOf, preparations, queueFor],
+  );
 
   const controls = useTransportControls({
     answerWaitingRef,
@@ -422,6 +430,7 @@ export function useSpeechHost({
       onNewestAnswer: controls.onNewestAnswer,
       cycleSpeechMode: controls.cycleSpeechMode,
       unitsFor,
+      hasSectionFor,
       subscribeProgress,
       progressFor,
       runRangeFor,
@@ -447,6 +456,7 @@ export function useSpeechHost({
     [
       autoplaySessionIds,
       controls.cycleSpeechMode,
+      hasSectionFor,
       heardFor,
       isSessionOpen,
       lastSpokenSessionId,

@@ -443,6 +443,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     queueFor: () => emptyUtteranceQueue,
     heardFor: () => NOTHING_HEARD,
     unitsFor: () => NO_UNITS,
+    hasSectionFor: () => false,
     subscribeProgress: () => () => {},
     progressFor: () => null,
     runRangeFor: () => null,

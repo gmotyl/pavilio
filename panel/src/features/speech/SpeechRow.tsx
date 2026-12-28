@@ -1,7 +1,7 @@
-import { ChevronLeft, ChevronRight, SkipBack, SkipForward } from "lucide-react";
+import { ChevronLeft, ChevronRight, Play, SkipBack, SkipForward } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { RateButton } from "./RateButton";
-import { ROW_BUTTON, SILENT_PHONE_HIDDEN, UNIT_STEP_BUTTON } from "./rowClasses";
+import { ROW_BUTTON, SECTION_BUTTON, SILENT_PHONE_HIDDEN, UNIT_STEP_BUTTON } from "./rowClasses";
 import { SpeechTransport } from "./SpeechTransport";
 import type { GridSpeech } from "./types";
 
@@ -51,6 +51,11 @@ export interface SpeechRowProps {
   middleExtra?: ReactNode;
   /** Transport extras: the cell passes previous/next; a page passes none. */
   stepControls?: SpeechRowStepControls;
+  /**
+   * The "80/20" start, directly after play, which then is the Answer body's
+   * start and is named so. Cell only: a page has no parts.
+   */
+  sectionStart?: { enabled: boolean; onPlay: () => void };
   /** The unit a hovered block would start at (`PlayFromHere`): its segment is outlined. */
   hintUnit?: number | null;
   /**
@@ -105,7 +110,7 @@ export interface SpeechRowProps {
  * `@container`: the row's compaction keys off THIS box, not the viewport: a
  * tile in a many-column grid is far narrower than the screen and its cell
  * clips (`overflow-hidden`), so a viewport query would leave a 160-400px tile
- * wearing the 424px desktop row and cut the eye off. Inline-size only: the
+ * wearing the ~500px desktop row and cut the eye off. Inline-size only: the
  * width never depends on the row's content, which is what makes it safe.
  *
  * `data-[answer-open=1]`: the hairline is the row's seam against the XTERM;
@@ -132,23 +137,24 @@ const PAGE_ROOT =
   "group/bar flex-none @container bg-(--bg-surface) border border-(--border-subtle) rounded-lg [--speech-btn-hover:var(--bg-hover)]";
 
 /*
- * Compact row, 350-409px: 8 x 40 buttons + 7 gaps x 2 + 8 padding = 342px (the
- * separators are hidden below 424px and the underline is out of flow), so
- * everything stays. Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on
+ * The cell's nine buttons, with the separators hidden (below 510px) and the
+ * underline out of flow: 9 x 44 + 8 gaps x 6 + 16 padding = 460px, so below
+ * that the row is compact: 9 x 40 + 8 x 2 + 8 = 384px, and below that 9 x 36 +
+ * 8 x 2 + 8 = 348px, so everything stays down to 350px. Below 350px the whole-answer steps (⏮ ⏭) go; the swipe on
  * the answer pane replaces them and the unit steps (◀ ▶) remain.
  */
-const ROW = "relative flex items-center gap-1.5 px-2 py-1.5 h-14 @max-[410px]:gap-0.5 @max-[410px]:px-1";
+const ROW = "relative flex items-center gap-1.5 px-2 py-1.5 h-14 @max-[460px]:gap-0.5 @max-[460px]:px-1";
 
 const ANSWER_STEP = `${ROW_BUTTON} @max-[350px]:hidden ${SILENT_PHONE_HIDDEN}`;
 const UNIT_STEP = `${UNIT_STEP_BUTTON} ${SILENT_PHONE_HIDDEN}`;
 
 /*
- * The two separators are 1px items that each add a gap: with them the row's
- * fixed content is 8 x 44 + 2 + 9 x 6 + 16 = 424px, so a 410-423px phone would
- * clip the eye. Below 424px the buttons' own gaps do the separating (the
- * mockup draws none).
+ * The two separators are 1px items that each add a gap: with them and the
+ * "80/20" start's play glyph the row's fixed content is about 500px. Below
+ * 510px both go, and the buttons' own gaps do the separating (the mockup draws
+ * no separators).
  */
-const SEP = `w-px h-[22px] flex-none bg-(--border-subtle) @max-[424px]:hidden ${SILENT_PHONE_HIDDEN}`;
+const SEP = `w-px h-[22px] flex-none bg-(--border-subtle) @max-[510px]:hidden ${SILENT_PHONE_HIDDEN}`;
 
 /**
  * The one speech row: the root and its flex row, the gesture isolation
@@ -156,7 +162,7 @@ const SEP = `w-px h-[22px] flex-none bg-(--border-subtle) @max-[424px]:hidden ${
  * and the transport + scrubber read from the host by `speechKey`.
  *
  * Order inside the row: lead, separator, [⏮ previous answer], [◀ previous
- * unit], play/pause, [▶ next unit], [⏭ next answer, separator], scrubber,
+ * unit], play/pause, ["80/20" start], [▶ next unit], [⏭ next answer, separator], scrubber,
  * [rate button], middleExtra, trail. The surfaces are slot-filling
  * adapters — `SpeechControlBar` on a cell, `DocumentSpeechBar` on a page.
  */
@@ -169,6 +175,7 @@ export function SpeechRow({
   middleExtra,
   project,
   stepControls,
+  sectionStart,
   hintUnit = null,
   testIdPrefix,
   onPress,
@@ -241,6 +248,7 @@ export function SpeechRow({
           progress={progress}
           range={range}
           voice={voice}
+          playLabel={sectionStart ? "Play answer body" : undefined}
           onPlay={() => speech.onSpeak(speechKey)}
           onPause={() => speech.onPause(speechKey)}
           onResume={() => speech.onResume(speechKey)}
@@ -266,38 +274,55 @@ export function SpeechRow({
             ) : undefined
           }
           between={
-            stepControls ? (
-              <>
+            <>
+              {sectionStart ? (
                 <button
                   type="button"
-                  title={loadingNext ? "Next unit (still loading)" : "Next unit"}
-                  aria-label="Next unit"
-                  data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
-                  data-loading={loadingNext ? "true" : undefined}
-                  className={UNIT_STEP}
-                  disabled={!stepControls.canNextUnit}
-                  onClick={stepControls.onNextUnit}
+                  title="Play 80/20 section"
+                  aria-label="Play 80/20 section"
+                  data-testid={`${testIdPrefix}-section-${speechKey}`}
+                  className={SECTION_BUTTON}
+                  disabled={!sectionStart.enabled}
+                  onClick={sectionStart.onPlay}
                 >
-                  <ChevronRight size={18} />
+                  <Play size={14} />
+                  <span>80/20</span>
                 </button>
+              ) : null}
 
-                {stepControls.onNext ? (
+              {stepControls ? (
+                <>
                   <button
                     type="button"
-                    title="Next answer"
-                    aria-label="Next answer"
-                    data-testid={`${testIdPrefix}-next-${speechKey}`}
-                    className={ANSWER_STEP}
-                    disabled={!stepControls.canNext}
-                    onClick={stepControls.onNext}
+                    title={loadingNext ? "Next unit (still loading)" : "Next unit"}
+                    aria-label="Next unit"
+                    data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
+                    data-loading={loadingNext ? "true" : undefined}
+                    className={UNIT_STEP}
+                    disabled={!stepControls.canNextUnit}
+                    onClick={stepControls.onNextUnit}
                   >
-                    <SkipForward size={16} />
+                    <ChevronRight size={18} />
                   </button>
-                ) : null}
 
-                <span className={SEP} data-sep="" />
-              </>
-            ) : undefined
+                  {stepControls.onNext ? (
+                    <button
+                      type="button"
+                      title="Next answer"
+                      aria-label="Next answer"
+                      data-testid={`${testIdPrefix}-next-${speechKey}`}
+                      className={ANSWER_STEP}
+                      disabled={!stepControls.canNext}
+                      onClick={stepControls.onNext}
+                    >
+                      <SkipForward size={16} />
+                    </button>
+                  ) : null}
+
+                  <span className={SEP} data-sep="" />
+                </>
+              ) : null}
+            </>
           }
         />
 

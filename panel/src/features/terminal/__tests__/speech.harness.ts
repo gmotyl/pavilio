@@ -35,6 +35,7 @@ export const INERT_SPEECH: GridSpeech = {
   onNewestAnswer: () => {},
   cycleSpeechMode: () => {},
   unitsFor: () => NO_UNITS,
+  hasSectionFor: () => false,
   subscribeProgress: () => () => {},
   progressFor: () => null,
   runRangeFor: () => null,

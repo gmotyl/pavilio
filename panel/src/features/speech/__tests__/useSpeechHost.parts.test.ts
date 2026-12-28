@@ -108,13 +108,15 @@ describe("useSpeechHost runs of one part", () => {
     expect(result.current.stateFor("cell-a")).toBe("ready");
   });
 
-  it("the play control and a jump into an answer speak to its last unit", async () => {
+  it("a play that names no part speaks the body", async () => {
     const result = await renderWithAnswer();
     await settle(() => result.current.onSpeak("cell-a"));
     await endRun();
-    expect(played).toEqual(urls(0, 5));
+    expect(played).toEqual(urls(0, 3));
+  });
 
-    played.length = 0;
+  it("a jump into an answer speaks to its last unit", async () => {
+    const result = await renderWithAnswer();
     await settle(() => result.current.onJumpToUnit("cell-a", 2));
     await endRun();
     expect(played).toEqual(urls(2, 5));
