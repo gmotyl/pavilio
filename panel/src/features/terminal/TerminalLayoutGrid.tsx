@@ -14,6 +14,7 @@ import { useProjectColors } from "./useProjectColors";
 import { TerminalActivityLed } from "./TerminalActivityLed";
 import { ProjectMark } from "../projects/ProjectMark";
 import { PlayerSlotOnScreen } from "../speech/PlayerSlot";
+import { notePlayerSlotsMoved } from "../speech/playerSlots";
 import { ProjectTabsList } from "../projects/ProjectTabs";
 import { useProjectTabs } from "../projects/useProjectTabs";
 import { useProjects } from "../projects/useProjects";
@@ -187,6 +188,9 @@ export function TerminalLayoutGrid({
           visibleIds,
           getLayoutPresets(visibleIds.length)[0] ?? { label: "", slots: [] },
         ));
+  // After the commit that moved the cells; as text, because the fallback above is a new array each time.
+  const tiling = JSON.stringify(resolvedTiles);
+  useLayoutEffect(notePlayerSlotsMoved, [tiling]);
   const sessionById = new Map(sessions.map((s) => [s.id, s]));
   // A rectangle whose session is not in the list: a restore is bringing it back (the
   // ordering keeps its place while `restorePending`). The gestures would resize or place

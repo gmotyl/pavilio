@@ -2,31 +2,28 @@ import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { PRIMARY_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
-import type { CellSpeechState, GridSpeech } from "./types";
+import type { GridSpeech } from "./types";
 import { useUnitSteps, type UnitSpeech } from "./useUnitSteps";
 
 interface TransportSurface {
-  /** The host key it acts on: the run's source on the player, the page's own key on its row. */
+  /** The host key it acts on: the run's source. */
   speechKey: string;
   /**
    * The voice the units were synthesized in. The cache keys on voice + text,
    * so a unit read under any other voice would always look cold.
    */
   voice: string;
-  /** Prefix of the test ids: `<prefix>-playpause-<key>`, `<prefix>-segment-<key>-<n>`. */
-  testIdPrefix: string;
 }
 
-export interface SpeechTransportProps extends TransportSurface {
-  speech: UnitSpeech & Pick<GridSpeech, "onSpeak" | "onPause" | "onResume">;
-  state: CellSpeechState;
-  /** Names play/pause; omitted, the label is the state's own. */
-  label?: string;
-  /** Every press of play/pause, before its intent resolves. */
-  onPress?: () => void;
+interface SpeechTransportProps extends TransportSurface {
+  speech: UnitSpeech & Pick<GridSpeech, "onPause" | "onResume">;
+  /** The run's: a player is up only while there is one. */
+  state: "speaking" | "stalled" | "paused";
+  /** Every press of play/pause, before it acts. */
+  onPress: () => void;
 }
 
-export interface BufferingUnderlineProps extends TransportSurface {
+interface BufferingUnderlineProps extends TransportSurface {
   speech: UnitSpeech;
   /**
    * The unit a press elsewhere would land on — the page's hovered block
@@ -40,8 +37,7 @@ export interface BufferingUnderlineProps extends TransportSurface {
  * control. Blocks are equal and sit flush so a fully buffered answer reads as
  * one continuous green line.
  *
- * Out of flow, along the bottom edge of the nearest positioned box (the player,
- * the page's row): it sits BENEATH the buttons, as in the mockup, and takes no
+ * Out of flow, along the bottom edge of the nearest positioned box, the player: it sits BENEATH the buttons, as in the mockup, and takes no
  * width from them. The box's own padding (4px+) holds the 4px line, so it never
  * touches a button.
  *
@@ -102,28 +98,8 @@ function readCacheVersion(): number {
   return cacheVersion;
 }
 
-/** Per state, because two states raising the same intent still differ in why. */
-const PLAY_PAUSE_LABEL: Record<CellSpeechState, string> = {
-  empty: "Nothing to speak yet",
-  preparing: "Preparing the audio…",
-  ready: "Speak the last response",
-  speaking: "Pause speaking",
-  stalled: "Pause — waiting for the voice",
-  paused: "Resume speaking",
-  heard: "Replay the last response",
-};
-
-/** What a click on the play/pause control does, independently of the colour. */
-function transportIntent(state: CellSpeechState): "speak" | "pause" | "resume" | "none" {
-  if (state === "speaking" || state === "stalled") return "pause";
-  if (state === "paused") return "resume";
-  if (state === "empty" || state === "preparing") return "none";
-  return "speak";
-}
-
 /**
- * Unit steps around play/pause: the speech player's transport, and the page
- * row's. It knows nothing of arming, the queue or the answer pane.
+ * Unit steps around play/pause: the speech player's transport. It knows nothing of arming, the queue or the answer pane.
  *
  * Returns a fragment, not a wrapper: the controls sit directly in the caller's
  * flex row.
@@ -132,20 +108,19 @@ export function SpeechTransport({
   speechKey,
   speech,
   voice,
-  testIdPrefix,
   state,
-  label = PLAY_PAUSE_LABEL[state],
   onPress,
 }: SpeechTransportProps) {
   const steps = useUnitSteps(speech, speechKey, voice);
-  const intent = transportIntent(state);
+  const paused = state === "paused";
+  const label = paused ? "Play" : "Pause";
   return (
     <>
       <button
         type="button"
         title="Previous sentence"
         aria-label="Previous sentence"
-        data-testid={`${testIdPrefix}-prev-unit-${speechKey}`}
+        data-testid={`speech-player-prev-unit-${speechKey}`}
         className={UNIT_STEP_BUTTON}
         disabled={!steps.canPrevUnit}
         onClick={steps.onPrevUnit}
@@ -157,30 +132,24 @@ export function SpeechTransport({
         type="button"
         title={label}
         aria-label={label}
-        data-testid={`${testIdPrefix}-playpause-${speechKey}`}
+        data-testid={`speech-player-playpause-${speechKey}`}
         data-speech={state}
-        data-icon={intent}
+        data-icon={paused ? "resume" : "pause"}
         className={PRIMARY_BUTTON}
-        // Genuinely `disabled` only with nothing under the cursor: no press can
-        // put anything there. `preparing` keeps `aria-disabled` alone, because
-        // the audio IS on its way and the button stays reachable while it lands.
-        disabled={state === "empty"}
-        aria-disabled={intent === "none" || undefined}
         onClick={() => {
-          onPress?.();
-          if (intent === "pause") speech.onPause(speechKey);
-          else if (intent === "resume") speech.onResume(speechKey);
-          else if (intent === "speak") speech.onSpeak(speechKey);
+          onPress();
+          if (paused) speech.onResume(speechKey);
+          else speech.onPause(speechKey);
         }}
       >
-        {intent === "pause" ? <Pause size={16} /> : <Play size={16} />}
+        {paused ? <Play size={16} /> : <Pause size={16} />}
       </button>
 
       <button
         type="button"
         title={steps.nextUnitLoading ? "Next sentence (still loading)" : "Next sentence"}
         aria-label="Next sentence"
-        data-testid={`${testIdPrefix}-next-unit-${speechKey}`}
+        data-testid={`speech-player-next-unit-${speechKey}`}
         data-loading={steps.nextUnitLoading ? "true" : undefined}
         className={UNIT_STEP_BUTTON}
         disabled={!steps.canNextUnit}
@@ -202,7 +171,6 @@ export function BufferingUnderline({
   speechKey,
   speech,
   voice,
-  testIdPrefix,
   hintUnit = null,
 }: BufferingUnderlineProps) {
   // Told, not asked: synthesis goes on through a pause and a stall, while the
@@ -239,7 +207,7 @@ export function BufferingUnderline({
   return (
     <div
       className={SCRUB}
-      data-testid={`${testIdPrefix}-scrubber-${speechKey}`}
+      data-testid={`speech-player-scrubber-${speechKey}`}
       data-empty={units.length === 0 ? "1" : undefined}
       // Announcing it would mean one item per unit, and an answer runs to
       // fifteen of them.
@@ -253,7 +221,7 @@ export function BufferingUnderline({
             // utterance, and a re-prepare rebuilds the array in place.
             key={index}
             title={`Unit ${offset + 1} of ${to - from}`}
-            data-testid={`${testIdPrefix}-segment-${speechKey}-${index}`}
+            data-testid={`speech-player-segment-${speechKey}-${index}`}
             data-segment={segmentStateAt(index)}
             data-hint={index === hintUnit ? "1" : undefined}
             className={SEG}

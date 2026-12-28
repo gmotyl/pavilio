@@ -1,0 +1,232 @@
+/**
+ * Where a page's player stands inside the real shell, measured in real Chromium
+ * against the shipped stylesheet. Boxes are compared with each other.
+ */
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { queryWrapper } from "../../../test-support/queryWrapper";
+import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
+import MarkdownRenderer from "../../markdown/MarkdownRenderer";
+import FileListSidebar from "../../projects/FileListSidebar";
+import { FloatingActionProvider, Layout, useFloatingAction } from "../../shell/Layout";
+import { SpeechControlBar } from "../../terminal/SpeechControlBar";
+import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
+import { DocumentSpeechBar } from "../DocumentSpeechBar";
+import { PagePlayFromHere } from "../PagePlayFromHere";
+import { PlayerSlot } from "../PlayerSlot";
+import { emptyUtteranceQueue } from "../utteranceQueue";
+import { PlayerHost, setRun } from "./playerHost.harness";
+import { makeSpeech } from "./speech.harness";
+
+// Browser-mode mocks must keep every named export, so each spreads the original.
+vi.mock("../useSpeechHost", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useSpeechHost")>()),
+  ...(await import("./playerHost.stub")).stubHostModule(),
+}));
+vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useMediaSessionTransport")>()),
+  useMediaSessionTransport: () => {},
+}));
+vi.mock("../../shell/LeftSidebar", () => ({ default: () => null }));
+vi.mock("../../shell/RightSidebar", () => ({ default: () => null }));
+
+const KEY = "doc:acme/notes/page.md";
+const TEXT = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+
+function Page({ text }: { text: string }) {
+  useFloatingAction(<button type="button">Page action</button>, []);
+  return (
+    <div className="flex p-6">
+      <aside className="w-60 shrink-0">Files</aside>
+      <div data-testid="viewer" className="flex-1 min-w-0">
+        <PagePlayFromHere docKey={KEY} text={text}>
+          <MarkdownRenderer content={text} />
+        </PagePlayFromHere>
+        <p data-testid="footer">After the page</p>
+      </div>
+    </div>
+  );
+}
+
+/** A project file tab: the file list beside the page. */
+const FilesTab = () => (
+  <div className="p-6">
+    <FileListSidebar
+      testId="files"
+      title="Files"
+      sources={[{ id: "acme", label: "acme", count: 1, rows: <p>page.md</p> }]}
+      detail={
+        <PagePlayFromHere docKey={KEY} text={TEXT}>
+          <div data-testid="viewer">
+            <MarkdownRenderer content={TEXT} />
+          </div>
+        </PagePlayFromHere>
+      }
+    />
+  </div>
+);
+
+async function renderPage(viewport = 1280, text = TEXT, page = <Page text={text} />) {
+  const { wrapper: Wrapper } = queryWrapper();
+  await renderAtWidth(
+    <Wrapper>
+      <MemoryRouter initialEntries={["/view/acme/notes/page.md"]}>
+        <FloatingActionProvider>
+          <TerminalDrawerProvider>
+            <PlayerHost>
+              <Layout>{page}</Layout>
+            </PlayerHost>
+          </TerminalDrawerProvider>
+        </FloatingActionProvider>
+      </MemoryRouter>
+    </Wrapper>,
+    { viewport },
+  );
+}
+
+const player = () => screen.getByRole("group", { name: "Speech player" });
+const main = () => screen.getByTestId("layout-main");
+const scroller = () => main().querySelector<HTMLElement>("[data-page-scroller]")!;
+const centre = (el: Element) => box(el).left + box(el).width / 2;
+const overlaps = (a: Element, b: Element) =>
+  box(a).left < box(b).right && box(b).left < box(a).right && box(a).top < box(b).bottom && box(b).top < box(a).bottom;
+const toEnd = () => act(() => void (scroller().scrollTop = scroller().scrollHeight));
+
+beforeEach(() => vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200 }))));
+afterEach(() => {
+  setRun({});
+  vi.unstubAllGlobals();
+});
+
+it("the player sits at the bottom-centre of the page", async () => {
+  for (const text of [TEXT, "One short line."]) {
+    cleanup();
+    await renderPage(1280, text);
+    setRun({ speakingSessionId: KEY });
+    expect(centre(player())).toBeCloseTo(centre(screen.getByTestId("viewer")), 0);
+    expect(Math.abs(centre(player()) - centre(main()))).toBeGreaterThan(50);
+    const below = box(main()).bottom - box(player()).bottom;
+    expect(below).toBeGreaterThan(0);
+    expect(below).toBeLessThan(box(player()).height);
+    // It stays there while the page scrolls under it.
+    const before = box(player()).top;
+    toEnd();
+    expect(box(player()).top).toBe(before);
+  }
+});
+
+it.each([
+  ["its own", KEY],
+  ["the window's", "elsewhere"],
+])("in %s place the player lets the last line and the page's floating action clear", async (_, source) => {
+  await renderPage();
+  const idle = scroller().scrollHeight;
+  setRun({ speakingSessionId: source });
+  toEnd();
+  expect(box(screen.getByTestId("footer")).bottom).toBeLessThanOrEqual(box(player()).top);
+  const action = screen.getByRole("button", { name: "Page action" });
+  expect(isVisible(action)).toBe(true);
+  expect(overlaps(action, player())).toBe(false);
+  // The room goes with the player.
+  setRun({});
+  expect(scroller().scrollHeight).toBe(idle);
+});
+
+it("the floating action clears the player on a page barely wider than it", async () => {
+  await renderPage(768);
+  setRun({ speakingSessionId: KEY });
+  expect(overlaps(screen.getByRole("button", { name: "Page action" }), player())).toBe(false);
+});
+
+it("the player follows its page when the page's column moves", async () => {
+  await renderPage();
+  setRun({ speakingSessionId: KEY });
+  screen.getByText("Files").style.width = "280px";
+  await waitFor(() => expect(centre(player())).toBeCloseTo(centre(screen.getByTestId("viewer")), 0));
+});
+
+it("the player follows its page when the page area scrolls sideways", async () => {
+  await renderPage();
+  screen.getByTestId("viewer").style.minWidth = "1200px";
+  setRun({ speakingSessionId: KEY });
+  await waitFor(() => expect(scroller().scrollWidth).toBeGreaterThan(scroller().clientWidth + 100));
+  // In the middle of what is in sight of the column.
+  const middle = () => {
+    const [column, area] = [box(screen.getByTestId("viewer")), box(main())];
+    return (Math.max(column.left, area.left) + Math.min(column.right, area.right)) / 2;
+  };
+  const before = middle();
+  await waitFor(() => expect(centre(player())).toBeCloseTo(before, 0));
+  act(() => void (scroller().scrollLeft = 100));
+  expect(middle()).toBeLessThan(before - 30);
+  await waitFor(() => expect(centre(player())).toBeCloseTo(middle(), 0));
+});
+
+it.each([768, 900, 960, 1024])("every control takes the press beside a file list at %ipx", async (viewport) => {
+  await renderPage(viewport, TEXT, <FilesTab />);
+  setRun({
+    speakingSessionId: KEY,
+    queueFor: () => ({ ...emptyUtteranceQueue, pending: ["2", "3"].map((id) => ({ id, sessionId: KEY, text: "Later.", at: 2 })) }),
+  });
+  // Over the page at every width, however little the sidebars leave of it.
+  expect(player().closest("[data-player-slot]")).toHaveAttribute("data-player-slot", KEY);
+  expect(box(player()).left).toBeGreaterThanOrEqual(box(main()).left);
+  expect(box(player()).right).toBeLessThanOrEqual(box(main()).right);
+  await waitFor(() => {
+    const buttons = within(player()).getAllByRole("button");
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      const b = box(button);
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      expect(button.contains(hit), button.title).toBe(true);
+    }
+    expect(within(player()).getByText("+2").getBoundingClientRect().right).toBeLessThanOrEqual(box(player()).right);
+  });
+  // The page's end and its action clear the player in either form.
+  toEnd();
+  const last = [...screen.getByTestId("viewer").querySelectorAll("p")].at(-1)!;
+  await waitFor(() => expect(box(last).bottom).toBeLessThanOrEqual(box(player()).top));
+});
+
+it("the page gives no room while the player stands in a terminal cell", async () => {
+  await renderAtWidth(
+    <MemoryRouter>
+      <FloatingActionProvider>
+        <TerminalDrawerProvider>
+          <PlayerHost>
+            <Layout>
+              <div data-terminal-area="" className="relative h-40">
+                <PlayerSlot sourceKey="cell-a" />
+              </div>
+            </Layout>
+          </PlayerHost>
+        </TerminalDrawerProvider>
+      </FloatingActionProvider>
+    </MemoryRouter>,
+    { viewport: 1280 },
+  );
+  // Its own cell, or another project's over the cells: neither may make the shell scroll.
+  for (const source of ["cell-a", "elsewhere"]) {
+    setRun({ speakingSessionId: source });
+    expect(getComputedStyle(scroller()).paddingBottom).toBe("0px");
+  }
+});
+
+it("a cell's row and a page's row look the same side by side", async () => {
+  await renderAtWidth(
+    <PlayerHost>
+      <div className="grid grid-cols-2">
+        <SpeechControlBar sessionId="cell-a" speech={makeSpeech()} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />
+        <DocumentSpeechBar docKey={KEY} />
+      </div>
+    </PlayerHost>,
+    { viewport: 1280 },
+  );
+  const rows = [screen.getByTestId("speech-bar-cell-a"), screen.getByTestId(`document-speech-bar-${KEY}`)];
+  const [cell, page] = rows.map((row) => {
+    const button = box(row.querySelector("button")!);
+    return [box(row).height, getComputedStyle(row).backgroundColor, button.width, button.height];
+  });
+  expect(page).toEqual(cell);
+});

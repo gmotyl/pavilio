@@ -50,14 +50,10 @@ const SQUARE =
  */
 const DISABLED = "disabled:opacity-60 disabled:cursor-default";
 
-/**
- * A row button: transparent until hovered. The hover fill is the row's
- * `--speech-btn-hover` when it sets one (the page row's card), else a white
- * wash over the cell's dark ground.
- */
+/** A row button: transparent until hovered, then a white wash over the row's dark ground. */
 export const ROW_BUTTON =
   `${SQUARE} ${DISABLED} bg-transparent text-(--text-secondary) ` +
-  "[&:hover:not([disabled])]:bg-[var(--speech-btn-hover,rgba(255,255,255,0.06))] " +
+  "[&:hover:not([disabled])]:bg-[rgba(255,255,255,0.06)] " +
   "[&:hover:not([disabled])]:text-(--text-primary)";
 
 /**
@@ -78,8 +74,7 @@ export const QUEUE_PILL =
  * ◀ ▶ — unit steps, the green pair around play. Disabled keeps the row's one
  * dimming rule (opacity 0.6) and drops to the neutral secondary ink: a button
  * with no neighbour is "nothing there", never an alarm, so it is neither green
- * nor the warming red. Its own hover keeps the green glyph on a green wash, on
- * the page row too.
+ * nor the warming red. Its own hover keeps the green glyph on a green wash.
  *
  * ▶ while the next unit is still synthesizing (`data-loading`): the buffering
  * underline's red, so the user sees the jump is not available yet. Still
@@ -145,11 +140,8 @@ export const EYE_OPEN_LOOK = "data-[open=1]:text-[#9ece6a] data-[open=1]:bg-[rgb
 
 /*
  * The trail — the cell's eye wrapper, the page's clear-cache icon — sits at
- * the row's right edge. The underline used to be the in-flow flex-grow item
- * that pushed it there; out of flow it pushes nothing, so the trail takes the
- * free space as an auto margin. Only the trail: the rate button never does,
- * so it stays beside the transport in every state. Where the row is full
- * (compact tiles) there is no free space and this is a no-op.
+ * the row's right edge: it takes the free space as an auto margin. Where the
+ * row is full (compact tiles) there is none and this is a no-op.
  */
 export const TRAIL = "ml-auto";
 

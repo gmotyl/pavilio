@@ -23,16 +23,8 @@ vi.mock("../terminalInstances", async (importOriginal) => ({
   followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
 }));
 
-// A project, so a rate button on the row would show.
-vi.mock("../sessionProject", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../sessionProject")>()),
-  projectOfSession: () => "alpha",
-}));
-
 const { SpeechControlBar } = await import("../SpeechControlBar");
 const { SpeechRow } = await import("../../speech/SpeechRow");
-const { BufferingUnderline, SpeechTransport } = await import("../../speech/SpeechTransport");
-const { RateButton } = await import("../../speech/RateButton");
 const { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } = await import("../../speech/rowClasses");
 
 const KEY = "cell-a";
@@ -256,10 +248,8 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     expect(spaceBetween(byId("speech-bar-section"), eyeWrap())).toBeGreaterThan(narrowSlack);
   });
 
-  it("a page row keeps its trail at the right edge and its controls evenly spaced", async () => {
+  it("a page row keeps its trail at the right edge", async () => {
     // The page's own row, with the lead, share and trail as `DocumentSpeechBar` fills them.
-    const speech = makeSpeech();
-    const transportOf = { speechKey: "doc:p/page.md", speech, voice: "test-voice", testIdPrefix: "page" };
     const page = (
       <SpeechRow
         speechKey="doc:p/page.md"
@@ -267,20 +257,14 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
         lead={<button type="button" className={PAGE_LEAD_BUTTON} data-page-cache="on" />}
         middleExtra={<span>0 of 3 cached</span>}
         trail={<button type="button" className={PAGE_TRAIL_BUTTON} data-testid="page-clear" />}
-      >
-        <SpeechTransport {...transportOf} state="ready" />
-        <BufferingUnderline {...transportOf} />
-        <RateButton project="alpha" />
-      </SpeechRow>
+      />
     );
     for (const width of [1280, 768, 360]) {
       cleanup();
       await renderAtWidth(page, { viewport: width });
       const pageRow = screen.getByTestId("document-speech-bar-doc:p/page.md").firstElementChild as HTMLElement;
       const inLine = Array.from(pageRow.children).filter(inFlow);
-      expect(inLine).toHaveLength(7);
-      const gaps = inLine.slice(1, -1).map((el, i) => spaceBetween(inLine[i], el));
-      for (const gap of gaps) expect(gap, `at ${width}px`).toBeCloseTo(gaps[0], 1);
+      expect(inLine).toHaveLength(3);
       expect(box(screen.getByTestId("page-clear")).right, `at ${width}px`).toBeCloseTo(contentRight(pageRow), 0);
       expect(overflowsX(pageRow), `at ${width}px`).toBe(false);
     }

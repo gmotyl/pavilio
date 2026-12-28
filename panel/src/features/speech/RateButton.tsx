@@ -9,11 +9,11 @@ export function rateLabel(rate: number): string {
 }
 
 /**
- * The project's playback speed on the speech player, a page's row or in the picker: shows the
+ * The project's playback speed on the speech player or in the picker: shows the
  * speed and a click steps to the next preset. Read through `usePreference` so
  * every mounted button for the project follows a change from anywhere.
  */
-export function RateButton({ project, testId }: { project: string; testId?: string }) {
+export function RateButton({ project, testId }: { project: string; testId: string }) {
   // Subscription only: the value is read through `rate.ts`, which clamps it.
   usePreference(preferences.speechRateByProject);
   const rate = rateFor(project);
@@ -24,7 +24,7 @@ export function RateButton({ project, testId }: { project: string; testId?: stri
       type="button"
       title={name}
       aria-label={name}
-      data-testid={testId ?? `speech-bar-rate-${project}`}
+      data-testid={testId}
       className={`${ROW_BUTTON} text-[12px] tabular-nums`}
       onClick={() => setProjectRate(project, nextRatePreset(rate))}
     >

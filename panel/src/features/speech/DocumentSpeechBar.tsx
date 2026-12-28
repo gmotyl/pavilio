@@ -5,13 +5,9 @@ import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { formatBytes } from "./formatBytes";
 import { clearPage, loadPageList, pageCachedShare, subscribePageCache } from "./pageCache";
-import { RateButton } from "./RateButton";
 import { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } from "./rowClasses";
 import { SpeechRow } from "./SpeechRow";
 import { usePageSpeech, usePanelSpeech } from "./SpeechHostProvider";
-import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
-import { useVoiceChanges } from "./useVoiceChanges";
-import { projectOfDocVoice, voiceForDocKey } from "./voices";
 
 /**
  * The page cache toggle's label per state: it names the state AND what a click
@@ -25,22 +21,16 @@ const PAGE_CACHE_LABEL = {
 export interface DocumentSpeechBarProps {
   /** The page's speech key, from `docSpeechKey` — `doc:` plus its projects-relative path. */
   docKey: string;
-  /** The unit a hovered block of the page would start at (`PlayFromHere`): its segment is outlined. */
-  hintUnit?: number | null;
 }
 
 /**
  * The page's speech row: a slot-filling adapter over `SpeechRow`. Lead is the
- * page cache toggle (`speech.pageCacheEnabled`), then the transport and underline,
- * then the page audio cache's share of the page — "N of M cached · size" — and
- * last the clear-cache icon. A page is not a terminal cell — it is never armed,
- * has no answer queue to step through (only ◀ ▶ over its units) and no answer pane to open — so the cell row's
- * mode switch, answer steps, eye button and launchers have no counterpart here.
- *
- * Everything it shows is read from the panel's one host by the key, the same
- * way the cell bar reads a session: the page's run IS an utterance in the
- * host's channel, so play, pause, resume and a segment jump are the host's
- * ordinary actions on that key.
+ * page cache toggle (`speech.pageCacheEnabled`), then the page audio cache's
+ * share of the page — "N of M cached · size" — and last the clear-cache icon.
+ * The toolbar's Play starts the page and the speech player carries its
+ * transport. A page is not a terminal cell — it is never armed, has no answer
+ * queue and no answer pane to open — so the cell row's mode switch, answer
+ * steps, eye button and launchers have no counterpart here.
  *
  * The cache controls are the page's alone: a cell's answers are never cached
  * on disk, so the cell row has neither.
@@ -51,20 +41,11 @@ export interface DocumentSpeechBarProps {
  * land. The toggle reads the preference through `usePreference`, so every
  * mounted page row follows a flip.
  */
-export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBarProps) {
+export function DocumentSpeechBar({ docKey }: DocumentSpeechBarProps) {
   const speech = usePanelSpeech();
   const pageSpeech = usePageSpeech();
   const units = speech.unitsFor(docKey);
   const [cacheEnabled, setCacheEnabled] = usePreference(preferences.speechPageCacheEnabled);
-
-  // The voice the page's units were synthesized in — its project's, else the
-  // default — or a cached unit reads as cold: the cache keys on voice + text.
-  // Resolved by the same speech-side rule the terminal's `voiceForSession`
-  // uses for a `doc:` key (speech may not import terminal).
-  useVoiceChanges();
-  const voice = voiceForDocKey(docKey);
-  const project = projectOfDocVoice(docKey);
-  const transport = { speechKey: docKey, speech, voice, testIdPrefix: "speech-bar" };
 
   // One string snapshot, so `useSyncExternalStore` sees an unchanged share as
   // equal — `pageCachedShare` answers a fresh object on every call.
@@ -88,7 +69,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
     // The run goes first, so nothing it plays or warms lands after the clear.
     // A stop, not `stopDocument`: the latter also forgets the page — its
     // utterance, preparation and units — which would empty this very bar's
-    // scrubber. Clearing the cache stops the audio; the page stays loaded.
+    // share. Clearing the cache stops the audio; the page stays loaded.
     // Only when the page's run owns the player: an answer playing while the
     // page merely warms keeps speaking.
     pageSpeech.stopPageRun(docKey);
@@ -121,7 +102,6 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
     <SpeechRow
       speechKey={docKey}
       testIdPrefix="document-speech-bar"
-      surface="page"
       lead={
         <button
           type="button"
@@ -161,11 +141,7 @@ export function DocumentSpeechBar({ docKey, hintUnit = null }: DocumentSpeechBar
           <Trash2 size={17} />
         </button>
       }
-    >
-      <SpeechTransport {...transport} state={speech.stateFor(docKey)} />
-      <BufferingUnderline {...transport} hintUnit={hintUnit} />
-      {project ? <RateButton project={project} /> : null}
-    </SpeechRow>
+    />
   );
 }
 

@@ -98,7 +98,7 @@ function ScrubberHarness({ sessionId }: { sessionId: string }) {
   const speech = useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting });
   host = speech;
   const voice = voiceForSession(sessionId);
-  return createElement(BufferingUnderline, { speechKey: sessionId, speech, voice, testIdPrefix: "speech-bar" });
+  return createElement(BufferingUnderline, { speechKey: sessionId, speech, voice });
 }
 
 beforeEach(resetSpeechHarness);
@@ -1136,10 +1136,10 @@ const charsOf = (text: string): number[] =>
 
 /** The rendered width of a segment, as a number of percent. */
 const widthOf = (index: number): number =>
-  Number.parseFloat(screen.getByTestId(`speech-bar-segment-cell-a-${index}`).style.width);
+  Number.parseFloat(screen.getByTestId(`speech-player-segment-cell-a-${index}`).style.width);
 
 const segmentAt = (index: number): string | null =>
-  screen.getByTestId(`speech-bar-segment-cell-a-${index}`).getAttribute("data-segment");
+  screen.getByTestId(`speech-player-segment-cell-a-${index}`).getAttribute("data-segment");
 
 /** Two answers: the one that gets measured, and the one that must not inherit. */
 const MEASURED = sized("m", 240, 300);
