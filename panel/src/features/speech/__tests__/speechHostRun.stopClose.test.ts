@@ -140,7 +140,7 @@ describe("event: doneRequested", () => {
   it("the settling that follows moves the cell's own queue on, and marks nothing again", () => {
     const done = step(playing, DONE).facts;
     expect(step(done, settle(done)).effects).toEqual([
-      { type: "moveQueue", sessionId: "cell-a", command: "newest", from: "a-1" },
+      { type: "moveQueue", sessionId: "cell-a", command: "newest" },
       { type: "moveQueue", sessionId: "cell-a", command: "next", from: "a-1" },
     ]);
   });

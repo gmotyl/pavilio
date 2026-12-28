@@ -4,6 +4,7 @@
  * says what each cell is still owed.
  */
 import { act, renderHook } from "@testing-library/react";
+import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   drain,
@@ -37,10 +38,12 @@ vi.mock("../../realtime/channel", async (importOriginal) => ({
 }));
 
 import { REALTIME_RECONNECT_FRAME } from "../../realtime/channel";
+import { __resetAnswerWaitingForTests, dispatch } from "../../terminal/answerWaiting";
 import { docSpeechKey } from "../docKey";
+import type { RunPart } from "../runPart";
 import { unplayedSinceLastPlayed } from "../unreadAnswers";
 import { type SpeechHost, type SpeechRunEvent, useSpeechHost } from "../useSpeechHost";
-import { utteranceUnderCursor } from "../utteranceQueue";
+import { newestUtteranceId, utteranceUnderCursor } from "../utteranceQueue";
 import { DEFAULT_SPEECH_VOICE } from "../voices";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
@@ -56,14 +59,22 @@ const underId = (host: SpeechHost, sessionId: string): string | undefined =>
 
 async function mountAutoplay(...sessionIds: string[]) {
   const events: SpeechRunEvent[] = [];
-  const { result } = renderHook(() =>
-    useSpeechHost({
+  const { result } = renderHook(() => {
+    const speech = useSpeechHost({
       voiceFor: () => DEFAULT_SPEECH_VOICE,
       languageFor,
       answerWaiting: storeAnswerWaiting,
       onRunChange: (event) => events.push(event),
-    }),
-  );
+    });
+    // The speech bar's half of an arrival: one that releases a hold brings the cursor home.
+    const newestId = newestUtteranceId(speech.queueFor("cell-a"));
+    useEffect(() => {
+      if (dispatch("cell-a", { type: "newestAnswer", id: newestId }).wasHeld) {
+        speech.onNewestAnswer("cell-a");
+      }
+    }, [newestId, speech]);
+    return speech;
+  });
   const cycle = (sessionId: string, times: number) =>
     settle(() => {
       for (let i = 0; i < times; i += 1) result.current.cycleSpeechMode(sessionId);
@@ -86,6 +97,7 @@ async function reconnect(...latest: [sessionId: string, id: string, word: string
 
 beforeEach(() => {
   resetSpeechHarness();
+  __resetAnswerWaitingForTests();
   listeners.clear();
 });
 
@@ -191,7 +203,7 @@ describe("useSpeechHost — a step by hand during the run", () => {
     ["a natural end", () => endRun(1)],
   ];
 
-  it.each(ENDINGS)("back, then %s: the spoken answer is heard and the cursor stays", async (_how, end) => {
+  it.each(ENDINGS)("back, then %s: the spoken answer is heard and the cursor goes home", async (_how, end) => {
     const { host } = await mountAutoplay("cell-b");
     await answer("cell-a", "a-0", "Older", 1);
     await answer("cell-a", "a-1", "First", 2);
@@ -203,7 +215,7 @@ describe("useSpeechHost — a step by hand during the run", () => {
 
     expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
     expect(waiting(host(), "cell-a")).toBe(0);
-    expect(underId(host(), "cell-a")).toBe("a-0");
+    expect(underId(host(), "cell-a")).toBe("a-1");
     expect(played).toEqual(["First", "Other"].map(audioOf));
   });
 
@@ -222,6 +234,91 @@ describe("useSpeechHost — a step by hand during the run", () => {
     await endRun();
     expect(played).toEqual(["First", "Second", "Third"].map(audioOf));
     expect(waiting(host(), "cell-a")).toBe(0);
+  });
+});
+
+describe("useSpeechHost — the cursor after a run it was stepped away from", () => {
+  const ENDINGS: [string, (host: () => SpeechHost) => Promise<void>][] = [
+    ["Stop", (host) => settle(() => host().onDone())],
+    ["a natural end", () => endRun(1)],
+  ];
+
+  it.each(ENDINGS)("back, then %s: an answer to the draft sent next is spoken", async (_how, end) => {
+    const { host, cycle } = await mountAutoplay();
+    await answer("cell-a", "a-0", "Older", 1);
+    await cycle("cell-a", 2);
+    await answer("cell-a", "a-1", "First", 2);
+    await settle(() => dispatch("cell-a", { type: "agentStarting" }));
+    await settle(() => host().onPrevious("cell-a")); // off the wave
+    await settle(() => host().onPrevious("cell-a"));
+    expect(underId(host(), "cell-a")).toBe("a-0");
+    await end(host);
+    // A send gives the hold up, so the arrival releases none and moves no cursor.
+    await settle(() => dispatch("cell-a", { type: "beginWaiting", sentOn: "a-1" }));
+    await answer("cell-a", "a-2", "Second", 3);
+
+    expect(played).toEqual(["First", "Second"].map(audioOf));
+    expect(underId(host(), "cell-a")).toBe("a-2");
+  });
+
+  it.each(ENDINGS)("back, then %s: the cell's own queued answers are spoken in order", async (_how, end) => {
+    const { host, cycle } = await mountAutoplay();
+    await answer("cell-a", "a-0", "Older", 1);
+    await cycle("cell-a", 2);
+    await answer("cell-a", "a-1", "First", 2);
+    await answer("cell-a", "a-2", "Second", 3);
+    await answer("cell-a", "a-3", "Third", 4);
+    await settle(() => host().onPrevious("cell-a"));
+    await end(host);
+    await endRun();
+
+    expect(played).toEqual(["First", "Second", "Third"].map(audioOf));
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1", "a-2", "a-3"]);
+  });
+
+  const back = (host: () => SpeechHost) => settle(() => host().onPrevious("cell-a"));
+  const forward = (host: () => SpeechHost) => settle(() => host().onNext("cell-a"));
+  const parted = (id: string, at: number) =>
+    emitUtterance("cell-a", id, `Body ${id}.\n\n## 80/20\n\nShort ${id}.`, at);
+  type Case = [name: string, spoken: string, home: string, walk: (host: () => SpeechHost, speak: () => Promise<void>) => Promise<void>];
+  const CASES: Case[] = [
+    ["a step back", "a-3", "a-3", async (host, speak) => {
+      await speak();
+      await back(host);
+    }],
+    ["a step forward", "a-3", "a-4", async (host, speak) => {
+      await speak();
+      await parted("a-4", 4);
+      await forward(host);
+    }],
+    ["a deep replay", "a-1", "a-3", async (host, speak) => {
+      await back(host);
+      await back(host);
+      await speak();
+    }],
+    ["a deep replay stepped off", "a-1", "a-3", async (host, speak) => {
+      await back(host);
+      await back(host);
+      await speak();
+      await forward(host);
+    }],
+  ];
+  const PARTS: RunPart[] = ["body", "section"];
+  const WAYS: [string, (host: () => SpeechHost) => Promise<void>][] = [ENDINGS[0], ["a natural end", () => endRun()]];
+  const ALL = CASES.flatMap(([name, spoken, home, walk]) =>
+    PARTS.flatMap((part) => WAYS.map(([how, end]) => ({ name, spoken, home, walk, part, how, end }))),
+  );
+
+  it.each(ALL)("$name on a $part run, then $how: only the spoken answer is heard", async ({ spoken, home, walk, part, end }) => {
+    const { host } = await mountAutoplay();
+    for (const at of [1, 2, 3]) await parted(`a-${at}`, at);
+    await walk(host, () => settle(() => host().onSpeak("cell-a", part)));
+    expect(host().speakingSessionId).toBe("cell-a");
+    await end(host);
+
+    expect(host().speakingSessionId).toBeNull();
+    expect([...host().heardFor("cell-a")]).toEqual([spoken]);
+    expect(underId(host(), "cell-a")).toBe(home);
   });
 });
 

@@ -100,7 +100,7 @@ export type RunEffect =
       fromUnit: number;
     }
   | { type: "stopPlayback" }
-  /** The answer was heard: mark it, and move its queue on if it is still under the cursor. */
+  /** The answer was heard: mark it, take the cursor home, and move the queue on from it. */
   | { type: "finishUtterance"; sessionId: string; utteranceId: string }
   /** Named, because a silent step may have moved the cursor off the answer that spoke. */
   | { type: "markHeard"; sessionId: string; utteranceId: string }
@@ -151,11 +151,12 @@ function spokenIn(view: HostView, sessionId: string): HostView {
 function settledEffects({ outcome, sessionId, utteranceId }: Run): StepResult["effects"] {
   if (outcome === "pending") return [{ type: "finishUtterance", sessionId, utteranceId }];
   if (outcome !== "done") return [];
-  // `finishUtterance` without its mark, which went out with the Stop: home from a
-  // replay, however deep it was, or on to the answer waiting behind this one. At
-  // most one of them moves: once home, this answer is no longer under the cursor.
+  // `finishUtterance` without its mark, which went out with the Stop. Home first,
+  // from a replay or a step back, however deep: an arrival never takes a cursor
+  // left in the history, so autoplay would miss it. Then on to the answer waiting
+  // behind this one, unless home is another answer, which has not been heard.
   return [
-    { type: "moveQueue", sessionId, command: "newest", from: utteranceId },
+    { type: "moveQueue", sessionId, command: "newest" },
     { type: "moveQueue", sessionId, command: "next", from: utteranceId },
   ];
 }

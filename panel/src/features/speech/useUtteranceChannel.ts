@@ -353,11 +353,11 @@ export interface Channel {
   /** Raise previous / next / finished on a cell's queue. */
   dispatchQueue(sessionId: string, command: QueueCommand): void;
   /**
-   * The named utterance's run played out. It is marked heard, and the queue
-   * moves on — but ONLY while it is still under the cursor: a user who stepped
-   * away during the run is reading something else, and stays there. And only if
-   * something is waiting behind it, or the cursor was replaying history. With
-   * neither, the cell keeps what it has: `heard` is a flag and never a
+   * The named utterance's run played out. It is marked heard, and the cursor
+   * goes home, from a replay or from a step back taken during the run: an
+   * arrival never takes a cursor left in the history. The queue then moves on —
+   * but ONLY from that utterance, and only if something is waiting behind it.
+   * Otherwise the cell keeps what it has: `heard` is a flag and never a
    * deletion, so a click still replays it.
    */
   finishUtterance(sessionId: string, utteranceId: string): void;
@@ -876,12 +876,9 @@ export function useUtteranceChannel({
       // empty queue and the cursor on `current`, `finished` would null the
       // cell out — and `heard` is a flag, never a deletion: the utterance has
       // to stay retrievable so a click replays it.
-      const advances =
-        utteranceUnderCursor(existing.queue)?.id === utteranceId &&
-        (existing.queue.pending.length > 0 || existing.queue.cursor > 0);
-      const queue = advances
-        ? utteranceQueueReducer(existing.queue, { type: "finished" })
-        : existing.queue;
+      const home = utteranceQueueReducer(existing.queue, { type: "newest" });
+      const advances = home.pending.length > 0 && home.current?.id === utteranceId;
+      const queue = advances ? utteranceQueueReducer(home, { type: "finished" }) : home;
       // The mark goes in before the cut, and survives it: what was just heard
       // is what the advance moves into `previous`, which is still reachable.
       const kept = queue === existing.queue ? heard : prunedHeard(heard, queue);
