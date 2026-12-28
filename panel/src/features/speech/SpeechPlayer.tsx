@@ -4,7 +4,7 @@
  * into the slot of the run's source, so moving between slots never touches the
  * run.
  */
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 import { coveredByLayer, usePlayerSlot, usePlayerSlots } from "./playerSlots";
@@ -20,11 +20,24 @@ import { useVoiceChanges } from "./useVoiceChanges";
 /** The gap under the player when no composer lines the bottom edge, in px. */
 const WINDOW_GAP = 16;
 
-/** The player's height, border included, in px. */
+/** The height of the player on one line, border included, in px: its form in the window slot. */
 const PLAYER_HEIGHT = 50;
 
-/** The narrowest slot that holds every control, its own padding included, in px. */
-const MIN_WIDTH = 380;
+/*
+ * The player on one line and, in a slot under 380px (a narrow grid cell, a page
+ * between two open sidebars), on two: the source and the count over the
+ * controls. The same elements either way, moved by `order`: the spacer becomes
+ * the line break. There the buttons shrink evenly once 40px no longer fit; the
+ * 17px are the gaps, the padding and the border around the four of them.
+ */
+const LINE =
+  "flex h-12 items-center gap-x-[2px] px-[6px] py-1 [--speech-btn:40px] " +
+  "@max-[360px]/player:h-auto @max-[360px]/player:flex-wrap @max-[360px]/player:justify-center " +
+  "@max-[360px]/player:px-1 @max-[360px]/player:pb-[6px] " +
+  "@max-[360px]/player:[--speech-btn:clamp(24px,calc((100cqw-17px)/4),40px)] " +
+  "@max-[360px]/player:[&>:first-child]:-order-3 @max-[360px]/player:[&>:first-child]:h-[34px] @max-[360px]/player:[&>:first-child]:flex-[1_1_0]";
+const SPACER = "flex-1 @max-[360px]/player:-order-1 @max-[360px]/player:basis-full";
+const COUNT = `${QUEUE_PILL} bg-[rgba(255,255,255,0.08)] @max-[360px]/player:-order-2`;
 
 /**
  * Publishes how much of the page's foot the player covers from its place
@@ -34,9 +47,29 @@ function usePlayerRoom(bottom: number | null): void {
   useLayoutEffect(() => {
     if (bottom === null) return;
     const root = document.documentElement;
-    root.style.setProperty("--player-room", `${bottom + PLAYER_HEIGHT + WINDOW_GAP}px`);
+    root.style.setProperty(
+      "--player-room",
+      `calc(var(--player-height, ${PLAYER_HEIGHT}px) + ${bottom + WINDOW_GAP}px)`,
+    );
     return () => void root.style.removeProperty("--player-room");
   }, [bottom]);
+}
+
+/** Publishes the player's height, which the page and the answer pane under it leave clear. */
+function usePlayerHeight(line: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const player = line.current?.parentElement;
+    if (!player || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const publish = (): void => root.style.setProperty("--player-height", `${player.offsetHeight}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(player);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--player-height");
+    };
+  }, [line]);
 }
 
 /**
@@ -92,26 +125,6 @@ function useComposerLift(): number {
   return lift;
 }
 
-/**
- * Whether the slot has room for every control, with the project's mark for a
- * label. In one that has not (a narrow grid cell, a page between two open
- * sidebars) the player would clip them, so it takes the window slot.
- */
-function useFits(slot: HTMLElement | null): boolean {
-  const [narrow, setNarrow] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (!slot) return;
-    // No width at all is no layout to measure.
-    const measure = (): void => setNarrow(slot.clientWidth > 0 && slot.clientWidth < MIN_WIDTH ? slot : null);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(slot);
-    return () => observer.disconnect();
-  }, [slot]);
-  return slot === null || slot !== narrow;
-}
-
 /** The bottom-centre of the panel, for a source with no slot on screen. */
 function WindowSlot({ overLayer, children }: { overLayer: boolean; children: ReactNode }) {
   const lift = useComposerLift();
@@ -142,32 +155,33 @@ export function SpeechPlayer(props: SpeechPlayerProps) {
   const sourceKey = speech.speakingSessionId ?? speech.pausedSessionId ?? null;
   const registered = usePlayerSlot(sourceKey);
   const layerOpen = useFullscreenLayerActive();
-  const own = coveredByLayer(layerOpen, registered) ? null : registered;
-  const slot = useFits(own) ? own : null;
+  const slot = coveredByLayer(layerOpen, registered) ? null : registered;
   // A cell's answer pane makes its own room.
   usePlayerRoom(slot && !slot.closest("[data-terminal-area]") ? 0 : null);
   if (sourceKey === null) return null;
 
   return slot ? (
-    createPortal(<PlayerBar {...props} sourceKey={sourceKey} inView />, slot)
+    createPortal(<PlayerBar {...props} sourceKey={sourceKey} inOwnSlot />, slot)
   ) : (
     <WindowSlot overLayer={layerOpen}>
-      <PlayerBar {...props} sourceKey={sourceKey} inView={own !== null} />
+      <PlayerBar {...props} sourceKey={sourceKey} inOwnSlot={false} />
     </WindowSlot>
   );
 }
 
 interface PlayerBarProps extends SpeechPlayerProps {
   sourceKey: string;
-  inView: boolean;
+  inOwnSlot: boolean;
 }
 
-function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inView }: PlayerBarProps) {
+function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inOwnSlot }: PlayerBarProps) {
+  const line = useRef<HTMLDivElement>(null);
+  usePlayerHeight(line);
   useVoiceChanges();
   const source = usePlayerSource(sourceKey, port);
   const hintUnit = usePlayHint(sourceKey);
-  // A source in view is not elsewhere, whatever the route is (`/terminals` shows every project).
-  const elsewhere = !inView && !source.onScreenProject;
+  // In its own slot the source is in view, whatever the route is (`/terminals` shows every project).
+  const elsewhere = !inOwnSlot && !source.onScreenProject;
   const queued = speech.queueFor(sourceKey).pending.length;
   const paused = speech.pausedSessionId === sourceKey;
   const transport = {
@@ -185,9 +199,9 @@ function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inView }: P
       data-speech-player={sourceKey}
       style={elsewhere ? { borderColor: source.project?.color ?? "var(--accent)" } : undefined}
     >
-      <div className="flex h-12 items-center gap-[2px] px-[6px] py-1 [--speech-btn:40px]">
+      <div ref={line} className={LINE}>
         <PlayerSourceLabel sourceKey={sourceKey} source={source} openSource={port.openSource} />
-        <span className="flex-1" />
+        <span className={SPACER} />
         <SpeechTransport
           {...transport}
           state={paused ? "paused" : speech.stateFor(sourceKey) === "stalled" ? "stalled" : "speaking"}
@@ -199,7 +213,7 @@ function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inView }: P
         {queued > 0 && (
           <span
             data-testid={`speech-player-queue-${sourceKey}`}
-            className={`${QUEUE_PILL} bg-[rgba(255,255,255,0.08)]`}
+            className={COUNT}
           >
             +{queued}
           </span>

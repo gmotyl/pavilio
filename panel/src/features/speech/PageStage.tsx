@@ -6,7 +6,7 @@ import { usePlayerSlots } from "./playerSlots";
 /** The page area a page's player slot is drawn in; null outside the shell. */
 const StageContext = createContext<HTMLElement | null>(null);
 
-/** A page's slot is at least this wide, in px: the player with room for its label. */
+/** A page's slot is at least this wide, in px: the player on one line, with room for its label. */
 const MIN_SLOT = 480;
 
 const NO_ROOM = { "--player-room": "0px" } as CSSProperties;

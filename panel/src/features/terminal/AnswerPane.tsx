@@ -165,7 +165,7 @@ const PANE = "absolute inset-0 z-4 flex flex-col bg-transparent [outline:none]";
  */
 const BODY =
   "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px] " +
-  "[&:has(+*_[data-speech-player])]:pb-[72px]";
+  "[&:has(+*_[data-speech-player])]:pb-[calc(var(--player-height,50px)+22px)]";
 
 /*
  * The left padding is Play from here's: its 22px ▶ sits 4px left of a block's

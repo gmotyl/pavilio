@@ -169,12 +169,13 @@ it.each([768, 900, 960, 1024])("every control takes the press beside a file list
     speakingSessionId: KEY,
     queueFor: () => ({ ...emptyUtteranceQueue, pending: ["2", "3"].map((id) => ({ id, sessionId: KEY, text: "Later.", at: 2 })) }),
   });
-  // Two more, for Stop and Close.
-  const rate = within(player()).getByRole("button", { name: /speed/ });
-  for (let i = 0; i < 2; i += 1) rate.after(rate.cloneNode(true));
+  // Over the page at every width, however little the sidebars leave of it.
+  expect(player().closest("[data-player-slot]")).toHaveAttribute("data-player-slot", KEY);
+  expect(box(player()).left).toBeGreaterThanOrEqual(box(main()).left);
+  expect(box(player()).right).toBeLessThanOrEqual(box(main()).right);
   await waitFor(() => {
     const buttons = within(player()).getAllByRole("button");
-    expect(buttons).toHaveLength(6);
+    expect(buttons).toHaveLength(4);
     for (const button of buttons) {
       const b = box(button);
       const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -182,6 +183,10 @@ it.each([768, 900, 960, 1024])("every control takes the press beside a file list
     }
     expect(within(player()).getByText("+2").getBoundingClientRect().right).toBeLessThanOrEqual(box(player()).right);
   });
+  // The page's end and its action clear the player in either form.
+  toEnd();
+  const last = [...screen.getByTestId("viewer").querySelectorAll("p")].at(-1)!;
+  await waitFor(() => expect(box(last).bottom).toBeLessThanOrEqual(box(player()).top));
 });
 
 it("the page gives no room while the player stands in a terminal cell", async () => {

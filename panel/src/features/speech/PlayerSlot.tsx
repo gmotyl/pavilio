@@ -26,7 +26,7 @@ export function PlayerSlot({ sourceKey }: { sourceKey: string }) {
     <div
       ref={ref}
       data-player-slot={sourceKey}
-      className="absolute inset-x-0 bottom-0 z-4 flex justify-center px-[10px] pb-[10px] pointer-events-none"
+      className="@container/player absolute inset-x-0 bottom-0 z-4 flex justify-center px-[min(10px,3%)] pb-[10px] pointer-events-none"
     />
   );
 }
