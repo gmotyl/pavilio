@@ -296,9 +296,10 @@
  * an arriving answer), because then there is nothing left to wait for; a send
  * keeps its mark after an arrival until the cursor reaches the reply.
  *
- * Two things the deferral does not do: it never takes a user's wave off the
- * body when a run starts later, and it never blocks the user's own step
- * onto the wave (Next, or the *Next answer* control), which spends it.
+ * Two things the deferral does not do: it never takes a wave off the body,
+ * whoever raised it, when a run starts later or output resumes after a gap;
+ * and it never blocks the user's own step onto the wave (Next, or the *Next
+ * answer* control), which spends it.
  *
  * **No timer decides how long an agent ought to take.** The two clocks here
  * both ask whether a BROADCAST meant what it said — was that output work, was

@@ -30,6 +30,8 @@ const IDLE: Event = { type: "activity", state: "idle" };
 const ATTENTION: Event = { type: "activity", state: "attention" };
 /** The agent's own trigger: busy, outliving the debounce window. */
 const WORKING: readonly Event[] = [BUSY, { type: "debounceElapsed" }];
+/** An ordinary gap between two output bursts, the second outliving the window. */
+const GAP: readonly Event[] = [ATTENTION, BUSY, { type: "debounceElapsed" }];
 const STOPPED: readonly Event[] = [ATTENTION, { type: "quietElapsed" }];
 
 const run = (events: readonly Event[], from?: Facts): Facts =>
@@ -118,5 +120,33 @@ describe("the wave waits behind the player", () => {
     for (const press of [NEXT, { type: "release" } as const]) {
       expect(derive(step(held, press).facts)).toBe(AGENT_HAS_THE_BODY);
     }
+  });
+
+  describe.each([
+    ["playing", [RUN]],
+    // All the machine hears of a pause is the press: `speaking` stays true.
+    ["paused", [RUN, { type: "transport" }]],
+  ] as const)("an output gap under a %s run", (_run, start) => {
+    it.each([
+      ["the user's step onto it", [...start, ...WORKING, BACK, NEXT]],
+      ["the filter", [BUSY, FILTER, ...start]],
+      ["the agent", [...WORKING, ...start]],
+    ] as const)("a wave on the body stays through it, raised by %s", (_by, raised) => {
+      let facts = run(raised);
+      expect(derive(facts)).toBe(AGENT_HAS_THE_BODY);
+      for (const event of [...GAP, ...GAP, RUN_ENDS]) {
+        facts = step(facts, event).facts;
+        expect(derive(facts)).toBe(AGENT_HAS_THE_BODY);
+      }
+    });
+
+    it("an answer being read stays held through it", () => {
+      let facts = run([...start, ...WORKING]);
+      for (const event of [...GAP, ...GAP]) {
+        facts = step(facts, event).facts;
+        expect(derive(facts)).toBe(SETTLED);
+      }
+      expect(derive(step(facts, RUN_ENDS).facts)).toBe(AGENT_HAS_THE_BODY);
+    });
   });
 });

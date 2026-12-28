@@ -53,8 +53,8 @@ export const AGENT_HAS_THE_BODY: AnswerWaitingSnapshot = Object.freeze({
  * - `quietWindow` — still claimed, while a spell of silence is weighing
  *   whether the agent stopped,
  * - `claimedDebouncing` — still claimed, and busy came back during the quiet
- *   window: a fresh debounce runs, and its elapse re-asks the deferral against
- *   the voice at that moment,
+ *   window: a fresh debounce runs. Its elapse leaves a wave on the body where
+ *   it is, and otherwise re-asks the deferral against the run at that moment,
  * - `unclaimedQuietWindow` — no claim, yet a spell of silence is being
  *   weighed: `attention` arrived before the debounce elapsed (or on a session
  *   that never went busy), and the elapse still ends the spell — the hold and
@@ -350,15 +350,8 @@ const stepHandlers = {
       return noEffects({ ...facts, spell: spellOf(claimed(facts), "none") });
     }
     // Still busy: the output was work. The claim is granted (or kept), and
-    // the deferral is asked against the run at this moment, unless the user's
-    // own send or launcher press already has the body.
-    const usersWave =
-      (facts.send.kind === "pending" || facts.starting) && derive(facts).waiting;
-    return noEffects({
-      ...facts,
-      spell: "claimed",
-      deferred: facts.voice === "speaking" && !usersWave,
-    });
+    // the deferral is asked against the run at this moment.
+    return noEffects({ ...facts, spell: "claimed", deferred: waitsBehindPlayer(facts) });
   },
 
   quietElapsed(facts) {

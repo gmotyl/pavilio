@@ -363,8 +363,20 @@ describe("event: debounceElapsed", () => {
       [],
     ],
     [
-      "a claim re-debouncing re-asks the deferral against the voice now",
+      "a claim re-debouncing keeps a wave on the body there, though the voice is speaking",
       { activity: "busy", spell: "claimedDebouncing", voice: "speaking", deferred: false },
+      { spell: "claimed", deferred: false },
+      [],
+    ],
+    [
+      "a claim re-debouncing under a hold re-asks the deferral against the voice now",
+      {
+        activity: "busy",
+        spell: "claimedDebouncing",
+        voice: "speaking",
+        deferred: false,
+        hold: "held",
+      },
       { spell: "claimed", deferred: true },
       [],
     ],
