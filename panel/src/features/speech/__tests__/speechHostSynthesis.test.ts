@@ -45,6 +45,7 @@ const entry = (utteranceId: string, overrides: Partial<WarmEntry> = {}): WarmEnt
   newest: true,
   heard: false,
   unitCount: 3,
+  preloadRange: { from: 0, to: overrides.unitCount ?? 3 },
   ...overrides,
 });
 const pass = (...entries: readonly WarmEntry[]): Event => ({ type: "warmingPass", entries });

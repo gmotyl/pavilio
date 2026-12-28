@@ -147,7 +147,10 @@ describe("the store on the synthesizer", () => {
   const pass: Event = {
     type: "warmingPass",
     entries: [
-      { utteranceId: "a-1", sessionId: "cell-a", at: 1, mode: "armed", newest: true, heard: false, unitCount: 3 },
+      {
+        utteranceId: "a-1", sessionId: "cell-a", at: 1, mode: "armed", newest: true, heard: false,
+        unitCount: 3, preloadRange: { from: 0, to: 3 },
+      },
     ],
   };
   const look: Event = { type: "cellLookedAt", sessionId: "cell-a" };

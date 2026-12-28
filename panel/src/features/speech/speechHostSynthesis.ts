@@ -4,8 +4,9 @@
  *
  * Unit 0 of every arriving answer is WARMED, whatever its cell's mode, and the
  * cell is preparing (red) until it lands: a lit control has to be ready to
- * speak. An armed cell's newest unheard answer is also PRELOADED, units 1..n,
- * on the lowest tier and invisibly, so that a click plays to its end.
+ * speak. An armed cell's newest unheard answer is also PRELOADED, the rest
+ * of the part chosen on Settings, on the lowest tier and invisibly, so that a
+ * click on that part plays to its end.
  *
  * ## Why an utterance has two handles
  *
@@ -14,6 +15,7 @@
  * leaves its queue or outlives its host loses both. Handles are numbers that
  * only count up; the store holds the abort controller behind each.
  */
+import type { UnitRange } from "./runPart";
 import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
 import type { SpeechMode } from "./types";
 
@@ -31,6 +33,8 @@ export interface WarmEntry {
   readonly newest: boolean;
   readonly heard: boolean;
   readonly unitCount: number;
+  /** The units to preload, besides unit 0, which is warmed whatever the range. */
+  readonly preloadRange: UnitRange;
 }
 
 /** What a cell with work out holds now. */
@@ -229,13 +233,15 @@ function warm(
   };
 }
 
-/** Units 1..n not asked for yet, all on the utterance's one preload handle. */
-function preload(facts: Facts, { utteranceId, sessionId, unitCount }: WarmEntry): StepResult {
+/** The range's units not asked for yet, unit 0 left to the warm, all on the utterance's one preload handle. */
+function preload(facts: Facts, { utteranceId, sessionId, preloadRange }: WarmEntry): StepResult {
   const { synthesis } = facts;
   const work = synthesis.work.get(utteranceId);
   const requested = new Set(work?.preload?.requested);
   const units: number[] = [];
-  for (let unit = 1; unit < unitCount; unit += 1) if (!requested.has(unit)) units.push(unit);
+  for (let unit = Math.max(1, preloadRange.from); unit < preloadRange.to; unit += 1) {
+    if (!requested.has(unit)) units.push(unit);
+  }
   if (units.length === 0) return same(facts);
 
   const handle = work?.preload?.handle ?? synthesis.lastHandle + 1;

@@ -75,7 +75,7 @@ const QUEUE_PILL =
  * The cell's speech transport: layout **A** of
  * `projects/pavilio/mockups/2026-09-14-speech-control-bar-options.html` — one
  * 56px rail with 44px tap targets carrying, in this order, autoplay, previous,
- * play/pause, next, the segmented scrubber, and the position inside the
+ * play/pause, the "80/20" start, next, the segmented scrubber, and the position inside the
  * utterance.
  *
  * ## Why it is a row in flow, reserved from mount
@@ -378,6 +378,20 @@ export function SpeechControlBar({
   const voice = useVoiceForSession(sessionId);
   const unitSteps = useUnitSteps(speech, sessionId, voice);
 
+  // A press of either start is a transport press whatever it resolves to, and
+  // even when it resolves to nothing: the pane's body goes back to the text
+  // either way, because the user asked for the transport rather than for the
+  // wait.
+  const noteTransportPress = (): void => {
+    dispatch(sessionId, { type: "transport" });
+    // Reaching for the transport is reaching for THIS cell, so an attention LED
+    // lit for it has been answered — on the CLICK, never on a change of `state`
+    // (an autoplayed answer is the agent talking, not the user arriving). See
+    // `attentionArrival`. The transport calls this above its intent branch, so
+    // a press of PAUSE dismisses too.
+    dismissAttentionOnArrival(sessionId);
+  };
+
   return (
     <SpeechRow
       speechKey={sessionId}
@@ -448,6 +462,15 @@ export function SpeechControlBar({
         canNext: hasNext,
         ...unitSteps,
       }}
+      // Always a new run, whatever the cell is doing, so it always shows the pane.
+      sectionStart={{
+        enabled: speech.hasSectionFor(sessionId),
+        onPlay: () => {
+          noteTransportPress();
+          setAnswerPaneOpen(sessionId, true, { byUser: true });
+          speech.onSpeak(sessionId, "section");
+        },
+      }}
       // `speechPulse` says whether the cell is asking (only `ready` is) — not
       // a second rule computed here. The header speak control exists only
       // while a cell speaks, so this button is where a ready answer announces
@@ -464,17 +487,7 @@ export function SpeechControlBar({
       // as long as it is on its way.
       pending={pending}
       onPress={() => {
-        // The press is a transport press whatever it resolves to, and even
-        // when it resolves to nothing: the pane's body goes back to the text
-        // either way, because the user asked for the transport rather than
-        // for the wait.
-        dispatch(sessionId, { type: "transport" });
-        // Reaching for the transport is reaching for THIS cell, so an
-        // attention LED lit for it has been answered — on the CLICK, never on
-        // a change of `state` (an autoplayed answer is the agent talking, not
-        // the user arriving). See `attentionArrival`. The transport calls this
-        // above its intent branch, so a press of PAUSE dismisses too.
-        dismissAttentionOnArrival(sessionId);
+        noteTransportPress();
         // Pressing play means the user wants to read the answers: a press that
         // STARTS or RESUMES playback shows the pane, through the same store the
         // eye writes (`byUser`, so a pane closed by choice reopens). Pause,

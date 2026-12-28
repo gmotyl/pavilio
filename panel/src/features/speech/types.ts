@@ -13,7 +13,7 @@
  * `terminal → speech/types`, `speech/* → speech/types` — and nothing under
  * `features/speech/` imports `features/terminal/` any more.
  */
-import type { UnitRange } from "./runPart";
+import type { RunPart, UnitRange } from "./runPart";
 import type { SpeechProgress } from "./useSpeechPlayer";
 import type { UtteranceQueue } from "./utteranceQueue";
 
@@ -117,8 +117,11 @@ export interface GridSpeech {
    * nothing about `autoplay` is exclusive.
    */
   speechModeOf: (sessionId: string) => SpeechMode;
-  /** Speak the cell's utterance from the start — or replay a heard one. */
-  onSpeak: (sessionId: string) => void;
+  /**
+   * Speak one part of the cell's utterance from the part's first unit — or
+   * replay a heard one. An omitted part means `body`, the Answer body.
+   */
+  onSpeak: (sessionId: string, part?: RunPart) => void;
   /**
    * Hold the live run at its current position. The run is not torn down and the
    * cell is NOT marked heard: it never reached its last unit.
@@ -186,6 +189,8 @@ export interface GridSpeech {
    * Empty for a cell nothing has ever arrived for.
    */
   unitsFor: (sessionId: string) => readonly SpeechUnit[];
+  /** Whether the utterance the cell's transport is on has an 80/20 section. */
+  hasSectionFor: (sessionId: string) => boolean;
   /**
    * Subscribe to the playhead. This — rather than a `progress` FIELD — is why
    * the scrubber does not cost the grid a re-render four times a second.

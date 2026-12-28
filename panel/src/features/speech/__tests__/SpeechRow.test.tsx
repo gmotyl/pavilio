@@ -281,7 +281,7 @@ describe("unit step controls on the cell row", () => {
   const prevUnit = () => screen.getByTestId(`speech-bar-prev-unit-${KEY}`) as HTMLButtonElement;
   const nextUnit = () => screen.getByTestId(`speech-bar-next-unit-${KEY}`) as HTMLButtonElement;
 
-  it("row order is arm, previous answer, previous unit, play, next unit, next answer, rate, eye", async () => {
+  it("row order is arm, previous answer, previous unit, play, 80/20, next unit, next answer, rate, eye", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
@@ -305,6 +305,7 @@ describe("unit step controls on the cell row", () => {
       `speech-bar-previous-${KEY}`,
       `speech-bar-prev-unit-${KEY}`,
       `speech-bar-playpause-${KEY}`,
+      `speech-bar-section-${KEY}`,
       `speech-bar-next-unit-${KEY}`,
       `speech-bar-next-${KEY}`,
       "speech-bar-rate-p",

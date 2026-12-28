@@ -46,11 +46,13 @@ const turn = (...cells: readonly AutoplayCell[]): Event => ({
   type: "autoplayTurn",
   cells,
   unlocked: true,
+  part: "whole",
 });
 const lockedTurn = (...cells: readonly AutoplayCell[]): Event => ({
   type: "autoplayTurn",
   cells,
   unlocked: false,
+  part: "whole",
 });
 const recorded = (sessionId: string, utteranceId: string): Event => ({
   type: "autoplayRecorded",
@@ -71,6 +73,7 @@ const speak = (sessionId: string, utteranceId: string): Effect => ({
   type: "speak",
   sessionId,
   utteranceId,
+  part: "whole",
 });
 const typesOf = (effects: readonly Effect[]): string[] => effects.map(({ type }) => type);
 

@@ -23,7 +23,7 @@ vi.mock("../terminalInstances", async (importOriginal) => ({
   followBottomAcrossResize: (_terminal: unknown, fit: () => void) => fit(),
 }));
 
-// A project, so the row carries its rate button — the real row is 8 buttons wide.
+// A project, so the row carries its rate button — the real row is 9 buttons wide.
 vi.mock("../sessionProject", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../sessionProject")>()),
   projectOfSession: () => "alpha",
@@ -57,7 +57,7 @@ const QUEUE = {
   pending: [waiting("u-2"), waiting("u-3")],
 };
 
-type Over = { progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty"; queue?: typeof QUEUE };
+type Over = { section?: boolean; progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty"; queue?: typeof QUEUE };
 
 function bar(over: Over = {}) {
   const progress = over.progress === undefined ? PROGRESS : over.progress;
@@ -73,6 +73,7 @@ function bar(over: Over = {}) {
         stateFor: () => over.state ?? "ready",
         queueFor: () => queue,
         unitsFor: () => units,
+        hasSectionFor: () => over.section ?? true,
         progressFor: () => progress,
       })}
     />
@@ -100,6 +101,7 @@ const TRANSPORT = [
   "speech-bar-previous",
   "speech-bar-prev-unit",
   "speech-bar-playpause",
+  "speech-bar-section",
   "speech-bar-next-unit",
   "speech-bar-next",
 ];
@@ -171,6 +173,23 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     }
   });
 
+  it("the 80/20 start is dimmed without a section and its label fits at every size", async () => {
+    for (const width of [1280, 460, 390, 360, 320]) {
+      await renderBar(width);
+      const enabled = byId("speech-bar-section") as HTMLButtonElement;
+      expect(enabled.disabled).toBe(false);
+      expect(overflowsX(enabled), `label at ${width}px`).toBe(false);
+      expect(inside(enabled.querySelector("span")!, enabled), `label at ${width}px`).toBe(true);
+      const lit = opacity(enabled);
+
+      await renderBar(width, { section: false });
+      const dimmed = byId("speech-bar-section") as HTMLButtonElement;
+      expect(dimmed.disabled).toBe(true);
+      expect(shown(dimmed), `at ${width}px`).toBe(true);
+      expect(opacity(dimmed), `at ${width}px`).toBeLessThan(lit);
+    }
+  });
+
   it("next unit changes colour while it loads, only when enabled", async () => {
     for (const width of [1280, 360, 320]) {
       // Playing unit 0 of 3; the next unit is ready, then still synthesizing.
@@ -219,24 +238,29 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     expect(box(eyeWrap()).width).toBeCloseTo(e.width, 0);
   });
 
-  it("at 410px and up the row keeps its full-size buttons and gap", async () => {
+  it("at 460px and up the row keeps its full-size buttons and gap", async () => {
     await renderBar(1280);
     const wide = geometry();
-    await renderBar(410);
-    const at410 = geometry();
-    expect(at410.buttons.length).toBe(wide.buttons.length);
-    at410.widths.forEach((w, i) => expect(w).toBeCloseTo(wide.widths[i], 1));
-    const step = () => spaceBetween(byId("speech-bar-playpause"), byId("speech-bar-next-unit"));
+    await renderBar(460);
+    const at460 = geometry();
+    expect(at460.buttons.length).toBe(wide.buttons.length);
+    // The "80/20" start alone gives up width: its play glyph goes below 510px.
+    const section = wide.buttons.findIndex((b) => b.dataset.testid === `speech-bar-section-${KEY}`);
+    at460.widths.forEach((w, i) => {
+      if (i !== section) expect(w).toBeCloseTo(wide.widths[i], 1);
+    });
+    expect(at460.widths[section]).toBeCloseTo(at460.widths[0], 1);
+    const step = () => spaceBetween(byId("speech-bar-prev-unit"), byId("speech-bar-playpause"));
     await renderBar(1280);
     const wideStep = step();
-    await renderBar(410);
+    await renderBar(460);
     expect(step()).toBeCloseTo(wideStep, 1);
   });
 
   it("at 360px buttons shrink and gaps tighten with none hidden", async () => {
-    await renderBar(410);
+    await renderBar(460);
     const full = geometry();
-    expect(full.buttons.length).toBe(8);
+    expect(full.buttons.length).toBe(9);
     await renderBar(360);
     const compact = geometry();
     expect(compact.buttons.length).toBe(full.buttons.length);
@@ -252,7 +276,7 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
       for (const id of ["speech-bar-previous", "speech-bar-next"]) {
         expect(shown(byId(id)), `${id} at ${width}px`).toBe(false);
       }
-      for (const id of ["speech-bar-prev-unit", "speech-bar-next-unit", "speech-bar-autoplay", "speech-bar-playpause", "speech-bar-eye"]) {
+      for (const id of ["speech-bar-prev-unit", "speech-bar-next-unit", "speech-bar-autoplay", "speech-bar-playpause", "speech-bar-section", "speech-bar-eye"]) {
         expect(shown(byId(id)), `${id} at ${width}px`).toBe(true);
       }
     }
@@ -262,10 +286,10 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     expect(shown(byId("speech-bar-next"))).toBe(true);
   });
 
-  it("the row's content fits the viewport at 409, 360, 350 and 320px (eye never clipped)", async () => {
-    for (const width of [424, 423, 410, 409, 360, 350, 320]) {
+  it("the row's content fits the viewport at every width, the breakpoints' edges included (eye never clipped)", async () => {
+    for (const width of [768, 510, 509, 460, 459, 424, 410, 409, 390, 384, 383, 360, 350, 349, 320]) {
       await renderBar(width);
-      expect(row().querySelectorAll("button").length).toBe(8);
+      expect(row().querySelectorAll("button").length).toBe(9);
       expect(overflowsX(row()), `row overflows at ${width}px`).toBe(false);
       expect(inside(eye(), row()), `eye inside the row at ${width}px`).toBe(true);
       // The underline is out of flow, on the row's bottom edge.
@@ -349,7 +373,7 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     expect(spaceBetween(rate(), eyeWrap())).toBeGreaterThan(narrowSlack);
     // The rate stays beside the transport, at the row's ordinary spacing.
     expect(spaceBetween(previousShown(rate()), rate())).toBeCloseTo(
-      spaceBetween(byId("speech-bar-playpause"), byId("speech-bar-next-unit")),
+      spaceBetween(byId("speech-bar-prev-unit"), byId("speech-bar-playpause")),
       1,
     );
   });
@@ -398,7 +422,7 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
   it("with no rate button the eye wrapper leads the right group", async () => {
     for (const width of [1280, 410, 360]) {
       await renderBar(width);
-      const step = spaceBetween(byId("speech-bar-playpause"), byId("speech-bar-next-unit"));
+      const step = spaceBetween(byId("speech-bar-prev-unit"), byId("speech-bar-playpause"));
       rate().remove();
       expect(box(eyeWrap()).right, `at ${width}px`).toBeCloseTo(contentRight(row()), 0);
       expect(spaceBetween(previousShown(eyeWrap()), eyeWrap()), `at ${width}px`).toBeGreaterThan(step);
@@ -420,7 +444,7 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
   });
 
   it("a narrow tile on a wide viewport still fits the row and keeps the eye in flow", async () => {
-    for (const tile of [424, 409, 380, 350, 320, 300]) {
+    for (const tile of [510, 460, 424, 409, 380, 350, 320, 300]) {
       await renderBar(1920, {}, tile);
       expect(overflowsX(row()), `row overflows a ${tile}px tile`).toBe(false);
       expect(inside(eye(), row()), `eye inside a ${tile}px tile`).toBe(true);

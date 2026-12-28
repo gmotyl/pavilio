@@ -34,6 +34,7 @@
  */
 import { useEffect, useRef } from "react";
 import { idleTransportTarget } from "./idleTransportTarget";
+import type { GridSpeech } from "./types";
 
 /** What the OS transport needs to know about the panel's one playback. */
 export interface MediaSessionTransportTarget {
@@ -65,7 +66,8 @@ export interface MediaSessionTransportTarget {
   steppedSessionId?: string | null;
   /** False for a session the panel knows has closed, so the idle target skips it. */
   isSessionOpen?: (sessionId: string) => boolean;
-  onSpeak: (sessionId: string) => void;
+  /** Called without a part here: a press on the OS transport starts the Answer body. */
+  onSpeak: GridSpeech["onSpeak"];
   onPause: (sessionId: string) => void;
   onResume: (sessionId: string) => void;
   onNext: (sessionId: string) => void;

@@ -73,7 +73,7 @@ export function useTransportControls({
   } = player;
 
   const onSpeak = useCallback(
-    (sessionId: string): void => {
+    (sessionId: string, part: RunPart = "body"): void => {
       notePlayPress(sessionId);
       // The click is the gesture the element needs; every later programmatic
       // play rides on it.
@@ -83,7 +83,7 @@ export function useTransportControls({
       // point to continue from: a click on a cell that has been heard replays
       // it from the part's first unit. Holding a run part-way is the player's `paused`, and
       // that click reaches `onResume`, never this.
-      speak(sessionId, "whole");
+      speak(sessionId, part);
     },
     [speak, unlock],
   );

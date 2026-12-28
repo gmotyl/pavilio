@@ -75,6 +75,7 @@ const READERS = new Set([
   // other one here: the pane asks it while it renders and never writes to it.
   "heardFor",
   "unitsFor",
+  "hasSectionFor",
   "subscribeProgress",
   "progressFor",
   "runRangeFor",

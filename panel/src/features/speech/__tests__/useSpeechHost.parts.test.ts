@@ -13,6 +13,7 @@ import {
   requestedTexts,
   resetSpeechHarness,
   settle,
+  synth,
   synthMock,
   unitsOf,
   useWebSocketMock,
@@ -107,13 +108,15 @@ describe("useSpeechHost runs of one part", () => {
     expect(result.current.stateFor("cell-a")).toBe("ready");
   });
 
-  it("the play control and a jump into an answer speak to its last unit", async () => {
+  it("a play that names no part speaks the body", async () => {
     const result = await renderWithAnswer();
     await settle(() => result.current.onSpeak("cell-a"));
     await endRun();
-    expect(played).toEqual(urls(0, 5));
+    expect(played).toEqual(urls(0, 3));
+  });
 
-    played.length = 0;
+  it("a jump into an answer speaks to its last unit", async () => {
+    const result = await renderWithAnswer();
     await settle(() => result.current.onJumpToUnit("cell-a", 2));
     await endRun();
     expect(played).toEqual(urls(2, 5));
@@ -201,6 +204,22 @@ describe("useSpeechHost: a seek back across a unit boundary", () => {
     await endCurrentUnit();
     expect(result.current.heardFor("cell-a").size).toBe(0);
     await endCurrentUnit();
+    expect([...result.current.heardFor("cell-a")]).toEqual(["a-1"]);
+  });
+
+  it("a seek made while the next unit is synthesizing keeps the run", async () => {
+    synth.hold("Three.");
+    const { result } = await seekInBodyRun();
+    // Two units end, and the run waits on the third, which is held.
+    await endCurrentUnit();
+    await endCurrentUnit();
+    await settle(() => result.current.onSeekBackward(10));
+    await settle(() => synth.release("Three."));
+    expect(result.current.heardFor("cell-a").size).toBe(0);
+    expect(result.current.stateFor("cell-a")).toBe("speaking");
+    await endRun();
+
+    expect(played).toEqual([...urls(0, 2), ...urls(0, 2), ...urls(0, 3), "blob:Other."]);
     expect([...result.current.heardFor("cell-a")]).toEqual(["a-1"]);
   });
 });

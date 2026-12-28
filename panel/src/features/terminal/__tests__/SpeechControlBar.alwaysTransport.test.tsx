@@ -300,7 +300,7 @@ describe("the bar always carries the eye and the transport", () => {
     // Exactly as it behaves today: the play control is live, and the two ends
     // follow the cursor rather than the state.
     expect(playPause()).not.toBeDisabled();
-    expect(playPause()).toHaveAttribute("aria-label", "Speak the last response");
+    expect(playPause()).toHaveAttribute("aria-label", "Play answer body");
     expect(previous()).not.toBeDisabled();
     expect(next()).not.toBeDisabled();
     // The scrubber takes the rail back, with a segment per unit.
