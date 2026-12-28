@@ -2,18 +2,20 @@
  * Where a page's player stands inside the real shell, measured in real Chromium
  * against the shipped stylesheet. Boxes are compared with each other.
  */
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
 import MarkdownRenderer from "../../markdown/MarkdownRenderer";
+import FileListSidebar from "../../projects/FileListSidebar";
 import { FloatingActionProvider, Layout, useFloatingAction } from "../../shell/Layout";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
 import { DocumentSpeechBar } from "../DocumentSpeechBar";
 import { PagePlayFromHere } from "../PagePlayFromHere";
 import { PlayerSlot } from "../PlayerSlot";
+import { emptyUtteranceQueue } from "../utteranceQueue";
 import { PlayerHost, setRun } from "./playerHost.harness";
 import { makeSpeech } from "./speech.harness";
 
@@ -47,7 +49,25 @@ function Page({ text }: { text: string }) {
   );
 }
 
-async function renderPage(viewport = 1280, text = TEXT) {
+/** A project file tab: the file list beside the page. */
+const FilesTab = () => (
+  <div className="p-6">
+    <FileListSidebar
+      testId="files"
+      title="Files"
+      sources={[{ id: "acme", label: "acme", count: 1, rows: <p>page.md</p> }]}
+      detail={
+        <PagePlayFromHere docKey={KEY} text={TEXT}>
+          <div data-testid="viewer">
+            <MarkdownRenderer content={TEXT} />
+          </div>
+        </PagePlayFromHere>
+      }
+    />
+  </div>
+);
+
+async function renderPage(viewport = 1280, text = TEXT, page = <Page text={text} />) {
   const { wrapper: Wrapper } = queryWrapper();
   await renderAtWidth(
     <Wrapper>
@@ -55,9 +75,7 @@ async function renderPage(viewport = 1280, text = TEXT) {
         <FloatingActionProvider>
           <TerminalDrawerProvider>
             <PlayerHost>
-              <Layout>
-                <Page text={text} />
-              </Layout>
+              <Layout>{page}</Layout>
             </PlayerHost>
           </TerminalDrawerProvider>
         </FloatingActionProvider>
@@ -124,8 +142,46 @@ it("the floating action clears the player on a page barely wider than it", async
 it("the player follows its page when the page's column moves", async () => {
   await renderPage();
   setRun({ speakingSessionId: KEY });
-  screen.getByText("Files").style.width = "500px";
+  screen.getByText("Files").style.width = "280px";
   await waitFor(() => expect(centre(player())).toBeCloseTo(centre(screen.getByTestId("viewer")), 0));
+});
+
+it("the player follows its page when the page area scrolls sideways", async () => {
+  await renderPage();
+  screen.getByTestId("viewer").style.minWidth = "1200px";
+  setRun({ speakingSessionId: KEY });
+  await waitFor(() => expect(scroller().scrollWidth).toBeGreaterThan(scroller().clientWidth + 100));
+  // In the middle of what is in sight of the column.
+  const middle = () => {
+    const [column, area] = [box(screen.getByTestId("viewer")), box(main())];
+    return (Math.max(column.left, area.left) + Math.min(column.right, area.right)) / 2;
+  };
+  const before = middle();
+  await waitFor(() => expect(centre(player())).toBeCloseTo(before, 0));
+  act(() => void (scroller().scrollLeft = 100));
+  expect(middle()).toBeLessThan(before - 30);
+  await waitFor(() => expect(centre(player())).toBeCloseTo(middle(), 0));
+});
+
+it.each([768, 900, 960, 1024])("every control takes the press beside a file list at %ipx", async (viewport) => {
+  await renderPage(viewport, TEXT, <FilesTab />);
+  setRun({
+    speakingSessionId: KEY,
+    queueFor: () => ({ ...emptyUtteranceQueue, pending: ["2", "3"].map((id) => ({ id, sessionId: KEY, text: "Later.", at: 2 })) }),
+  });
+  // Two more, for Stop and Close.
+  const rate = within(player()).getByRole("button", { name: /speed/ });
+  for (let i = 0; i < 2; i += 1) rate.after(rate.cloneNode(true));
+  await waitFor(() => {
+    const buttons = within(player()).getAllByRole("button");
+    expect(buttons).toHaveLength(6);
+    for (const button of buttons) {
+      const b = box(button);
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      expect(button.contains(hit), button.title).toBe(true);
+    }
+    expect(within(player()).getByText("+2").getBoundingClientRect().right).toBeLessThanOrEqual(box(player()).right);
+  });
 });
 
 it("the page gives no room while the player stands in a terminal cell", async () => {

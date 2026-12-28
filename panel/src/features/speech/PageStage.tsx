@@ -6,6 +6,9 @@ import { usePlayerSlots } from "./playerSlots";
 /** The page area a page's player slot is drawn in; null outside the shell. */
 const StageContext = createContext<HTMLElement | null>(null);
 
+/** A page's slot is at least this wide, in px: the player with room for its label. */
+const MIN_SLOT = 480;
+
 const NO_ROOM = { "--player-room": "0px" } as CSSProperties;
 
 /**
@@ -32,27 +35,38 @@ export function PageStage({ children }: { children: ReactNode }) {
 
 /**
  * A page's player slot: at the foot of the page area, over the page's own
- * column, which this is rendered in and measured by. Without a stage there is
- * no slot, and the page speaks from the window's.
+ * column, which this is rendered in and measured by. Beside a file list the
+ * column may be narrower than the player; the slot then reaches past it, within
+ * the page area. Without a stage there is no slot, and the page speaks from the
+ * window's.
  */
 export function PagePlayerSlot({ sourceKey }: { sourceKey: string }) {
   const stage = useContext(StageContext);
   const column = useRef<HTMLDivElement>(null);
-  const [span, setSpan] = useState<CSSProperties>();
+  const [span, setSpan] = useState({ left: 0, width: 0 });
   useLayoutEffect(() => {
     const page = column.current;
     if (!stage || !page) return;
     const measure = (): void => {
-      const { left, width } = page.getBoundingClientRect();
-      setSpan({ left: left - stage.getBoundingClientRect().left, width });
+      const own = page.getBoundingClientRect();
+      const area = stage.getBoundingClientRect();
+      // The part of the column in sight: the page area may scroll sideways.
+      const from = Math.max(0, own.left - area.left);
+      const to = Math.min(area.width, own.right - area.left);
+      const width = Math.min(area.width, Math.max(to - from, MIN_SLOT));
+      const left = Math.max(0, Math.min((from + to - width) / 2, area.width - width));
+      setSpan((was) => (was.left === left && was.width === width ? was : { left, width }));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    // Whatever moves the column sideways changes its width or the page area's.
-    const observer = new ResizeObserver(measure);
-    observer.observe(page);
-    observer.observe(stage);
-    return () => observer.disconnect();
+    // Whatever moves the column sideways changes its width or the page area's, or is a scroll.
+    stage.addEventListener("scroll", measure, { capture: true, passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(page);
+    observer?.observe(stage);
+    return () => {
+      stage.removeEventListener("scroll", measure, { capture: true });
+      observer?.disconnect();
+    };
   }, [stage]);
   return (
     <>

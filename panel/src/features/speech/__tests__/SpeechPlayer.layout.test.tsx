@@ -111,6 +111,19 @@ it("the player is centred in the speaking cell, above its quick replies and comp
   expect(box(last).bottom).toBeLessThanOrEqual(p.top);
 });
 
+it("a cell too narrow for the controls speaks from the window slot, until it is wide enough", async () => {
+  await renderCells();
+  const columns = cell("cell-b").parentElement!.style;
+  setRun({ speakingSessionId: "cell-b" });
+  expect(cell("cell-b").contains(player())).toBe(true);
+  columns.gridTemplateColumns = "1fr 300px";
+  await waitFor(() => expect(screen.getByTestId("player-window-slot").contains(player())).toBe(true));
+  // The cell is still in view: nothing says the voice is elsewhere.
+  expect(player()).not.toHaveAttribute("data-elsewhere");
+  columns.gridTemplateColumns = "";
+  await waitFor(() => expect(cell("cell-b").contains(player())).toBe(true));
+});
+
 it("the player coming and going leaves the terminal's size alone", async () => {
   await renderCells({ closed: CELLS });
   const container = cell("cell-a").querySelector("[data-terminal-area]")!.firstElementChild!;

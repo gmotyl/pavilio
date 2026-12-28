@@ -23,6 +23,9 @@ const WINDOW_GAP = 16;
 /** The player's height, border included, in px. */
 const PLAYER_HEIGHT = 50;
 
+/** The narrowest slot that holds every control, its own padding included, in px. */
+const MIN_WIDTH = 380;
+
 /**
  * Publishes how much of the page's foot the player covers from its place
  * `bottom` px up, for the page to leave clear (`PageStage`); null covers none of it.
@@ -89,6 +92,26 @@ function useComposerLift(): number {
   return lift;
 }
 
+/**
+ * Whether the slot has room for every control, with the project's mark for a
+ * label. In one that has not (a narrow grid cell, a page between two open
+ * sidebars) the player would clip them, so it takes the window slot.
+ */
+function useFits(slot: HTMLElement | null): boolean {
+  const [narrow, setNarrow] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!slot) return;
+    // No width at all is no layout to measure.
+    const measure = (): void => setNarrow(slot.clientWidth > 0 && slot.clientWidth < MIN_WIDTH ? slot : null);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [slot]);
+  return slot === null || slot !== narrow;
+}
+
 /** The bottom-centre of the panel, for a source with no slot on screen. */
 function WindowSlot({ overLayer, children }: { overLayer: boolean; children: ReactNode }) {
   const lift = useComposerLift();
@@ -119,31 +142,32 @@ export function SpeechPlayer(props: SpeechPlayerProps) {
   const sourceKey = speech.speakingSessionId ?? speech.pausedSessionId ?? null;
   const registered = usePlayerSlot(sourceKey);
   const layerOpen = useFullscreenLayerActive();
-  const slot = coveredByLayer(layerOpen, registered) ? null : registered;
+  const own = coveredByLayer(layerOpen, registered) ? null : registered;
+  const slot = useFits(own) ? own : null;
   // A cell's answer pane makes its own room.
   usePlayerRoom(slot && !slot.closest("[data-terminal-area]") ? 0 : null);
   if (sourceKey === null) return null;
 
   return slot ? (
-    createPortal(<PlayerBar {...props} sourceKey={sourceKey} inOwnSlot />, slot)
+    createPortal(<PlayerBar {...props} sourceKey={sourceKey} inView />, slot)
   ) : (
     <WindowSlot overLayer={layerOpen}>
-      <PlayerBar {...props} sourceKey={sourceKey} inOwnSlot={false} />
+      <PlayerBar {...props} sourceKey={sourceKey} inView={own !== null} />
     </WindowSlot>
   );
 }
 
 interface PlayerBarProps extends SpeechPlayerProps {
   sourceKey: string;
-  inOwnSlot: boolean;
+  inView: boolean;
 }
 
-function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inOwnSlot }: PlayerBarProps) {
+function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inView }: PlayerBarProps) {
   useVoiceChanges();
   const source = usePlayerSource(sourceKey, port);
   const hintUnit = usePlayHint(sourceKey);
-  // In its own slot the source is in view, whatever the route is (`/terminals` shows every project).
-  const elsewhere = !inOwnSlot && !source.onScreenProject;
+  // A source in view is not elsewhere, whatever the route is (`/terminals` shows every project).
+  const elsewhere = !inView && !source.onScreenProject;
   const queued = speech.queueFor(sourceKey).pending.length;
   const paused = speech.pausedSessionId === sourceKey;
   const transport = {
