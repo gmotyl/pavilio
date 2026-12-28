@@ -339,6 +339,44 @@ export function htmlBlockEnd(lines: readonly string[], from: number): number | n
   return from + 1;
 }
 
+/** The markers that open a list item, nested ones on one line included. */
+const ITEM_MARKERS_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+/;
+
+/**
+ * Where the text of the list item `line` stands in starts, 0 outside an item;
+ * `indent` is the answer for the line before it.
+ */
+export function itemIndentAt(line: string, indent: number): number {
+  const markers = ITEM_MARKERS_RE.exec(line);
+  if (markers) return markers[0].length;
+  return /\S/.test(line.slice(0, indent)) ? 0 : indent;
+}
+
+/**
+ * The index just past an HTML comment block starting at `from`, or `null` when
+ * none starts there. As in CommonMark, one opens at the start of a line, counted
+ * from the `indent` of its list item, and runs through the line with its `-->`.
+ * Without one it hides the rest of its item, or of the text.
+ */
+export function commentBlockEnd(lines: readonly string[], from: number, indent: number): number | null {
+  const opening = lines[from].slice(indent);
+  if (!/^ {0,3}<!--/.test(opening)) return null;
+  if (opening.includes("-->")) return from + 1;
+
+  for (let i = from + 1; i < lines.length; i += 1) {
+    if (/\S/.test(lines[i].slice(0, indent))) return i;
+    if (lines[i].includes("-->")) return i + 1;
+  }
+  return lines.length;
+}
+
+/** A comment closed on its own line, inside a line of text; an escaped `\<!--` opens none. */
+const INLINE_COMMENT_RE = /(?<!\\)<!--.*?-->/g;
+
+function dropInlineComments(line: string): string {
+  return outsideCodeSpans(line, (text) => text.replace(INLINE_COMMENT_RE, ""));
+}
+
 /**
  * Drops fenced code blocks, markdown tables and HTML blocks, leaving a named
  * sentinel on a line of its own where each one stood, with a blank line either
@@ -352,11 +390,15 @@ export function htmlBlockEnd(lines: readonly string[], from: number): number | n
  * sentinel emitted and forgets it the moment a line with anything spoken on it
  * is kept — a blank line does not forget it, because a blank line between two
  * fences is not something a listener hears.
+ *
+ * A comment goes without a sentinel: the page shows nothing in its place. Text
+ * after its `-->` is shown, as a block of its own.
  */
 function removeBlocks(lines: readonly string[]): string[] {
   const kept: string[] = [];
   let pendingKind: RemovedBlockKind | null = null;
   let i = 0;
+  let itemIndent = 0;
 
   const name = (kind: RemovedBlockKind): void => {
     if (kind === pendingKind) return;
@@ -393,6 +435,17 @@ function removeBlocks(lines: readonly string[]): string[] {
     if (htmlEnd !== null) {
       i = htmlEnd;
       name("html");
+      continue;
+    }
+
+    itemIndent = itemIndentAt(lines[i], itemIndent);
+    const commentEnd = commentBlockEnd(lines, i, itemIndent);
+    if (commentEnd !== null) {
+      const [, ...shown] = lines[commentEnd - 1].split("-->");
+      const tail = shown.join("-->").trim();
+      if (tail !== "") pendingKind = null;
+      kept.push("", tail, "");
+      i = commentEnd;
       continue;
     }
 
@@ -665,7 +718,7 @@ export function stripPieceToSpeakableText(markdown: string): string {
   const lines = removeBlocks(markdown.replace(/\r\n?/g, "\n").split("\n"));
 
   const spoken = lines.map((line) =>
-    listItemToSentence(tidySpacing(elideLongPaths(reduceInlineCode(reduceAddresses(line))))),
+    listItemToSentence(tidySpacing(elideLongPaths(reduceInlineCode(reduceAddresses(dropInlineComments(line)))))),
   );
 
   // Collapse the blank lines the removed blocks and the list items left behind

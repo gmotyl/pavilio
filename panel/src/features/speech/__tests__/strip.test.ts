@@ -131,6 +131,23 @@ describe("stripToSpeakableText", () => {
     expect(stripToSpeakableText(markdown)).toBe(spoken);
   });
 
+  // The page shows nothing where a comment stood, so nothing names it either.
+  it.each<Row>([
+    ["on a line of its own", lines("Before.", "<!-- note -->", "After."), "Before.\n\nAfter."],
+    ["over several lines, fence and heading included", lines("Before.", "", "<!--", "## Hidden", "", "```", "-->", "", "After."), "Before.\n\nAfter."],
+    ["with text after its end", lines("<!--", "hidden", "--> shown <!-- too --> here", "After."), "shown here\n\nAfter."],
+    ["that never closes hides the rest", lines("Before.", "", "<!-- open", "", "Hidden."), "Before."],
+    ["in a list item ends with the item", lines("- <!-- open", "  hidden", "", "After."), "After."],
+    ["inside a line", "Body <!-- note --> text.", "Body text."],
+    ["opened inside a line and not closed there is text", "Body <!-- open", "Body <!-- open"],
+    ["quoted as inline code stays", "Use `<!-- x -->` here.", "Use <!-- x --> here."],
+    ["escaped stays", "Use \\<!-- x --> here.", "Use \\<!-- x --> here."],
+    ["shown in a fence is code", lines("Before.", "```html", "<!--", "```", "After."), "Before.\n\n⟦code⟧\n\nAfter."],
+    ["and nothing else", "<!-- note -->", ""],
+  ])("drops a comment: %s", (_label, markdown, spoken) => {
+    expect(stripToSpeakableText(markdown)).toBe(spoken);
+  });
+
   // List items are paragraphs: a tight list used to be ONE paragraph, so a unit
   // cut out of it carried the whole list as its source and the answer pane could
   // not tell which items that unit speaks.
