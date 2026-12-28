@@ -76,12 +76,13 @@ describe("unit steps over a run's part", () => {
     runOf: { sessionId?: string; utteranceId?: string } = {},
   ) {
     const store = createSpeechHostStore();
-    const starts: Array<{ utteranceId: string; from: number; to: number; fromUnit: number }> = [];
+    const starts: Array<Record<"sessionId" | "utteranceId", string> & UnitRange & { fromUnit: number }> =
+      [];
     store.connect(
       (effect) => {
         if (effect.type !== "startPlayback") return;
-        const { utteranceId, from, to, fromUnit } = effect;
-        starts.push({ utteranceId, from, to, fromUnit });
+        const { sessionId, utteranceId, from, to, fromUnit } = effect;
+        starts.push({ sessionId, utteranceId, from, to, fromUnit });
       },
       () => {},
     );
@@ -128,14 +129,14 @@ describe("unit steps over a run's part", () => {
   it("a step inside the range goes on with the run's part", () => {
     const { controls, starts, store } = pressesDuring("body", 1);
     controls.onNextUnit("cell-a");
-    expect(starts).toEqual([{ utteranceId: "a-1", ...BODY, fromUnit: 2 }]);
+    expect(starts).toEqual([{ sessionId: "cell-a", utteranceId: "a-1", ...BODY, fromUnit: 2 }]);
     expect(store.facts().run.current?.part).toBe("body");
   });
 
   it("a run of another answer in the cell is stepped, in its own part", () => {
     const { controls, starts, store } = pressesDuring("body", 1, { utteranceId: "a-0" });
     controls.onNextUnit("cell-a");
-    expect(starts).toEqual([{ utteranceId: "a-0", ...BODY, fromUnit: 2 }]);
+    expect(starts).toEqual([{ sessionId: "cell-a", utteranceId: "a-0", ...BODY, fromUnit: 2 }]);
     expect(store.facts().run.current?.part).toBe("body");
   });
 

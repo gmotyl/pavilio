@@ -151,6 +151,7 @@ describe("useSpeechHost unit steps", () => {
 
     await settle(() => result.current.onNextUnit(PAGE));
     expect(played.slice(before)).toEqual([`blob:${units[2]}`]);
+    expect(result.current.speakingSessionId).toBe(PAGE);
     // The page's Play listed and pruned its cache; a step of that run is no new Play.
     await drain();
     expect(pageCache.loadPageList.mock.calls).toHaveLength(listsBefore);
