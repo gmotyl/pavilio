@@ -153,7 +153,7 @@ describe("event: playRequested", () => {
   it("with no units, marks the cell heard, counts an ended run and leaves the current run", () => {
     const before = speaking();
     const { facts, effects } = step(before, playRequested("cell-b", "b-1", { range: { from: 0, to: 0 } }));
-    expect(effects).toEqual([{ type: "markHeard", sessionId: "cell-b" }]);
+    expect(effects).toEqual([{ type: "markHeard", sessionId: "cell-b", utteranceId: "b-1" }]);
     expect(view(facts).runEnds).toBe(view(before).runEnds + 1);
     expect(facts.run).toEqual(before.run);
   });
@@ -176,7 +176,7 @@ describe("event: runSettled", () => {
     const before = stamped(outcome);
     const { facts, effects } = step(before, settle(before));
     expect(effects).toEqual(
-      outcome === "pending" ? [{ type: "finishUtterance", sessionId: "cell-a" }] : NOTHING,
+      outcome === "pending" ? [{ type: "finishUtterance", sessionId: "cell-a", utteranceId: "a-1" }] : NOTHING,
     );
     expect(facts.run.current).toBeNull();
     expect(view(facts).runEnds).toBe(view(before).runEnds + 1);

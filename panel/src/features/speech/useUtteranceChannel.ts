@@ -27,9 +27,9 @@ import { getStoredSpeechModes, nextSpeechMode, setStoredSpeechMode } from "./voi
  * session with no utterance can never be reported as anything but `empty`,
  * whatever is passed.
  *
- * What the channel itself decides is exactly one bit: `heard`. It means the
- * **final unit played to its end**, nothing less — {@link Channel.markHeard} is
- * called only from the host's natural end, never from a stop, a pause, a
+ * What the channel itself decides is exactly one bit: `heard`. It means a run
+ * **reached the last unit of its part, or the user pressed Stop** — the machine
+ * asks for the mark on those two endings only, never on Close, a pause, a
  * barge-in or a dead synthesizer, all of which leave the cell `ready` because
  * something in it has still not been listened to.
  *
@@ -63,7 +63,7 @@ interface SessionSpeech {
    */
   queue: UtteranceQueue;
   /**
-   * Utterance ids that played to their last unit in this browser.
+   * Utterance ids heard in this browser: played out, or ended with Stop.
    *
    * A SET rather than the flag it used to be, because the cursor no longer sits
    * on one fixed utterance: a cell can hold heard answers all through its
@@ -104,15 +104,22 @@ const EMPTY_SESSION: SessionSpeech = {
 };
 
 /**
- * The session's heard set with the utterance under the cursor folded into it.
- * Returns the set it was handed when there is nothing to add, so a repeated
- * mark stays a no-op all the way out to the Map.
+ * The session's heard set with one utterance folded into it: the named one, or
+ * the one under the cursor. Returns the set it was handed when there is nothing
+ * to add, so a repeated mark stays a no-op all the way out to the Map; an
+ * utterance the queue has let go of is nothing to add either, see
+ * {@link prunedHeard}.
  */
-function withHeard(existing: SessionSpeech | undefined): ReadonlySet<string> {
+function withHeard(
+  existing: SessionSpeech | undefined,
+  utteranceId?: string,
+): ReadonlySet<string> {
   if (!existing) return NOTHING_HEARD;
-  const spoken = utteranceUnderCursor(existing.queue);
-  if (!spoken || existing.heard.has(spoken.id)) return existing.heard;
-  return new Set([...existing.heard, spoken.id]);
+  const id = utteranceId ?? utteranceUnderCursor(existing.queue)?.id;
+  if (id === undefined || existing.heard.has(id) || !queueHolds(existing.queue, id)) {
+    return existing.heard;
+  }
+  return new Set([...existing.heard, id]);
 }
 
 /**
@@ -346,12 +353,14 @@ export interface Channel {
   /** Raise previous / next / finished on a cell's queue. */
   dispatchQueue(sessionId: string, command: QueueCommand): void;
   /**
-   * The utterance under the cursor played its last unit. It is marked heard,
-   * and the queue moves on — but ONLY if something is waiting behind it, or the
-   * cursor was replaying history. With neither, the cell keeps what it has:
-   * `heard` is a flag and never a deletion, so a click still replays it.
+   * The named utterance's run played out. It is marked heard, and the queue
+   * moves on — but ONLY while it is still under the cursor: a user who stepped
+   * away during the run is reading something else, and stays there. And only if
+   * something is waiting behind it, or the cursor was replaying history. With
+   * neither, the cell keeps what it has: `heard` is a flag and never a
+   * deletion, so a click still replays it.
    */
-  finishUtterance(sessionId: string): void;
+  finishUtterance(sessionId: string, utteranceId: string): void;
   /**
    * What the host warms, across every session, armed or not: per cell the
    * utterance under the cursor and the one the transport would reach next, plus
@@ -381,7 +390,8 @@ export interface Channel {
    * only when the set changes, so an effect keyed on it runs per change.
    */
   autoplaySessionIds: readonly string[];
-  markHeard(sessionId: string): void;
+  /** Marks the named utterance heard, or the one under the cursor. */
+  markHeard(sessionId: string, utteranceId?: string): void;
   /**
    * Lands a locally built utterance as an arrival on its key's queue. Never
    * calls onAnswer: a page is not an answer, so it raises no alert, and nothing
@@ -739,10 +749,10 @@ export function useUtteranceChannel({
       }
 
       if (preparingSessionIds.has(sessionId)) return "preparing";
-      // `heard` is set by `markHeard` alone, and the host calls it only when
-      // the final unit has played to its end. Everything else — a barge-in, a
-      // stop, a refusal, a dead synthesizer — leaves the flag where it was,
-      // which is `ready`.
+      // `heard` is set by `markHeard` and `finishUtterance` alone, and the host
+      // calls them only when a run played out or the user pressed Stop.
+      // Everything else — a barge-in, Close, a refusal, a dead synthesizer —
+      // leaves the flag where it was, which is `ready`.
       // Asked of the utterance under the cursor, not of the cell: a cell whose
       // last answer played out and whose next one has arrived is `ready`, and
       // stepping back onto the one that was heard says `heard` again.
@@ -827,10 +837,10 @@ export function useUtteranceChannel({
     return next;
   }, [sessions, speechModes]);
 
-  const markHeard = useCallback((sessionId: string) => {
+  const markHeard = useCallback((sessionId: string, utteranceId?: string) => {
     setSessions((current) => {
       const existing = current.get(sessionId);
-      const heard = withHeard(existing);
+      const heard = withHeard(existing, utteranceId);
       if (!existing || heard === existing.heard) return current;
 
       const next = new Map(current);
@@ -856,17 +866,19 @@ export function useUtteranceChannel({
     });
   }, []);
 
-  const finishUtterance = useCallback((sessionId: string) => {
+  const finishUtterance = useCallback((sessionId: string, utteranceId: string) => {
     setSessions((current) => {
       const existing = current.get(sessionId);
       if (!existing) return current;
 
-      const heard = withHeard(existing);
+      const heard = withHeard(existing, utteranceId);
       // The queue moves on only when there is somewhere to move to. With an
       // empty queue and the cursor on `current`, `finished` would null the
       // cell out — and `heard` is a flag, never a deletion: the utterance has
       // to stay retrievable so a click replays it.
-      const advances = existing.queue.pending.length > 0 || existing.queue.cursor > 0;
+      const advances =
+        utteranceUnderCursor(existing.queue)?.id === utteranceId &&
+        (existing.queue.pending.length > 0 || existing.queue.cursor > 0);
       const queue = advances
         ? utteranceQueueReducer(existing.queue, { type: "finished" })
         : existing.queue;

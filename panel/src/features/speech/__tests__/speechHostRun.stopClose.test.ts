@@ -15,13 +15,14 @@ import {
   view,
 } from "../speechHostMachine";
 import type { RunOutcome } from "../speechHostRun";
+import { MAX_PENDING, MAX_PREVIOUS } from "../utteranceQueue";
 
 const NOTHING: readonly Effect[] = [];
 const DONE: Event = { type: "doneRequested" };
 const CLOSE: Event = { type: "closeRequested" };
 const SILENCE: Event = { type: "silenceChecked" };
 const STOP_PLAYBACK: Effect = { type: "stopPlayback" };
-const HEARD_A: Effect = { type: "markHeard", sessionId: "cell-a" };
+const HEARD_A: Effect = { type: "markHeard", sessionId: "cell-a", utteranceId: "a-1" };
 const END: Effect = { type: "notifyRun", event: { type: "end" } };
 
 /** Runs the events in order; the facts at the end and every effect on the way. */
@@ -139,8 +140,8 @@ describe("event: doneRequested", () => {
   it("the settling that follows moves the cell's own queue on, and marks nothing again", () => {
     const done = step(playing, DONE).facts;
     expect(step(done, settle(done)).effects).toEqual([
+      { type: "moveQueue", sessionId: "cell-a", command: "newest", from: "a-1" },
       { type: "moveQueue", sessionId: "cell-a", command: "next", from: "a-1" },
-      { type: "moveQueue", sessionId: "cell-a", command: "newest" },
     ]);
   });
 
@@ -227,6 +228,63 @@ describe("event: closeRequested", () => {
     const closed = step(over, CLOSE);
     expect(closed.effects).toEqual(NOTHING);
     expect(play(closed.facts, turn(A1_HEARD, B1), SILENCE).effects).toEqual([END]);
+  });
+
+  describe("a later answer behind a dropped one", () => {
+    const over = (heard: readonly string[] = []) => cell("cell-b", ["b-2", "b-1", "b-3"], heard);
+    /** `b-1` dropped; `b-2` took the cursor and speaks, with `b-3` queued behind both. */
+    const later = (...between: readonly Event[]): Facts => {
+      const closed = step(playing, CLOSE).facts;
+      return play(
+        closed,
+        settle(closed),
+        ...between,
+        turn(A1, cell("cell-b", ["b-2", "b-1"])),
+        run("cell-b", "b-2"),
+        turn(A1, over()),
+      ).facts;
+    };
+    const behindB1 = cell("cell-b", ["b-1", "b-3"], ["b-2"]);
+
+    it("walks one step at a time to it", () => {
+      const facts = later();
+      expect([...facts.autoplay.dropped]).toEqual(["b-1"]);
+      const stepped = play(facts, settle(facts), turn(A1, behindB1));
+      expect(stepped.effects.slice(1)).toEqual([
+        { type: "moveQueue", sessionId: "cell-b", command: "next", from: "b-1" },
+      ]);
+      expect(step(stepped.facts, SILENCE).effects).toEqual(NOTHING);
+      expect(step(stepped.facts, turn(A1, cell("cell-b", ["b-3"]))).effects).toEqual([
+        speak("cell-b", "b-3"),
+      ]);
+    });
+
+    it("loses its turn once the dropped answer was played and that run failed", () => {
+      const facts = later();
+      const { effects } = play(
+        facts,
+        run("cell-b", "b-1"),
+        { type: "playbackFailed", sessionId: "cell-b", kind: "synthesis" },
+        { type: "runSettled", runId: facts.run.lastRunId + 1 },
+        turn(A1, behindB1),
+      );
+      expect(effects.filter(({ type }) => type === "moveQueue" || type === "speak")).toEqual([]);
+    });
+
+    it("the dropped answer is forgotten when it was heard, or its cell left autoplay", () => {
+      const facts = later();
+      expect(step(facts, turn(A1, over(["b-1"]))).facts.autoplay.dropped.size).toBe(0);
+      const left: Event = { type: "autoplayCellsChanged", cells: [A1] };
+      expect(step(facts, left).facts.autoplay.dropped.size).toBe(0);
+    });
+
+    it("the dropped answer is forgotten once the cell's record let go of it", () => {
+      const arrivals = Array.from({ length: MAX_PREVIOUS + 1 + MAX_PENDING }, (_, index) =>
+        turn(A1, cell("cell-b", [`b-n${index}`])),
+      );
+      expect(later().autoplay.dropped.size).toBe(1);
+      expect(later(...arrivals).autoplay.dropped.size).toBe(0);
+    });
   });
 
   it("with no run and nothing queued, changes nothing", () => {

@@ -100,9 +100,10 @@ export type RunEffect =
       fromUnit: number;
     }
   | { type: "stopPlayback" }
-  /** The answer was heard: mark it, and move its queue on. */
-  | { type: "finishUtterance"; sessionId: string }
-  | { type: "markHeard"; sessionId: string }
+  /** The answer was heard: mark it, and move its queue on if it is still under the cursor. */
+  | { type: "finishUtterance"; sessionId: string; utteranceId: string }
+  /** Named, because a silent step may have moved the cursor off the answer that spoke. */
+  | { type: "markHeard"; sessionId: string; utteranceId: string }
   /** `from`: only while that answer is still under the cursor. */
   | {
       type: "moveQueue";
@@ -148,13 +149,14 @@ function spokenIn(view: HostView, sessionId: string): HostView {
 
 /** What the settling of a run owes its own cell, by how the run ended. */
 function settledEffects({ outcome, sessionId, utteranceId }: Run): StepResult["effects"] {
-  if (outcome === "pending") return [{ type: "finishUtterance", sessionId }];
+  if (outcome === "pending") return [{ type: "finishUtterance", sessionId, utteranceId }];
   if (outcome !== "done") return [];
-  // `finishUtterance` without its mark, which went out with the Stop: on to the
-  // answer waiting behind this one, or home from a replay, however deep it was.
+  // `finishUtterance` without its mark, which went out with the Stop: home from a
+  // replay, however deep it was, or on to the answer waiting behind this one. At
+  // most one of them moves: once home, this answer is no longer under the cursor.
   return [
+    { type: "moveQueue", sessionId, command: "newest", from: utteranceId },
     { type: "moveQueue", sessionId, command: "next", from: utteranceId },
-    { type: "moveQueue", sessionId, command: "newest" },
   ];
 }
 
@@ -167,13 +169,13 @@ export const runHandlers: StepHandlers<RunEvent> = {
       // reached it is not left waiting for an ending that never comes.
       return {
         facts: { ...facts, view: countEnd(facts.view) },
-        effects: [{ type: "markHeard", sessionId }],
+        effects: [{ type: "markHeard", sessionId, utteranceId }],
       };
     }
     const runId = facts.run.lastRunId + 1;
     return {
       facts: {
-        ...takenOver(facts, sessionId),
+        ...takenOver(facts, sessionId, utteranceId),
         run: {
           ...facts.run,
           current: { runId, sessionId, utteranceId, part, range, outcome: "pending" },
@@ -240,9 +242,10 @@ export const runHandlers: StepHandlers<RunEvent> = {
     // Only a run still going can be done with: one already ending keeps its
     // ending, so a second press, or one after Close, marks nothing.
     if (current?.outcome !== "pending") return same(facts);
+    const { sessionId, utteranceId } = current;
     return {
       facts: stamp(facts, current, "done"),
-      effects: [{ type: "stopPlayback" }, { type: "markHeard", sessionId: current.sessionId }],
+      effects: [{ type: "stopPlayback" }, { type: "markHeard", sessionId, utteranceId }],
     };
   },
 

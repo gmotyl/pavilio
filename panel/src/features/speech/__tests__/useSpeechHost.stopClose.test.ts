@@ -185,6 +185,46 @@ describe("useSpeechHost — Stop", () => {
   });
 });
 
+describe("useSpeechHost — a step by hand during the run", () => {
+  const ENDINGS: [string, (host: () => SpeechHost) => Promise<void>][] = [
+    ["Stop", (host) => settle(() => host().onDone())],
+    ["a natural end", () => endRun(1)],
+  ];
+
+  it.each(ENDINGS)("back, then %s: the spoken answer is heard and the cursor stays", async (_how, end) => {
+    const { host } = await mountAutoplay("cell-b");
+    await answer("cell-a", "a-0", "Older", 1);
+    await answer("cell-a", "a-1", "First", 2);
+    await settle(() => host().onSpeak("cell-a"));
+    await answer("cell-b", "b-1", "Other", 3);
+    expect(waiting(host(), "cell-a")).toBe(2);
+    await settle(() => host().onPrevious("cell-a"));
+    await end(host);
+
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
+    expect(waiting(host(), "cell-a")).toBe(0);
+    expect(underId(host(), "cell-a")).toBe("a-0");
+    expect(played).toEqual(["First", "Other"].map(audioOf));
+  });
+
+  it.each(ENDINGS)("forward, then %s: the queue goes on with the next owed answer", async (_how, end) => {
+    const { host } = await mountAutoplay("cell-a");
+    await answer("cell-a", "a-1", "First", 1);
+    await answer("cell-a", "a-2", "Second", 2);
+    await answer("cell-a", "a-3", "Third", 3);
+    await settle(() => host().onNext("cell-a"));
+    expect(played).toEqual([audioOf("First")]);
+    await end(host);
+
+    expect([...host().heardFor("cell-a")]).toEqual(["a-1"]);
+    expect(waiting(host(), "cell-a")).toBe(2);
+    expect(played).toEqual(["First", "Second"].map(audioOf));
+    await endRun();
+    expect(played).toEqual(["First", "Second", "Third"].map(audioOf));
+    expect(waiting(host(), "cell-a")).toBe(0);
+  });
+});
+
 describe("useSpeechHost — Close", () => {
   /** A speaking `a-1` with `a-2` behind it, `b-1` waiting in B; then Close. */
   async function closed(how: "playing" | "paused" = "playing") {
@@ -236,6 +276,75 @@ describe("useSpeechHost — Close", () => {
 
     expect(played).toEqual(["First", "Fresh"].map(audioOf));
     expect([...host().heardFor(sessionId)]).toEqual([id]);
+  });
+
+  /** `a-1` closed with these answers behind it. */
+  async function closedOver(...backlog: [id: string, word: string][]) {
+    const mounted = await mountAutoplay("cell-a");
+    await answer("cell-a", "a-1", "First", 1);
+    for (const [id, word] of backlog) await answer("cell-a", id, word, 2);
+    await settle(() => mounted.host().onClose());
+    return mounted;
+  }
+
+  it("loses no later answer of the cell, and never speaks the dropped one", async () => {
+    const { host, events } = await closedOver(["a-2", "Second"]);
+    await answer("cell-a", "a-3", "Third", 3);
+    await answer("cell-a", "a-4", "Fourth", 4);
+    await endRun(1);
+    expect(played).toEqual(["First", "Third", "Fourth"].map(audioOf));
+    // The voice moved on over the dropped answer; it did not fall silent.
+    expect(events.map(({ type }) => type)).toEqual(["start", "end", "start", "start"]);
+    await endRun();
+    await answer("cell-a", "a-5", "Fifth", 5);
+    await answer("cell-a", "a-6", "Sixth", 6);
+    await endRun();
+
+    expect(played).toEqual(["First", "Third", "Fourth", "Fifth", "Sixth"].map(audioOf));
+    expect([...host().heardFor("cell-a")].sort()).toEqual(["a-3", "a-4", "a-5", "a-6"]);
+    expect(host().queueFor("cell-a").previous.map(({ id }) => id)).toContain("a-2");
+  });
+
+  it("walks past several dropped answers to the later ones, in order", async () => {
+    await closedOver(["a-2", "Second"], ["a-2b", "Backlog"]);
+    await answer("cell-a", "a-3", "Third", 3);
+    await answer("cell-a", "a-4", "Fourth", 4);
+    await answer("cell-a", "a-5", "Fifth", 5);
+    await endRun();
+
+    expect(played).toEqual(["First", "Third", "Fourth", "Fifth"].map(audioOf));
+  });
+
+  it("a later answer behind both a cut run and a dropped one still has its turn", async () => {
+    const { host } = await closedOver(["a-2", "Second"]);
+    await answer("cell-c", "c-1", "Manual", 3);
+    await answer("cell-a", "a-3", "Third", 4);
+    await answer("cell-a", "a-4", "Fourth", 5);
+    await settle(() => host().onSpeak("cell-c"));
+    await endRun();
+
+    expect(played).toEqual(["First", "Third", "Manual", "Fourth"].map(audioOf));
+  });
+
+  it("a run stopped after Close still drops the turn behind it", async () => {
+    const { host } = await closedOver(["a-2", "Second"]);
+    await answer("cell-a", "a-3", "Third", 3);
+    await answer("cell-a", "a-4", "Fourth", 4);
+    await settle(() => host().onStop("cell-a"));
+
+    expect(played).toEqual(["First", "Third"].map(audioOf));
+    expect(underId(host(), "cell-a")).toBe("a-3");
+  });
+
+  it("a silent step onto the dropped answer costs the later one no turn", async () => {
+    const { host } = await closedOver(["a-2", "Second"]);
+    await answer("cell-a", "a-3", "Third", 3);
+    await answer("cell-a", "a-4", "Fourth", 4);
+    await settle(() => host().onNext("cell-a"));
+    await endRun();
+
+    expect(played).toEqual(["First", "Third", "Fourth"].map(audioOf));
+    expect([...host().heardFor("cell-a")]).toEqual(["a-3", "a-4"]);
   });
 
   it("in the same tick as the natural end, no queued answer starts", async () => {

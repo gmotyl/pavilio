@@ -216,10 +216,10 @@ export function useSpeechHost({
       case "finishUtterance":
         // Marks it heard AND moves the queue on; the autoplay effect below is
         // what turns that advance into sound.
-        finishUtterance(effect.sessionId);
+        finishUtterance(effect.sessionId, effect.utteranceId);
         return;
       case "markHeard":
-        markHeard(effect.sessionId);
+        markHeard(effect.sessionId, effect.utteranceId);
         return;
       case "moveQueue":
         dispatchQueue(effect.sessionId, { type: effect.command, from: effect.from });

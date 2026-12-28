@@ -73,9 +73,9 @@ export type UtteranceQueueEvent =
    * listener had stepped back to — otherwise the arrival is invisible. `next`
    * cannot serve: it steps ONE place and speaks what it steps onto, which both
    * lands on the wrong answer from two steps back and cuts off the sentence
-   * the listener is in the middle of hearing.
+   * the listener is in the middle of hearing. `from` guards it as it does `next`.
    */
-  | { type: "newest" };
+  | { type: "newest"; from?: string };
 
 /**
  * The state every cell starts in — and a **module singleton**, handed out as
@@ -228,6 +228,7 @@ export function utteranceQueueReducer(
     }
 
     case "newest": {
+      if (event.from !== undefined && utteranceUnderCursor(state)?.id !== event.from) return state;
       // The whole of the move: the cursor, home, in one step however deep the
       // listener had walked. Nothing is consumed, promoted or dropped — an
       // answer waiting behind the cursor is still waiting afterwards.

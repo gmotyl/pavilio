@@ -58,6 +58,14 @@ export interface AutoplayFacts {
    * cursor. A run that was stopped, held, refused or failed never gets here.
    */
   readonly cut: ReadonlyMap<string, string>;
+  /**
+   * The answers whose turn Close took away. They stay in their cells' queues,
+   * ahead of whatever arrives later, so a later answer's turn walks past them.
+   * Every other answer in the way ends the turn, on purpose: it stands behind a
+   * run that failed or was stopped. An id is here only while its cell's record
+   * holds it, which bounds the set, and until the answer is heard or played.
+   */
+  readonly dropped: ReadonlySet<string>;
 }
 
 export type AutoplayEvent =
@@ -93,6 +101,7 @@ export const initialAutoplayFacts: AutoplayFacts = {
   records: new Map(),
   queue: [],
   cut: new Map(),
+  dropped: new Set(),
 };
 
 /** Nothing happened: the very facts handed in, and nothing to run. */
@@ -117,15 +126,44 @@ export function withoutCut(facts: Facts, sessionId: string): Facts {
  * queued, so a dropped answer its cell is still owed never reads as an arrival.
  */
 export function withoutWaiting(facts: Facts): Facts {
-  const { queue, cut } = facts.autoplay;
+  const { queue, cut, dropped } = facts.autoplay;
   if (queue.length === 0 && cut.size === 0) return facts;
-  return withAutoplay(facts, { queue: [], cut: new Map() });
+  return withAutoplay(facts, {
+    queue: [],
+    cut: new Map(),
+    dropped: new Set([...dropped, ...queue.map(({ utteranceId }) => utteranceId)]),
+  });
 }
 
-/** A run starts in `sessionId`: notes the run it cuts short in another cell. */
-export function takenOver(facts: Facts, sessionId: string): Facts {
+/** The dropped answers narrowed to these; the same facts when that is all of them. */
+function keepDropped(facts: Facts, keep: (utteranceId: string) => boolean): Facts {
+  const { dropped } = facts.autoplay;
+  const kept = [...dropped].filter(keep);
+  return kept.length === dropped.size ? facts : withAutoplay(facts, { dropped: new Set(kept) });
+}
+
+/**
+ * Forgets the dropped answers that were heard, that their cell's record let go
+ * of, and those of a cell that left autoplay, whose record is gone.
+ */
+function pruneDropped(facts: Facts, cells: readonly AutoplayCell[]): Facts {
+  if (facts.autoplay.dropped.size === 0) return facts;
+  const records = [...facts.autoplay.records.values()];
+  return keepDropped(
+    facts,
+    (id) =>
+      records.some((record) => record.has(id)) && !cells.some(({ heardIds }) => heardIds.has(id)),
+  );
+}
+
+/**
+ * A run of `utteranceId` starts in `sessionId`: notes the run it cuts short in
+ * another cell. An answer that is played is no longer one Close dropped: how
+ * this run ends decides about the turn behind it.
+ */
+export function takenOver(facts: Facts, sessionId: string, utteranceId: string): Facts {
   const { current, heldSessionId } = facts.run;
-  const started = withoutCut(facts, sessionId);
+  const started = keepDropped(withoutCut(facts, sessionId), (id) => id !== utteranceId);
   if (
     !current ||
     current.outcome !== "pending" ||
@@ -239,25 +277,29 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
     for (const sessionId of leaving) records.delete(sessionId);
     const stayed = leaving.reduce(withoutCut, facts);
     // A leaving cell's answers stay unheard, waiting for a click like any other cell's.
-    return same(withAutoplay(stayed, { records, queue: leaving.reduce(dropSession, before.queue) }));
+    const queue = leaving.reduce(dropSession, before.queue);
+    return same(pruneDropped(withAutoplay(stayed, { records, queue }), cells));
   },
 
   autoplayTurn(facts, { cells, unlocked, part }) {
-    const taken = takeArrivals(pruneCut(facts, cells), cells, unlocked);
+    const taken = pruneDropped(takeArrivals(pruneCut(facts, cells), cells, unlocked), cells);
     // Turns are given between runs only. A paused run is still a run, and so is
     // a manual play: it barges in, and the queue goes on after its end.
     if (taken.run.current) return same(taken);
 
-    const { queue: waiting, cut } = taken.autoplay;
+    const { queue: waiting, cut, dropped } = taken.autoplay;
     const { turn, queue } = next(waiting, ({ sessionId, utteranceId }) => {
       // Dropped, as a locked arrival is: the browser would refuse it.
       if (!unlocked) return false;
       const cell = cells.find((other) => other.sessionId === sessionId);
       if (!cell || cell.heardIds.has(utteranceId)) return false;
       if (cell.underId === utteranceId) return true;
-      // `owed` goes past the cursor only on the cell's current answer, and
-      // `pruneCut` left in only the cut ones still under theirs.
-      if (!cut.has(sessionId) || cell.owed[1]?.id !== utteranceId) return false;
+      // `owed` goes past the cursor only on the cell's current answer. The turn
+      // may step over the cut answer under the cursor and over dropped ones.
+      const place = cell.owed.findIndex(({ id }) => id === utteranceId);
+      if (place < 1) return false;
+      const ahead = cell.owed.slice(0, place);
+      if (!ahead.every(({ id }) => dropped.has(id) || id === cut.get(sessionId))) return false;
       // A cut answer played by hand before its own turn still has that turn.
       return !waiting.some((queued) => queued.utteranceId === cell.underId);
     });
@@ -272,7 +314,7 @@ export const autoplayHandlers: StepHandlers<AutoplayEvent> = {
     // the cursor: one that arrived meanwhile takes the cursor, and this turn with it.
     return {
       facts: withoutCut(withAutoplay(after, { queue: [turn, ...queue] }), sessionId),
-      effects: [{ type: "moveQueue", sessionId, command: "next", from: cut.get(sessionId) }],
+      effects: [{ type: "moveQueue", sessionId, command: "next", from: underId ?? undefined }],
     };
   },
 

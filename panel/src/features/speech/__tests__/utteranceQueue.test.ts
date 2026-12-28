@@ -430,4 +430,10 @@ describe("a step taken from a named answer", () => {
     const over = frozen(arrive(speaking, answer(3), false));
     expect(utteranceQueueReducer(over, { type: "next", from: "u1" })).toBe(over);
   });
+
+  it("goes home from that answer only", () => {
+    const back = frozen({ ...withHistory(3), cursor: 2 });
+    expect(utteranceQueueReducer(back, { type: "newest", from: "u1" }).cursor).toBe(0);
+    expect(utteranceQueueReducer(back, { type: "newest", from: "u2" })).toBe(back);
+  });
 });
