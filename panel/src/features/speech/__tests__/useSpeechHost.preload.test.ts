@@ -769,6 +769,33 @@ describe("useSpeechHost — an armed cell preloads only its newest answer", () =
     }
     expect(result.current.queueFor("cell-a").previous.map((u) => u.id)).not.toContain("a-1");
     expect(preloadSignal?.aborted).toBe(false);
+
+    // A step, which ends one run for the next, keeps them; the last run's end
+    // calls them off, with no arrival to say so.
+    await settle(() => result.current.onNextUnit("cell-a"));
+    expect(preloadSignal?.aborted).toBe(false);
+    await settle(() => result.current.onClose());
+    expect(preloadSignal?.aborted).toBe(true);
+  });
+
+  it("the end of a run leaves the preloads of answers still queued alone", async () => {
+    const playing = unitsOf(response(6, "Bravo"));
+    const waiting = unitsOf(response(6, "Charlie"));
+    for (const unit of [...playing.slice(2), ...waiting.slice(1)]) synth.hold(unit);
+    const { result } = renderHook(() =>
+      useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
+    );
+    await cycle(() => result.current, "cell-a"); // armed
+    await emitUtterance("cell-a", "a-1", response(6, "Bravo"));
+    const kept = (unit: string) => synth.callsFor(unit)[0].signal?.aborted === false;
+    await settle(() => result.current.onSpeak("cell-a"));
+    await settle(() => result.current.onPause("cell-a"));
+    await settle(() => result.current.onResume("cell-a"));
+    expect(kept(playing.at(-1)!)).toBe(true);
+    await emitUtterance("cell-a", "a-2", response(6, "Charlie"));
+
+    await settle(() => result.current.onClose());
+    expect([playing.at(-1)!, waiting.at(-1)!].map(kept)).toEqual([true, true]);
   });
 });
 

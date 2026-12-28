@@ -23,11 +23,25 @@ interface SynthesisAheadInput {
   store: SpeechHostStore;
   preparations: Preparations;
   languageOf: (utterance: Utterance) => VoiceLanguage | undefined;
+  /** Runs that have ended: see `HostView.runEnds`. */
+  runEnds: number;
   /** Times the caller handed in a new `languageFor` port. */
   portChanges: number;
   /** Times the tab came back into view. */
   visibleReturns: number;
   lookedAtSessionId: string | null;
+}
+
+/**
+ * What the cell holds. The answer being spoken counts as queued when the cell's
+ * bounded history has let go of it: the player still shows, steps and preloads
+ * its units.
+ */
+function queuedIn(store: SpeechHostStore, queueFor: Channel["queueFor"], sessionId: string): string[] {
+  const { current, previous, pending } = queueFor(sessionId);
+  const ids = [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
+  const { current: run } = store.facts().run;
+  return run?.sessionId === sessionId ? [...ids, run.utteranceId] : ids;
 }
 
 export function useSynthesisAhead({
@@ -36,6 +50,7 @@ export function useSynthesisAhead({
   lookedAtSessionId,
   portChanges,
   preparations,
+  runEnds,
   store,
   visibleReturns,
 }: SynthesisAheadInput): void {
@@ -57,21 +72,12 @@ export function useSynthesisAhead({
   // `warmableUtterances` with every arrival, which is exactly when an answer can
   // have been heard, evicted, disarmed or superseded.
   useEffect(() => {
-    // The answer being spoken counts as queued when the cell's bounded history
-    // has let go of it: the player still shows, steps and preloads its units.
-    // Once its run is over, the next pass drops it.
-    const { current: run } = store.facts().run;
-    const queuedIn = (sessionId: string): string[] => {
-      const { current, previous, pending } = queueFor(sessionId);
-      const ids = [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
-      return run?.sessionId === sessionId ? [...ids, run.utteranceId] : ids;
-    };
-    preparations.dropUnqueued((sessionId, id) => queuedIn(sessionId).includes(id));
+    preparations.dropUnqueued((sessionId, id) => queuedIn(store, queueFor, sessionId).includes(id));
     // Every session with work out, pages included: one left out reads as empty.
     const cells = new Map<string, CellWork>();
     for (const { sessionId } of store.facts().synthesis.work.values()) {
       cells.set(sessionId, {
-        queuedIds: queuedIn(sessionId),
+        queuedIds: queuedIn(store, queueFor, sessionId),
         heardIds: heardFor(sessionId),
         mode: speechModeOf(sessionId),
         newestIds: warmableUtterances
@@ -81,6 +87,22 @@ export function useSynthesisAhead({
     }
     store.dispatch({ type: "workReleased", cells });
   }, [heardFor, preparations, queueFor, speechModeOf, store, warmableUtterances]);
+
+  // The end of a run moves no queue, so an answer only its run still held is let
+  // go of here. That one alone: what the pass above calls off of a queued answer
+  // waits for news of its own.
+  const queueForRef = useRef(queueFor);
+  useEffect(() => {
+    queueForRef.current = queueFor;
+  }, [queueFor]);
+  useEffect(() => {
+    const isQueued = (sessionId: string, id: string) =>
+      queuedIn(store, queueForRef.current, sessionId).includes(id);
+    preparations.dropUnqueued(isQueued);
+    for (const [utteranceId, { sessionId }] of store.facts().synthesis.work) {
+      if (!isQueued(sessionId, utteranceId)) store.dispatch({ type: "utteranceForgotten", utteranceId });
+    }
+  }, [preparations, runEnds, store]);
 
   // A host that unmounts calls off everything it still has out: queued warms
   // and preloads must not go on firing syntheses for a panel nobody is looking
