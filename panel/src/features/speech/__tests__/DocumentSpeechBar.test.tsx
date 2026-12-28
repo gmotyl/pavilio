@@ -77,6 +77,7 @@ import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 const KEY = "doc:pavilio/wiki/page.md";
 
 const answerWaiting: AnswerWaitingPort = {
+  transport: () => {},
   transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),

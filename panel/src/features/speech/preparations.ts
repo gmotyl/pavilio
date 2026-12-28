@@ -30,6 +30,8 @@ export interface Preparations {
   prepare(utterance: Utterance, language: VoiceLanguage | undefined): PreparedSpeech;
   /** The real preparation, if there is one; never a provisional one. */
   held(utteranceId: string): PreparedSpeech | undefined;
+  /** The utterance itself, for as long as a preparation of it is kept. */
+  utteranceOf(utteranceId: string): Utterance | undefined;
   /** The units prepared so far: the real ones, else the provisional, else none. */
   unitsOf(utteranceId: string): readonly SpeechUnit[];
   /**
@@ -46,9 +48,9 @@ export interface Preparations {
   dropUnqueued(isQueued: (sessionId: string, id: string) => boolean): void;
 }
 
-/** With its session, whose queue says how long it is kept. */
+/** With its utterance, whose session's queue says how long it is kept. */
 interface Kept {
-  readonly sessionId: string;
+  readonly utterance: Utterance;
   readonly prepared: PreparedSpeech;
 }
 
@@ -69,7 +71,7 @@ export function createPreparations(): Preparations {
 
   return {
     prepare(utterance, language) {
-      const { id, sessionId } = utterance;
+      const { id } = utterance;
       const cached = real.get(id);
       if (cached) return cached.prepared;
 
@@ -77,17 +79,20 @@ export function createPreparations(): Preparations {
         const existing = provisional.get(id);
         if (existing) return existing.prepared;
         const made = prepareFor(utterance, "en");
-        provisional.set(id, { sessionId, prepared: made });
+        provisional.set(id, { utterance, prepared: made });
         return made;
       }
 
       provisional.delete(id);
       const prepared = prepareFor(utterance, language);
-      real.set(id, { sessionId, prepared });
+      real.set(id, { utterance, prepared });
       return prepared;
     },
 
     held: (utteranceId) => real.get(utteranceId)?.prepared,
+
+    utteranceOf: (utteranceId) =>
+      (real.get(utteranceId) ?? provisional.get(utteranceId))?.utterance,
 
     unitsOf: (utteranceId) =>
       (real.get(utteranceId) ?? provisional.get(utteranceId))?.prepared.units ?? NO_UNITS,
@@ -99,8 +104,8 @@ export function createPreparations(): Preparations {
 
     dropUnqueued(isQueued) {
       for (const kept of [real, provisional]) {
-        for (const [id, { sessionId }] of [...kept]) {
-          if (!isQueued(sessionId, id)) kept.delete(id);
+        for (const [id, { utterance }] of [...kept]) {
+          if (!isQueued(utterance.sessionId, id)) kept.delete(id);
         }
       }
     },

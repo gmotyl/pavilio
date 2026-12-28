@@ -154,11 +154,13 @@ export type TransportStep = "offWave" | "ontoWave" | "moved" | "none";
  * knows — the queue around the cursor — and acts on the answer. Every transport
  * surface still funnels through `onPrevious` / `onNext`, so they all take it.
  *
- * Both presses mark the transport and take or spend the hold themselves; the
+ * Both steps mark the transport and take or spend the hold themselves; the
  * host only moves the cursor. A session the store has no entry for answers
  * `none` going back without an older answer, and `moved` going forward.
  */
 export interface AnswerWaitingPort {
+  /** Play/pause: a press that moves no cursor, and only marks the transport. */
+  transport(sessionId: string): void;
   transportBack(
     sessionId: string,
     press: { hasAnswerUnderCursor: boolean; hasOlderAnswer: boolean },

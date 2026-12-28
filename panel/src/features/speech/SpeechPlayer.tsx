@@ -14,7 +14,6 @@ import { RateButton } from "./RateButton";
 import { QUEUE_PILL } from "./rowClasses";
 import type { SpeechHost } from "./speechHostTypes";
 import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
-import type { TransportArrival } from "./useMediaSessionTransport";
 import { useVoiceChanges } from "./useVoiceChanges";
 
 /** The gap under the player when no composer lines the bottom edge, in px. */
@@ -96,8 +95,8 @@ interface SpeechPlayerProps {
   port: PlayerSourcePort;
   /** The voice the host synthesizes a key in; the underline reads the cache by it. */
   voiceFor: (sourceKey: string) => string;
-  /** A press of play/pause is a person at the source, as on the speech and media keys. */
-  onArrival: TransportArrival;
+  /** A press of play/pause: a person at the source, and a press of its transport. */
+  onPlayPause: (sourceKey: string) => void;
 }
 
 export function SpeechPlayer(props: SpeechPlayerProps) {
@@ -121,7 +120,7 @@ interface PlayerBarProps extends SpeechPlayerProps {
   inOwnSlot: boolean;
 }
 
-function PlayerBar({ speech, port, voiceFor, onArrival, sourceKey, inOwnSlot }: PlayerBarProps) {
+function PlayerBar({ speech, port, voiceFor, onPlayPause, sourceKey, inOwnSlot }: PlayerBarProps) {
   useVoiceChanges();
   const source = usePlayerSource(sourceKey, port);
   // In its own slot the source is in view, whatever the route is (`/terminals` shows every project).
@@ -151,7 +150,7 @@ function PlayerBar({ speech, port, voiceFor, onArrival, sourceKey, inOwnSlot }: 
           {...transport}
           state={paused ? "paused" : speech.stateFor(sourceKey) === "stalled" ? "stalled" : "speaking"}
           label={paused ? "Play" : "Pause"}
-          onPress={() => onArrival(sourceKey)}
+          onPress={() => onPlayPause(sourceKey)}
         />
         {source.project && (
           <RateButton project={source.project.name} testId={`speech-player-rate-${sourceKey}`} />

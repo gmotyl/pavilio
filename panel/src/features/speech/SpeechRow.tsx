@@ -79,8 +79,9 @@ const PAGE_ROOT =
   "group/bar flex-none @container bg-(--bg-surface) border border-(--border-subtle) rounded-lg [--speech-btn-hover:var(--bg-hover)]";
 
 /*
- * The cell's six buttons fit at every width, so none is ever hidden: below
- * 410px they are 40px with a 2px gap, 6 x 40 + 5 x 2 + 8 = 258px in all.
+ * The cell's six buttons fit at every width, so no width hides one: below 410px
+ * they are 40px with a 2px gap, 6 x 40 + 5 x 2 + 8 = 258px in all. Only a silent
+ * cell on a phone hides its steps and starts (`SILENT_PHONE_HIDDEN`).
  */
 const ROW =
   "relative flex items-center gap-1.5 px-2 py-1.5 h-14 @max-[410px]:gap-0.5 @max-[410px]:px-1 @max-[410px]:[--speech-btn:40px]";

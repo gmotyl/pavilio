@@ -239,12 +239,12 @@ export function useTransportControls({
    */
   const stepUnit = useCallback(
     (key: string, delta: 1 | -1): void => {
-      const queue = queueFor(key);
       const { current } = store.facts().run;
       const run = current?.sessionId === key ? current : null;
+      // Not looked up in the queue: its history is bounded, and a run outlives its place there.
       const utterance = run
-        ? [queue.current, ...queue.previous].find((held) => held?.id === run.utteranceId)
-        : utteranceUnderCursor(queue);
+        ? preparations.utteranceOf(run.utteranceId)
+        : utteranceUnderCursor(queueFor(key));
       if (!utterance) return;
       const { from, to } =
         run?.range ?? partRange(preparations.prepare(utterance, languageOf(utterance)), "whole");

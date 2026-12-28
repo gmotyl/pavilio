@@ -10,7 +10,7 @@ import { preferences } from "../../../preferences/declarations";
 import { clearPreference, writePreference } from "../../../preferences/store";
 import type { SpeechHost } from "../speechHostTypes";
 import { voiceForProject } from "../voices";
-import { PlayerHost, setRun } from "./playerHost.harness";
+import { INERT_ANSWER_WAITING, PlayerHost, setRun } from "./playerHost.harness";
 import { makeSpeech } from "./speech.harness";
 
 type Cached = "cold" | "warming" | "ready";
@@ -41,6 +41,7 @@ vi.mock("../useMediaSessionTransport", () => ({ useMediaSessionTransport: () => 
 vi.mock("../useSpeechKeys", () => ({ useSpeechKeys: () => {} }));
 
 const KEY = "cell-a";
+const answerWaiting = { ...INERT_ANSWER_WAITING, transport: vi.fn() };
 const UNITS = ["One.", "Two two.", "Three three three.", "Four."].map((text) => ({
   text,
   chars: text.length,
@@ -66,7 +67,7 @@ function speak(unitIndex: number | null, played: number[] = [], over: Partial<Sp
 const renderPlayer = () =>
   render(
     <MemoryRouter>
-      <PlayerHost voiceFor={() => voiceForProject("acme")}>{null}</PlayerHost>
+      <PlayerHost voiceFor={() => voiceForProject("acme")} answerWaiting={answerWaiting}>{null}</PlayerHost>
     </MemoryRouter>,
   );
 const player = () => screen.getByRole("group", { name: "Speech player" });
@@ -149,6 +150,16 @@ it("a run waiting for its next unit looks stalled, and can still be held", () =>
   expect(step("Pause")).toHaveAttribute("data-speech", "stalled");
   fireEvent.click(step("Pause"));
   expect(host.onPause).toHaveBeenCalledExactlyOnceWith(KEY);
+});
+
+it("play/pause is a press of a cell's transport, and of no page's", () => {
+  answerWaiting.transport.mockClear();
+  speak(1, [], { speakingSessionId: "doc:acme/page.md" });
+  fireEvent.click(step("Pause"));
+  expect(answerWaiting.transport).not.toHaveBeenCalled();
+  speak(1);
+  fireEvent.click(step("Pause"));
+  expect(answerWaiting.transport).toHaveBeenCalledExactlyOnceWith(KEY);
 });
 
 describe("the unit steps", () => {

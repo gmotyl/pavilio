@@ -50,6 +50,7 @@ let pageLanguage: "pl" | "en" = "en";
 let storedLanguagePort: ((key: string) => VoiceLanguage) | null = null;
 
 const answerWaiting: AnswerWaitingPort = {
+  transport: () => {},
   transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),

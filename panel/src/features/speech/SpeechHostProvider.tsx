@@ -382,7 +382,16 @@ export function SpeechHostProvider({
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
           {children}
-          <SpeechPlayer speech={speech} port={playerPort} voiceFor={voiceFor} onArrival={onArrival} />
+          <SpeechPlayer
+            speech={speech}
+            port={playerPort}
+            voiceFor={voiceFor}
+            onPlayPause={(sourceKey) => {
+              // A page has no waiting state to give a body back from.
+              if (!isDocSpeechKey(sourceKey)) answerWaiting.transport(sourceKey);
+              onArrival(sourceKey);
+            }}
+          />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>

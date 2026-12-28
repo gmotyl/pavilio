@@ -58,6 +58,7 @@ import { prepare } from "../prepare";
 import type { GridSpeech } from "../types";
 import { BufferingUnderline } from "../SpeechTransport";
 import { useSpeechHost, type SpeechHost } from "../useSpeechHost";
+import { MAX_PREVIOUS } from "../utteranceQueue";
 import { voiceForSession } from "../../terminal/sessionVoice";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
@@ -759,6 +760,14 @@ describe("useSpeechHost — an armed cell preloads only its newest answer", () =
     // The newer answer waits behind the live run, and the run it waits behind
     // still has its lookahead: superseded is about answers nobody is hearing.
     expect(result.current.queueFor("cell-a").pending.map((u) => u.id)).toEqual(["a-2"]);
+    expect(preloadSignal?.aborted).toBe(false);
+
+    // Nor does the cell stepping on until its history has no place for that run.
+    for (let i = 3; i <= MAX_PREVIOUS + 3; i += 1) {
+      await settle(() => result.current.onNext("cell-a"));
+      await emitUtterance("cell-a", `a-${i}`, response(2, `Delta ${i}`));
+    }
+    expect(result.current.queueFor("cell-a").previous.map((u) => u.id)).not.toContain("a-1");
     expect(preloadSignal?.aborted).toBe(false);
   });
 });

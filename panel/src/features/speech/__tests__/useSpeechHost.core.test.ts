@@ -1314,6 +1314,7 @@ describe("useSpeechHost — the answerWaiting port", () => {
     const calls: Call[] = [];
     const held = new Set<string>();
     const port: AnswerWaitingPort = {
+      transport: () => {},
       transportBack: (sessionId, press) => {
         calls.push(["transportBack", sessionId, press]);
         if (waiting && !held.has(sessionId) && press.hasAnswerUnderCursor) {

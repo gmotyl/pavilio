@@ -25,9 +25,11 @@ vi.mock("../useMediaSessionTransport", () => ({ useMediaSessionTransport: () => 
 import { preferences } from "../../../preferences/declarations";
 import { clearPreference } from "../../../preferences/store";
 import { forgetAnswerPane } from "../../terminal/answerPaneState";
+import { __resetAnswerWaitingForTests, dispatch, getAnswerWaiting } from "../../terminal/answerWaiting";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { nextRatePreset, rateFor } from "../rate";
 import { usePanelSpeech } from "../SpeechHostProvider";
+import { MAX_PREVIOUS } from "../utteranceQueue";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 import { PlayerHost } from "./playerHost.harness";
 
@@ -81,6 +83,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => Object.keys(PROJECTS).forEach(forgetAnswerPane));
   clearPreference(preferences.speechRateByProject);
+  __resetAnswerWaitingForTests();
 });
 
 describe("the speech player's controls", () => {
@@ -201,6 +204,88 @@ describe("the speech player's controls", () => {
     expect(rateFor("demo")).toBe(nextRatePreset(rateFor("acme")));
     // Heard at once, on the unit that is playing.
     expect(elements.at(-1)!.playbackRate).toBe(rateFor("demo"));
+  });
+});
+
+describe("a run whose answer has left the cell's history", () => {
+  /** Speaks `BOTH`'s first unit while the cell steps on past every place its history has. */
+  async function stepOutOfHistory() {
+    renderPanel();
+    await emitUtterance("cell-a", "a-0", BOTH);
+    await pressRow("play");
+    for (let i = 1; i <= MAX_PREVIOUS + 1; i += 1) {
+      await emitUtterance("cell-a", `a-${i}`, `Answer ${i}.`);
+      await pressRow("next");
+    }
+    // One more arrival, so the player draws again after the history let go.
+    await emitUtterance("cell-a", "a-last", "Last answer.");
+  }
+
+  it("keeps its underline and its unit steps", async () => {
+    await stepOutOfHistory();
+    expect(segments()).toHaveLength(3);
+    expect(segments()[0]).toBe("playing");
+    await press("Next sentence");
+    expect(played.at(-1)).toBe(url(BOTH, 1));
+    // The step is a run of the same answer, and just as reachable.
+    await press("Previous sentence");
+    expect(played.at(-1)).toBe(url(BOTH, 0));
+    expect(control("Next sentence")).toBeEnabled();
+  });
+
+  it("speaks on to the end of its part", async () => {
+    await stepOutOfHistory();
+    const before = played.length;
+    await endRun();
+    expect(played.slice(before)).toEqual([url(BOTH, 1), url(BOTH, 2)]);
+  });
+});
+
+/*
+ * The provider reports no run to the store here (the terminal's follower does),
+ * so `voice` does. Told after the wave took the body, the run is one started
+ * from the keyboard or a media key: those leave the wave where it is.
+ */
+describe("play/pause on the player and the waiting wave", () => {
+  const voice = (speaking: boolean) => act(() => void dispatch("cell-a", { type: "speaking", speaking }));
+  const sendDraft = () => act(() => void dispatch("cell-a", { type: "beginWaiting", sentOn: "a-1" }));
+  it.each(["Pause", "Play"])("%s gives the body back from a sent draft's wave", async (name) => {
+    renderPanel();
+    await emitUtterance("cell-a", "a-1", LATER);
+    await pressRow("play");
+    if (name === "Play") await press("Pause");
+    sendDraft();
+    voice(true);
+    expect(getAnswerWaiting("cell-a").waiting).toBe(true);
+    await press(name);
+    expect(getAnswerWaiting("cell-a")).toEqual({ waiting: false, pending: true });
+  });
+
+  it("pausing and resuming does not spend a wave that waits behind the run", async () => {
+    renderPanel();
+    await emitUtterance("cell-a", "a-1", LATER);
+    await pressRow("play");
+    voice(true);
+    sendDraft();
+    await press("Pause");
+    await press("Play");
+    expect(getAnswerWaiting("cell-a").waiting).toBe(false);
+    voice(false);
+    expect(getAnswerWaiting("cell-a").waiting).toBe(true);
+  });
+
+  it("a busy agent's wave stays on the body", async () => {
+    renderPanel();
+    await emitUtterance("cell-a", "a-1", LATER);
+    await pressRow("play");
+    act(() => {
+      dispatch("cell-a", { type: "activity", state: "busy" });
+      dispatch("cell-a", { type: "showWave" });
+    });
+    voice(true);
+    await press("Pause");
+    await press("Play");
+    expect(getAnswerWaiting("cell-a").waiting).toBe(true);
   });
 });
 

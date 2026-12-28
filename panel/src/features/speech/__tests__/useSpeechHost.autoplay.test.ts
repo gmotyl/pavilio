@@ -40,6 +40,7 @@ function notingPort(
     return answers[direction];
   };
   const port: AnswerWaitingPort = {
+    transport: () => {},
     transportBack: note("back"),
     transportForward: note("forward"),
     snapshot: () => ({ waiting: false, pending: false }),
