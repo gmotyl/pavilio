@@ -39,6 +39,7 @@ import {
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
 import { createSpeakingAlert } from "./speakingAlert";
+import { SpeechPlayer } from "./SpeechPlayer";
 import { useMediaSessionTransport, type TransportArrival } from "./useMediaSessionTransport";
 import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
 import { useSpeechHost, type AnswerWaitingPort, type PageSpeech } from "./useSpeechHost";
@@ -323,6 +324,7 @@ export function SpeechHostProvider({
         <LanguageForContext.Provider value={languageFor}>
           {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
           {children}
+          <SpeechPlayer speech={speech} />
         </LanguageForContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>

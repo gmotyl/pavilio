@@ -13,6 +13,7 @@ import { sessionLabel, type SessionMeta } from "./useTerminalSessions";
 import { useProjectColors } from "./useProjectColors";
 import { TerminalActivityLed } from "./TerminalActivityLed";
 import { ProjectMark } from "../projects/ProjectMark";
+import { PlayerSlotOnScreen } from "../speech/PlayerSlot";
 import { ProjectTabsList } from "../projects/ProjectTabs";
 import { useProjectTabs } from "../projects/useProjectTabs";
 import { useProjects } from "../projects/useProjects";
@@ -241,8 +242,23 @@ export function TerminalLayoutGrid({
   // pooled xterm) somewhere else. Closed, the host is `display: contents` and
   // the cell stays a grid item. Never on a phone, which has no controls.
   const fullscreenId = isMobile ? null : fullscreenCellId;
+  // Mobile and Max show one cell. Same pick as the surface's shortcut bar: never a minimised session.
+  const visibleId =
+    isMobile || maximized
+      ? visibleSessionId(
+          sessions.filter((s) => visibleIds.includes(s.id)),
+          focusedId,
+        )
+      : null;
+  // The one cell that hides the rest, which stay mounted behind it; null while the grid shows all.
+  const soleId = fullscreenId ?? visibleId;
   const cell = (session: SessionMeta, style?: React.CSSProperties) => (
-    <TerminalFullscreenLayer key={session.id} open={session.id === fullscreenId} kind="cell">
+    <PlayerSlotOnScreen.Provider key={session.id} value={soleId === null || session.id === soleId}>
+      {layeredCell(session, style)}
+    </PlayerSlotOnScreen.Provider>
+  );
+  const layeredCell = (session: SessionMeta, style?: React.CSSProperties) => (
+    <TerminalFullscreenLayer open={session.id === fullscreenId} kind="cell">
       <TerminalCell
         session={session}
         focused={session.id === focusedId}
@@ -283,11 +299,6 @@ export function TerminalLayoutGrid({
   // Keep ALL other sessions mounted (hidden) so their terminal state survives.
   let body: React.ReactNode;
   if (isMobile || maximized) {
-    // Same pick as the surface's shortcut bar: never a minimised session.
-    const visibleId = visibleSessionId(
-      sessions.filter((s) => visibleIds.includes(s.id)),
-      focusedId,
-    );
     body = (
       <div className="relative w-full h-full">
         {sessions.map((s) => (
