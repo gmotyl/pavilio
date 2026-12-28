@@ -247,6 +247,23 @@ describe("useUtteranceChannel", () => {
     expect(result.current.utteranceFor("cell-a")).toEqual(spoken);
   });
 
+  it("marks the named utterance, and nothing for one the queue does not hold", async () => {
+    const { result, rerender } = await renderChannel();
+    for (const id of ["a1", "a2"]) {
+      lastMessage = frame(utterance("cell-a", id));
+      await act(async () => {
+        rerender();
+      });
+    }
+    await act(async () => {
+      result.current.markHeard("cell-a", "a1");
+      result.current.markHeard("cell-a", "gone");
+    });
+
+    expect([...result.current.heardFor("cell-a")]).toEqual(["a1"]);
+    expect(result.current.stateFor("cell-a")).toBe("ready");
+  });
+
   it("returns a heard session to ready when a newer utterance arrives", async () => {
     const { result, rerender } = await renderChannel();
 

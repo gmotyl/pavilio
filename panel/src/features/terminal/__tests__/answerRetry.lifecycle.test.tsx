@@ -172,6 +172,8 @@ const speech: GridSpeech = {
   onPause: vi.fn(),
   onResume: vi.fn(),
   onStop: vi.fn(),
+  onDone: vi.fn(),
+  onClose: vi.fn(),
   onPrevious: vi.fn(),
   onNext: vi.fn(),
   onNewestAnswer: vi.fn(),

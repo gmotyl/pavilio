@@ -216,10 +216,10 @@ export function useSpeechHost({
       case "finishUtterance":
         // Marks it heard AND moves the queue on; the autoplay effect below is
         // what turns that advance into sound.
-        finishUtterance(effect.sessionId);
+        finishUtterance(effect.sessionId, effect.utteranceId);
         return;
       case "markHeard":
-        markHeard(effect.sessionId);
+        markHeard(effect.sessionId, effect.utteranceId);
         return;
       case "moveQueue":
         dispatchQueue(effect.sessionId, { type: effect.command, from: effect.from });
@@ -425,6 +425,8 @@ export function useSpeechHost({
       onPause: controls.onPause,
       onResume: controls.onResume,
       onStop: controls.onStop,
+      onDone: controls.onDone,
+      onClose: controls.onClose,
       onPrevious: controls.onPrevious,
       onNext: controls.onNext,
       onNewestAnswer: controls.onNewestAnswer,
@@ -461,6 +463,8 @@ export function useSpeechHost({
       isSessionOpen,
       lastSpokenSessionId,
       oldestUnheardArrival,
+      controls.onClose,
+      controls.onDone,
       controls.onJumpToUnit,
       controls.onNewestAnswer,
       controls.onNext,

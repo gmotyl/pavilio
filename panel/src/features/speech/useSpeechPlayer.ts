@@ -65,7 +65,7 @@ export class SpeechPlaybackError extends Error {
    * How many units of this run actually reached the listener before it failed.
    * Zero means the user heard **nothing at all** — a different ending from a
    * run that spoke half an answer and then gave up. The host no longer branches
-   * on it — since `heard` means the final unit played to its end, both endings
+   * on it — a failed run never marks its answer `heard`, so both endings
    * leave the cell `ready` alike — but it is the only thing that tells the two
    * failures apart from outside the run, which is why it is still carried.
    */

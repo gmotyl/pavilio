@@ -53,7 +53,7 @@ export interface UtteranceQueue {
 export type UtteranceQueueEvent =
   /** A broadcast landed for this cell. `speaking` is the cell's own state. */
   | { type: "arrived"; utterance: Utterance; speaking: boolean }
-  /** The last unit of the utterance under the cursor played to its end. */
+  /** A run of the utterance under the cursor played its part to the end. */
   | { type: "finished" }
   /** Previous pressed, on any of the three surfaces. */
   | { type: "previous" }

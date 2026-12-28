@@ -69,6 +69,8 @@ const EVENTS: readonly RunEvent[] = [
     { type: "stopRequested", sessionId, onlyOwnRun: true },
     { type: "pausedChanged", pausedSessionId: sessionId },
   ]),
+  { type: "doneRequested" },
+  { type: "closeRequested" },
   { type: "pausedChanged", pausedSessionId: null },
   { type: "silenceChecked" },
   { type: "heldRunChecked", pausedSessionId: null, underId: null, cursor: 0, pendingCount: 0 },
@@ -162,17 +164,21 @@ const INVARIANTS: Readonly<
     const started = count(result.effects, "startPlayback") > 0;
     return started && result.facts.run.current?.outcome !== "pending";
   },
-  /** An empty play has nothing to hear; it is the one other way to `markHeard`. */
-  onlyAPendingRunThatSettlesIsHeard({ facts }, event, result) {
+  /**
+   * A pending run is heard by settling, or by the user's Stop. An empty play has
+   * nothing to hear; it is the one other way to `markHeard`.
+   */
+  onlyAPendingRunIsHeard({ facts }, event, result) {
     const { current } = facts.run;
     const natural =
       event.type === "runSettled" &&
       event.runId === current?.runId &&
       current.outcome === "pending";
     const empty = event.type === "playRequested" && event.range.to === 0;
+    const done = event.type === "doneRequested" && current?.outcome === "pending";
     return (
       count(result.effects, "finishUtterance") !== (natural ? 1 : 0) ||
-      count(result.effects, "markHeard") !== (empty ? 1 : 0)
+      count(result.effects, "markHeard") !== (empty || done ? 1 : 0)
     );
   },
   /**
@@ -211,10 +217,10 @@ describe("speech-host run region reachability", () => {
 
   it("every reachable run state keeps the run invariants", () => {
     // The search must have gone everywhere, or the check below passes emptily.
-    // With a run: 4 utterances x 5 outcomes x 4 pauses (none, another cell's,
+    // With a run: 4 utterances x 6 outcomes x 4 pauses (none, another cell's,
     // its own, its cell's before a replay). Without one: 3 held cells (or none)
     // x 2 that never spoke (stepped or not) + 3 x 2 cells x an end owed or not.
-    expect(states.length).toBe(4 * 5 * 4 + 3 * 2 + 3 * 2 * 2);
+    expect(states.length).toBe(4 * 6 * 4 + 3 * 2 + 3 * 2 * 2);
     const outcomes = new Set(states.map(({ facts }) => facts.run.current?.outcome));
     const every: (RunOutcome | undefined)[] = [
       undefined,
@@ -223,6 +229,7 @@ describe("speech-host run region reachability", () => {
       "stopped",
       "refused",
       "failed",
+      "done",
     ];
     expect(outcomes).toEqual(new Set(every));
     for (const flag of BOOLEANS) {
