@@ -121,11 +121,11 @@ afterEach(() => {
 it("the player ends with Stop and Close after a separator", async () => {
   await mount();
   await answer("cell-a", "a-1", 1);
-  await answer("cell-a", "a-2", 2);
-  const line = [...player()!.firstElementChild!.children].slice(-4);
-  expect(line[0].textContent).toBe("+1");
-  expect(line[1]).toHaveAttribute("role", "separator");
-  expect(line.slice(2)).toEqual([control(STOP), control(CLOSE)]);
+  const separator = within(player()!).getByRole("separator");
+  const after = within(player()!)
+    .getAllByRole("button")
+    .filter((el) => separator.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(after).toEqual([control(STOP), control(CLOSE)]);
 });
 
 it("Stop and Close are named for what they do", async () => {
@@ -143,7 +143,7 @@ it("Stop moves the player to the next queued source", async () => {
   expect(owed("cell-a")).toBe(0);
   expect(speech.stateFor("cell-b")).toBe("speaking");
   expect(grid("cell-b").contains(player())).toBe(true);
-  expect(control("Go to Release status in acme")).toBeInTheDocument();
+  expect(player()).toHaveAttribute("data-speech-player", "cell-b");
   // The keyboard stays on Stop, so the next answer is one press away.
   expect(control(STOP)).toHaveFocus();
   await press(control(STOP));

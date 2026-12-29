@@ -112,6 +112,10 @@ export class StubResizeObserver {
   disconnect(): void {}
 }
 
+/** The observed box a cell's terminal is in, whatever else the cell observes. */
+export const observedTerminal = (): Element =>
+  StubResizeObserver.observed.find((el) => el.parentElement?.hasAttribute("data-terminal-area"))!;
+
 /** Press `handle`, move the pointer `dx` pixels and let go. */
 export function dragBy(
   handle: HTMLElement,

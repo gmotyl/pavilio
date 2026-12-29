@@ -1,3 +1,4 @@
+/** Which slot the floating player stands in. A terminal cell on screen draws its own (`CellPlayer`). */
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { synthMock } from "./speech.harness";
@@ -17,7 +18,7 @@ const inWindow = () => {
   return slot ? within(slot).queryAllByRole("group") : [];
 };
 
-/** A cell per id, `hidden` ones mounted but behind another. */
+/** A source per id, `hidden` ones mounted but not on screen. */
 function Panel({ cells, hidden = [] }: { cells: readonly string[]; hidden?: readonly string[] }) {
   return (
     <PlayerHost>
@@ -41,14 +42,14 @@ it("one player while a run exists", () => {
   expect(players()).toHaveLength(1);
 });
 
-it("the player renders in the speaking cell's slot", () => {
+it("the player renders in the speaking source's slot", () => {
   render(<Panel cells={["a", "b"]} />);
   setRun({ speakingSessionId: "a" });
   expect(inCell("a")).toHaveLength(1);
   expect(inWindow()).toHaveLength(0);
 });
 
-it("the neighbour cell has no player", () => {
+it("a neighbour has no player", () => {
   render(<Panel cells={["a", "b"]} />);
   setRun({ speakingSessionId: "a" });
   expect(inCell("b")).toHaveLength(0);
@@ -59,7 +60,7 @@ it("the player falls back to the window slot", () => {
   const { rerender } = render(<Panel cells={["b"]} />);
   setRun({ speakingSessionId: "a" });
   expect(inWindow()).toHaveLength(1);
-  // A cell mounted behind a maximised one offers nothing either.
+  // One mounted but not on screen offers nothing either.
   rerender(<Panel cells={["a", "b"]} hidden={["a"]} />);
   expect(inWindow()).toHaveLength(1);
   expect(inCell("a")).toHaveLength(0);
@@ -71,7 +72,7 @@ it("the player moves into a slot that mounts later", () => {
   rerender(<Panel cells={["a", "b"]} />);
   expect(inCell("a")).toHaveLength(1);
   expect(players()).toHaveLength(1);
-  // And back out when the cell leaves.
+  // And back out when the source leaves.
   rerender(<Panel cells={["b"]} />);
   expect(inWindow()).toHaveLength(1);
 });

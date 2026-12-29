@@ -188,11 +188,11 @@ it("no floating player below 768px", async () => {
     expect(screen.queryByTestId("player-window-slot")).toBeNull();
     expect(document.querySelector("[data-player-slot] [data-speech-player]")).toBeNull();
   }
-  // And from 768px the row and the floating player are back.
+  // And from 768px the row is back, with the player on it.
   await act(() => page.viewport(768, 900));
   speak("cell-a");
   await waitFor(() => expect(row()).not.toBeNull());
-  expect(dock().closest("[data-player-slot]")).not.toBeNull();
+  expect(row()!.contains(dock())).toBe(true);
 });
 
 it.each([{ open: true }, { open: false }])("the dock coming and going leaves the terminal's size alone (pane open: $open)", async ({ open }) => {

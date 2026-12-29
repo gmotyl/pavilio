@@ -1,8 +1,9 @@
 /**
- * The player in the narrow cells of a grid between both sidebars, measured in
- * real Chromium against the shipped stylesheet.
+ * The player in narrow places, measured in real Chromium against the shipped
+ * stylesheet: the dock in the cells of a grid between both sidebars, and the
+ * floating player in a slot its one line does not fit.
  */
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryWrapper } from "../../../test-support/queryWrapper";
@@ -12,6 +13,7 @@ import { forgetAnswerPane, setAnswerPaneOpen } from "../../terminal/answerPaneSt
 import { TerminalLayoutGrid } from "../../terminal/TerminalLayoutGrid";
 import { answerSpeech } from "../../terminal/__tests__/answerPane.harness";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
+import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
 import { PlayerSlot } from "../PlayerSlot";
 import type { SpeechHost } from "../speechHostTypes";
 import { emptyUtteranceQueue } from "../utteranceQueue";
@@ -126,33 +128,28 @@ it.each([
   { columns: 3, open: true },
   { columns: 4, open: true },
   { columns: 4, open: false },
-])("in $columns columns every cell keeps its player to itself, answer pane open: $open", async ({ columns, open }) => {
+])("in $columns columns every cell keeps its dock to itself, answer pane open: $open", async ({ columns, open }) => {
   await renderGrid(columns, { open });
   for (const id of CELLS.slice(0, columns)) {
     const before = box(area(id)).toJSON();
     speak(id);
-    expectInside(player(), area(id));
-    expectReachable([...controls(), label()]);
+    const cell = area(id).closest("[data-terminal-view]")!;
+    expect(box(cell).width).toBeLessThan(ROW_PLAYER_MIN_WIDTH);
+    expectInside(player(), cell);
+    expect(box(player()).top).toBe(box(cell).top);
+    const eye = within(player()).getByRole("button", { name: /^Answer/ });
+    expectReachable([...controls(), eye, label()]);
     // The row of controls is under the label and the count, and as even as it is whole.
-    const widths = controls().map((button) => box(button).width);
+    const widths = [...controls(), eye].map((button) => box(button).width);
     expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.1);
     expect(new Set(controls().map((button) => box(button).top)).size).toBe(1);
     expect(box(controls()[0]).top).toBeGreaterThanOrEqual(box(label()).bottom);
-    expect(box(screen.getByText("+12")).bottom).toBeLessThanOrEqual(box(controls()[0]).top);
-    expect(box(screen.getByText("+12")).right).toBeLessThanOrEqual(box(player()).right);
+    expect(box(within(player()).getByText("+12")).bottom).toBeLessThanOrEqual(box(controls()[0]).top);
+    expect(box(within(player()).getByText("+12")).right).toBeLessThanOrEqual(box(player()).right);
     expect(box(label().querySelector("b")!).width).toBeGreaterThan(24);
     expect(box(area(id)).toJSON()).toEqual(before);
+    if (open) expect(box(screen.getByTestId(`answer-pane-${id}`)).top).toBeCloseTo(box(player()).bottom, 0);
   }
-});
-
-it("the answer's last line scrolls clear of the two-line player", async () => {
-  await renderGrid(4);
-  speak("cell-b");
-  const body = screen.getByTestId("answer-pane-body-cell-b");
-  await waitFor(() => {
-    act(() => void (body.scrollTop = body.scrollHeight));
-    expect(box([...body.querySelectorAll("p")].at(-1)!).bottom).toBeLessThanOrEqual(box(player()).top);
-  });
 });
 
 it("a slot dragged across the threshold keeps one player, its element and its focus", async () => {

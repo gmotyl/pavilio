@@ -136,6 +136,11 @@ export function SpeechTransport({
         data-speech={state}
         data-icon={paused ? "resume" : "pause"}
         className={PRIMARY_BUTTON}
+        // The focus may come here from the start just pressed (`useRowFocus`), so
+        // a held Enter would pause the run it started.
+        onKeyDown={(e) => {
+          if (e.repeat && e.key === "Enter") e.preventDefault();
+        }}
         onClick={() => {
           onPress();
           if (paused) speech.onResume(speechKey);

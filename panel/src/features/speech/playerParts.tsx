@@ -1,4 +1,4 @@
-/** What the speech player is made of, whichever form it takes: the floating bar or the dock. */
+/** What the speech player is made of, whichever form it takes: the floating bar, the one in a cell's row or the dock. */
 import { Square, X } from "lucide-react";
 import { createContext } from "react";
 import { usePlayHint } from "./playHint";
@@ -107,7 +107,7 @@ export function usePlayerParts(
           // The focus follows to the next player's Stop, so a held Enter would
           // mark the whole queue heard.
           onKeyDown={(e) => {
-            if (e.repeat) e.preventDefault();
+            if (e.repeat && e.key === "Enter") e.preventDefault();
           }}
           onClick={() => {
             // Done with the answer: a person is at the source.

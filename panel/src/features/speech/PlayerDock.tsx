@@ -1,7 +1,8 @@
 /**
- * The speech player below 768px: a dock, not a floating bar. It takes the place
- * of the visible cell's Speech row, whatever the source is, and on a page with
- * no cell the foot of the page area.
+ * The speech player as a dock. Below 768px it takes the place of the visible
+ * cell's Speech row, whatever the source is, and on a page with no cell the
+ * foot of the page area. Wider, it takes the place of the speaking cell's row
+ * where the player does not fit in it (`CellPlayer`).
  */
 import { useContext, type ReactNode } from "react";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
@@ -18,7 +19,7 @@ import { usePlayerSlots } from "./playerSlots";
  */
 export const DOCK_OVERHANG = 30;
 
-/** Whether the player is a dock here: a narrow viewport, a run, and a cell on screen. */
+/** Whether the player is a phone's dock here: a narrow viewport, a run, and a cell on screen. */
 export function usePlayerDocked(): boolean {
   const player = useContext(PlayerContext);
   const onScreen = useContext(PlayerSlotOnScreen);
@@ -39,6 +40,14 @@ export function PlayerDock(props: PlayerDockProps) {
   return sourceKey ? <Dock {...props} player={player} sourceKey={sourceKey} /> : null;
 }
 
+/*
+ * The controls' line. In a cell too narrow for seven 40px buttons (a tile of a
+ * dense grid) they give up the gaps and shrink evenly.
+ */
+const CONTROLS =
+  "flex h-12 items-center gap-[2px] px-1 pt-[2px] pb-[6px] [--speech-btn:40px] " +
+  "@max-[302px]/dock:gap-0 @max-[302px]/dock:[--speech-btn:min(40px,calc((100cqw-8px)/7))]";
+
 function Dock({ cellId, eye, player, sourceKey }: PlayerDockProps & { player: Player; sourceKey: string }) {
   const { box, label, queue, controls, ends, underline } = usePlayerParts(player, sourceKey, {
     inView: sourceKey === cellId,
@@ -47,7 +56,7 @@ function Dock({ cellId, eye, player, sourceKey }: PlayerDockProps & { player: Pl
   return (
     <div
       {...box}
-      className="relative border-b border-(--border-strong) bg-(--bg-elevated)"
+      className="@container/dock relative border-b border-(--border-strong) bg-(--bg-elevated)"
       // As on the row: a press here is not a press on the cell.
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -56,7 +65,7 @@ function Dock({ cellId, eye, player, sourceKey }: PlayerDockProps & { player: Pl
         {label}
         {queue}
       </div>
-      <div className="flex h-12 items-center gap-[2px] px-1 pt-[2px] pb-[6px] [--speech-btn:40px]">
+      <div className={CONTROLS}>
         {controls}
         <span className="flex-1" />
         {ends}

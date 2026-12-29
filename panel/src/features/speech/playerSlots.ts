@@ -1,13 +1,14 @@
 /**
- * Where the speech player can stand: every mounted source (a terminal cell or a
- * page) offers an element under its source key, and the player portals into the
- * one of the run's source.
+ * Where the run's source is on screen: every mounted source (a terminal cell or
+ * a page) offers an element under its source key. The player portals into a
+ * page's; a cell with one draws the player itself (`CellPlayer`).
  *
  * A key may be held twice for a moment — a cell remounting on a relayout, its
  * answer pane taking the slot over — so registrations are kept in order: the
  * newest answers, and an unregister takes away only its own.
  */
 import { useSyncExternalStore } from "react";
+import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 
 interface Registration {
   sourceKey: string;
@@ -56,9 +57,15 @@ export function coveredByLayer(layerOpen: boolean, slot: HTMLElement | null): bo
   return layerOpen && !slot?.closest("[data-terminal-fullscreen]");
 }
 
-/** The source's slot; null when it offers none, which means the window slot. */
+/** The source's slot; null when it offers none. */
 export function usePlayerSlot(sourceKey: string | null): HTMLElement | null {
   return useSyncExternalStore(subscribe, () => playerSlotOf(sourceKey));
+}
+
+/** The source's slot, unless a fullscreen layer covers it; null means the window slot. */
+export function useUncoveredSlot(sourceKey: string | null): HTMLElement | null {
+  const slot = usePlayerSlot(sourceKey);
+  return coveredByLayer(useFullscreenLayerActive(), slot) ? null : slot;
 }
 
 /** Every slot on offer; the same array until one comes, goes or moves. */

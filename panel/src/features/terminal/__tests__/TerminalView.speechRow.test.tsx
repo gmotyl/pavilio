@@ -38,7 +38,7 @@ import {
 import { forgetAnswerPane } from "../answerPaneState";
 import { setStoredAutoOpenAnswer } from "../../speech/autoOpenAnswer";
 import type { SessionMeta } from "../useTerminalSessions";
-import { installMatchMedia, StubResizeObserver } from "../../../test-utils";
+import { installMatchMedia, observedTerminal, StubResizeObserver } from "../../../test-utils";
 
 /**
  * The terminal instance stand-in. `fit()` refreshes AND sends a resize frame,
@@ -260,7 +260,7 @@ describe("the speech row", () => {
     render(<TerminalView sessionId="cell-a" speech={speechIn("empty")} />);
     await settleMount();
 
-    const container = StubResizeObserver.observed[0];
+    const container = observedTerminal();
     expect(container).toBeDefined();
     // A sibling, still — never a child of the observed box.
     expect(container.contains(bar())).toBe(false);
@@ -292,7 +292,7 @@ describe("the speech row", () => {
     const view = render(<TerminalView sessionId="cell-a" speech={speechIn("empty")} />);
     await settleMount();
 
-    const container = StubResizeObserver.observed[0];
+    const container = observedTerminal();
     const shapeBefore = columnShape(container);
     const fitsBefore = term.fit.mock.calls.length;
     const resizesBefore = resizeFrames().length;
@@ -309,7 +309,7 @@ describe("the speech row", () => {
     // jsdom lays nothing out, so the height is asserted as what determines it:
     // the same container node, in the same column, with the same siblings in
     // the same order. Nothing entered or left the flow.
-    expect(StubResizeObserver.observed[0]).toBe(container);
+    expect(observedTerminal()).toBe(container);
     expect(columnShape(container)).toEqual(shapeBefore);
     // And nothing refit it, so no SIGWINCH reached the PTY mid-answer.
     expect(term.fit.mock.calls.length).toBe(fitsBefore);

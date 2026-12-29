@@ -147,7 +147,7 @@ export function minPaneHeight(composerHeight: number): number {
  * bottom edge by construction and the open pane IS the terminal area, composer
  * on its bottom edge whatever the answer's length. The bottom-edge drag gives
  * the last inset up at runtime (`height`, `bottom: auto`, inline), so nothing
- * here declares a height. On a phone the top gives way to the lower part of the
+ * here declares a height. The top gives way to the lower part of the
  * speech player's dock (`--dock-overhang`). `z-4` puts it over the xterm; the boot legend's 6 is
  * over it. Transparent, so the body's bottom-edge fade shows the terminal
  * through; the solid ground goes back inline at 100.
@@ -161,12 +161,10 @@ const PANE = "absolute inset-0 top-[var(--dock-overhang,0px)] z-4 flex flex-col 
  * claimant of free space: a short answer leaves empty ground here rather than
  * floating the composer up; a long one scrolls in this box — `min-h-0` lets a
  * flex item shrink under its content. Its ground is inline (solid, or faded by
- * the project's answer opacity). While the speech player stands over its foot
- * the bottom padding grows, so the last line scrolls clear of the player.
+ * the project's answer opacity).
  */
 const BODY =
-  "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px] " +
-  "[&:has(+*_[data-speech-player])]:pb-[calc(var(--player-height,50px)+22px)]";
+  "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px]";
 
 /*
  * The left padding is Play from here's: its 22px ▶ sits 4px left of a block's
@@ -692,9 +690,9 @@ export function AnswerPane({
           </>
         )}
       </div>
-      {/* The player's slot: a row of no height, so its foot is the composer's top at any composer
-          height. A 4, under the command picker the composer opens upward (5). */}
-      <div className="relative flex-none h-0 z-4">
+      {/* The cell's player slot: a row of no height, so its foot is the composer's top at any
+          composer height, which the window's player clears. */}
+      <div className="relative flex-none h-0">
         <PlayerSlot sourceKey={sessionId} />
       </div>
       {/* Copy as Markdown: the answer's SOURCE, with its `#`, links and fences

@@ -1,15 +1,18 @@
 /**
  * The speech player: the panel's one transport surface, there while a run
- * exists, playing or paused. `SpeechHostProvider` mounts it once; it portals
- * into the slot of the run's source, so moving between slots never touches the
- * run. This is its form from 768px up; see `PlayerDock` for the narrow one.
+ * exists, playing or paused. This is its floating form, from 768px up: at the
+ * foot of the page that speaks, or of the window for a source that is not on
+ * screen. A terminal cell on screen has the player on its Speech row instead
+ * (`CellPlayer`), and below 768px it is a dock (`PlayerDock`). It only shows
+ * the run, so moving between places never touches it. `SpeechHostProvider`
+ * mounts this once.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 import { useIsMobile } from "../shell/useIsMobile";
 import { playerSourceKey, usePlayerParts, type Player } from "./playerParts";
-import { coveredByLayer, usePlayerSlot, usePlayerSlots } from "./playerSlots";
+import { usePlayerSlots, useUncoveredSlot } from "./playerSlots";
 
 /** The gap under the player when no composer lines the bottom edge, in px. */
 const WINDOW_GAP = 16;
@@ -18,11 +21,11 @@ const WINDOW_GAP = 16;
 const PLAYER_HEIGHT = 50;
 
 /*
- * The player on one line and, in a slot under 380px (a narrow grid cell, a page
- * between two open sidebars), on two: the source and the count over the
- * controls. The same elements either way, moved by `order`: the spacer becomes
- * the line break. There the buttons shrink evenly once 40px no longer fit; the
- * 24px are the gaps, the separator, the padding and the border around the six of them.
+ * The player on one line and, in a slot under 380px (a page between two open
+ * sidebars), on two: the source and the count over the controls. The same
+ * elements either way, moved by `order`: the spacer becomes the line break.
+ * There the buttons shrink evenly once 40px no longer fit; the 24px are the
+ * gaps, the separator, the padding and the border around the six of them.
  */
 const LINE =
   "flex h-12 items-center gap-x-[2px] px-[6px] py-1 [--speech-btn:40px] " +
@@ -48,7 +51,7 @@ function usePlayerRoom(bottom: number | null): void {
   }, [bottom]);
 }
 
-/** Publishes the player's height, which the page and the answer pane under it leave clear. */
+/** Publishes the player's height, which the page under it leaves clear. */
 function usePlayerHeight(line: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const player = line.current?.parentElement;
@@ -135,14 +138,13 @@ function WindowSlot({ overLayer, children }: { overLayer: boolean; children: Rea
 }
 
 export function SpeechPlayer({ player }: { player: Player }) {
-  // Below 768px the player is a dock (`PlayerDock`), and nothing floats.
+  // Nothing floats below 768px, nor over a cell.
   const sourceKey = useIsMobile() ? null : playerSourceKey(player);
-  const registered = usePlayerSlot(sourceKey);
+  const slot = useUncoveredSlot(sourceKey);
   const layerOpen = useFullscreenLayerActive();
-  const slot = coveredByLayer(layerOpen, registered) ? null : registered;
-  // A cell's answer pane makes its own room.
-  usePlayerRoom(slot && !slot.closest("[data-terminal-area]") ? 0 : null);
-  if (sourceKey === null) return null;
+  const inCell = Boolean(slot?.closest("[data-terminal-area]"));
+  usePlayerRoom(slot && !inCell ? 0 : null);
+  if (sourceKey === null || inCell) return null;
 
   return slot ? (
     createPortal(<PlayerBar player={player} sourceKey={sourceKey} inView />, slot)
