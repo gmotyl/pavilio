@@ -1,8 +1,9 @@
 /**
- * Where the speech player stands, measured in real Chromium over whole terminal
- * cells and the shipped stylesheet. Boxes are compared with each other.
+ * The speech player in the window slot, over whole terminal cells, measured in
+ * real Chromium against the shipped stylesheet. Boxes are compared with each
+ * other. A cell's own player: `CellPlayer.layout.test.tsx`.
  */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
@@ -80,47 +81,6 @@ async function renderCells({
 afterEach(() => {
   setRun({});
   [...CELLS, ...LOWER].forEach(forgetAnswerPane);
-});
-
-it("the player is centred in the speaking cell, above its quick replies and composer", async () => {
-  await renderCells();
-  setRun({ speakingSessionId: "cell-b" });
-  const p = box(player());
-  const own = box(cell("cell-b"));
-  expect(isVisible(player())).toBe(true);
-  expect(centre(p)).toBeCloseTo(centre(own), 0);
-  expect(p.bottom).toBeLessThanOrEqual(box(chips("cell-b")).top);
-  expect(p.left).toBeGreaterThanOrEqual(own.left);
-  expect(p.right).toBeLessThanOrEqual(own.right);
-  expect(overlaps(p, box(cell("cell-a")))).toBe(false);
-
-  // The slot spans the cell, but only the player takes the pointer there.
-  const y = p.top + p.height / 2;
-  const beside = (own.left + p.left) / 2;
-  const slot = player().parentElement!;
-  expect(p.left - own.left).toBeGreaterThan(4);
-  expect(box(slot).left).toBeLessThan(beside);
-  expect(player().contains(document.elementFromPoint(centre(p), y))).toBe(true);
-  expect(slot.contains(document.elementFromPoint(beside, y))).toBe(false);
-  expect(cell("cell-b").contains(document.elementFromPoint(beside, y))).toBe(true);
-
-  // The last line of the answer scrolls clear of the player.
-  const body = screen.getByTestId("answer-pane-body-cell-b");
-  act(() => void (body.scrollTop = body.scrollHeight));
-  const last = [...body.querySelectorAll("p")].at(-1)!;
-  expect(box(last).bottom).toBeLessThanOrEqual(p.top);
-});
-
-it("the player coming and going leaves the terminal's size alone", async () => {
-  await renderCells({ closed: CELLS });
-  const container = cell("cell-a").querySelector("[data-terminal-area]")!.firstElementChild!;
-  const before = box(container);
-  setRun({ speakingSessionId: "cell-a" });
-  expect(centre(box(player()))).toBeCloseTo(centre(box(cell("cell-a"))), 0);
-  expect(box(player()).bottom).toBeLessThanOrEqual(before.bottom);
-  expect(box(container).toJSON()).toEqual(before.toJSON());
-  setRun({});
-  expect(box(container).toJSON()).toEqual(before.toJSON());
 });
 
 it("a file name too long for the player is cut at its end, inside the player", async () => {

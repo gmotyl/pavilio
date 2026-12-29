@@ -1,7 +1,8 @@
 import { Crosshair, Eye, Play, Radio, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { setAnswerPaneOpen } from "./answerPaneState";
-import { CellDock, usePlayerDocked } from "../speech/PlayerDock";
+import { RowPlayer, type CellPlayerForm } from "../speech/CellPlayer";
+import { CellDock } from "../speech/PlayerDock";
 import { SpeechRow } from "../speech/SpeechRow";
 import {
   EYE_OPEN_LOOK,
@@ -44,6 +45,8 @@ export interface SpeechControlBarProps {
    * on a dead cell says so instead of flashing and doing nothing.
    */
   send: (data: string) => boolean;
+  /** The form the speech player takes in this cell; none by default. Decided by `TerminalView`. */
+  player?: CellPlayerForm | null;
 }
 
 /**
@@ -86,8 +89,9 @@ const QUEUE_COUNT =
  *
  * It starts and picks answers. Holding, stepping through and speeding up the
  * voice belong to the run, and are on the speech player (`SpeechPlayer`): play
- * here always starts a new run, over the cell's own run too. Below 768px the
- * player takes the row's place while a run exists, with the eye on it.
+ * here always starts a new run, over the cell's own run too. The player stands
+ * on this row, after the starts, while the cell speaks (`CellPlayer`); as a dock
+ * it takes the row's place, with the eye on it.
  *
  * ## Why it is a row in flow, reserved from mount
  *
@@ -138,8 +142,8 @@ export function SpeechControlBar({
   answerOpen,
   onToggleAnswer,
   send,
+  player = null,
 }: SpeechControlBarProps) {
-  const docked = usePlayerDocked();
   const state = speech.stateFor(sessionId);
   // `pending` is only the mark: whether the pane's BODY has handed over is the
   // pane's business, and the bar draws the same fact one control smaller.
@@ -379,7 +383,7 @@ export function SpeechControlBar({
 
   // The dock stands in for the row alone: what this component reports to the
   // stores above goes on.
-  if (docked) return <CellDock cellId={sessionId} eye={eye} />;
+  if (player === "dock") return <CellDock cellId={sessionId} eye={eye} />;
 
   return (
     <SpeechRow
@@ -416,7 +420,12 @@ export function SpeechControlBar({
         One direction only: `stateFor` never returns to `empty`, so the pills go
         on the first answer and do not come back.
       */
-      middleExtra={silent ? <LauncherPills sessionId={sessionId} send={send} /> : null}
+      middleExtra={
+        <>
+          {silent ? <LauncherPills sessionId={sessionId} send={send} /> : null}
+          {player === "row" ? <RowPlayer cellId={sessionId} /> : null}
+        </>
+      }
       trail={
         // One wrapper, one `+N` element: a pill beside the eye from 768px, a
         // badge pinned to the eye's corner below — the switch is CSS alone.

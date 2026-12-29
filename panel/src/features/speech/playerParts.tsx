@@ -1,4 +1,4 @@
-/** What the speech player is made of, whichever form it takes: the floating bar or the dock. */
+/** What the speech player is made of, whichever form it takes: the floating bar, the one in a cell's row or the dock. */
 import { Square, X } from "lucide-react";
 import { createContext } from "react";
 import { usePlayHint } from "./playHint";

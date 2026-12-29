@@ -7,7 +7,7 @@ export interface SpeechRowProps {
   lead: ReactNode;
   /** After the lead: the cell's answer steps and starts. */
   children?: ReactNode;
-  /** Before the trail: the cell's launchers, the page's cached share. */
+  /** Before the trail: the cell's launchers and the speech player, the page's cached share. */
   middleExtra?: ReactNode;
   /** The row's last control(s): the cell's eye (+ queue pill), the page's clear-cache icon. */
   trail: ReactNode;
@@ -80,8 +80,8 @@ const ROW =
  * The one speech row: the root and its flex row, and the gesture isolation that
  * keeps a press on the row from reaching a draggable/focusing container. The
  * surfaces are slot-filling adapters — `SpeechControlBar` on a cell,
- * `DocumentSpeechBar` on a page. No transport is here: it is on the speech
- * player (`SpeechPlayer`).
+ * `DocumentSpeechBar` on a page. No transport is the row's own: it is on the
+ * speech player, which a speaking cell with room has among its slots (`CellPlayer`).
  */
 export function SpeechRow({
   speechKey,

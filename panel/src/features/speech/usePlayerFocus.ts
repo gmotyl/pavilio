@@ -7,6 +7,9 @@ import { playerSlotOf } from "./playerSlots";
  */
 let onStop = false;
 
+/** The player control that had the focus, by test id, within the commit that moves the player. */
+let onControl: string | null = null;
+
 /** The voice fell silent: the next player is not this one's successor. */
 export function forgetStopFocus(): void {
   onStop = false;
@@ -18,7 +21,8 @@ const adrift = (): boolean =>
 
 /**
  * Keeps the keyboard in place when a player goes, which would drop the focus
- * to `body`. A Stop that moves the voice to another source keeps it on the new
+ * to `body`. A player that only changes its place or form keeps it on the same
+ * control. A Stop that moves the voice to another source keeps it on the new
  * player's Stop. With no player left it rests on the slot of `place`, where the
  * player stood: Tab goes on from there, and a second Enter presses nothing.
  */
@@ -35,14 +39,18 @@ export function usePlayerFocus(place: string): {
   useLayoutEffect(() => {
     const player = box.current;
     const button = stop.current;
-    if (onStop && adrift()) button?.focus({ preventScroll: true });
+    const same = onControl && player?.querySelector<HTMLElement>(`[data-testid=${JSON.stringify(onControl)}]`);
+    if (adrift()) (same || (onStop ? button : null))?.focus({ preventScroll: true });
     onStop = false;
+    onControl = null;
     // The clean-up runs while the focus is still inside.
     return () => {
       if (!player?.contains(document.activeElement)) return;
       onStop = document.activeElement === button;
+      onControl = document.activeElement?.getAttribute("data-testid") ?? null;
       // Once the commit is done, unless a new player took it.
       queueMicrotask(() => {
+        onControl = null;
         if (document.activeElement === document.body) {
           playerSlotOf(placeRef.current)?.focus({ preventScroll: true });
         }

@@ -10,8 +10,10 @@ import { registerPlayerSlot } from "./playerSlots";
 export const PlayerSlotOnScreen = createContext(true);
 
 /**
- * A source's place for the speech player: the bottom-centre of the nearest
- * positioned ancestor. Out of flow, so the player coming and going resizes
+ * A source's slot: the foot of the nearest positioned ancestor. A page's player
+ * stands in it, at the bottom-centre. A cell's stays empty, for the player is
+ * on the cell's Speech row; it says the cell is on screen and where its foot, or
+ * its composer's top, is. Out of flow, so the player coming and going resizes
  * nothing, and transparent to the pointer around the player's own box.
  */
 export function PlayerSlot({ sourceKey }: { sourceKey: string }) {

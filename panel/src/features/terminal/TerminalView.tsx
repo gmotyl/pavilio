@@ -24,7 +24,8 @@ import { viewportLooksBlank } from "./viewportBlank";
 import { useIsMobile } from "../shell/useIsMobile";
 import { usePanelShortcut } from "../shell/usePanelShortcut";
 import { getStoredAutoOpenAnswer } from "../speech/autoOpenAnswer";
-import { CellDock, DOCK_OVERHANG, usePlayerDocked } from "../speech/PlayerDock";
+import { useCellPlayer } from "../speech/CellPlayer";
+import { CellDock, DOCK_OVERHANG } from "../speech/PlayerDock";
 import { PlayerSlot } from "../speech/PlayerSlot";
 import type { GridSpeech } from "../speech/types";
 import { utteranceUnderCursor, type UtteranceQueue } from "../speech/utteranceQueue";
@@ -203,8 +204,10 @@ export function TerminalView({
    *   per-browser "already taught" preference left to consult.
    */
   const answer = queue ? utteranceUnderCursor(queue) : null;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const player = useCellPlayer(rootRef, speechBarVisible);
   // Nor behind the player's dock: the controls the legend names are on the row it replaces.
-  const docked = usePlayerDocked();
+  const docked = player === "dock";
   const legendShown = answerOpen && !waiting && answer === null && speechBarVisible && !docked;
 
   // The user's own toggle — the eye, or Alt+Shift+O. `byUser`, so a close
@@ -222,7 +225,6 @@ export function TerminalView({
   // otherwise the grid's focused cell. A target whose speech row is hidden has
   // no pane to show, so the key is swallowed and does nothing. An auto-repeat
   // of the held key is ignored, so holding it does not flicker the pane.
-  const rootRef = useRef<HTMLDivElement>(null);
   // The terminal area is a target of the surface's session swipe (mobile).
   const swipeAreaRef = useSwipeTargetRef(sessionId, "area");
   usePanelShortcut("KeyO", (e) => {
@@ -447,6 +449,7 @@ export function TerminalView({
           answerOpen={answerOpen}
           onToggleAnswer={toggleAnswer}
           send={send}
+          player={player}
         />
       ) : speech && docked ? (
         <CellDock cellId={sessionId} rowHidden />
@@ -508,7 +511,7 @@ export function TerminalView({
             focusTerminal={focusTerminal}
           />
         ) : speech ? (
-          // The pane offers the slot itself while it is open, above its composer.
+          // The pane offers the slot itself while it is open, at its composer's top.
           <PlayerSlot sourceKey={sessionId} />
         ) : null}
       </div>

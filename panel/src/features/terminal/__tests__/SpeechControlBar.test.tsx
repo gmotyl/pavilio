@@ -27,7 +27,7 @@ import type { Utterance } from "../../speech/types";
 import { speechPulse } from "../CellSpeakButton";
 import { getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
 import { SpeechControlBar } from "../SpeechControlBar";
-import { StubResizeObserver } from "../../../test-utils";
+import { observedTerminal, StubResizeObserver } from "../../../test-utils";
 
 /**
  * A terminal instance stand-in whose `fit()` does exactly what the real one
@@ -225,7 +225,7 @@ describe("SpeechControlBar", () => {
 
     // What has NOT changed: the row is a sibling of the observed container, so
     // no fit is ever provoked from inside the box the observer measures.
-    const observedContainer = StubResizeObserver.observed[0];
+    const observedContainer = observedTerminal();
     expect(observedContainer).toBeDefined();
     expect(observedContainer.contains(screen.getByTestId("speech-bar-cell-a"))).toBe(false);
   });

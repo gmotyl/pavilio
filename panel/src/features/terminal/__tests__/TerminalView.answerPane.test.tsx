@@ -21,7 +21,7 @@ import {
   utteranceQueueReducer,
   type UtteranceQueue,
 } from "../../speech/utteranceQueue";
-import { StubResizeObserver } from "../../../test-utils";
+import { observedTerminal, StubResizeObserver } from "../../../test-utils";
 
 /**
  * The terminal instance stand-in: `fit()` refreshes AND sends a resize frame,
@@ -214,8 +214,8 @@ describe("TerminalView and the answer pane", () => {
     await settleTerminal();
     expect(pane()).toBeNull();
 
-    // The xterm container is the first thing observed, before any pane exists.
-    const observedContainer = StubResizeObserver.observed[0];
+    // Observed before any pane exists.
+    const observedContainer = observedTerminal();
     expect(observedContainer).toBeDefined();
     const fitsBefore = term.fit.mock.calls.length;
     const resizesBefore = resizeFrames().length;
@@ -276,7 +276,7 @@ describe("TerminalView and the answer pane", () => {
   it("mounts the pane inside the terminal area so the row stays uncovered", async () => {
     render(cell(answeredSpeech()));
     await settleTerminal();
-    const observedContainer = StubResizeObserver.observed[0];
+    const observedContainer = observedTerminal();
     expect(observedContainer).toBeDefined();
 
     fireEvent.click(eye());
