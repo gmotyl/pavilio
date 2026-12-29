@@ -139,7 +139,7 @@ export function SpeechTransport({
         // The focus may come here from the start just pressed (`useRowFocus`), so
         // a held Enter would pause the run it started.
         onKeyDown={(e) => {
-          if (e.repeat) e.preventDefault();
+          if (e.repeat && e.key === "Enter") e.preventDefault();
         }}
         onClick={() => {
           onPress();

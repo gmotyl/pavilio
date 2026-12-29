@@ -7,8 +7,11 @@ import { playerSlotOf } from "./playerSlots";
  */
 let onStop = false;
 
-/** The control the focus goes on to, by test id, within the commit that takes a player or a row away. */
-let onControl: string | null = null;
+/**
+ * The control the focus goes on to, by test id, within the commit that takes a
+ * player or a row away; for a row's, only in the row's own cell.
+ */
+let onControl: { testId: string; cell?: Element } | null = null;
 
 /** The voice fell silent: the next player is not this one's successor. */
 export function forgetStopFocus(): void {
@@ -20,8 +23,11 @@ const adrift = (): boolean =>
   document.activeElement === document.body || document.activeElement?.hasAttribute("data-player-slot") === true;
 
 /** That control within `root`, which has just mounted. */
-const successor = (root: HTMLElement | null): HTMLElement | null =>
-  onControl === null ? null : (root?.querySelector(`[data-testid=${JSON.stringify(onControl)}]`) ?? null);
+function successor(root: HTMLElement | null): HTMLElement | null {
+  if (!root || !onControl) return null;
+  if (onControl.cell && !onControl.cell.contains(root)) return null;
+  return root.querySelector(`[data-testid=${JSON.stringify(onControl.testId)}]`);
+}
 
 /**
  * Keeps the keyboard in place when a player goes, which would drop the focus
@@ -49,7 +55,8 @@ export function usePlayerFocus(place: string): {
     return () => {
       if (!player?.contains(document.activeElement)) return;
       onStop = document.activeElement === button;
-      onControl = document.activeElement?.getAttribute("data-testid") ?? null;
+      const testId = document.activeElement?.getAttribute("data-testid");
+      onControl = testId ? { testId } : null;
       // Once the commit is done, unless a new player took it.
       queueMicrotask(() => {
         onControl = null;
@@ -65,8 +72,9 @@ export function usePlayerFocus(place: string): {
 /**
  * Keeps the keyboard in place when the dock takes the place of a Speech row, and
  * when the row comes back: the eye, which is on both, keeps the focus, and any
- * other control of the row hands it to the player's play/pause. The ref is for
- * the row's root, in the component that goes with it.
+ * other control of the row hands it to the player's play/pause. A row that goes
+ * with its cell hands it to nothing. The ref is for the row's root, in the
+ * component that goes with it.
  */
 export function useRowFocus(speechKey: string, eyeTestId: string): RefObject<HTMLDivElement | null> {
   const row = useRef<HTMLDivElement>(null);
@@ -75,10 +83,11 @@ export function useRowFocus(speechKey: string, eyeTestId: string): RefObject<HTM
     if (adrift()) successor(root)?.focus({ preventScroll: true });
     return () => {
       const focused = document.activeElement;
-      // A player on the row sees to its own controls.
-      if (!root?.contains(focused) || focused?.closest("[data-speech-player]")) return;
-      onControl =
-        focused?.getAttribute("data-testid") === eyeTestId ? eyeTestId : `speech-player-playpause-${speechKey}`;
+      const cell = root?.closest("[data-terminal-view]");
+      if (!cell || !root?.contains(focused)) return;
+      const onEye = focused?.getAttribute("data-testid") === eyeTestId;
+      // A player on the row, whose clean-up is after this one, names its own control instead.
+      onControl = { testId: onEye ? eyeTestId : `speech-player-playpause-${speechKey}`, cell };
       queueMicrotask(() => {
         onControl = null;
       });

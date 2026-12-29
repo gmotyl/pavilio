@@ -58,6 +58,8 @@ const speak = (key: string, over: Partial<SpeechHost> = {}) =>
 interface CellsProps {
   row?: boolean;
   hidden?: readonly string[];
+  /** Not mounted, as a minimised cell. */
+  gone?: readonly string[];
 }
 
 const onPause = vi.fn();
@@ -65,10 +67,10 @@ const onPause = vi.fn();
 const onSpeak = vi.fn(() => speak("cell-a", { onPause }));
 const { speech } = answerSpeech(ANSWER, { queueFor: () => QUEUED, hasSectionFor: () => true, onSpeak });
 
-const cells = ({ row = true, hidden = [] }: CellsProps) => (
+const cells = ({ row = true, hidden = [], gone = [] }: CellsProps) => (
   <MemoryRouter>
     <PlayerHost sessionOf={(id) => (CELLS.includes(id) ? { name: `Terminal ${id}`, project: "acme" } : undefined)}>
-      {CELLS.map((id, i) => (
+      {CELLS.map((id, i) => gone.includes(id) ? null : (
         <PlayerSlotOnScreen.Provider key={id} value={!hidden.includes(id)}>
           <div data-testid={`grid-${id}`} className="absolute inset-y-0 overflow-hidden" style={{ left: i * 1000, width: WIDE }}>
             <TerminalView sessionId={id} speech={speech} speechBarVisible={row} focused={id === "cell-a"} />
@@ -413,4 +415,52 @@ it("a speaking cell reserves no room at the page's foot", async () => {
   expect(room()).not.toBe("");
   speak("cell-a");
   expect(room()).toBe("");
+});
+
+it("Tab held goes on through play/pause and Stop", async () => {
+  await renderCells();
+  speak("cell-a", { onPause });
+  act(() => control("Previous sentence").focus());
+  await userEvent.keyboard("{Tab>6/}");
+  expect(onRow("eye")).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab>6/}{/Shift}");
+  expect(control("Previous sentence")).toHaveFocus();
+});
+
+it.each(["play", "eye"])("a cell that goes with the focus on the row's %s gives it to no player elsewhere", async (name) => {
+  const view = await renderCells({ open: true });
+  speak("cell-a", { onPause });
+  focusOnRow(name);
+  view.rerender(cells({ gone: ["cell-a"] }));
+  expect(place()).toBe("window");
+  expect(player().contains(document.activeElement)).toBe(false);
+  await settled();
+  expect(document.body).toHaveFocus();
+});
+
+it("a player's own control keeps the focus as its cell goes", async () => {
+  const view = await renderCells();
+  speak("cell-a");
+  act(() => control("Pause").focus());
+  view.rerender(cells({ gone: ["cell-a"] }));
+  expect(place()).toBe("window");
+  expect(control("Pause")).toHaveFocus();
+});
+
+it("the dock takes no focus where the row had none", async () => {
+  await renderCells({ width: NARROW, open: true });
+  act(() => (document.activeElement as HTMLElement).blur());
+  speak("cell-a");
+  expect(place()).toBe("dock cell-a");
+  expect(document.body).toHaveFocus();
+});
+
+it("a row hidden with the focus on it gives it to no later dock", async () => {
+  const view = await renderCells();
+  focusOnRow("play");
+  view.rerender(cells({ row: false }));
+  await settled();
+  speak("cell-a");
+  expect(place()).toBe("dock cell-a");
+  expect(document.body).toHaveFocus();
 });

@@ -107,7 +107,7 @@ export function usePlayerParts(
           // The focus follows to the next player's Stop, so a held Enter would
           // mark the whole queue heard.
           onKeyDown={(e) => {
-            if (e.repeat) e.preventDefault();
+            if (e.repeat && e.key === "Enter") e.preventDefault();
           }}
           onClick={() => {
             // Done with the answer: a person is at the source.
