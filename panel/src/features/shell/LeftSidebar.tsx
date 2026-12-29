@@ -370,6 +370,7 @@ export default function LeftSidebar() {
   const anyModalOpen = mobileAccessOpen || lanAccessOpen || autoSyncOpen;
   const {
     status: mobileStatus,
+    refused: accessRefused,
     enable: enableMobile,
     disable: disableMobile,
     enableLan,
@@ -1092,7 +1093,13 @@ export default function LeftSidebar() {
             onMouseLeave={(e) => {
               e.currentTarget.style.color = "var(--text-muted)";
             }}
-            title={mobileIsOn ? "Show QR code" : "Enable to show QR code"}
+            title={
+              accessRefused
+                ? "Managed on the host"
+                : mobileIsOn
+                  ? "Show QR code"
+                  : "Enable to show QR code"
+            }
           >
             <Smartphone size={14} />
             <span>Mobile access</span>
@@ -1101,6 +1108,7 @@ export default function LeftSidebar() {
             on={mobileIsOn}
             onChange={onMobileToggle}
             label="Mobile access"
+            disabled={accessRefused}
           />
         </div>
         <div
@@ -1120,11 +1128,13 @@ export default function LeftSidebar() {
               e.currentTarget.style.color = "var(--text-muted)";
             }}
             title={
-              lanIsOn
-                ? "Show LAN link"
-                : lanHasInterface
-                  ? "Enable to show LAN link"
-                  : "No LAN interface detected"
+              accessRefused
+                ? "Managed on the host"
+                : lanIsOn
+                  ? "Show LAN link"
+                  : lanHasInterface
+                    ? "Enable to show LAN link"
+                    : "No LAN interface detected"
             }
           >
             <Wifi size={14} />
@@ -1134,7 +1144,7 @@ export default function LeftSidebar() {
             on={!!lanIsOn}
             onChange={onLanToggle}
             label="LAN access"
-            disabled={!lanIsOn && !lanHasInterface}
+            disabled={accessRefused || (!lanIsOn && !lanHasInterface)}
           />
         </div>
         <div

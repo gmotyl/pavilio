@@ -1,3 +1,4 @@
+import { HostOnlyPane } from "../HostOnlyPane";
 import { useMobileAccessStatus } from "../useMobileAccessStatus";
 import { NotInstalledPane } from "./NotInstalledPane";
 import { NotLoggedInPane } from "./NotLoggedInPane";
@@ -5,7 +6,7 @@ import { AccessPane } from "./AccessPane";
 import { ErrorPane } from "./ErrorPane";
 
 export function MobileAccessModal({ onClose }: { onClose: () => void }) {
-  const { status, refresh, enable, disable, rotate } = useMobileAccessStatus(true);
+  const { status, refused, refresh, enable, disable, rotate } = useMobileAccessStatus(true);
 
   const ts = status?.tailscale ?? null;
   // A payload without host info (older server, partial response) must still render.
@@ -52,7 +53,8 @@ export function MobileAccessModal({ onClose }: { onClose: () => void }) {
         </button>
 
         <div className="overflow-auto max-h-[86vh]">
-          {!status && (
+          {refused && <HostOnlyPane />}
+          {!status && !refused && (
             <div
               className="p-8 text-sm"
               style={{ color: "var(--text-tertiary)" }}

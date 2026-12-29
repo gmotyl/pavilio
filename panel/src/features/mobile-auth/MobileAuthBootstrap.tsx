@@ -5,7 +5,7 @@ type Phase = "checking" | "paired" | "gate";
 
 function isLocalHost(): boolean {
   const h = window.location.hostname;
-  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]";
 }
 
 async function tryExchangeFragment(): Promise<boolean> {
@@ -13,35 +13,42 @@ async function tryExchangeFragment(): Promise<boolean> {
   const m = hash.match(/[#&]mt=([A-Za-z0-9_-]+)/);
   if (!m) return false;
   const token = m[1];
-  const res = await fetch("/api/auth/mobile-login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token }),
-    credentials: "include",
-  });
-  if (!res.ok) return false;
+  try {
+    const res = await fetch("/api/auth/mobile-login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token }),
+      credentials: "include",
+    });
+    if (!res.ok) return false;
+  } catch {
+    // Not a verdict: the status request that follows decides.
+    return false;
+  }
   window.history.replaceState(null, "", window.location.pathname + window.location.search);
   return true;
 }
 
 async function probeSession(): Promise<boolean> {
-  // `/api/auth/status` is public (bypasses auth middleware) and its
-  // `authenticated` field reflects *either* a valid panel_token or a valid
-  // mobile_session. This works for both Tailscale and LAN peers — unlike
-  // `/api/mobile-access/status` which is loopback-only and 403s LAN peers
-  // on refresh, falsely tripping the pairing gate.
-  const res = await fetch("/api/auth/status", { credentials: "include" });
-  if (!res.ok) return false;
+  // Only the server can tell a trusted local request from one that merely has a
+  // local host name, so the page asks on every host. `/api/auth/status` is
+  // behind the pairing gate but ahead of the `PANEL_TOKEN` gate: 401 means
+  // unpaired, 200 means let through. Its `authenticated` field is about the
+  // panel token and must not decide here, or the login page would never show.
   try {
-    const body = (await res.json()) as { authenticated?: boolean };
-    return body.authenticated === true;
+    const res = await fetch("/api/auth/status", { credentials: "include" });
+    if (res.ok) return true;
+    if (res.status === 401) return false;
   } catch {
-    return false;
+    // Unreachable: handled with the other answers that carry no verdict.
   }
+  // No verdict (network failure, server error): the host's own browser gets the
+  // panel and its error handling, any other device the gate and its retry button.
+  return isLocalHost();
 }
 
 export function MobileAuthBootstrap({ children }: { children: ReactNode }) {
-  const [phase, setPhase] = useState<Phase>(isLocalHost() ? "paired" : "checking");
+  const [phase, setPhase] = useState<Phase>("checking");
 
   useEffect(() => {
     if (phase !== "checking") return;
@@ -52,7 +59,7 @@ export function MobileAuthBootstrap({ children }: { children: ReactNode }) {
       if (exchanged) {
         // Reload rather than `setPhase("paired")`. This document was fetched
         // *before* the cookie existed, and `server/middleware/mobile-auth.ts`
-        // 401s every non-loopback `/api/*` without one — so the blocking
+        // 401s every untrusted `/api/*` request without one — so the blocking
         // `GET /api/preferences.js` in index.html 401'd and both injected
         // globals are undefined. Mounting the app on it would leave the
         // preference store reading every portable value as its declared
@@ -73,7 +80,7 @@ export function MobileAuthBootstrap({ children }: { children: ReactNode }) {
 
   if (phase === "paired") return <>{children}</>;
   // Retry by reloading, for the same reason the exchange does: the gate is only
-  // ever shown on a document whose preferences script already 401'd, so any
+  // shown on a document whose preferences script 401'd or never arrived, so any
   // session adopted from here has to come with a fresh page load.
   if (phase === "gate") return <PairingGate onRetry={() => window.location.reload()} />;
   return <div className="min-h-screen flex items-center justify-center">Checking pairing…</div>;

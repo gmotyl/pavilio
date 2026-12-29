@@ -62,3 +62,11 @@ export const fileIndexMock = (): Record<string, unknown> => ({
   getFileIndex: () => [],
   rebuildIndex: vi.fn(),
 });
+
+/** The headers `tailscale serve` adds to every request and WebSocket upgrade it forwards. */
+export const tailscaleServeHeaders = (host: string): Record<string, string> => ({
+  "X-Forwarded-For": "192.0.2.10",
+  "X-Forwarded-Host": host,
+  "X-Forwarded-Proto": "https",
+  "Tailscale-Headers-Info": "https://tailscale.com/s/serve-headers",
+});

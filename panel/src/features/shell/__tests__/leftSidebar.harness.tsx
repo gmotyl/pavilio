@@ -36,8 +36,9 @@ export const mockShellDeps = {
       favorites: [...starred()],
     }),
   }),
-  useMobileAccessStatus: () => ({
-    useMobileAccessStatus: () => ({ enabled: false }),
+  /** `access` is read on every call, so a test can swap the answer per test. */
+  useMobileAccessStatus: (access: () => object = () => ({ enabled: false })) => ({
+    useMobileAccessStatus: () => access(),
   }),
   useAutoSyncStatus: () => ({
     useAutoSyncStatus: () => ({ status: null }),

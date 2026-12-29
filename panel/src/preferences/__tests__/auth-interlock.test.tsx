@@ -127,13 +127,14 @@ describe("signing in", () => {
 /**
  * The same interlock at the entry point a phone actually uses.
  *
- * `server/middleware/mobile-auth.ts` 401s every non-loopback `/api/*` without a
- * session cookie, so a phone opening `https://<host>.ts.net/#mt=<token>` loads a
- * document whose blocking `/api/preferences.js` 401'd. Exchanging the pairing
- * token in place then mounts the whole app on that unauthenticated document:
- * both globals stay undefined, every portable read answers the declared default
- * and every portable write is dropped, for the rest of the session. Only a
- * reload re-runs the parser-blocking script, this time with the cookie.
+ * `server/middleware/mobile-auth.ts` 401s `/api/*` for every request that is
+ * neither a trusted local one nor carries a session cookie, so a phone opening
+ * `https://<host>.ts.net/#mt=<token>` loads a document whose blocking
+ * `/api/preferences.js` 401'd. Exchanging the pairing token in place then mounts
+ * the whole app on that unauthenticated document: both globals stay undefined,
+ * every portable read answers the declared default and every portable write is
+ * dropped, for the rest of the session. Only a reload re-runs the
+ * parser-blocking script, this time with the cookie.
  */
 describe("mobile pairing", () => {
   function renderBootstrap() {
@@ -163,11 +164,7 @@ describe("mobile pairing", () => {
     stubLocation({ hostname: "mac.tail.ts.net", hash: "#mt=NOPE" });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) =>
-        url === "/api/auth/mobile-login"
-          ? new Response("{}", { status: 401 })
-          : new Response(JSON.stringify({ authenticated: false }), { status: 200 }),
-      ),
+      vi.fn(async () => new Response("{}", { status: 401 })),
     );
 
     renderBootstrap();
@@ -177,12 +174,12 @@ describe("mobile pairing", () => {
   });
 
   it("retrying from the pairing gate reloads rather than re-probing in place", async () => {
-    // The gate is only ever shown on a document that already 401'd, so the
-    // session it is waiting for cannot be adopted without a fresh page load.
+    // The gate is only shown on a document whose preferences script 401'd or
+    // never arrived, so a session cannot be adopted without a fresh page load.
     stubLocation({ hostname: "mac.tail.ts.net" });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ authenticated: false }), { status: 200 })),
+      vi.fn(async () => new Response("{}", { status: 401 })),
     );
 
     renderBootstrap();
