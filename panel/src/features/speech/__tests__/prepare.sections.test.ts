@@ -13,22 +13,22 @@ function parts(markdown: string): { body: string[]; section: string[] | null } {
 }
 
 describe("prepare: the 80/20 section", () => {
-  it("marks the first unit of the 80/20 section", () => {
+  it("marks the first unit under the 80/20 heading, which is not spoken", () => {
     const answer = md("# Fix", "", "It works. It ships.", "", "## 80/20", "", "- **Result:** done", "- **Next:** merge");
 
     expect(prepare(answer).sectionStart).toBe(3);
     expect(parts(answer)).toEqual({
       body: ["Fix", "It works.", "It ships."],
-      section: ["80/20", "Result: done.", "Next: merge."],
+      section: ["Result: done.", "Next: merge."],
     });
-    // One count of blocks runs through both parts.
-    expect(prepare(answer).units.map((unit) => unit.block)).toEqual([0, 1, 1, 2, 3, 4]);
+    // One count of blocks runs through both parts; the heading takes no index.
+    expect(prepare(answer).units.map((unit) => unit.block)).toEqual([0, 1, 1, 2, 3]);
   });
 
   it("starts the section at the last of several 80/20 headings", () => {
     expect(parts(md("## 80/20", "- first", "## 80/20", "- last"))).toEqual({
-      body: ["80/20", "first."],
-      section: ["80/20", "last."],
+      body: ["first."],
+      section: ["last."],
     });
   });
 
@@ -47,7 +47,49 @@ describe("prepare: the 80/20 section", () => {
     const { units, sectionStart } = prepare(md("Body.", "", "## 80/20", ...under));
 
     expect(sectionStart).toBeNull();
-    expect(units.slice(0, 2).map((unit) => unit.text)).toEqual(["Body.", "80/20"]);
+    expect(units[0].text).toBe("Body.");
+    expect(units.map((unit) => unit.text)).not.toContain("80/20");
+  });
+
+  it.each(["## 80/20", "\n## **80/20** ##\n", md("## 80/20", "", "## 80/20"), md("## 80/20", "```", "code", "```")])(
+    "has nothing to say when there are no words but the heading: %j",
+    (answer) => {
+      expect(prepare(answer)).toMatchObject({ units: [], sectionStart: null });
+    },
+  );
+
+  it.each(["# 80/20", "###### 80/20", "## **80/20**", "## 80/20 ##", "  ## __80/20__ ##  "])(
+    "does not speak the heading written as %j",
+    (heading) => {
+      expect(parts(md("Body.", heading, "- done"))).toEqual({ body: ["Body."], section: ["done."] });
+      expect(parts(md("Body.", heading, "- done").replaceAll("\n", "\r\n"))).toEqual({
+        body: ["Body."],
+        section: ["done."],
+      });
+    },
+  );
+
+  it("speaks 80/20 in a sentence and in a longer heading", () => {
+    const { body, section } = parts(md("## The 80/20 rule", "The 80/20 split holds.", "", "80/20", "", "## 80/20", "80/20 it is."));
+
+    expect(body).toEqual(["The 80/20 rule", "The 80/20 split holds.", "80/20"]);
+    expect(section).toEqual(["80/20 it is."]);
+  });
+
+  it("leaves a heading inside a code fence to the fence", () => {
+    const fence = md("```md", "## 80/20", "- quoted", "```");
+
+    expect(parts(md("Body.", "", fence, "", "After."))).toEqual({
+      body: ["Body.", "code block.", "After."],
+      section: null,
+    });
+  });
+
+  it("a skipped heading still ends the paragraph and the list above it", () => {
+    expect(parts(md("One", "## 80/20", "two", "- item", "## 80/20", "three", "## 80/20", "last"))).toEqual({
+      body: ["One", "two", "item.", "three"],
+      section: ["last"],
+    });
   });
 
   it("starts the section at unit 0 when the answer is only a section", () => {
@@ -61,7 +103,6 @@ describe("prepare: the 80/20 section", () => {
   it("still speaks a removed block that stands alone before the section", () => {
     expect(prepare(md("```", "code", "```", "## 80/20", "- done")).units.map((unit) => unit.text)).toEqual([
       "code block.",
-      "80/20",
       "done.",
     ]);
   });
@@ -70,7 +111,7 @@ describe("prepare: the 80/20 section", () => {
     // No blank line on either side of the heading, and no end mark before it.
     expect(parts(md("The body stops here", "## 80/20", "the section goes on"))).toEqual({
       body: ["The body stops here"],
-      section: ["80/20", "the section goes on"],
+      section: ["the section goes on"],
     });
   });
 
@@ -78,20 +119,21 @@ describe("prepare: the 80/20 section", () => {
     const { body, section } = parts(md("Run it:", "- ```sh", "  npm test", "  ```", "", "## 80/20", "- done"));
 
     expect(body[0]).toBe("Run it:");
-    expect(section).toEqual(["80/20", "done."]);
+    expect(section).toEqual(["done."]);
   });
 
   it("keeps the TLDR hoist with a section present", () => {
     expect(parts(md("# Fix", "", "**TLDR:** It ships.", "", "The details.", "", "## 80/20", "- done"))).toEqual({
       body: ["Fix", "TLDR: It ships.", "The details."],
-      section: ["80/20", "done."],
+      section: ["done."],
     });
   });
 
-  it("gives a page no section", () => {
-    const page = md("# Page", "", "Text.", "", "## 80/20", "- done");
+  it("gives a page no section, and speaks none of its 80/20 headings", () => {
+    const page = md("# Page", "", "## 80/20", "Text.", "", "## 80/20", "- done");
 
     expect(preparePageText(page, "en").sectionStart).toBeNull();
     expect(preparePageText(page, "en").units).toEqual(prepare(page).units);
+    expect(prepare(page).units.map(({ text, block }) => [text, block])).toEqual([["Page", 0], ["Text.", 1], ["done.", 2]]);
   });
 });

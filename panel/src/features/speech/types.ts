@@ -336,6 +336,6 @@ export interface PreparedSpeech {
   /** May be empty — an utterance with nothing to say. */
   units: SpeechUnit[];
   language: "pl" | "en";
-  /** Index of the first unit of the 80/20 section; null when the answer has none. */
+  /** Index of the first unit under the 80/20 heading, itself never a unit; null when the answer has no section. */
   sectionStart: number | null;
 }

@@ -58,8 +58,24 @@ export function headingsOutsideCode(lines: readonly string[]): Heading[] {
   return headings;
 }
 
+/** A section heading's whole text. It labels the section on screen; the voice never says it. */
+export const SECTION_HEADING_TEXT = "80/20";
+
 function isSectionHeading({ text }: Heading): boolean {
-  return removeMarkers(stripToSpeakableText(text), { keepLiteralAsterisks: true }).trim() === "80/20";
+  return removeMarkers(stripToSpeakableText(text), { keepLiteralAsterisks: true }).trim() === SECTION_HEADING_TEXT;
+}
+
+/** The text's lines, ends included, and which of them are `80/20` headings. */
+function findSectionHeadings(markdown: string): { lines: string[]; found: number[] } {
+  const lines = markdown.split(AFTER_LINE_END_RE);
+  const headings = headingsOutsideCode(lines.map((line) => line.replace(/[\r\n]+$/, "")));
+  return { lines, found: headings.filter(isSectionHeading).map(({ line }) => line) };
+}
+
+/** Cuts the lines in front of line `start`; no section without one. */
+function cutAt(lines: readonly string[], start: number | undefined): { body: string; section: string | null } {
+  if (start === undefined) return { body: lines.join(""), section: null };
+  return { body: lines.slice(0, start).join(""), section: lines.slice(start).join("") };
 }
 
 /**
@@ -68,10 +84,17 @@ function isSectionHeading({ text }: Heading): boolean {
  * joined are the markdown as given.
  */
 export function splitAtSection(markdown: string): { body: string; section: string | null } {
-  const lines = markdown.split(AFTER_LINE_END_RE);
-  const headings = headingsOutsideCode(lines.map((line) => line.replace(/[\r\n]+$/, "")));
-  const start = headings.filter(isSectionHeading).at(-1)?.line;
-  if (start === undefined) return { body: markdown, section: null };
+  const { lines, found } = findSectionHeadings(markdown);
+  return cutAt(lines, found.at(-1));
+}
 
-  return { body: lines.slice(0, start).join(""), section: lines.slice(start).join("") };
+/**
+ * {@link splitAtSection} for speech: every `80/20` heading has its text replaced
+ * by bare markers. It speaks nothing, and as a heading line it still ends the
+ * paragraph or list above it.
+ */
+export function splitForSpeech(markdown: string): { body: string; section: string | null } {
+  const { lines, found } = findSectionHeadings(markdown);
+  for (const at of found) lines[at] = lines[at].replace(/#.*/, "## **");
+  return cutAt(lines, found.at(-1));
 }

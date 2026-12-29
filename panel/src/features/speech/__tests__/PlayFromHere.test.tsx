@@ -186,6 +186,23 @@ afterEach(() => {
   storedLanguagePort = null;
 });
 
+describe("a page with 80/20 headings", () => {
+  const text = ["# Page", "", "## 80/20", "", "First point.", "", "## **80/20**", "", "- last point", "", "80/20"].join("\n");
+
+  it("gives them no ▶, and every other block its own unit", () => {
+    const { container } = render(<Page text={text} />);
+
+    expect(blocks(container).map((el) => [el.textContent, el.getAttribute("data-speak-unit")])).toEqual([
+      ["Page", "0"],
+      ["80/20", null],
+      ["First point.", "1"],
+      ["80/20", null],
+      ["last point", "2"],
+      ["80/20", "3"],
+    ]);
+  });
+});
+
 describe("PlayFromHere", () => {
   it("hover shows the play button without shifting the block", async () => {
     const { container } = render(<Page />);

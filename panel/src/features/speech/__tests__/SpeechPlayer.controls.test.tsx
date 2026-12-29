@@ -33,7 +33,7 @@ import { MAX_PREVIOUS } from "../utteranceQueue";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 import { PlayerHost } from "./playerHost.harness";
 
-const BOTH = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.";
+const BOTH = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.\n\nDone.";
 const LATER = "Four.\n\nFive.";
 const url = (text: string, unit: number) => `blob:${unitsOf(text)[unit]}`;
 const PROJECTS: Record<string, string> = { "cell-a": "acme", "cell-b": "demo" };

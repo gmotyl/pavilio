@@ -29,7 +29,7 @@ import { useSpeechHost } from "../useSpeechHost";
 import { DEFAULT_SPEECH_VOICE } from "../voices";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
-const answer = (word: string) => `${word} one.\n\n${word} two.\n\n## 80/20\n\n${word} short.`;
+const answer = (word: string) => `${word} one.\n\n${word} two.\n\n## 80/20\n\n${word} short.\n\n${word} done.`;
 /** What is played for units `from` to `to` of a text. */
 const urls = (text: string, from = 0, to?: number) =>
   unitsOf(text).slice(from, to).map((unit) => `blob:${unit}`);

@@ -28,7 +28,7 @@
  * switches), so a unit's `text` is the text as written.
  */
 import { firstSentence, packUnits } from "anytts/text";
-import { splitAtSection } from "./answerSection";
+import { splitForSpeech } from "./answerSection";
 import { HEADING_LINE_RE, removeMarkers } from "./markers";
 import { SENTINEL, stripPieceToSpeakableText, stripToSpeakableText } from "./strip";
 import type { PreparedSpeech, SpeechUnit } from "./types";
@@ -446,7 +446,8 @@ function splitSentences(text: string): string[] {
  *
  * Ordering needs no special code: the opening heading is the first block and so
  * unit 0, and a leading `**TLDR:**` paragraph's first sentence is unit 1. A
- * heading further down is spoken where it stands.
+ * heading further down is spoken where it stands, except an `80/20` one, which
+ * arrives as bare markers (`splitForSpeech`).
  *
  * Every piece of a block keeps the whole block as its `source` — the consumer
  * of `source` text-matches it against a rendered block.
@@ -491,13 +492,14 @@ function hasWords({ source }: Packed): boolean {
  * The 80/20 section is stripped and cut into units apart from the text before
  * it, so no unit can span the two, whatever a later stage merges.
  *
- * A section with no words under its heading is no section. Text before it with
- * no words is no Answer body, so the section then starts at unit 0; its units
- * are spoken either way.
+ * The heading itself is never spoken, so the section starts at the first unit
+ * under it. A section with no words under its heading is no section. Text before
+ * it with no words is no Answer body, so the section then starts at unit 0; its
+ * units are spoken either way. With no words in either there is nothing to say.
  */
 export function prepare(markdown: string, opts?: PrepareOptions): PreparedSpeech {
   const language = opts?.language ?? "en";
-  const { body, section } = splitAtSection(markdown);
+  const { body, section } = splitForSpeech(markdown);
   if (section === null) {
     const packed = prepareBlocks(splitParagraphs(stripToSpeakableText(body)), language);
     return { units: toUnits(packed, language), language, sectionStart: null };
@@ -506,9 +508,10 @@ export function prepare(markdown: string, opts?: PrepareOptions): PreparedSpeech
   const before = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(body)), language);
   const nextBlock = (before.at(-1)?.block ?? -1) + 1;
   const under = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(section)), language, nextBlock);
-  // The heading is the section's first unit, whole.
-  const hasSection = under.slice(1).some(hasWords);
-  const start = before.some(hasWords) ? before.length : 0;
+  const hasBody = before.some(hasWords);
+  const hasSection = under.some(hasWords);
+  const units = hasBody || hasSection ? toUnits([...before, ...under], language) : [];
+  const start = hasBody ? before.length : 0;
 
-  return { units: toUnits([...before, ...under], language), language, sectionStart: hasSection ? start : null };
+  return { units, language, sectionStart: hasSection ? start : null };
 }

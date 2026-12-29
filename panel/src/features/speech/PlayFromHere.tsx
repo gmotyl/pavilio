@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { SECTION_HEADING_TEXT } from "./answerSection";
 import { blockMatchStrength, normalizeForMatch } from "./matchUnitsToBlocks";
 import type { SpeechUnit } from "./types";
 
@@ -43,11 +44,13 @@ const UNSPOKEN = "pre, table, .mermaid-block, [data-play-from-here-layer]";
 /**
  * The page's speakable blocks in page order: headings, paragraphs and list
  * items. A list item that holds paragraphs (a loose item) is its paragraphs —
- * one granularity, never the item AND its paragraphs.
+ * one granularity, never the item AND its paragraphs. An `80/20` heading is not
+ * spoken, so it must not claim the unit of a later block that reads the same.
  */
 function speakableBlocks(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, p, li")).filter((el) => {
     if (el.closest(UNSPOKEN)) return false;
+    if (/^H[1-6]$/.test(el.tagName) && el.textContent?.trim() === SECTION_HEADING_TEXT) return false;
     if (el.tagName === "LI" && Array.from(el.children).some((child) => child.tagName === "P")) return false;
     return true;
   });
