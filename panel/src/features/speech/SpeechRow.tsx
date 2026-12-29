@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useRowFocus } from "./usePlayerFocus";
 
 export interface SpeechRowProps {
   /** The host key the row speaks for — a session id on a cell, a `doc:` key on a page. */
@@ -93,8 +94,10 @@ export function SpeechRow({
   answerOpen,
   silent,
 }: SpeechRowProps) {
+  const root = useRowFocus(speechKey, `${testIdPrefix}-eye-${speechKey}`);
   return (
     <div
+      ref={root}
       className={ROOT}
       data-testid={`${testIdPrefix}-${speechKey}`}
       data-answer-open={answerOpen === undefined ? undefined : answerOpen ? "1" : "0"}

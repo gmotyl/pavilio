@@ -6,9 +6,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { holdFullscreenLayer } from "../../shell/Layout/fullscreenLayer";
-import { forgetAnswerPane, setAnswerPaneOpen } from "../../terminal/answerPaneState";
+import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../../terminal/answerPaneState";
 import { TerminalView } from "../../terminal/TerminalView";
 import { answerSpeech } from "../../terminal/__tests__/answerPane.harness";
 import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
@@ -59,7 +60,10 @@ interface CellsProps {
   hidden?: readonly string[];
 }
 
-const { speech } = answerSpeech(ANSWER, { queueFor: () => QUEUED, hasSectionFor: () => true });
+const onPause = vi.fn();
+/** A start on the row starts the run at once. */
+const onSpeak = vi.fn(() => speak("cell-a", { onPause }));
+const { speech } = answerSpeech(ANSWER, { queueFor: () => QUEUED, hasSectionFor: () => true, onSpeak });
 
 const cells = ({ row = true, hidden = [] }: CellsProps) => (
   <MemoryRouter>
@@ -133,6 +137,8 @@ function expectRowFits() {
 }
 
 beforeEach(() => {
+  onPause.mockClear();
+  onSpeak.mockClear();
   forgetStopFocus();
   vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200 })));
 });
@@ -324,4 +330,87 @@ it("the player stays in the row while its answer pane opens and closes", async (
     expect(place()).toBe("row cell-a");
     expect(player()).toBe(own);
   }
+});
+
+const onRow = (name: string) => screen.getByTestId(`speech-bar-${name}-cell-a`);
+const focusOnRow = (name: string) => act(() => onRow(name).focus());
+/** What the commit left for right after it is done too. */
+const settled = () => act(async () => {});
+
+it.each(["play", "section"])("Enter on the row's %s start moves the focus to the dock's play/pause", async (start) => {
+  await renderCells({ width: 390, open: true });
+  focusOnRow(start);
+  await userEvent.keyboard("{Enter}");
+  await settled();
+  expect(place()).toBe("dock cell-a");
+  expect(control("Pause")).toHaveFocus();
+  expect(onPause).not.toHaveBeenCalled();
+  // The next press is the player's.
+  await userEvent.keyboard("{Enter}");
+  expect(onPause).toHaveBeenCalledTimes(1);
+});
+
+it("Enter held on a start does not repeat on the dock's play/pause, and Space still presses it", async () => {
+  await renderCells({ width: 390, open: true });
+  focusOnRow("play");
+  await userEvent.keyboard("{Enter>5/}");
+  expect(control("Pause")).toHaveFocus();
+  expect(onSpeak).toHaveBeenCalledTimes(1);
+  expect(onPause).not.toHaveBeenCalled();
+  await userEvent.keyboard("{ >3/}");
+  expect(onPause).toHaveBeenCalledTimes(1);
+});
+
+it("a start that opens the answer pane leaves the focus to the pane", async () => {
+  await renderCells({ width: 390 });
+  focusOnRow("play");
+  await userEvent.keyboard("{Enter}");
+  await settled();
+  expect(getAnswerPaneState("cell-a").open).toBe(true);
+  expect(place()).toBe("dock cell-a");
+  expect(screen.getByTestId("answer-pane-cell-a")).toHaveFocus();
+});
+
+it("the eye keeps the focus as a run brings the dock and takes it away", async () => {
+  await renderCells({ width: 390, open: true });
+  focusOnRow("eye");
+  speak("cell-a");
+  await settled();
+  expect(place()).toBe("dock cell-a");
+  expect(onRow("eye")).toHaveFocus();
+  setRun({});
+  await settled();
+  expect(row()!.contains(document.activeElement)).toBe(true);
+  expect(onRow("eye")).toHaveFocus();
+});
+
+it("the eye keeps the focus as the cell crosses the threshold during a run", async () => {
+  await renderCells({ open: true });
+  speak("cell-a");
+  focusOnRow("eye");
+  for (const [width, form] of [[NARROW, "dock cell-a"], [WIDE, "row cell-a"]] as const) {
+    await resize(width);
+    expect(place()).toBe(form);
+    expect(onRow("eye")).toHaveFocus();
+  }
+});
+
+it("a player's own control keeps the focus as the row with it goes, and rests by the cell at the end", async () => {
+  await renderCells({ open: true });
+  speak("cell-a");
+  act(() => control("Next sentence").focus());
+  await resize(NARROW);
+  expect(control("Next sentence")).toHaveFocus();
+  setRun({});
+  await settled();
+  expect(document.activeElement).toHaveAttribute("data-player-slot", "cell-a");
+});
+
+it("a speaking cell reserves no room at the page's foot", async () => {
+  await renderCells();
+  const room = () => document.documentElement.style.getPropertyValue("--player-room");
+  speak("elsewhere");
+  expect(room()).not.toBe("");
+  speak("cell-a");
+  expect(room()).toBe("");
 });

@@ -23,8 +23,9 @@ const PLAYER_HEIGHT = 50;
 /*
  * The player on one line and, in a slot under 380px (a page between two open
  * sidebars), on two: the source and the count over the controls. The same
- * elements either way, moved by `order`: the spacer becomes the line break. There the buttons shrink evenly once 40px no longer fit; the
- * 24px are the gaps, the separator, the padding and the border around the six of them.
+ * elements either way, moved by `order`: the spacer becomes the line break.
+ * There the buttons shrink evenly once 40px no longer fit; the 24px are the
+ * gaps, the separator, the padding and the border around the six of them.
  */
 const LINE =
   "flex h-12 items-center gap-x-[2px] px-[6px] py-1 [--speech-btn:40px] " +
