@@ -196,12 +196,9 @@ describe("LauncherPills", () => {
     // it has a pane to open from the first launcher press, so the strip is
     // rendered always and the controls that cannot act yet say so by being
     // disabled. See `SpeechControlBar.alwaysTransport.test.tsx`.
-    expect(screen.getByTestId("speech-bar-playpause-cell-a")).toBeDisabled();
+    expect(screen.getByTestId("speech-bar-play-cell-a")).toBeDisabled();
     expect(screen.getByTestId("speech-bar-previous-cell-a")).toBeDisabled();
     expect(screen.getByTestId("speech-bar-next-cell-a")).toBeDisabled();
-    // The scrubber is present and collapsed: no segments, and no claim on the
-    // rail the pills are using.
-    expect(screen.getByTestId("speech-bar-scrubber-cell-a")).toHaveAttribute("data-empty", "1");
   });
 
   it("sends the command with a trailing return, once, on click", async () => {
@@ -285,11 +282,10 @@ describe("LauncherPills", () => {
 
     // The launchers are gone and do not come back; the transport is live.
     expect(pillLabels()).toEqual([]);
-    expect(screen.getByTestId("speech-bar-playpause-cell-a")).toHaveAttribute(
+    expect(screen.getByTestId("speech-bar-play-cell-a")).toHaveAttribute(
       "data-speech",
       "ready",
     );
-    expect(screen.getByTestId("speech-bar-scrubber-cell-a")).toBeInTheDocument();
   });
 
   it("arms a cell that has never spoken", async () => {

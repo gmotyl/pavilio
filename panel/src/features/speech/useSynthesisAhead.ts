@@ -8,7 +8,10 @@
  * held-run check and the autoplay effects.
  */
 import { useEffect, useRef } from "react";
+import { preferences } from "../../preferences/declarations";
+import { readPreference } from "../../preferences/store";
 import type { Preparations } from "./preparations";
+import { partRange } from "./runPart";
 import type { SpeechHostStore } from "./speechHostStore";
 import type { CellWork } from "./speechHostSynthesis";
 import type { Utterance } from "./types";
@@ -20,11 +23,25 @@ interface SynthesisAheadInput {
   store: SpeechHostStore;
   preparations: Preparations;
   languageOf: (utterance: Utterance) => VoiceLanguage | undefined;
+  /** Runs that have ended: see `HostView.runEnds`. */
+  runEnds: number;
   /** Times the caller handed in a new `languageFor` port. */
   portChanges: number;
   /** Times the tab came back into view. */
   visibleReturns: number;
   lookedAtSessionId: string | null;
+}
+
+/**
+ * What the cell holds. The answer being spoken counts as queued when the cell's
+ * bounded history has let go of it: the player still shows, steps and preloads
+ * its units.
+ */
+function queuedIn(store: SpeechHostStore, queueFor: Channel["queueFor"], sessionId: string): string[] {
+  const { current, previous, pending } = queueFor(sessionId);
+  const ids = [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
+  const { current: run } = store.facts().run;
+  return run?.sessionId === sessionId ? [...ids, run.utteranceId] : ids;
 }
 
 export function useSynthesisAhead({
@@ -33,6 +50,7 @@ export function useSynthesisAhead({
   lookedAtSessionId,
   portChanges,
   preparations,
+  runEnds,
   store,
   visibleReturns,
 }: SynthesisAheadInput): void {
@@ -54,16 +72,12 @@ export function useSynthesisAhead({
   // `warmableUtterances` with every arrival, which is exactly when an answer can
   // have been heard, evicted, disarmed or superseded.
   useEffect(() => {
-    const queuedIn = (sessionId: string): string[] => {
-      const { current, previous, pending } = queueFor(sessionId);
-      return [...(current ? [current] : []), ...previous, ...pending].map(({ id }) => id);
-    };
-    preparations.dropUnqueued((sessionId, id) => queuedIn(sessionId).includes(id));
+    preparations.dropUnqueued((sessionId, id) => queuedIn(store, queueFor, sessionId).includes(id));
     // Every session with work out, pages included: one left out reads as empty.
     const cells = new Map<string, CellWork>();
     for (const { sessionId } of store.facts().synthesis.work.values()) {
       cells.set(sessionId, {
-        queuedIds: queuedIn(sessionId),
+        queuedIds: queuedIn(store, queueFor, sessionId),
         heardIds: heardFor(sessionId),
         mode: speechModeOf(sessionId),
         newestIds: warmableUtterances
@@ -73,6 +87,22 @@ export function useSynthesisAhead({
     }
     store.dispatch({ type: "workReleased", cells });
   }, [heardFor, preparations, queueFor, speechModeOf, store, warmableUtterances]);
+
+  // The end of a run moves no queue, so an answer only its run still held is let
+  // go of here. That one alone: what the pass above calls off of a queued answer
+  // waits for news of its own.
+  const queueForRef = useRef(queueFor);
+  useEffect(() => {
+    queueForRef.current = queueFor;
+  }, [queueFor]);
+  useEffect(() => {
+    const isQueued = (sessionId: string, id: string) =>
+      queuedIn(store, queueForRef.current, sessionId).includes(id);
+    preparations.dropUnqueued(isQueued);
+    for (const [utteranceId, { sessionId }] of store.facts().synthesis.work) {
+      if (!isQueued(sessionId, utteranceId)) store.dispatch({ type: "utteranceForgotten", utteranceId });
+    }
+  }, [preparations, runEnds, store]);
 
   // A host that unmounts calls off everything it still has out: queued warms
   // and preloads must not go on firing syntheses for a panel nobody is looking
@@ -99,14 +129,18 @@ export function useSynthesisAhead({
   // three are read by nothing in the body: they are listed only so each
   // opportunity re-runs it, and a run that finds nothing new requests nothing.
   useEffect(() => {
+    // Read per pass and not subscribed to: a change is no opportunity of its own.
+    const part = readPreference(preferences.speechArmPreloadPart);
     const entries = warmableUtterances.flatMap(({ utterance, mode, newest }) => {
       // Left out while the port does not know the language: see `warmingPass`.
       const language = languageOf(utterance);
       if (language === undefined) return [];
       const { id: utteranceId, sessionId, at } = utterance;
       const heard = heardForRef.current(sessionId).has(utteranceId);
-      const unitCount = preparations.prepare(utterance, language).units.length;
-      return [{ utteranceId, sessionId, at, mode, newest, heard, unitCount }];
+      const prepared = preparations.prepare(utterance, language);
+      const unitCount = prepared.units.length;
+      const preloadRange = partRange(prepared, part);
+      return [{ utteranceId, sessionId, at, mode, newest, heard, unitCount, preloadRange }];
     });
     store.dispatch({ type: "warmingPass", entries });
   }, [

@@ -180,6 +180,8 @@ describe("send", () => {
     const composer = root.querySelector('[data-pane-row="composer"]')!.parentElement!;
     return Array.from(root.children)
       .flatMap((row) => (row === composer ? Array.from(row.children) : [row]))
+      // The speech player's slot has no height: a place over the body, not a row.
+      .filter((row) => row.querySelector(":scope > [data-player-slot]") === null)
       .map((row) => (row === body ? "body" : (row.getAttribute("data-pane-row") ?? row.tagName)));
   }
 

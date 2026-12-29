@@ -28,8 +28,12 @@
  * switches), so a unit's `text` is the text as written.
  */
 import { firstSentence, packUnits } from "anytts/text";
-import { SENTINEL, stripToSpeakableText } from "./strip";
+import { SKIPPED_HEADING, splitForSpeech } from "./answerSection";
+import { HEADING_LINE_RE, removeMarkers } from "./markers";
+import { SENTINEL, stripPieceToSpeakableText, stripToSpeakableText } from "./strip";
 import type { PreparedSpeech, SpeechUnit } from "./types";
+
+export { removeMarkers };
 
 /** Ceiling a single over-long sentence is cut at, on word boundaries. */
 export const UNIT_MAX_CHARS = 450;
@@ -54,68 +58,19 @@ interface Packed {
   text: string;
   /** The index of the block this unit was spoken from. */
   block: number;
+  /** How many skipped `80/20` headings stand between the unit before and this one. */
+  skippedBefore: number;
 }
 
-/** An ATX heading line: `#` … `######`, up to three leading spaces. */
-const HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.*)$/;
-
-export interface RemoveMarkersOptions {
-  /**
-   * Never drop a lone `*`. Only two things lose their asterisks: an emphasis
-   * pair whose delimiters hug the text and do not sit inside a word (`*em*`,
-   * `**bold**`, not `* 3 = 6, a *` or `2*3 and 4*5`), and a list bullet at the
-   * start of a line. Every other `*` is left exactly where it is — guessing
-   * which ones are operators (`(a + b) * c`, `5*-3`, …) was a rule that kept
-   * missing cases, and a stray `*` in a read preview costs nothing. Off for
-   * speech, where a spoken "asterisk" is noise either way; on for the
-   * notification preview, which is read.
-   */
-  keepLiteralAsterisks?: boolean;
+/** Some paragraphs' units, and the counts that the paragraphs after them go on from. */
+interface Prepared {
+  units: Packed[];
+  nextBlock: number;
+  /** Skipped headings since the last unit. */
+  skipped: number;
 }
 
-/*
- * The preview's emphasis: delimiters hug the text, as markdown's flanking rule
- * asks, AND never sit inside a word. CommonMark does allow intraword `*`
- * emphasis, but in an agent's answer `2*3 and 4*5` or `a*b*c` is arithmetic far
- * more often than it is `2<em>3 and 4</em>5`, and a preview that reads literally
- * is the safer mistake.
- */
-/** `**bold**`, flanked and not intraword. */
-const FLANKED_BOLD_RE = /(?<![\p{L}\p{N}_])\*\*(?=[^\s*])([^*]*?[^\s*])\*\*(?![\p{L}\p{N}_])/gu;
-/** `*em*`, flanked and not intraword. */
-const FLANKED_EM_RE = /(?<![\p{L}\p{N}_*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\p{L}\p{N}_*])/gu;
-/**
- * A list bullet: `* ` or `- ` opening a line, possibly indented. The indent is
- * kept (group 1); the marker and the gap after it go.
- */
-const BULLET_RE = /^([ \t]*)[*-][ \t]+/gm;
-
-/**
- * Removes every markdown marker that is still standing. Ordering is what makes
- * it safe: the paired forms are unwrapped before the sweep for stray markers, so
- * `**bold**` becomes `bold` rather than losing its content. In keep mode that
- * final sweep removes list bullets only.
- *
- * Underscores count as emphasis only when the run is bounded by non-word
- * characters — `PAVILIO_TERMINAL_ID` must survive intact, because `strip.ts` has
- * already decided that short identifiers are worth speaking.
- *
- * Exported so the notification preview strips markers by the same rules instead
- * of keeping a copy that drifts; the preview passes
- * {@link RemoveMarkersOptions.keepLiteralAsterisks}.
- */
-export function removeMarkers(text: string, options: RemoveMarkersOptions = {}): string {
-  const keep = options.keepLiteralAsterisks === true;
-  return text
-    .split("\n")
-    .map((line) => line.replace(HEADING_LINE_RE, "$1"))
-    .join("\n")
-    .replace(keep ? FLANKED_BOLD_RE : /\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(keep ? FLANKED_EM_RE : /\*([^*\n]+)\*/g, "$1")
-    .replace(/(?<![\p{L}\p{N}_])_([^_\n]+)_(?![\p{L}\p{N}_])/gu, "$1")
-    .replace(keep ? BULLET_RE : /\*/g, keep ? "$1" : "");
-}
+const NOTHING_PREPARED: Prepared = { units: [], nextBlock: 0, skipped: 0 };
 
 /** The removal kinds `strip.ts` names, borrowed rather than re-declared. */
 type Sentinel = keyof typeof SENTINEL;
@@ -326,10 +281,10 @@ function splitParagraphs(text: string): string[] {
  * trim.
  */
 function toUnits(packed: readonly Packed[], lang: "pl" | "en"): SpeechUnit[] {
-  return packed.map(({ source, text: spoken, block }) => {
+  return packed.map(({ source, text: spoken, block, skippedBefore }) => {
     const text = spoken.replace(/^ *, */, "");
 
-    return { text, chars: text.length, source, lang, block };
+    return { text, chars: text.length, source, lang, block, ...(skippedBefore > 0 && { skippedBefore }) };
   });
 }
 
@@ -503,7 +458,8 @@ function splitSentences(text: string): string[] {
  *
  * Ordering needs no special code: the opening heading is the first block and so
  * unit 0, and a leading `**TLDR:**` paragraph's first sentence is unit 1. A
- * heading further down is spoken where it stands.
+ * heading further down is spoken where it stands, except an `80/20` one that
+ * arrives as `SKIPPED_HEADING`: it is only counted, on the unit after it.
  *
  * Every piece of a block keeps the whole block as its `source` — the consumer
  * of `source` text-matches it against a rendered block.
@@ -516,29 +472,63 @@ function splitSentences(text: string): string[] {
  * of block `b` is `units.findIndex((u) => u.block === b)`. A rendered code
  * block, mermaid diagram or table never text-matches a placeholder's source, so
  * it gets no ▶; frontmatter never reaches here (`pageSpeechText` strips it).
+ *
+ * `after` is what is already prepared of the same text, which the paragraphs
+ * continue: its blocks and the headings skipped at its end count on.
  */
-function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en"): Packed[] {
+function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en", after = NOTHING_PREPARED): Prepared {
   const blocks = paragraphs.flatMap(splitBlockLines);
   const units: Packed[] = [];
-  let index = 0;
+  let { nextBlock, skipped } = after;
 
   for (const block of blocks) {
+    if (block.spoken === SKIPPED_HEADING) {
+      skipped += 1;
+      continue;
+    }
     const text = toSpokenText(block.spoken, language);
     if (!text) continue;
 
     const sentences = block.heading ? [{ text }] : splitSentences(text).map((sentence) => ({ text: sentence }));
     for (const piece of packUnits(sentences, { min: 0, max: UNIT_MAX_CHARS })) {
-      units.push({ source: block.source, text: piece.text, block: index });
+      units.push({ source: block.source, text: piece.text, block: nextBlock, skippedBefore: skipped });
+      skipped = 0;
     }
-    index += 1;
+    nextBlock += 1;
   }
 
-  return units;
+  return { units, nextBlock, skipped };
 }
 
+/** Whether a unit has words of its own: a rule (`---`) or a lone placeholder has none. */
+function hasWords({ source }: Packed): boolean {
+  return /[\p{L}\p{N}\p{S}]/u.test(source.replace(SENTINEL_RE, ""));
+}
+
+/**
+ * The 80/20 section is stripped and cut into units apart from the text before
+ * it, so no unit can span the two, whatever a later stage merges.
+ *
+ * The heading itself is never spoken, so the section starts at the first unit
+ * under it. A section with no words under its heading is no section. Text before
+ * it with no words is no Answer body, so the section then starts at unit 0; its
+ * units are spoken either way. With no words in either there is nothing to say.
+ */
 export function prepare(markdown: string, opts?: PrepareOptions): PreparedSpeech {
   const language = opts?.language ?? "en";
-  const paragraphs = splitParagraphs(stripToSpeakableText(markdown));
+  const { body, section } = splitForSpeech(markdown);
+  if (section === null) {
+    const { units: packed } = prepareBlocks(splitParagraphs(stripToSpeakableText(body)), language);
+    return { units: toUnits(packed, language), language, sectionStart: null };
+  }
 
-  return { units: toUnits(prepareBlocks(paragraphs, language), language), language };
+  const prepared = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(body)), language);
+  const { units: before } = prepared;
+  const { units: under } = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(section)), language, prepared);
+  const hasBody = before.some(hasWords);
+  const hasSection = under.some(hasWords);
+  const units = hasBody || hasSection ? toUnits([...before, ...under], language) : [];
+  const start = hasBody ? before.length : 0;
+
+  return { units, language, sectionStart: hasSection ? start : null };
 }

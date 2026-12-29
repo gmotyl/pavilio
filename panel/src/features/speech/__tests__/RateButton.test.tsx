@@ -10,8 +10,8 @@ afterEach(() => clearPreference(preferences.speechRateByProject));
 
 describe("RateButton", () => {
   it("the rate button shows the speed and cycles presets", () => {
-    render(<RateButton project="p" />);
-    const button = screen.getByTestId("speech-bar-rate-p");
+    render(<RateButton project="p" testId="rate-p" />);
+    const button = screen.getByTestId("rate-p");
     expect(button).toHaveTextContent("1.0×");
     expect(button.getAttribute("aria-label")).toMatch(/1\.0×/);
 
@@ -23,8 +23,8 @@ describe("RateButton", () => {
   });
 
   it("follows a rate set elsewhere", () => {
-    render(<RateButton project="p" />);
+    render(<RateButton project="p" testId="rate-p" />);
     act(() => setProjectRate("p", 1.3));
-    expect(screen.getByTestId("speech-bar-rate-p")).toHaveTextContent("1.3×");
+    expect(screen.getByTestId("rate-p")).toHaveTextContent("1.3×");
   });
 });

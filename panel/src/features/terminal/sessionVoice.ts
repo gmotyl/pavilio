@@ -1,9 +1,5 @@
-import { preferences } from "../../preferences/declarations";
-import { usePreference } from "../../preferences/usePreference";
 import { CASCADE, engineVoiceOf } from "../speech/engines";
 import { isDocSpeechKey } from "../speech/docKey";
-import { usePocketVoicesSnapshot } from "../speech/usePocketVoices";
-import { useOpenaiVoicesSnapshot } from "../speech/useOpenaiVoices";
 import { voiceLanguageFor, type VoiceLanguage } from "../speech/voiceLanguage";
 import {
   firstCascadeVoice,
@@ -95,21 +91,4 @@ export function languageForSession(sessionId: string): VoiceLanguage | undefined
   // The key of a project on another engine wraps the voice that decides.
   const voice = voiceForProject(project);
   return voiceLanguageFor(engine, engineVoiceOf(voice)?.voice ?? voice);
-}
-
-/**
- * {@link voiceForSession} for a render path: the answer pane and the control
- * bar. It subscribes to everything the answer depends on — the engine, both
- * voice preferences, and the live OmniVoice list, which lands after a page
- * reload and turns a saved openai voice from "unknown" into the one in effect.
- * The values are discarded: subscribing IS the point.
- */
-export function useVoiceForSession(sessionId: string): string {
-  usePreference(preferences.speechEngine);
-  usePreference(preferences.speechVoice);
-  usePreference(preferences.speechVoiceByProject);
-  usePreference(preferences.speechEngineByProject);
-  useOpenaiVoicesSnapshot();
-  usePocketVoicesSnapshot();
-  return voiceForSession(sessionId);
 }

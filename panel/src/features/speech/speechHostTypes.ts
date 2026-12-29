@@ -30,6 +30,16 @@ export interface PageSpeech {
 }
 
 /**
+ * The readings {@link GridSpeech} has under the same names, of the answer a
+ * key's run SPEAKS. The grid's are of the answer the cell shows, and an answer
+ * step moves that one without stopping the voice. Empty for a key with no run.
+ */
+export type RunReadings = Pick<
+  GridSpeech,
+  "progressFor" | "runRangeFor" | "unitDurationsFor" | "unitsFor"
+>;
+
+/**
  * What the host adds to {@link GridSpeech}: which cells are still *getting*
  * their audio, and the run-level readings the OS transport needs. The
  * grid-facing contract in `./types` stays as it is — it is consumed by
@@ -56,6 +66,8 @@ export interface SpeechHost extends GridSpeech, MediaSessionTransportTarget, Pag
    * question — "is the audio here yet?" — has the same answer.
    */
   preparingSessionIds: ReadonlySet<string>;
+  /** What the speech player draws; {@link GridSpeech.subscribeProgress} notifies on it too. */
+  runReadings: RunReadings;
 }
 
 export interface SpeechHostOptions {
@@ -142,11 +154,13 @@ export type TransportStep = "offWave" | "ontoWave" | "moved" | "none";
  * knows — the queue around the cursor — and acts on the answer. Every transport
  * surface still funnels through `onPrevious` / `onNext`, so they all take it.
  *
- * Both presses mark the transport and take or spend the hold themselves; the
+ * Both steps mark the transport and take or spend the hold themselves; the
  * host only moves the cursor. A session the store has no entry for answers
  * `none` going back without an older answer, and `moved` going forward.
  */
 export interface AnswerWaitingPort {
+  /** Play/pause: a press that moves no cursor, and only marks the transport. */
+  transport(sessionId: string): void;
   transportBack(
     sessionId: string,
     press: { hasAnswerUnderCursor: boolean; hasOlderAnswer: boolean },

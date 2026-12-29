@@ -14,8 +14,9 @@
  * text still says what was skipped without showing the sentinel syntax.
  * Unlike speech, the text is read, so a literal `*` (`2 * 3`) is kept.
  */
-import { removeMarkers } from "../speech/prepare";
-import { FENCE_RE, htmlBlockEnd, SENTINEL, stripToSpeakableText } from "../speech/strip";
+import { CLOSING_HASHES_RE, headingsOutsideCode, splitAtSection } from "../speech/answerSection";
+import { removeMarkers } from "../speech/markers";
+import { SENTINEL, stripToSpeakableText } from "../speech/strip";
 
 /**
  * Longest preview line, ellipsis included. Lock screens and notification
@@ -82,56 +83,24 @@ export function answerPreview(utterance: string): string {
   return truncate(plainText(utterance).replace(/\s+/g, " ").trim(), MAX_PREVIEW_CHARS);
 }
 
-/** A heading line without its closing `#`s: its level in group 1, its text in group 2. */
-const HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 const HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t].*$/gm;
-// The lookbehind keeps a long run of spaces from being tried again at each of its spaces.
-const CLOSING_HASHES_RE = /(?<![ \t])[ \t]+#+[ \t]*$/;
-const LIST_MARKER_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+/;
 
-/** The markdown under the answer's last `80/20` heading, or "" when it has none. */
+/** The markdown under the answer's last `80/20` heading, up to the next heading of its level, or "" when it has none. */
 function summarySection(utterance: string): string {
-  const lines = utterance
-    .replace(/\r\n?/g, "\n")
-    .replace(HEADING_LINE_RE, (heading) => heading.replace(CLOSING_HASHES_RE, ""))
-    .split("\n");
-  let section: string[] = [];
-  let level = 0; // of the heading whose section is being read, 0 outside one
-  let openFence = "";
-  let itemIndent = 0; // where the current list item's text starts, 0 outside an item
+  const answer = utterance.replace(/\r\n?/g, "\n");
+  const { body, section } = splitAtSection(answer);
+  if (section === null) return "";
 
-  let next = 0;
-  while (next < lines.length) {
-    const start = next;
-    const line = lines[start];
-    // An HTML block is taken in one step, so only its first line, a tag, is looked at below.
-    next = (openFence ? null : htmlBlockEnd(lines, start)) ?? start + 1;
-
-    let heading: RegExpExecArray | null = null;
-    if (openFence) {
-      // Indentation counts from the item's text. FENCE_RE allows three spaces more; a deeper fence line is code.
-      const [, fence = "", info = ""] = FENCE_RE.exec(line.slice(Math.min(itemIndent, line.search(/\S|$/)))) ?? [];
-      // A shorter fence is content: that is how an answer quotes markdown with fences in it.
-      if (fence.startsWith(openFence) && !info) openFence = "";
-    } else {
-      heading = HEADING_RE.exec(line);
-      const marker = LIST_MARKER_RE.exec(line);
-      if (marker) itemIndent = marker[0].length;
-      else if (/\S/.test(line.slice(0, itemIndent))) itemIndent = 0; // the item has ended
-      const [, fence = "", info = ""] = FENCE_RE.exec(line.slice(itemIndent)) ?? [];
-      // With backticks in its info, the line is an inline code span and opens nothing.
-      if (!(fence.startsWith("`") && info.includes("`"))) openFence = fence;
-    }
-
-    if (heading && plainText(heading[2] ?? "").trim() === "80/20") {
-      section = [];
-      level = heading[1].length;
-      continue;
-    }
-    if (heading && heading[1].length <= level) level = 0;
-    if (level) section.push(...lines.slice(start, next));
-  }
-  return section.join("\n");
+  // Read in the whole answer, not in the section alone: whether a line opens a
+  // fence can depend on the list item the section stands in.
+  const lines = answer.split("\n");
+  const start = body.split("\n").length - 1;
+  const [heading, ...inner] = headingsOutsideCode(lines).filter(({ line }) => line >= start);
+  const end = inner.find(({ level }) => level <= heading.level)?.line;
+  return lines
+    .slice(start + 1, end)
+    .join("\n")
+    .replace(HEADING_LINE_RE, (line) => line.replace(CLOSING_HASHES_RE, ""));
 }
 
 /** The answer's 80/20 section as plain text, one line per point, or "" when there is nothing to show. */

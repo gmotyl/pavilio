@@ -54,10 +54,11 @@ vi.mock("../../realtime/channel", async () => {
 
 import { REALTIME_RECONNECT_FRAME } from "../../realtime/channel";
 
-import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { prepare } from "../prepare";
 import type { GridSpeech } from "../types";
+import { BufferingUnderline } from "../SpeechTransport";
 import { useSpeechHost, type SpeechHost } from "../useSpeechHost";
+import { MAX_PREVIOUS } from "../utteranceQueue";
 import { voiceForSession } from "../../terminal/sessionVoice";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
@@ -96,14 +97,8 @@ let host: GridSpeech;
 function ScrubberHarness({ sessionId }: { sessionId: string }) {
   const speech = useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting });
   host = speech;
-  return createElement(SpeechControlBar, {
-    sessionId,
-    speech,
-    answerOpen: false,
-    onToggleAnswer: () => {},
-    // No terminal here, and nothing in this file clicks a launcher.
-    send: () => true,
-  });
+  const voice = voiceForSession(sessionId);
+  return createElement(BufferingUnderline, { speechKey: sessionId, speech, voice });
 }
 
 beforeEach(resetSpeechHarness);
@@ -766,6 +761,41 @@ describe("useSpeechHost — an armed cell preloads only its newest answer", () =
     // still has its lookahead: superseded is about answers nobody is hearing.
     expect(result.current.queueFor("cell-a").pending.map((u) => u.id)).toEqual(["a-2"]);
     expect(preloadSignal?.aborted).toBe(false);
+
+    // Nor does the cell stepping on until its history has no place for that run.
+    for (let i = 3; i <= MAX_PREVIOUS + 3; i += 1) {
+      await settle(() => result.current.onNext("cell-a"));
+      await emitUtterance("cell-a", `a-${i}`, response(2, `Delta ${i}`));
+    }
+    expect(result.current.queueFor("cell-a").previous.map((u) => u.id)).not.toContain("a-1");
+    expect(preloadSignal?.aborted).toBe(false);
+
+    // A step, which ends one run for the next, keeps them; the last run's end
+    // calls them off, with no arrival to say so.
+    await settle(() => result.current.onNextUnit("cell-a"));
+    expect(preloadSignal?.aborted).toBe(false);
+    await settle(() => result.current.onClose());
+    expect(preloadSignal?.aborted).toBe(true);
+  });
+
+  it("the end of a run leaves the preloads of answers still queued alone", async () => {
+    const playing = unitsOf(response(6, "Bravo"));
+    const waiting = unitsOf(response(6, "Charlie"));
+    for (const unit of [...playing.slice(2), ...waiting.slice(1)]) synth.hold(unit);
+    const { result } = renderHook(() =>
+      useSpeechHost({ voiceFor: voiceForSession, languageFor, answerWaiting: storeAnswerWaiting }),
+    );
+    await cycle(() => result.current, "cell-a"); // armed
+    await emitUtterance("cell-a", "a-1", response(6, "Bravo"));
+    const kept = (unit: string) => synth.callsFor(unit)[0].signal?.aborted === false;
+    await settle(() => result.current.onSpeak("cell-a"));
+    await settle(() => result.current.onPause("cell-a"));
+    await settle(() => result.current.onResume("cell-a"));
+    expect(kept(playing.at(-1)!)).toBe(true);
+    await emitUtterance("cell-a", "a-2", response(6, "Charlie"));
+
+    await settle(() => result.current.onClose());
+    expect([playing.at(-1)!, waiting.at(-1)!].map(kept)).toEqual([true, true]);
   });
 });
 
@@ -1133,10 +1163,10 @@ const charsOf = (text: string): number[] =>
 
 /** The rendered width of a segment, as a number of percent. */
 const widthOf = (index: number): number =>
-  Number.parseFloat(screen.getByTestId(`speech-bar-segment-cell-a-${index}`).style.width);
+  Number.parseFloat(screen.getByTestId(`speech-player-segment-cell-a-${index}`).style.width);
 
 const segmentAt = (index: number): string | null =>
-  screen.getByTestId(`speech-bar-segment-cell-a-${index}`).getAttribute("data-segment");
+  screen.getByTestId(`speech-player-segment-cell-a-${index}`).getAttribute("data-segment");
 
 /** Two answers: the one that gets measured, and the one that must not inherit. */
 const MEASURED = sized("m", 240, 300);
@@ -1158,7 +1188,7 @@ async function playMeasuredThrough(): Promise<void> {
  * nothing without the utterance it indexes into. Unit 0 of the answer that just
  * finished and unit 0 of the answer that just arrived are both "0", so a map
  * kept across the change paints the new answer with the old one's timings — and
- * `SpeechControlBar` reads `durations.has(index)` as "played", which makes the
+ * `BufferingUnderline` reads `durations.has(index)` as "played", which makes the
  * first segment of an answer **nobody has heard** render as already spoken.
  * That is the one thing a scrubber must never get wrong.
  *

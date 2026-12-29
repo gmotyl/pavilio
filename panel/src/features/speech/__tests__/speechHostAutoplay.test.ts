@@ -46,11 +46,13 @@ const turn = (...cells: readonly AutoplayCell[]): Event => ({
   type: "autoplayTurn",
   cells,
   unlocked: true,
+  part: "whole",
 });
 const lockedTurn = (...cells: readonly AutoplayCell[]): Event => ({
   type: "autoplayTurn",
   cells,
   unlocked: false,
+  part: "whole",
 });
 const recorded = (sessionId: string, utteranceId: string): Event => ({
   type: "autoplayRecorded",
@@ -71,6 +73,7 @@ const speak = (sessionId: string, utteranceId: string): Effect => ({
   type: "speak",
   sessionId,
   utteranceId,
+  part: "whole",
 });
 const typesOf = (effects: readonly Effect[]): string[] => effects.map(({ type }) => type);
 
@@ -91,7 +94,8 @@ const withRun = (facts: Facts): Facts =>
     type: "playRequested",
     sessionId: "cell-z",
     utteranceId: "z-1",
-    unitCount: 3,
+    part: "whole",
+    range: { from: 0, to: 3 },
     fromUnit: 0,
   }).facts;
 const settle = (facts: Facts): Facts => {
@@ -279,7 +283,8 @@ describe("a run cut by another cell's", () => {
     type: "playRequested",
     sessionId,
     utteranceId,
-    unitCount: 1,
+    part: "whole",
+    range: { from: 0, to: 1 },
     fromUnit: 0,
   });
   /** `a-1` runs, with `a-2` queued behind it. */

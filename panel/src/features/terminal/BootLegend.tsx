@@ -25,9 +25,8 @@
  *
  * ## Why the endpoints are measured rather than written down
  *
- * The row's contents move. The scrubber collapses on a silent cell and takes
- * its width back on the first answer; the launcher pills occupy the rail until
- * then; a narrow cell wraps nothing but squeezes everything. Any constant
+ * The row's contents move. The launcher pills occupy the rail until the first
+ * answer; a narrow cell wraps nothing but squeezes everything. Any constant
  * offset here would be a second opinion about a layout the flexbox already
  * owns, and would be wrong on the first cell that is not 720px wide.
  *
@@ -77,12 +76,10 @@ export interface Callout {
 /**
  * The two controls, and which element each leader lands on.
  *
- * The TRANSPORT is a group — previous, play/pause, next — and the row gives it
- * no wrapper of its own, so the leader is pointed at the middle control. That
- * is the honest choice rather than an arbitrary one: play/pause is the centre
- * of the group geometrically, and it is also the one whose meaning generalises
- * to the whole strip, so a line arriving there reads as naming the three
- * together rather than as naming `previous`.
+ * The TRANSPORT is a group — previous, next, play, "80/20" — and the row gives
+ * it no wrapper of its own, so the leader is pointed at play: its meaning
+ * generalises to the whole strip, so a line arriving there reads as naming the
+ * group rather than as naming `previous`.
  *
  * Careful with the WORDS. "Enter", "Esc" and "composer" must not appear in
  * either body — they are what the composer's own hint line already teaches, and
@@ -92,9 +89,9 @@ function calloutsFor(sessionId: string): readonly Callout[] {
   return [
     {
       key: "transport",
-      target: `speech-bar-playpause-${sessionId}`,
+      target: `speech-bar-play-${sessionId}`,
       title: "Replay",
-      body: "Step back and forward through the last five answers, or pause the voice.",
+      body: "Step back and forward through the last five answers, and play the one you are on.",
     },
     {
       key: "eye",

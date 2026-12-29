@@ -17,6 +17,7 @@
  * 4 Hz back to every bar in the grid. Both halves are pinned by
  * `useSpeechHost.preload.test.ts` (identity).
  */
+import type { UnitRange } from "./runPart";
 import type { SpeechProgress } from "./useSpeechPlayer";
 
 /** Shared: a cell whose utterance was not measured has no durations. */
@@ -33,21 +34,29 @@ export interface Playhead {
   /**
    * The player is about to be given this utterance. Told during the click,
    * before the player starts: the next reading of a speaking cell is this
-   * utterance's. Tells no listener, because nothing has moved yet.
+   * utterance's, over `range`. Tells no listener, because nothing has moved yet.
    */
-  handOver(utteranceId: string): void;
+  handOver(utteranceId: string, range: UnitRange): void;
   /** Takes the latest reading, then tells every listener. */
   mirror(reading: PlayheadReading): void;
   /** Returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
+  /** The utterance the cell's speaking run speaks, whichever answer the cell shows. */
+  runUtteranceIn(sessionId: string): string | null;
   /**
    * The playhead of the cell's speaking run — and only while that run is the
    * utterance under the cell's cursor (`underId`). An answer-step moves the
    * cursor without stopping the voice, so the cell can show B while A is still
-   * at unit 2; A's index means nothing for B's units, and every reader (the
-   * unit steps, the scrubber) draws B.
+   * at unit 2; A's index means nothing for B's units, and the readers
+   * that draw the cell (the eye's label, the answer pane) draw B. The player draws
+   * the run: it passes {@link runUtteranceIn} instead.
    */
   progressFor(sessionId: string, underId: string | null): SpeechProgress | null;
+  /**
+   * The units the cell's speaking run speaks, read on the same terms as
+   * {@link progressFor}; the same object for as long as that run goes.
+   */
+  rangeFor(sessionId: string, underId: string | null): UnitRange | null;
   /**
    * The measurements a scrubber drawing `underId` may use: only the ones taken
    * FROM that utterance, or the two disagree about what unit `n` is.
@@ -69,6 +78,7 @@ export function createPlayhead(): Playhead {
    * measurements outlive the run.
    */
   let handedId: string | null = null;
+  let handedRange: UnitRange | null = null;
   /**
    * The UTTERANCE the durations were measured for — never merely the cell. A
    * duration map is keyed by unit INDEX, and unit 0 of the answer that just
@@ -87,17 +97,27 @@ export function createPlayhead(): Playhead {
    * `useSpeechHost.preload.test.ts` pins that across a live barge-in.
    */
   let measuredId: string | null = null;
+  /** The range handed over with {@link measuredId}, kept in step with the progress it frames. */
+  let measuredRange: UnitRange | null = null;
+
+  /** Whether the cell's speaking run is of `underId`, the utterance the cell shows. */
+  const isRunOf = (sessionId: string, underId: string | null): boolean =>
+    speakingSessionId === sessionId && (underId === null || underId === measuredId);
 
   return {
-    handOver(utteranceId) {
+    handOver(utteranceId, range) {
       handedId = utteranceId;
+      handedRange = range;
     },
 
     mirror(reading) {
       progress = reading.progress;
       durations = reading.unitDurations;
       speakingSessionId = reading.speakingSessionId;
-      if (speakingSessionId) measuredId = handedId;
+      if (speakingSessionId) {
+        measuredId = handedId;
+        measuredRange = handedRange;
+      }
       for (const listener of listeners) listener();
     },
 
@@ -108,10 +128,14 @@ export function createPlayhead(): Playhead {
       };
     },
 
+    runUtteranceIn: (sessionId) => (speakingSessionId === sessionId ? measuredId : null),
+
     progressFor(sessionId, underId) {
-      if (speakingSessionId !== sessionId) return null;
-      if (underId !== null && underId !== measuredId) return null;
-      return progress;
+      return isRunOf(sessionId, underId) ? progress : null;
+    },
+
+    rangeFor(sessionId, underId) {
+      return isRunOf(sessionId, underId) ? measuredRange : null;
     },
 
     durationsFor(underId) {

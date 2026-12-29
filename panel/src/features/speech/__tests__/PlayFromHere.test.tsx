@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 import { makeSpeech, synthMock } from "./speech.harness";
@@ -50,6 +50,7 @@ let pageLanguage: "pl" | "en" = "en";
 let storedLanguagePort: ((key: string) => VoiceLanguage) | null = null;
 
 const answerWaiting: AnswerWaitingPort = {
+  transport: () => {},
   transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),
@@ -172,7 +173,7 @@ function playOf(container: HTMLElement, el: HTMLElement): HTMLButtonElement | nu
   return container.querySelector<HTMLButtonElement>(`button[data-speak-index="${index}"]`);
 }
 
-const segment = (index: number) => screen.getByTestId(`speech-bar-segment-${KEY}-${index}`);
+const segment = (index: number) => screen.getByTestId(`speech-player-segment-${KEY}-${index}`);
 const bar = () => screen.queryByTestId(`document-speech-bar-${KEY}`);
 
 beforeEach(() => {
@@ -183,6 +184,76 @@ afterEach(() => {
   stub.host = null;
   pageLanguage = "en";
   storedLanguagePort = null;
+});
+
+describe("a page with 80/20 headings", () => {
+  const text = ["# Page", "", "## 80/20", "", "First point.", "", "## **80/20**", "", "- last point", "", "80/20"].join("\n");
+
+  it("gives them no ▶, and every other block its own unit", () => {
+    const { container } = render(<Page text={text} />);
+
+    expect(blocks(container).map((el) => [el.textContent, el.getAttribute("data-speak-unit")])).toEqual([
+      ["Page", "0"],
+      ["80/20", null],
+      ["First point.", "1"],
+      ["80/20", null],
+      ["last point", "2"],
+      ["80/20", "3"],
+    ]);
+  });
+
+  /** Each rendered block's text and the unit its ▶ starts at. */
+  function unitsShown(lines: string[]): [string | null, string | null][] {
+    const { container } = render(<Page text={lines.join("\n")} />);
+    return blocks(container).map((el) => [el.textContent?.trim() ?? null, el.getAttribute("data-speak-unit")]);
+  }
+
+  it.each([
+    ["underlined", ["80/20", "====="]],
+    ["quoted", ["> ## 80/20"]],
+  ])("a spoken one (%s) keeps its ▶, beside a skipped one in either order", (_form, spoken) => {
+    expect(unitsShown(["Intro.", "", ...spoken, "", "After."])).toEqual([
+      ["Intro.", "0"],
+      ["80/20", "1"],
+      ["After.", "2"],
+    ]);
+    cleanup();
+    expect(unitsShown(["## 80/20", "", "Between.", "", ...spoken, "", "After."])).toEqual([
+      ["80/20", null],
+      ["Between.", "0"],
+      ["80/20", "1"],
+      ["After.", "2"],
+    ]);
+    cleanup();
+    expect(unitsShown([...spoken, "", "Between.", "", "## 80/20", "", "After.", "", "80/20"])).toEqual([
+      ["80/20", "0"],
+      ["Between.", "1"],
+      ["80/20", null],
+      ["After.", "2"],
+      ["80/20", "3"],
+    ]);
+  });
+
+  it("a spoken one under a list item's unclosed fence keeps its ▶", () => {
+    const lines = ["- ```sh", "  npm test", "## 80/20", "", "After."];
+    const spoken = prepare(lines.join("\n")).units.map((unit) => unit.text);
+
+    expect(spoken).toContain("80/20");
+    expect(unitsShown(lines).slice(-2)).toEqual([
+      ["80/20", String(spoken.indexOf("80/20"))],
+      ["After.", String(spoken.indexOf("After."))],
+    ]);
+  });
+
+  it("skipped ones with nothing between them claim no later unit", () => {
+    expect(unitsShown(["Intro.", "", "## 80/20", "", "## 80/20", "", "Between.", "", "> ## 80/20"])).toEqual([
+      ["Intro.", "0"],
+      ["80/20", null],
+      ["80/20", null],
+      ["Between.", "1"],
+      ["80/20", "2"],
+    ]);
+  });
 });
 
 describe("PlayFromHere", () => {
@@ -350,10 +421,9 @@ describe("PlayFromHere", () => {
     expect(playOf(container, both)).toBeNull();
   });
 
-  it("hovering a block outlines its scrubber segment", async () => {
+  it("hovering a block outlines its block of the player's underline", async () => {
+    stub.host = makeSpeech({ ...stub.host!, speakingSessionId: KEY });
     const { container } = render(<Page />);
-    fireEvent.click(screen.getByTestId("file-viewer-play"));
-    expect(bar()).not.toBeNull();
 
     const para = block(container, "The second example paragraph");
     const unit = Number(para.getAttribute("data-speak-unit"));

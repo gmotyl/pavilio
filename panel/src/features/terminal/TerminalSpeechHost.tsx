@@ -8,7 +8,7 @@
  * {@link SpeechHostProvider} as ports. Mount it once, where the provider would
  * go. See `App.tsx`.
  */
-import { useCallback, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { preferences } from "../../preferences/declarations";
 import { readPreference } from "../../preferences/store";
 import { usePreference } from "../../preferences/usePreference";
@@ -24,7 +24,7 @@ import {
   SpeechHostProvider,
   type FocusedCellPort,
 } from "../speech/SpeechHostProvider";
-import type { AnswerWaitingPort } from "../speech/useSpeechHost";
+import type { AnswerWaitingPort, SpeechRunEvent } from "../speech/useSpeechHost";
 import { dispatch, getAnswerWaiting } from "./answerWaiting";
 import { dismissAttentionOnArrival } from "./attentionArrival";
 import { getSessions, subscribeSessions } from "./sessionStore";
@@ -47,6 +47,7 @@ import { readTerminalFocus, TERMINAL_FOCUS_EVENT, type SessionMeta } from "./use
  * cursor's to move.
  */
 const answerWaiting: AnswerWaitingPort = {
+  transport: (sessionId) => void dispatch(sessionId, { type: "transport" }),
   transportBack(sessionId, press) {
     const outcome = dispatch(sessionId, { type: "transportBack", ...press });
     return outcome && "step" in outcome ? outcome.step : "none";
@@ -57,6 +58,30 @@ const answerWaiting: AnswerWaitingPort = {
   },
   snapshot: getAnswerWaiting,
 };
+
+/**
+ * Tells the answer-waiting store which session has the run, so the wave waits
+ * behind it. Read off the run events and not off a cell's state: a cell can be
+ * unmounted (maximized, another project open) while its run goes on, and
+ * between two runs in one cell its state is briefly silent, where the events
+ * report no `end`. A pause is no end either.
+ */
+function createRunFollower() {
+  let running: string | null = null;
+  const moveTo = (sessionId: string | null): void => {
+    if (sessionId === running) return;
+    if (running !== null) dispatch(running, { type: "speaking", speaking: false });
+    running = sessionId;
+    if (running !== null) dispatch(running, { type: "speaking", speaking: true });
+  };
+  return {
+    onRunChange(event: SpeechRunEvent): void {
+      if (event.type === "start") moveTo(event.sessionId);
+      else if (event.type === "end") moveTo(null);
+    },
+    dispose: () => moveTo(null),
+  };
+}
 
 /** The session list at the moment of asking. */
 function sessionOf(sessionId: string) {
@@ -143,6 +168,8 @@ function speaksWithOpenai(): boolean {
 
 export function TerminalSpeechHost({ children }: { children: ReactNode }) {
   const drawerVisible = useTerminalDrawerVisible();
+  const [runFollower] = useState(createRunFollower);
+  useEffect(() => () => runFollower.dispose(), [runFollower]);
   // Subscriptions only: `speaksWithOpenai` reads both through `voices.ts`.
   usePreference(preferences.speechEngine);
   usePreference(preferences.speechCascadeOrder);
@@ -170,11 +197,13 @@ export function TerminalSpeechHost({ children }: { children: ReactNode }) {
   return (
     <SpeechHostProvider
       sessionOf={sessionOf}
+      subscribeSessions={subscribeSessionList}
       isSessionOpen={isSessionOpen}
       focusedCell={focusedCell}
       drawerVisible={drawerVisible}
       onArrival={dismissAttentionOnArrival}
       answerWaiting={answerWaiting}
+      onRunChange={runFollower.onRunChange}
       voiceFor={voiceForSession}
       projectFor={projectOfSession}
       languageFor={languageFor}

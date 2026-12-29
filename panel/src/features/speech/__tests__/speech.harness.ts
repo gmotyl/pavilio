@@ -22,7 +22,7 @@ import { act } from "@testing-library/react";
 import * as React from "react";
 import { vi } from "vitest";
 import { prepare } from "../prepare";
-import type { GridSpeech, SpeechUnit } from "../types";
+import type { SpeechUnit } from "../types";
 import type { VoiceLanguage } from "../voiceLanguage";
 import type { SpeechHost } from "../useSpeechHost";
 import { emptyUtteranceQueue } from "../utteranceQueue";
@@ -438,19 +438,23 @@ const NOTHING_HEARD: ReadonlySet<string> = new Set<string>();
  * it serves both the grid (`GridSpeech`) and a mocked `useSpeechHost`.
  */
 export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
-  const host: SpeechHost = {
+  const host: Omit<SpeechHost, "runReadings"> = {
     stateFor: () => "empty",
     queueFor: () => emptyUtteranceQueue,
     heardFor: () => NOTHING_HEARD,
     unitsFor: () => NO_UNITS,
+    hasSectionFor: () => false,
     subscribeProgress: () => () => {},
     progressFor: () => null,
+    runRangeFor: () => null,
     unitDurationsFor: () => NO_DURATIONS,
     speechModeOf: () => "off",
     onSpeak: vi.fn(),
     onPause: vi.fn(),
     onResume: vi.fn(),
     onStop: vi.fn(),
+    onDone: vi.fn(),
+    onClose: vi.fn(),
     onPrevious: vi.fn(),
     onNext: vi.fn(),
     onNewestAnswer: vi.fn(),
@@ -468,5 +472,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     speakDocument: vi.fn(),
     stopDocument: vi.fn(),
   };
-  return { ...host, ...overrides } satisfies GridSpeech;
+  const made = { ...host, ...overrides };
+  // The run speaks the answer the cell shows, unless a test says otherwise.
+  return { ...made, runReadings: overrides.runReadings ?? made };
 }

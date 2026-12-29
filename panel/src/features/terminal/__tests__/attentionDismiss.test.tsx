@@ -9,7 +9,8 @@
  * `attentionArrival.dismissAttentionOnArrival` — and each is asserted here
  * against the thing that actually owns the gesture:
  *
- * - the speech bar's play/pause button, driven as a click on the real bar;
+ * - the speech row's two starts, driven as clicks on the real row (the speech
+ *   player's play/pause is asserted in `SpeechPlayer.controls.test.tsx`);
  * - `Ctrl+Shift+Space`, driven through `features/speech/useSpeechKeys`;
  * - the OS media session's `play` and `pause`, driven through
  *   `features/speech/useMediaSessionTransport`;
@@ -101,7 +102,7 @@ vi.mock("../../speech/synth", () => ({
 }));
 
 function speechIn(state: CellSpeechState): GridSpeech {
-  return makeSpeech({ stateFor: () => state });
+  return makeSpeech({ stateFor: () => state, hasSectionFor: () => true });
 }
 
 /** What the activity channel would have been told by the server. */
@@ -133,7 +134,7 @@ function renderComposer(sessionId: string) {
 }
 
 const play = (sessionId: string): HTMLElement =>
-  screen.getByTestId(`speech-bar-playpause-${sessionId}`);
+  screen.getByTestId(`speech-bar-play-${sessionId}`);
 
 const autoplay = (sessionId: string): HTMLElement =>
   screen.getByTestId(`speech-bar-autoplay-${sessionId}`);
@@ -174,24 +175,13 @@ describe("attention clears when the user actually arrives", () => {
     expect(getActivityState("cell-a")).toBe("idle");
   });
 
-  /**
-   * The same one control, pressed while the voice is reading.
-   *
-   * The rule is keyed on the gesture rather than on the direction the transport
-   * moves — see `attentionArrival`. Nobody pauses an answer they are not
-   * listening to, and this button IS the play button: which of the two a press
-   * means is decided by where the run happens to be, so a dismiss that fired
-   * only on the play half would fire or not fire for a reason the user never
-   * expressed.
-   */
-  it("dismisses attention when the transport is paused", () => {
+  it("dismisses attention when the 80/20 section is started", () => {
     setActivity("cell-a", "attention");
-    renderBar("cell-a", "speaking");
+    renderBar("cell-a", "heard");
 
-    fireEvent.click(play("cell-a"));
+    fireEvent.click(screen.getByTestId("speech-bar-section-cell-a"));
 
     expect(sendDismiss).toHaveBeenCalledWith("cell-a");
-    expect(getActivityState("cell-a")).toBe("idle");
   });
 
   /**

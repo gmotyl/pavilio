@@ -1,6 +1,6 @@
 /**
  * One segment's state, for anyone drawing the run as a strip of units — today
- * the speech row's scrubber. The bar still owns the one fact this rule cannot
+ * the player's and the page row's underline, which still owns the one fact this rule cannot
  * see (a measured duration means the unit has been played); everything else
  * is decided from the playhead and the cache alone, which is what this module
  * takes.

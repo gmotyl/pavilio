@@ -1,15 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { makeSpeech, resetSpeechHarness, selectSynth, synth, synthMock } from "./speech.harness";
+import { makeSpeech, resetSpeechHarness, synthMock } from "./speech.harness";
 import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
 import type { SpeechUnit } from "../types";
-import { getAnswerPaneState } from "../../terminal/answerPaneState";
-import { DEFAULT_SPEECH_VOICE, setProjectVoice, voiceForDocKey } from "../voices";
-import { engineVoiceKey } from "../engines";
 import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 import { preferences } from "../../../preferences/declarations";
-import { clearPreference, readPreference, writePreference } from "../../../preferences/store";
+import { clearPreference, readPreference } from "../../../preferences/store";
 
 /**
  * The host is stubbed, NOT `usePanelSpeech`: the bar is required to read the
@@ -77,6 +74,7 @@ import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 const KEY = "doc:pavilio/wiki/page.md";
 
 const answerWaiting: AnswerWaitingPort = {
+  transport: () => {},
   transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
   transportForward: () => "moved",
   snapshot: () => ({ waiting: false, pending: false }),
@@ -131,214 +129,17 @@ afterEach(() => {
 
 const clearButton = () => screen.queryByTestId(`speech-bar-clear-cache-${KEY}`);
 const cachedLabel = () => screen.queryByTestId(`speech-bar-cached-${KEY}`);
-const cacheToggle = () => screen.queryByTestId(`speech-bar-page-cache-${KEY}`);
 /** Rendered but disabled: the icon never leaves the row. */
 const clearDisabled = () => (clearButton() as HTMLButtonElement | null)?.disabled === true;
 
 describe("DocumentSpeechBar", () => {
-  it("play does not open any answer pane (a page has none)", () => {
-    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(2) });
-    fireEvent.click(screen.getByTestId(`speech-bar-playpause-${KEY}`));
-    expect(getAnswerPaneState(KEY).open).toBe(false);
-  });
-
-  it("document bar has unit steps and no answer steps", () => {
-    const progress = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
-    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(4), progressFor: () => progress });
-
-    const prev = screen.getByTestId(`document-speech-bar-prev-unit-${KEY}`);
-    const play = screen.getByTestId(`speech-bar-playpause-${KEY}`);
-    const next = screen.getByTestId(`document-speech-bar-next-unit-${KEY}`);
-    // ◀ play ▶, in that order.
-    expect(prev.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(play.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(prev).not.toBeDisabled();
-    expect(next).not.toBeDisabled();
-    // No ⏮ ⏭ on a page.
-    expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
-    expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Previous answer" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Next answer" })).toBeNull();
-
-    fireEvent.click(next);
-    expect(stub.host!.onNextUnit).toHaveBeenCalledWith(KEY);
-    fireEvent.click(prev);
-    expect(stub.host!.onPrevUnit).toHaveBeenCalledWith(KEY);
-  });
-
-  it("page row orders cache toggle, transport, share, clear icon", () => {
+  it("the share follows the cache as uploads land", () => {
     cache.share = { cached: 4, bytes: 212 * 1024 };
     renderBar({ stateFor: () => "ready", unitsFor: () => unitList(6) });
-
-    const bar = screen.getByTestId(`document-speech-bar-${KEY}`);
-    const row = bar.firstElementChild!;
-    expect(row).not.toBeNull();
-    const order = [
-      cacheToggle()!,
-      screen.getByTestId(`speech-bar-playpause-${KEY}`),
-      screen.getByTestId(`speech-bar-scrubber-${KEY}`),
-      cachedLabel()!,
-      clearButton()!,
-    ];
-    // Each control follows the one before it, all inside the one row.
-    for (let i = 0; i < order.length; i++) {
-      expect(order[i]).not.toBeNull();
-      expect(row.contains(order[i])).toBe(true);
-      if (i === 0) continue;
-      expect(
-        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
-    expect(bar.querySelectorAll("[data-testid^='speech-bar-segment-']")).toHaveLength(6);
     expect(cachedLabel()!.textContent).toBe("4 of 6 cached · 212 KB");
-    // An icon, not the old text button.
-    expect(clearButton()!.textContent).toBe("");
-    expect(clearButton()!.getAttribute("title")).toBe("Clear this page's cached audio");
-    expect(clearButton()!.querySelector("svg")).not.toBeNull();
-
-    // The label follows the cache as uploads land.
     cache.share = { cached: 5, bytes: 1.25 * 1024 * 1024 };
     act(() => cache.changed());
     expect(cachedLabel()!.textContent).toBe("5 of 6 cached · 1.3 MB");
-
-    // Six buttons — cache toggle, unit steps around play/pause, rate button, clear
-    // icon: no mode switch, answer steps, eye button, launchers or hide toggle.
-    expect(row.querySelectorAll("button")).toHaveLength(6);
-    expect(screen.queryByTestId(`speech-bar-autoplay-${KEY}`)).toBeNull();
-    expect(screen.queryByTestId(`document-speech-bar-previous-${KEY}`)).toBeNull();
-    expect(screen.queryByTestId(`document-speech-bar-next-${KEY}`)).toBeNull();
-    expect(screen.queryByTestId(`speech-bar-eye-${KEY}`)).toBeNull();
-    expect(screen.queryByTestId(`speech-bar-launchers-${KEY}`)).toBeNull();
-  });
-
-  it("a project page's row places the rate button after the scrubber", () => {
-    cache.share = { cached: 4, bytes: 212 * 1024 };
-    renderBar({ stateFor: () => "ready", unitsFor: () => unitList(6) });
-
-    const row = screen.getByTestId(`document-speech-bar-${KEY}`).firstElementChild!;
-    const order = [
-      cacheToggle()!,
-      screen.getByTestId(`speech-bar-playpause-${KEY}`),
-      screen.getByTestId(`speech-bar-scrubber-${KEY}`),
-      screen.getByTestId("speech-bar-rate-pavilio"),
-      cachedLabel()!,
-      clearButton()!,
-    ];
-    for (let i = 0; i < order.length; i++) {
-      expect(row.contains(order[i])).toBe(true);
-      if (i === 0) continue;
-      expect(
-        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
-  });
-
-  it("a page outside projects has no rate button", () => {
-    stub.host = makeSpeech({ stateFor: () => "ready", unitsFor: () => unitList(2) });
-    render(
-      <Host>
-        <DocumentSpeechBar docKey="doc:loose.md" />
-      </Host>,
-    );
-    expect(screen.getByTestId("document-speech-bar-doc:loose.md")).toBeInTheDocument();
-    expect(screen.queryByTestId(/^speech-bar-rate-/)).toBeNull();
-  });
-
-  it("shows preparing until the first unit is ready", () => {
-    let state: "preparing" | "ready" = "preparing";
-    const { rerender } = renderBar({ stateFor: () => state, unitsFor: () => unitList(2) });
-
-    const play = () => screen.getByTestId(`speech-bar-playpause-${KEY}`);
-    expect(play().getAttribute("data-speech")).toBe("preparing");
-    expect(play().getAttribute("aria-label")).toBe("Preparing the audio…");
-    expect(play().getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(play());
-    expect(stub.host?.onSpeak).not.toHaveBeenCalled();
-
-    state = "ready";
-    stub.host = { ...stub.host!, stateFor: () => state };
-    rerender(
-      <Host>
-        <DocumentSpeechBar docKey={KEY} />
-      </Host>,
-    );
-    expect(play().getAttribute("data-speech")).toBe("ready");
-    expect(play().getAttribute("aria-disabled")).toBeNull();
-    fireEvent.click(play());
-    expect(stub.host?.onSpeak).toHaveBeenCalledWith(KEY);
-  });
-
-  it("document speech bar shows the same underline", () => {
-    renderBar({
-      stateFor: () => "speaking",
-      unitsFor: () => unitList(3),
-      progressFor: () => PLAYING_FIRST,
-    });
-
-    // The cell bar's strip: equal blocks, one per unit, with the playing one marked.
-    const blocks = [0, 1, 2].map((index) => screen.getByTestId(`speech-bar-segment-${KEY}-${index}`));
-    expect(blocks.map((block) => block.getAttribute("data-segment"))[0]).toBe("playing");
-    for (const block of blocks) expect(Number.parseFloat(block.style.width)).toBeCloseTo(100 / 3, 1);
-    expect(screen.getByTestId(`speech-bar-scrubber-${KEY}`)).toHaveAttribute("aria-hidden", "true");
-
-    // Tapping a block does nothing: no jump, and the play control is not touched.
-    fireEvent.click(blocks[2]);
-    expect(stub.host?.onJumpToUnit).not.toHaveBeenCalled();
-    expect(stub.host?.onPause).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByTestId(`speech-bar-playpause-${KEY}`));
-    expect(stub.host?.onPause).toHaveBeenCalledWith(KEY);
-  });
-
-  it("reads cache state in the page's project voice", async () => {
-    const EMMA = "en-US-EmmaMultilingualNeural";
-    setProjectVoice("pavilio", EMMA);
-    // The stand-in's own cache, keyed on voice + text as the real one is.
-    selectSynth("simple", "peek");
-    const units = unitList(2);
-    await synth.synthesizeSpeech(units[0].text, { voice: EMMA });
-    await synth.synthesizeSpeech(units[1].text, { voice: DEFAULT_SPEECH_VOICE });
-
-    renderBar({ stateFor: () => "ready", unitsFor: () => units });
-
-    const segment = (index: number) =>
-      screen.getByTestId(`speech-bar-segment-${KEY}-${index}`).getAttribute("data-segment");
-    expect(segment(0)).toBe("ready");
-    // In the default voice: not what the page's units were synthesized in.
-    expect(segment(1)).toBe("cold");
-  });
-
-  it("a page follows its project's engine live, without a remount", async () => {
-    writePreference(preferences.speechEngineByProject, { pavilio: "pocket-pl" });
-    const pocketVoice = engineVoiceKey("pocket-pl", "shefowl");
-    expect(voiceForDocKey(KEY)).toBe(pocketVoice);
-    selectSynth("simple", "peek");
-    const units = unitList(2);
-    await synth.synthesizeSpeech(units[0].text, { voice: pocketVoice });
-    await synth.synthesizeSpeech(units[1].text, { voice: DEFAULT_SPEECH_VOICE });
-
-    renderBar({ stateFor: () => "ready", unitsFor: () => units });
-
-    const segment = (index: number) =>
-      screen.getByTestId(`speech-bar-segment-${KEY}-${index}`).getAttribute("data-segment");
-    expect(segment(0)).toBe("ready");
-    expect(segment(1)).toBe("cold");
-
-    act(() => {
-      writePreference(preferences.speechEngineByProject, {});
-    });
-
-    expect(voiceForDocKey(KEY)).toBe(DEFAULT_SPEECH_VOICE);
-    await waitFor(() => expect(segment(0)).toBe("cold"));
-    expect(segment(1)).toBe("ready");
-  });
-
-  it("empty page disables play", () => {
-    renderBar({ stateFor: () => "empty" });
-
-    const play = screen.getByTestId(`speech-bar-playpause-${KEY}`) as HTMLButtonElement;
-    expect(play.disabled).toBe(true);
-    expect(play.getAttribute("aria-label")).toBe("Nothing to speak yet");
   });
 
   it("cache toggle reflects and flips the preference", () => {
@@ -608,20 +409,6 @@ describe("DocumentSpeechBar", () => {
     expect(cache.loadPageList).not.toHaveBeenCalled();
   });
 
-  it("underline blocks do not jump beside the cache controls", () => {
-    cache.share = { cached: 3, bytes: 9000 };
-    renderBar({
-      stateFor: () => "speaking",
-      unitsFor: () => unitList(3),
-      progressFor: () => PLAYING_FIRST,
-    });
-
-    expect(clearDisabled()).toBe(false);
-    fireEvent.click(screen.getByTestId(`speech-bar-segment-${KEY}-1`));
-    expect(stub.host?.onJumpToUnit).not.toHaveBeenCalled();
-    expect(cache.clearPage).not.toHaveBeenCalled();
-  });
-
   it("the cell bar has no cache controls", () => {
     const CELL = "cell-a";
     // Whatever the cache would say, the cell bar never asks it.
@@ -636,7 +423,7 @@ describe("DocumentSpeechBar", () => {
       />,
     );
 
-    expect(screen.getByTestId(`speech-bar-scrubber-${CELL}`)).toBeTruthy();
+    expect(screen.getByTestId(`speech-bar-play-${CELL}`)).toBeEnabled();
     expect(screen.queryByTestId(`speech-bar-cached-${CELL}`)).toBeNull();
     expect(screen.queryByTestId(`speech-bar-clear-cache-${CELL}`)).toBeNull();
     expect(screen.queryByText(/cached/)).toBeNull();

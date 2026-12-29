@@ -21,7 +21,7 @@
  * ## Still a derivation, not a new fact
  *
  * Nothing here is recorded, subscribed to or remembered: the channel already
- * writes one id into `heard` each time an utterance plays its last unit, and
+ * writes one id into `heard` each time a run plays out or is ended with Stop, and
  * the queue already says which answers the transport can still be walked onto.
  * The count is those two things read together, so it cannot drift out of step
  * with either the way a separate tally would — a counter maintained alongside

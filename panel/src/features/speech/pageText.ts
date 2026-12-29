@@ -49,7 +49,8 @@ export function preparePageText(text: string, language: VoiceLanguage): Prepared
     preparedPages.set(key, cached);
     return cached;
   }
-  const prepared = prepare(text, { language });
+  // A page has no answer parts, whatever its headings say.
+  const prepared: PreparedSpeech = { ...prepare(text, { language }), sectionStart: null };
   preparedPages.set(key, prepared);
   if (preparedPages.size > PAGE_CACHE_LIMIT) {
     const oldest = preparedPages.keys().next().value;

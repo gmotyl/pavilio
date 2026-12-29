@@ -130,11 +130,11 @@ describe("ProjectVoiceSelect", () => {
     });
   });
 
-  it("the picker slider and every row button share the project speed", () => {
+  it("the picker slider and every rate button share the project speed", () => {
     render(
       <>
         <ProjectVoiceSelect project="p" />
-        <RateButton project="p" />
+        <RateButton project="p" testId="rate-p" />
       </>,
     );
     const slider = screen.getByTestId("project-rate-slider") as HTMLInputElement;
@@ -144,7 +144,7 @@ describe("ProjectVoiceSelect", () => {
 
     expect(readPreference(preferences.speechRateByProject)).toEqual({ p: 1.3 });
     expect(screen.getByTestId("project-rate-button")).toHaveTextContent("1.3×");
-    expect(screen.getByTestId("speech-bar-rate-p")).toHaveTextContent("1.3×");
+    expect(screen.getByTestId("rate-p")).toHaveTextContent("1.3×");
   });
 
   it("with no override the select shows the default voice by name", () => {

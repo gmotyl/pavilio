@@ -25,7 +25,7 @@ import {
 vi.mock("../synth", () => synthMock());
 vi.mock("../../realtime/useWebSocket", () => useWebSocketMock());
 
-import { SpeechControlBar } from "../../terminal/SpeechControlBar";
+import { BufferingUnderline } from "../SpeechTransport";
 import { type SpeechHost, useSpeechHost } from "../useSpeechHost";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
@@ -55,12 +55,10 @@ let host: SpeechHost;
 
 function Harness() {
   host = useSpeechHost({ voiceFor: () => voice, languageFor, answerWaiting: storeAnswerWaiting });
-  return createElement(SpeechControlBar, {
-    sessionId: "cell-a",
+  return createElement(BufferingUnderline, {
+    speechKey: "cell-a",
     speech: host,
-    answerOpen: false,
-    onToggleAnswer: () => {},
-    send: () => true,
+    voice,
   });
 }
 
@@ -75,7 +73,7 @@ async function loads(seconds: number): Promise<void> {
 }
 const segments = (): (string | null)[] =>
   UNITS.map((_, index) =>
-    screen.getByTestId(`speech-bar-segment-cell-a-${index}`).getAttribute("data-segment"),
+    screen.getByTestId(`speech-player-segment-cell-a-${index}`).getAttribute("data-segment"),
   );
 
 describe("useSpeechHost — unit lengths after a voice change", () => {

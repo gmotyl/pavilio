@@ -24,6 +24,7 @@ import { AnswerWaiting, AnswerWaitingNext } from "./AnswerWaitingView";
 import { noteRetrySentOn } from "./answerRetry";
 import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import { usePlayPressCount } from "../speech/playPresses";
+import { PlayerSlot } from "../speech/PlayerSlot";
 import { PlayFromHere } from "../speech/PlayFromHere";
 import { projectOfSession } from "./sessionProject";
 import { useActivityState } from "./useTerminalActivityChannel";
@@ -146,11 +147,12 @@ export function minPaneHeight(composerHeight: number): number {
  * bottom edge by construction and the open pane IS the terminal area, composer
  * on its bottom edge whatever the answer's length. The bottom-edge drag gives
  * the last inset up at runtime (`height`, `bottom: auto`, inline), so nothing
- * here declares a height. `z-4` puts it over the xterm; the boot legend's 6 is
+ * here declares a height. On a phone the top gives way to the lower part of the
+ * speech player's dock (`--dock-overhang`). `z-4` puts it over the xterm; the boot legend's 6 is
  * over it. Transparent, so the body's bottom-edge fade shows the terminal
  * through; the solid ground goes back inline at 100.
  */
-const PANE = "absolute inset-0 z-4 flex flex-col bg-transparent [outline:none]";
+const PANE = "absolute inset-0 top-[var(--dock-overhang,0px)] z-4 flex flex-col bg-transparent [outline:none]";
 
 /*
  * The scroll container. Positioned, so it ends the offset-parent chain a
@@ -159,9 +161,12 @@ const PANE = "absolute inset-0 z-4 flex flex-col bg-transparent [outline:none]";
  * claimant of free space: a short answer leaves empty ground here rather than
  * floating the composer up; a long one scrolls in this box — `min-h-0` lets a
  * flex item shrink under its content. Its ground is inline (solid, or faded by
- * the project's answer opacity).
+ * the project's answer opacity). While the speech player stands over its foot
+ * the bottom padding grows, so the last line scrolls clear of the player.
  */
-const BODY = "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px]";
+const BODY =
+  "relative grid grid-cols-[minmax(0,1fr)] flex-auto min-h-0 overflow-auto pt-[10px] pr-[12px] pb-[10px] pl-[6px] " +
+  "[&:has(+*_[data-speech-player])]:pb-[calc(var(--player-height,50px)+22px)]";
 
 /*
  * The left padding is Play from here's: its 22px ▶ sits 4px left of a block's
@@ -226,12 +231,12 @@ const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
  * unit of this cell plays, one more ▶ is pinned — always shown — beside the
  * line where the playing sentence starts: Pause while the voice reads, Play
  * while it is paused, which jumps back to that unit. The pinned ▶ is where
- * the voice is; the segment states live in the speech row's scrubber.
+ * the voice is; the segment states live in the speech player's underline.
  *
  * It replaced a unit rail — a vertical copy of the scrubber in a gutter, with
  * a Play per unit and a playhead — which needed its own text match and its own
  * layout pass to place segments beside blocks. With sentence units an answer
- * has many more of them than blocks, and the scrubber above already says it.
+ * has many more of them than blocks, and the player already says it.
  *
  * ## Why the body, and only the body, hands over while a reply is pending
  *
@@ -243,7 +248,7 @@ const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
  * that wait ends.
  *
  * Nothing on `speech` is touched on the way in. The voice goes on reading
- * whatever it was reading and the bar's scrubber goes on advancing, because the
+ * whatever it was reading and the player's underline goes on advancing, because the
  * wait is a fact about this BODY, not about the one run the panel has. The
  * state, its three exits and the reason none of them is a timer live in
  * `answerWaiting.ts`; what the pane owes it is two things it alone knows — the
@@ -600,6 +605,7 @@ export function AnswerPane({
     <div
       ref={setRoot}
       className={PANE}
+      data-answer-pane=""
       data-testid={`answer-pane-${sessionId}`}
       role="region"
       aria-label="Answer"
@@ -685,6 +691,11 @@ export function AnswerPane({
           </div>
           </>
         )}
+      </div>
+      {/* The player's slot: a row of no height, so its foot is the composer's top at any composer
+          height. A 4, under the command picker the composer opens upward (5). */}
+      <div className="relative flex-none h-0 z-4">
+        <PlayerSlot sourceKey={sessionId} />
       </div>
       {/* Copy as Markdown: the answer's SOURCE, with its `#`, links and fences
           intact. Pinned to the pane's corner OUTSIDE the scroll box, so it

@@ -45,6 +45,7 @@ const entry = (utteranceId: string, overrides: Partial<WarmEntry> = {}): WarmEnt
   newest: true,
   heard: false,
   unitCount: 3,
+  preloadRange: { from: 0, to: overrides.unitCount ?? 3 },
   ...overrides,
 });
 const pass = (...entries: readonly WarmEntry[]): Event => ({ type: "warmingPass", entries });
@@ -85,7 +86,8 @@ const speak = (utteranceId: string): Event => ({
   type: "playRequested",
   sessionId: "cell-a",
   utteranceId,
-  unitCount: 3,
+  part: "whole",
+  range: { from: 0, to: 3 },
   fromUnit: 0,
 });
 const preparing = (facts: Facts): string[] => [...view(facts).preparingSessionIds];

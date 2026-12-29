@@ -2,7 +2,19 @@ import { useSyncExternalStore } from "react";
 import { subscribeUnitCache, unitCacheState } from "./segmentState";
 import type { GridSpeech } from "./types";
 
-export interface UnitSteps {
+/** The readings the unit steps and the underline draw, and the steps themselves. */
+export type UnitSpeech = Pick<
+  GridSpeech,
+  | "onNextUnit"
+  | "onPrevUnit"
+  | "progressFor"
+  | "runRangeFor"
+  | "subscribeProgress"
+  | "unitDurationsFor"
+  | "unitsFor"
+>;
+
+interface UnitSteps {
   onPrevUnit: () => void;
   onNextUnit: () => void;
   canPrevUnit: boolean;
@@ -25,19 +37,21 @@ function subscribeCacheVersion(onStoreChange: () => void): () => void {
 const readCacheVersion = () => cacheVersion;
 
 /**
- * The row's unit-step wiring for one key: the host's `onPrevUnit`/`onNextUnit`
- * and whether a neighbour exists, read from the playing unit's index. With no
+ * The transport's unit-step wiring for one key: the host's `onPrevUnit`/`onNextUnit`
+ * and whether a neighbour exists in the run's part — in the whole answer when
+ * nothing runs — read from the playing unit's index. With no
  * units — nothing has arrived yet — neither direction is enabled. An index with
- * no playhead (a finished run) reads as the first unit, like the eye's label.
+ * no playhead (a finished run) reads as the first unit.
  */
-export function useUnitSteps(speech: GridSpeech, key: string, voice: string): UnitSteps {
+export function useUnitSteps(speech: UnitSpeech, key: string, voice: string): UnitSteps {
   // Told, not asked: synthesis finishing must flip ▶ back to green even while
   // the playhead is paused (same reason the transport subscribes).
   useSyncExternalStore(subscribeCacheVersion, readCacheVersion);
   const progress = useSyncExternalStore(speech.subscribeProgress, () => speech.progressFor(key));
-  const count = speech.unitsFor(key).length;
-  const index = progress?.unitIndex ?? 0;
-  const canNextUnit = count > 0 && index < count - 1;
+  const range = useSyncExternalStore(speech.subscribeProgress, () => speech.runRangeFor(key));
+  const { from, to } = range ?? { from: 0, to: speech.unitsFor(key).length };
+  const index = progress?.unitIndex ?? from;
+  const canNextUnit = index < to - 1;
   const next = canNextUnit ? index + 1 : -1;
   // The underline's own rule for a unit ahead of the playhead: the cache's
   // answer, unless the unit has already been measured (played).
@@ -48,7 +62,7 @@ export function useUnitSteps(speech: GridSpeech, key: string, voice: string): Un
   return {
     onPrevUnit: () => speech.onPrevUnit(key),
     onNextUnit: () => speech.onNextUnit(key),
-    canPrevUnit: count > 0 && index > 0,
+    canPrevUnit: to > from && index > from,
     canNextUnit,
     nextUnitLoading,
   };

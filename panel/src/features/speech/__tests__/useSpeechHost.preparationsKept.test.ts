@@ -65,3 +65,24 @@ it("keeps only the prepared answers a cell's queue still holds", async () => {
   await settle(() => result.current.onSpeak("cell-a"));
   expect(played).toEqual([`blob:${unitsOf(response(2, `Answer ${kept[0]}`))[0]}`]);
 });
+
+it("keeps the answer being spoken past its place in the queue, until its run is over", async () => {
+  const { result } = renderHook(() =>
+    useSpeechHost({
+      voiceFor: () => DEFAULT_SPEECH_VOICE,
+      languageFor,
+      answerWaiting: storeAnswerWaiting,
+    }),
+  );
+  const isKept = () => made.some((preparations) => preparations.held("a-0"));
+  await emitUtterance("cell-a", "a-0", response(2, "Spoken"), 1);
+  await settle(() => result.current.onSpeak("cell-a"));
+  for (let i = 1; i <= MAX_PREVIOUS + 1; i += 1) {
+    await emitUtterance("cell-a", `a-${i}`, response(2, `Answer ${i}`), i + 1);
+    await settle(() => result.current.onNext("cell-a"));
+  }
+  expect(isKept()).toBe(true);
+
+  await settle(() => result.current.onClose());
+  expect(isKept()).toBe(false);
+});

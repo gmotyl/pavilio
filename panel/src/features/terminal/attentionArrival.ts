@@ -18,8 +18,8 @@ import {
  *
  * ## One rule, because five copies did not stay in step
  *
- * The doors are the cell header's speak button, the speech bar's play/pause
- * button, `Ctrl+Shift+Space`, the OS media session's `play` and `pause`, and
+ * The doors are the cell header's speak button, the speech row's two starts,
+ * the speech player's play/pause, `Ctrl+Shift+Space`, the OS media session's `play` and `pause`, and
  * the composer's focus. For a while only two of them dismissed, which meant a
  * single cell carried two visible play buttons that disagreed about whether
  * the LED went out — the kind of inconsistency that is invisible in each file
@@ -33,8 +33,8 @@ import {
  * behind somebody who has heard the reply and stopped it to think about it is
  * precisely the stale notification the dismiss exists to prevent.
  *
- * It is also what keeps the surfaces identical. Three of the four transport
- * doors are ONE control whose meaning depends on where the run is — the bar's
+ * It is also what keeps the surfaces identical. Three of the transport
+ * doors are ONE control whose meaning depends on where the run is — the player's
  * button, the header's button, the chord — so a rule that fired only on the
  * play half would be a rule that depended on what the audio happened to be
  * doing when the user reached for it. The OS media session is the same control

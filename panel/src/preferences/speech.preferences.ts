@@ -8,11 +8,13 @@ import {
   json,
   listOf,
   num,
+  oneOf,
   str,
   stringEntries,
 } from "./codecs";
 import { definePreference, type PreferenceCodec } from "./types";
 
+import type { RunPart } from "../features/speech/runPart";
 import type { SpeechMode } from "../features/speech/types";
 
 /**
@@ -101,6 +103,9 @@ function toCascadeEntry(value: unknown): CascadeEntry | null {
   if (!isRecord(value) || !isFilled(value.id) || typeof value.on !== "boolean") return null;
   return { id: value.id, on: value.on };
 }
+
+/** Which part of an answer; a stored value outside the three reads as the declared default. */
+const runPart = oneOf<RunPart>(["body", "section", "whole"]);
 
 /** Engine id → pronunciation on/off; a record whose non-boolean entries are dropped. */
 const enginePronunciation: PreferenceCodec<Record<string, boolean>> = {
@@ -337,6 +342,29 @@ export const speechPreferences = {
     scope: "global",
     default: true,
     codec: bool,
+    portable: true,
+  }),
+  /**
+   * The part of an answer an autoplay turn speaks. The 80/20 section by
+   * default: an answer that arrives unasked is worth its summary, not its
+   * whole length.
+   */
+  speechAutoplayPart: definePreference<RunPart>({
+    key: "speech.autoplayPart", // was: nothing — autoplay spoke the whole answer
+    scope: "global",
+    default: "section",
+    codec: runPart,
+    portable: true,
+  }),
+  /**
+   * The part an armed or autoplay cell has synthesized ahead for its newest
+   * unheard answer. The whole answer by default, so either start plays at once.
+   */
+  speechArmPreloadPart: definePreference<RunPart>({
+    key: "speech.armPreloadPart", // was: nothing — arming prepared the whole answer
+    scope: "global",
+    default: "whole",
+    codec: runPart,
     portable: true,
   }),
   /**

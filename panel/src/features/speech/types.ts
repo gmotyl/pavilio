@@ -13,6 +13,7 @@
  * `terminal → speech/types`, `speech/* → speech/types` — and nothing under
  * `features/speech/` imports `features/terminal/` any more.
  */
+import type { RunPart, UnitRange } from "./runPart";
 import type { SpeechProgress } from "./useSpeechPlayer";
 import type { UtteranceQueue } from "./utteranceQueue";
 
@@ -47,8 +48,9 @@ export type SpeechMode = "off" | "armed" | "autoplay";
  * - `paused`    — a run the user is holding. Outranks `speaking`, because the
  *                 player keeps naming a paused run as the speaking one: a
  *                 pause suspends the element rather than ending the ladder.
- * - `heard`     — the **final unit played to its end**, and nothing else. A
- *                 barge-in, a pause, a deliberate stop and a systemic synthesis
+ * - `heard`     — a run **reached the end of its part, or the user pressed
+ *                 Stop** (`onDone`), and nothing else. A barge-in, a pause,
+ *                 Close, a silence through `onStop` and a systemic synthesis
  *                 failure all leave the cell `ready`, because something in it
  *                 has still not been listened to.
  *
@@ -96,7 +98,8 @@ export interface GridSpeech {
    */
   queueFor: (sessionId: string) => UtteranceQueue;
   /**
-   * The ids of this cell's answers that have been played to their end.
+   * The ids of this cell's answers that are heard: a run played its part to
+   * the end, or the user pressed Stop.
    *
    * Per UTTERANCE and not per session, deliberately: a cell can hold a heard
    * answer in its history and an unheard one under the cursor at the same
@@ -116,8 +119,11 @@ export interface GridSpeech {
    * nothing about `autoplay` is exclusive.
    */
   speechModeOf: (sessionId: string) => SpeechMode;
-  /** Speak the cell's utterance from the start — or replay a heard one. */
-  onSpeak: (sessionId: string) => void;
+  /**
+   * Speak one part of the cell's utterance from the part's first unit — or
+   * replay a heard one. An omitted part means `body`, the Answer body.
+   */
+  onSpeak: (sessionId: string, part?: RunPart) => void;
   /**
    * Hold the live run at its current position. The run is not torn down and the
    * cell is NOT marked heard: it never reached its last unit.
@@ -132,12 +138,21 @@ export interface GridSpeech {
    * Tear the run down. It does NOT mark the session heard: a run the user cut
    * short never reached its last unit, so the cell falls back to `ready`.
    *
-   * No control raises this any more — the amendment replaced the stop control
-   * with the pause above, and the only other way to end a run is to play a
-   * different cell. It stays on the contract because it is the panel's one
-   * programmatic "stop talking", and the host keeps it wired.
+   * No control raises this: it is the panel's programmatic "stop talking", for
+   * a page being closed. The user's own endings are the two below.
    */
   onStop: (sessionId: string) => void;
+  /**
+   * Stop: done with this answer. The current run ends, its answer counts as
+   * heard, and the autoplay queue takes its turn as after a natural end. Names
+   * no cell, because the panel has one run at most; without one it does nothing.
+   */
+  onDone: () => void;
+  /**
+   * Close: the current run ends and the autoplay queue is emptied. Nothing is
+   * marked heard, and every cell keeps its speech mode.
+   */
+  onClose: () => void;
   /**
    * Step the transport back onto the answer before the one the cursor is on,
    * and play it from its first unit. The history is five answers deep, so this
@@ -185,6 +200,8 @@ export interface GridSpeech {
    * Empty for a cell nothing has ever arrived for.
    */
   unitsFor: (sessionId: string) => readonly SpeechUnit[];
+  /** Whether the utterance the cell's transport is on has an 80/20 section. */
+  hasSectionFor: (sessionId: string) => boolean;
   /**
    * Subscribe to the playhead. This — rather than a `progress` FIELD — is why
    * the scrubber does not cost the grid a re-render four times a second.
@@ -215,8 +232,20 @@ export interface GridSpeech {
    * A playhead, never a timeline: it is null again the moment a run ends, while
    * {@link GridSpeech.unitDurationsFor} keeps the measurements. Anything the
    * bar must still draw after the audio stops belongs to that one, not to this.
+   *
+   * `unitIndex` indexes {@link GridSpeech.unitsFor}. A run keeps the split it
+   * started with, so it is null too while the cell shows another split and no
+   * unit of it is surely the one spoken.
    */
   progressFor: (sessionId: string) => SpeechProgress | null;
+  /**
+   * The units the cell's run speaks — a run may speak one part of the answer —
+   * as indices into the split the run started with, which may not be the one in
+   * {@link GridSpeech.unitsFor}. Null exactly when the cell has no run to
+   * report; the cell then stands for its whole answer. A store snapshot, like
+   * the two beside it.
+   */
+  runRangeFor: (sessionId: string) => UnitRange | null;
   /**
    * Real per-unit durations of the utterance this cell last ran, by index. It
    * is what corrects a segment's width from the `SpeechUnit.chars` estimate to
@@ -241,8 +270,8 @@ export interface GridSpeech {
    */
   onJumpToUnit: (sessionId: string, unitIndex: number) => void;
   /**
-   * Step the key's utterance one unit forward / back from the unit under the
-   * playhead (unit 0 when it is not running). `key` is a session id or a `doc:`
+   * Step the key's run one unit forward / back from the unit under the playhead
+   * (the utterance under the cursor, from unit 0, when it is not running). `key` is a session id or a `doc:`
    * key. Plays from any state; clamped at the ends, where nothing starts.
    */
   onNextUnit: (key: string) => void;
@@ -291,12 +320,18 @@ export interface SpeechUnit {
    * with `block === b`. See `prepareBlocks` in `prepare.ts`.
    */
   block?: number;
+  /**
+   * How many `80/20` headings the voice skips between the unit before and this
+   * one; absent for none. They are rendered but have no unit, so matching blocks
+   * to units has to count them.
+   */
+  skippedBefore?: number;
 }
 
 /**
  * One response, turned into something speakable. `units` is the whole response,
- * and the whole response is what a run plays: nothing caps the spoken length,
- * so no unit is ever held back.
+ * and a run plays it all or one part of it (`runPart.ts`), to that part's end:
+ * nothing caps the spoken length.
  *
  * `language` is the language the response was prepared in — every unit's
  * `lang`. It is the voice language, handed *to* preparation rather than
@@ -307,4 +342,6 @@ export interface PreparedSpeech {
   /** May be empty — an utterance with nothing to say. */
   units: SpeechUnit[];
   language: "pl" | "en";
+  /** Index of the first unit under the 80/20 heading, itself never a unit; null when the answer has no section. */
+  sectionStart: number | null;
 }

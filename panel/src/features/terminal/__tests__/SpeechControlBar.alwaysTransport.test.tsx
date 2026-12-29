@@ -1,5 +1,6 @@
 /**
- * The row always carries the eye and the transport.
+ * The row always carries the eye, the answer steps and the starts — "the
+ * transport" below. Holding and stepping the voice are on the speech player.
  *
  * ## Why this file exists — a reason that lapsed
  *
@@ -94,7 +95,7 @@ vi.mock("../useMobileReconnect", () => ({ useMobileReconnect: () => {} }));
 vi.mock("../../markdown/MermaidDiagram", async () => (await import("./answerPane.mocks")).mermaidMock());
 
 // The synthesis cache the bar peeks into: everything is cold, and nothing
-// notifies. The segments' own states are asserted in `SpeechControlBar.test.tsx`.
+// notifies.
 vi.mock("../../speech/synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../speech/synth")>()),
   ...(await import("./answerPane.mocks")).synthMock(),
@@ -165,10 +166,9 @@ function renderBar(speech: GridSpeech, onToggleAnswer: () => void = noop) {
 }
 
 const eye = (): HTMLElement | null => screen.queryByTestId(`speech-bar-eye-${SESSION}`);
-const playPause = (): HTMLElement => screen.getByTestId(`speech-bar-playpause-${SESSION}`);
+const play = (): HTMLElement => screen.getByTestId(`speech-bar-play-${SESSION}`);
 const previous = (): HTMLElement => screen.getByTestId(`speech-bar-previous-${SESSION}`);
 const next = (): HTMLElement => screen.getByTestId(`speech-bar-next-${SESSION}`);
-const scrubber = (): HTMLElement => screen.getByTestId(`speech-bar-scrubber-${SESSION}`);
 const pillLabels = (): string[] =>
   screen
     .queryAllByTestId(new RegExp(`^speech-bar-launch-${SESSION}-\\d+$`))
@@ -205,9 +205,8 @@ describe("the bar always carries the eye and the transport", () => {
     // ...and its name is honest. "Answer, unit 1 of 0" is not a position.
     expect(control).toHaveAttribute("aria-label", "Answer, nothing spoken yet");
     expect(control).toHaveAttribute("aria-pressed", "false");
-    // The whole strip is there, not just the eye.
-    expect(scrubber()).toBeInTheDocument();
-    expect(playPause()).toBeInTheDocument();
+    // The whole row is there, not just the eye.
+    expect(play()).toBeInTheDocument();
   });
 
   it("a cell that has never spoken shows the transport disabled", () => {
@@ -217,32 +216,17 @@ describe("the bar always carries the eye and the transport", () => {
     // Reasons one and two of the old comment, kept — as DISABLED rather than
     // absent, which says *not yet* instead of *never*.
     expect(previous()).toBeDisabled();
-    expect(playPause()).toBeDisabled();
+    expect(play()).toBeDisabled();
     expect(next()).toBeDisabled();
 
     // The existing `empty` semantics carry the why, rather than a parallel
     // disabled state invented for this row.
-    expect(playPause()).toHaveAttribute("aria-label", "Nothing to speak yet");
-    expect(playPause()).toHaveAttribute("data-icon", "none");
-    expect(playPause()).toHaveAttribute("data-speech", "empty");
+    expect(play()).toHaveAttribute("aria-label", "Nothing to speak yet");
+    expect(play()).toHaveAttribute("data-speech", "empty");
 
     // And a press that gets through anyway reaches nothing.
-    fireEvent.click(playPause());
+    fireEvent.click(play());
     expect(speech.onSpeak).not.toHaveBeenCalled();
-    expect(speech.onResume).not.toHaveBeenCalled();
-    expect(speech.onPause).not.toHaveBeenCalled();
-  });
-
-  it("a cell that has never spoken has a scrubber with nothing in it", () => {
-    renderBar(speechWith());
-
-    // No segments, because there are no units — and so no fill and no
-    // playhead: the strip claims no progress it does not have.
-    expect(screen.queryAllByTestId(new RegExp(`^speech-bar-segment-${SESSION}-`))).toHaveLength(0);
-    expect(scrubber().children).toHaveLength(0);
-    // It yields its share of the rail while it is empty, which is what makes
-    // room for the pills beside the strip. See the layout test below.
-    expect(scrubber()).toHaveAttribute("data-empty", "1");
   });
 
   it("the eye works before the first answer", () => {
@@ -268,7 +252,7 @@ describe("the bar always carries the eye and the transport", () => {
 
     // This change ADDS to the row; it does not take the pills' place.
     expect(pillLabels()).toEqual(["claude", "codex", "opencode"]);
-    expect(playPause()).toBeInTheDocument();
+    expect(play()).toBeInTheDocument();
     expect(eye()).not.toBeNull();
 
     // ...and they still run their command.
@@ -283,7 +267,7 @@ describe("the bar always carries the eye and the transport", () => {
   it("the first answer enables the transport", () => {
     const view = renderBar(speechWith());
 
-    expect(playPause()).toBeDisabled();
+    expect(play()).toBeDisabled();
     const pillsBefore = pillLabels();
     expect(pillsBefore).not.toEqual([]);
 
@@ -299,15 +283,10 @@ describe("the bar always carries the eye and the transport", () => {
 
     // Exactly as it behaves today: the play control is live, and the two ends
     // follow the cursor rather than the state.
-    expect(playPause()).not.toBeDisabled();
-    expect(playPause()).toHaveAttribute("aria-label", "Speak the last response");
+    expect(play()).not.toBeDisabled();
+    expect(play()).toHaveAttribute("aria-label", "Play answer body");
     expect(previous()).not.toBeDisabled();
     expect(next()).not.toBeDisabled();
-    // The scrubber takes the rail back, with a segment per unit.
-    expect(scrubber()).not.toHaveAttribute("data-empty", "1");
-    expect(
-      screen.queryAllByTestId(new RegExp(`^speech-bar-segment-${SESSION}-`)).length,
-    ).toBeGreaterThan(0);
     // And the eye carries a position again, because now there is one.
     expect(eye()).toHaveAttribute("aria-label", `Answer, unit 1 of ${prepare(ANSWER).units.length}`);
     // One direction only: the pills go when the first answer lands.

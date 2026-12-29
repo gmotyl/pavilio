@@ -10,6 +10,7 @@ import { useCallback, useRef } from "react";
 import { loadPageList, prunePage } from "./pageCache";
 import { pageSpeechText } from "./pageText";
 import type { Preparations } from "./preparations";
+import type { SpeakUtterance } from "./runPart";
 import type { SpeechHostStore } from "./speechHostStore";
 import type { PageSpeech } from "./speechHostTypes";
 import type { Utterance } from "./types";
@@ -22,8 +23,8 @@ interface PageSpeechInput {
   store: SpeechHostStore;
   preparations: Preparations;
   languageOf: (utterance: Utterance) => VoiceLanguage | undefined;
-  /** Plays one named utterance in a cell or page. */
-  speakUtterance: (sessionId: string, utterance: Utterance, fromUnit?: number) => void;
+  /** Plays one part of a named utterance in a cell or page. */
+  speakUtterance: SpeakUtterance;
   unlock: SpeechPlayer["unlock"];
 }
 
@@ -150,7 +151,8 @@ export function usePageSpeech({
         unit: start,
         unitCount: units.length,
       });
-      speakUtterance(key, utterance, start);
+      // A page has no parts.
+      speakUtterance(key, utterance, "whole", start);
     },
     [
       arriveLocal,

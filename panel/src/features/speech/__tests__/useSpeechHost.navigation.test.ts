@@ -139,10 +139,9 @@ describe("useSpeechHost jumps", () => {
     expect(played[played.length - 1]).toBe(`blob:${units[3]}`);
 
     // Asserted only once the cell has LEFT `speaking`. `stateFor` ranks a live
-    // run above the heard flag, so a bar routed straight at `player.jumpToUnit`
-    // — which reaches `play` behind the host's back, leaves the superseded run
-    // stamped `pending` and therefore marks the cell HEARD — still reads
-    // `speaking` at this point and passes anyway. Stopping takes the mask off:
+    // run above the heard flag, so a superseded run left stamped `pending`,
+    // which marks the cell HEARD as it settles, still reads `speaking` at this
+    // point and passes anyway. Stopping takes the mask off:
     // a deliberate stop is `ready`, so anything else here is a stamp that
     // should never have been made.
     await settle(() => result.current.onStop("cell-a"));

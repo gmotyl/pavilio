@@ -263,6 +263,12 @@ describe("notificationText", () => {
       }
     });
 
+    it("ignores 80/20 in a comment, and shows none of the comment", () => {
+      const hidden = ["<!--", "## 80/20", "- hidden", "-->"];
+      expect(shown("Start.", ...hidden, "After.")).toEqual(["Start. After."]);
+      expect(shown("## 80/20", "- real", ...hidden, "- more")).toEqual(["real.", "more."]);
+    });
+
     it("does not take a line that opens with an inline code span for a fence", () => {
       expect(shown("```pnpm test``` passes.", "## 80/20", "- a")).toEqual(["a."]);
     });

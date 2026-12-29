@@ -24,6 +24,7 @@ import { projectOfDocKey } from "./docKey";
 import { rateFor } from "./rate";
 import { toSpeechBlob } from "./synth";
 import { outlivesVoice, unitAudio } from "./unitAudio";
+import type { UnitRange } from "./runPart";
 import type { SpeechUnit } from "./types";
 
 /**
@@ -64,7 +65,7 @@ export class SpeechPlaybackError extends Error {
    * How many units of this run actually reached the listener before it failed.
    * Zero means the user heard **nothing at all** — a different ending from a
    * run that spoke half an answer and then gave up. The host no longer branches
-   * on it — since `heard` means the final unit played to its end, both endings
+   * on it — a failed run never marks its answer `heard`, so both endings
    * leave the cell `ready` alike — but it is the only thing that tells the two
    * failures apart from outside the run, which is why it is still carried.
    */
@@ -95,7 +96,7 @@ export class SpeechPlaybackError extends Error {
  * sentence units one at a time exists to avoid paying.
  */
 export interface SpeechProgress {
-  /** Index into the units of the run, not of the utterance's text. */
+  /** Index into the units handed to `play`, whichever range of them the run speaks. */
   unitIndex: number;
   /** Seconds into that unit. */
   unitTime: number;
@@ -202,10 +203,23 @@ export interface SpeechPlayer {
   /**
    * Moves back `seconds`, underflowing into earlier units — which is what makes
    * the unit boundary invisible for the one gesture that crosses it most. From
-   * inside the first unit it rewinds to zero and no further.
+   * inside the run's first unit it rewinds to zero and no further.
    */
   seekBackward(seconds: number): void;
-  play(sessionId: string, units: readonly SpeechUnit[], fromUnit?: number): Promise<void>;
+  /**
+   * Plays `units` from `fromUnit` to the end of `range` — of all of them when it
+   * is left out. Nothing outside the range is played or synthesized.
+   *
+   * Resolves when the playback is over, whatever ended it. A
+   * {@link SpeechPlayer.seekBackward} or {@link SpeechPlayer.jumpToUnit} that
+   * restarts it does not end it: the promise then waits for the restarted one.
+   */
+  play(
+    sessionId: string,
+    units: readonly SpeechUnit[],
+    fromUnit?: number,
+    range?: UnitRange,
+  ): Promise<void>;
   /**
    * Holds the current run: the element pauses where it is and the ladder stops
    * advancing, but nothing is torn down and no URL is revoked. Legal while the
@@ -261,6 +275,12 @@ interface PlaybackRun {
    * between units, where a resume has nothing to do but let the loop run on.
    */
   resumeUnit: (() => void) | null;
+  /**
+   * The playback a seek or a jump replaced this one with. The caller of `play`
+   * was not told of it, so its promise must not settle before this one does:
+   * the host would take the settling for the answer's natural end.
+   */
+  restarted: Promise<void> | undefined;
 }
 
 /** A unit's load never rejects, so the ladder can run ahead without a catch. */
@@ -513,12 +533,12 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
   /** The unit in the element right now, or null when nothing is running. */
   const unitIndexRef = useRef<number | null>(null);
   /**
-   * The most recent slice each session played, so {@link SpeechPlayer.jumpToUnit}
+   * What each session last played, units and range, so {@link SpeechPlayer.jumpToUnit}
    * and a backward seek can restart a run without being handed the units again
    * — the transport surfaces that call them know a cell and an index, not an
    * utterance. Bounded by the cells that have spoken in this tab.
    */
-  const unitsRef = useRef(new Map<string, readonly SpeechUnit[]>());
+  const playedRef = useRef(new Map<string, { units: readonly SpeechUnit[]; range: UnitRange }>());
   /** Which session, and in which voice, the durations map was measured for. */
   const measuredRef = useRef<{ sessionId: string; voice: string } | null>(null);
   const elementRef = useRef<HTMLAudioElement | null>(null);
@@ -701,19 +721,20 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       sessionId: string,
       units: readonly SpeechUnit[],
       fromUnit = 0,
+      range: UnitRange = { from: 0, to: units.length },
       startAt = 0,
     ): Promise<void> => {
       const element = ensureElement();
       // Barge-in: an explicit play outranks whatever is speaking, mid-unit.
       stop();
-      if (units.length === 0) return;
+      if (range.from >= range.to) return;
 
-      const start = Math.min(Math.max(Math.trunc(fromUnit), 0), units.length - 1);
+      const start = Math.min(Math.max(Math.trunc(fromUnit), range.from), range.to - 1);
       // Remembered so a later jump or seek can restart this run from a unit
       // index alone — the bar and the media keys know a cell, not an utterance.
-      const remembered = unitsRef.current.get(sessionId);
+      const remembered = playedRef.current.get(sessionId)?.units;
       const sameUtterance = sameUnits(remembered, units);
-      if (!sameUtterance) unitsRef.current.set(sessionId, units);
+      playedRef.current.set(sessionId, { units, range });
       // The session's voice — its project's own, else the default — resolved
       // once, when the run starts. The cache keys on voice + text, so this has
       // to be the voice the host warmed and preloaded with.
@@ -750,6 +771,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         cascade: new AbortController(),
         abandonUnit: null,
         resumeUnit: null,
+        restarted: undefined,
       };
       runRef.current = run;
       setSpeakingSessionId(sessionId);
@@ -757,7 +779,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       const isStale = (): boolean => !run.active || runRef.current !== run;
       /**
        * Whether the cascade has been kicked. Once per run: it warms all the way
-       * to the last unit of the slice, so a second one would have nothing left
+       * to the last unit of the range, so a second one would have nothing left
        * to reach.
        */
       let cascaded = false;
@@ -783,7 +805,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       const startCascade = (loaded: LoadedUnit): void => {
         if (cascaded || "error" in loaded || isStale()) return;
         cascaded = true;
-        cascadeWarm(run, units, loaded.index + 1, units.length, voice);
+        cascadeWarm(run, units, loaded.index + 1, range.to, voice);
       };
       /**
        * Materializes one unit's object URL — that is what makes the swap local
@@ -791,7 +813,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
        * just handled, so it is always the unit that plays next.
        */
       const ladderFrom = (index: number): Promise<LoadedUnit> | null => {
-        if (index >= units.length) return null;
+        if (index >= range.to) return null;
         const loading = loadUnit(run, units, index, voice);
         void loading.then(startCascade);
         return loading;
@@ -816,7 +838,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         // so an abandoned run must not clear it on its way out.
         setWaitingForSynthesis(true);
         const loaded = await pending;
-        if (isStale()) return;
+        if (isStale()) return run.restarted;
         setWaitingForSynthesis(false);
 
         if ("error" in loaded) {
@@ -884,10 +906,10 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         }
 
         releaseUrl(run, loaded.url);
-        if (isStale()) return;
+        if (isStale()) return run.restarted;
       }
 
-      if (isStale()) return;
+      if (isStale()) return run.restarted;
 
       // The run reached the end of its units without ever making a sound.
       // {@link MAX_CONSECUTIVE_UNIT_FAILURES} cannot catch this on its own:
@@ -900,7 +922,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         report(
           run,
           "synthesis",
-          `speech produced nothing: all ${units.length - start} units failed`,
+          `speech produced nothing: all ${range.to - start} units failed`,
           lastFailure,
           0,
         );
@@ -913,15 +935,18 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
 
   const jumpToUnit = useCallback(
     (sessionId: string, unitIndex: number): void => {
-      const units = unitsRef.current.get(sessionId);
+      const last = playedRef.current.get(sessionId);
       // A cell that has never spoken in this tab has no units to jump inside
       // of. `play` is the only thing that ever learns them, and it is the
       // caller's own path to hearing the cell in the first place.
-      if (!units || units.length === 0) return;
+      if (!last) return;
       // A cold unit makes this run wait on synthesis exactly as the first unit
       // of any run does — so the cell reports `stalled`, the red that already
       // means blocked, until it lands.
-      void play(sessionId, units, unitIndex);
+      const run = runRef.current;
+      const restarted = play(sessionId, last.units, unitIndex, last.range);
+      // Another cell's run is over; this cell's goes on from the new unit.
+      if (run?.sessionId === sessionId) run.restarted = restarted;
     },
     [play],
   );
@@ -969,9 +994,11 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
 
       // What is left of the ten seconds belongs to the units before this one.
       let remaining = seconds - here;
+      const last = playedRef.current.get(run.sessionId);
+      const first = last?.range.from ?? 0;
       let target = unitIndex;
       let startAt = 0;
-      while (target > 0 && remaining > 0) {
+      while (target > first && remaining > 0) {
         target -= 1;
         const duration = durationsRef.current.get(target);
         if (duration === undefined) {
@@ -988,15 +1015,14 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
         startAt = 0;
       }
 
-      const units = unitsRef.current.get(run.sessionId);
       // Nowhere further back to go: the run rewinds to its own beginning rather
-      // than off the front of the utterance.
-      if (target === unitIndex || !units) {
+      // than off the front of its range.
+      if (target === unitIndex || !last) {
         seekWithinUnit(0);
         return;
       }
 
-      void play(run.sessionId, units, target, startAt);
+      run.restarted = play(run.sessionId, last.units, target, last.range, startAt);
     },
     [play, seekWithinUnit],
   );
