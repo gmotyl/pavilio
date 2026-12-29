@@ -320,6 +320,12 @@ export interface SpeechUnit {
    * with `block === b`. See `prepareBlocks` in `prepare.ts`.
    */
   block?: number;
+  /**
+   * How many `80/20` headings the voice skips between the unit before and this
+   * one; absent for none. They are rendered but have no unit, so matching blocks
+   * to units has to count them.
+   */
+  skippedBefore?: number;
 }
 
 /**

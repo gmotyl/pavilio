@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 import { makeSpeech, synthMock } from "./speech.harness";
@@ -199,6 +199,59 @@ describe("a page with 80/20 headings", () => {
       ["80/20", null],
       ["last point", "2"],
       ["80/20", "3"],
+    ]);
+  });
+
+  /** Each rendered block's text and the unit its ▶ starts at. */
+  function unitsShown(lines: string[]): [string | null, string | null][] {
+    const { container } = render(<Page text={lines.join("\n")} />);
+    return blocks(container).map((el) => [el.textContent?.trim() ?? null, el.getAttribute("data-speak-unit")]);
+  }
+
+  it.each([
+    ["underlined", ["80/20", "====="]],
+    ["quoted", ["> ## 80/20"]],
+  ])("a spoken one (%s) keeps its ▶, beside a skipped one in either order", (_form, spoken) => {
+    expect(unitsShown(["Intro.", "", ...spoken, "", "After."])).toEqual([
+      ["Intro.", "0"],
+      ["80/20", "1"],
+      ["After.", "2"],
+    ]);
+    cleanup();
+    expect(unitsShown(["## 80/20", "", "Between.", "", ...spoken, "", "After."])).toEqual([
+      ["80/20", null],
+      ["Between.", "0"],
+      ["80/20", "1"],
+      ["After.", "2"],
+    ]);
+    cleanup();
+    expect(unitsShown([...spoken, "", "Between.", "", "## 80/20", "", "After.", "", "80/20"])).toEqual([
+      ["80/20", "0"],
+      ["Between.", "1"],
+      ["80/20", null],
+      ["After.", "2"],
+      ["80/20", "3"],
+    ]);
+  });
+
+  it("a spoken one under a list item's unclosed fence keeps its ▶", () => {
+    const lines = ["- ```sh", "  npm test", "## 80/20", "", "After."];
+    const spoken = prepare(lines.join("\n")).units.map((unit) => unit.text);
+
+    expect(spoken).toContain("80/20");
+    expect(unitsShown(lines).slice(-2)).toEqual([
+      ["80/20", String(spoken.indexOf("80/20"))],
+      ["After.", String(spoken.indexOf("After."))],
+    ]);
+  });
+
+  it("skipped ones with nothing between them claim no later unit", () => {
+    expect(unitsShown(["Intro.", "", "## 80/20", "", "## 80/20", "", "Between.", "", "> ## 80/20"])).toEqual([
+      ["Intro.", "0"],
+      ["80/20", null],
+      ["80/20", null],
+      ["Between.", "1"],
+      ["80/20", "2"],
     ]);
   });
 });

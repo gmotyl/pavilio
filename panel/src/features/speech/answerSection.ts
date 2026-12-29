@@ -60,6 +60,8 @@ export function headingsOutsideCode(lines: readonly string[]): Heading[] {
 
 /** A section heading's whole text. It labels the section on screen; the voice never says it. */
 export const SECTION_HEADING_TEXT = "80/20";
+/** The line {@link splitForSpeech} leaves for a heading the voice skips. */
+export const SKIPPED_HEADING = "## ⟦skip⟧";
 
 function isSectionHeading({ text }: Heading): boolean {
   return removeMarkers(stripToSpeakableText(text), { keepLiteralAsterisks: true }).trim() === SECTION_HEADING_TEXT;
@@ -89,12 +91,12 @@ export function splitAtSection(markdown: string): { body: string; section: strin
 }
 
 /**
- * {@link splitAtSection} for speech: every `80/20` heading has its text replaced
- * by bare markers. It speaks nothing, and as a heading line it still ends the
- * paragraph or list above it.
+ * {@link splitAtSection} for speech: every `80/20` heading is replaced by
+ * {@link SKIPPED_HEADING}, which preparation counts and does not speak. As a
+ * heading line it still ends the paragraph or list above it.
  */
 export function splitForSpeech(markdown: string): { body: string; section: string | null } {
   const { lines, found } = findSectionHeadings(markdown);
-  for (const at of found) lines[at] = lines[at].replace(/#.*/, "## **");
+  for (const at of found) lines[at] = lines[at].replace(/#.*/, SKIPPED_HEADING);
   return cutAt(lines, found.at(-1));
 }

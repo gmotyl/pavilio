@@ -28,7 +28,7 @@
  * switches), so a unit's `text` is the text as written.
  */
 import { firstSentence, packUnits } from "anytts/text";
-import { splitForSpeech } from "./answerSection";
+import { SKIPPED_HEADING, splitForSpeech } from "./answerSection";
 import { HEADING_LINE_RE, removeMarkers } from "./markers";
 import { SENTINEL, stripPieceToSpeakableText, stripToSpeakableText } from "./strip";
 import type { PreparedSpeech, SpeechUnit } from "./types";
@@ -58,7 +58,19 @@ interface Packed {
   text: string;
   /** The index of the block this unit was spoken from. */
   block: number;
+  /** How many skipped `80/20` headings stand between the unit before and this one. */
+  skippedBefore: number;
 }
+
+/** Some paragraphs' units, and the counts that the paragraphs after them go on from. */
+interface Prepared {
+  units: Packed[];
+  nextBlock: number;
+  /** Skipped headings since the last unit. */
+  skipped: number;
+}
+
+const NOTHING_PREPARED: Prepared = { units: [], nextBlock: 0, skipped: 0 };
 
 /** The removal kinds `strip.ts` names, borrowed rather than re-declared. */
 type Sentinel = keyof typeof SENTINEL;
@@ -269,10 +281,10 @@ function splitParagraphs(text: string): string[] {
  * trim.
  */
 function toUnits(packed: readonly Packed[], lang: "pl" | "en"): SpeechUnit[] {
-  return packed.map(({ source, text: spoken, block }) => {
+  return packed.map(({ source, text: spoken, block, skippedBefore }) => {
     const text = spoken.replace(/^ *, */, "");
 
-    return { text, chars: text.length, source, lang, block };
+    return { text, chars: text.length, source, lang, block, ...(skippedBefore > 0 && { skippedBefore }) };
   });
 }
 
@@ -446,8 +458,8 @@ function splitSentences(text: string): string[] {
  *
  * Ordering needs no special code: the opening heading is the first block and so
  * unit 0, and a leading `**TLDR:**` paragraph's first sentence is unit 1. A
- * heading further down is spoken where it stands, except an `80/20` one, which
- * arrives as bare markers (`splitForSpeech`).
+ * heading further down is spoken where it stands, except an `80/20` one that
+ * arrives as `SKIPPED_HEADING`: it is only counted, on the unit after it.
  *
  * Every piece of a block keeps the whole block as its `source` — the consumer
  * of `source` text-matches it against a rendered block.
@@ -461,26 +473,31 @@ function splitSentences(text: string): string[] {
  * block, mermaid diagram or table never text-matches a placeholder's source, so
  * it gets no ▶; frontmatter never reaches here (`pageSpeechText` strips it).
  *
- * `firstBlock` is where the count starts when the paragraphs continue a text
- * whose first part is already prepared.
+ * `after` is what is already prepared of the same text, which the paragraphs
+ * continue: its blocks and the headings skipped at its end count on.
  */
-function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en", firstBlock = 0): Packed[] {
+function prepareBlocks(paragraphs: readonly string[], language: "pl" | "en", after = NOTHING_PREPARED): Prepared {
   const blocks = paragraphs.flatMap(splitBlockLines);
   const units: Packed[] = [];
-  let index = firstBlock;
+  let { nextBlock, skipped } = after;
 
   for (const block of blocks) {
+    if (block.spoken === SKIPPED_HEADING) {
+      skipped += 1;
+      continue;
+    }
     const text = toSpokenText(block.spoken, language);
     if (!text) continue;
 
     const sentences = block.heading ? [{ text }] : splitSentences(text).map((sentence) => ({ text: sentence }));
     for (const piece of packUnits(sentences, { min: 0, max: UNIT_MAX_CHARS })) {
-      units.push({ source: block.source, text: piece.text, block: index });
+      units.push({ source: block.source, text: piece.text, block: nextBlock, skippedBefore: skipped });
+      skipped = 0;
     }
-    index += 1;
+    nextBlock += 1;
   }
 
-  return units;
+  return { units, nextBlock, skipped };
 }
 
 /** Whether a unit has words of its own: a rule (`---`) or a lone placeholder has none. */
@@ -501,13 +518,13 @@ export function prepare(markdown: string, opts?: PrepareOptions): PreparedSpeech
   const language = opts?.language ?? "en";
   const { body, section } = splitForSpeech(markdown);
   if (section === null) {
-    const packed = prepareBlocks(splitParagraphs(stripToSpeakableText(body)), language);
+    const { units: packed } = prepareBlocks(splitParagraphs(stripToSpeakableText(body)), language);
     return { units: toUnits(packed, language), language, sectionStart: null };
   }
 
-  const before = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(body)), language);
-  const nextBlock = (before.at(-1)?.block ?? -1) + 1;
-  const under = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(section)), language, nextBlock);
+  const prepared = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(body)), language);
+  const { units: before } = prepared;
+  const { units: under } = prepareBlocks(splitParagraphs(stripPieceToSpeakableText(section)), language, prepared);
   const hasBody = before.some(hasWords);
   const hasSection = under.some(hasWords);
   const units = hasBody || hasSection ? toUnits([...before, ...under], language) : [];

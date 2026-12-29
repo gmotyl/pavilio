@@ -44,13 +44,11 @@ const UNSPOKEN = "pre, table, .mermaid-block, [data-play-from-here-layer]";
 /**
  * The page's speakable blocks in page order: headings, paragraphs and list
  * items. A list item that holds paragraphs (a loose item) is its paragraphs —
- * one granularity, never the item AND its paragraphs. An `80/20` heading is not
- * spoken, so it must not claim the unit of a later block that reads the same.
+ * one granularity, never the item AND its paragraphs.
  */
 function speakableBlocks(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, p, li")).filter((el) => {
     if (el.closest(UNSPOKEN)) return false;
-    if (/^H[1-6]$/.test(el.tagName) && el.textContent?.trim() === SECTION_HEADING_TEXT) return false;
     if (el.tagName === "LI" && Array.from(el.children).some((child) => child.tagName === "P")) return false;
     return true;
   });
@@ -87,6 +85,10 @@ export const SCAN_WINDOW = 128;
  * — a block cut into several units starts at the first. An unmatched rendered
  * block (a code block, raw HTML, a paragraph that opens and closes with an
  * inline transform) leaves the cursor where it was.
+ *
+ * A heading the voice skips (`skippedBefore`) takes its turn among the units as
+ * an exact match that has none: its block gets null, and so cannot claim the
+ * unit of a later block that reads the same.
  */
 export function firstUnitsOfBlocks(
   units: readonly SpeechUnit[],
@@ -110,10 +112,20 @@ export function firstUnitsOfBlocks(
     blockEnd.set(unit.block, i + 1);
   });
 
+  // The unit each skipped heading stands in front of, ascending.
+  const skipped = units.flatMap((unit, i) => Array<number>(unit.skippedBefore ?? 0).fill(i));
+
   let cursor = 0;
   return blockTexts.map((text) => {
     const block = normalizeForMatch(text);
     let hit: number | null = firstAtOrAfter(bySource.get(block), cursor);
+    if (block === SECTION_HEADING_TEXT) {
+      while (skipped.length > 0 && skipped[0] < cursor) skipped.shift();
+      if (skipped.length > 0 && (hit === null || skipped[0] <= hit)) {
+        cursor = skipped.shift()!;
+        return null;
+      }
+    }
     if (hit === null) {
       let best = Infinity;
       const limit = Math.min(units.length, cursor + SCAN_WINDOW);
