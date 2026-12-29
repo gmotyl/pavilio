@@ -15,7 +15,7 @@ describe("partRange", () => {
 
   it("section range starts at the section start", () => {
     expect(partRange(BOTH, "section")).toEqual({ from: 2, to: BOTH.units.length });
-    expect(BOTH.units[2].text).toBe("80/20");
+    expect(BOTH.units[2].text).toBe("Short.");
   });
 
   it("whole is every unit", () => {

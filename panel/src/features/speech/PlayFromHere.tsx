@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { SECTION_HEADING_TEXT } from "./answerSection";
 import { blockMatchStrength, normalizeForMatch } from "./matchUnitsToBlocks";
 import type { SpeechUnit } from "./types";
 
@@ -84,6 +85,10 @@ export const SCAN_WINDOW = 128;
  * — a block cut into several units starts at the first. An unmatched rendered
  * block (a code block, raw HTML, a paragraph that opens and closes with an
  * inline transform) leaves the cursor where it was.
+ *
+ * A heading the voice skips (`skippedBefore`) takes its turn among the units as
+ * an exact match that has none: its block gets null, and so cannot claim the
+ * unit of a later block that reads the same.
  */
 export function firstUnitsOfBlocks(
   units: readonly SpeechUnit[],
@@ -107,10 +112,20 @@ export function firstUnitsOfBlocks(
     blockEnd.set(unit.block, i + 1);
   });
 
+  // The unit each skipped heading stands in front of, ascending.
+  const skipped = units.flatMap((unit, i) => Array<number>(unit.skippedBefore ?? 0).fill(i));
+
   let cursor = 0;
   return blockTexts.map((text) => {
     const block = normalizeForMatch(text);
     let hit: number | null = firstAtOrAfter(bySource.get(block), cursor);
+    if (block === SECTION_HEADING_TEXT) {
+      while (skipped.length > 0 && skipped[0] < cursor) skipped.shift();
+      if (skipped.length > 0 && (hit === null || skipped[0] <= hit)) {
+        cursor = skipped.shift()!;
+        return null;
+      }
+    }
     if (hit === null) {
       let best = Infinity;
       const limit = Math.min(units.length, cursor + SCAN_WINDOW);

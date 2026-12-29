@@ -29,9 +29,9 @@ import { useSpeechHost } from "../useSpeechHost";
 import { DEFAULT_SPEECH_VOICE } from "../voices";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
-const ANSWER = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.";
+const ANSWER = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.\n\nDone.";
 const ALL = unitsOf(ANSWER);
-const [ONE, TWO, THREE, HEADING, SHORT] = ALL;
+const [ONE, TWO, THREE, SHORT, DONE] = ALL;
 
 const setPart = (part: RunPart) =>
   settle(() => writePreference(preferences.speechArmPreloadPart, part));
@@ -62,7 +62,7 @@ describe("the part an armed cell prepares", () => {
   it("section preloads unit 0 and the section's units", async () => {
     await setPart("section");
     await armedWith(ANSWER);
-    expect(requestedTexts()).toEqual([ONE, HEADING, SHORT]);
+    expect(requestedTexts()).toEqual([ONE, SHORT, DONE]);
   });
 
   it("body preloads the units before the section", async () => {
@@ -87,7 +87,7 @@ describe("the part an armed cell prepares", () => {
     await settle(() => result.current.onSpeak("cell-a"));
     // Ahead of the playhead: the first unit is still the one playing.
     expect(played).toEqual([`blob:${ONE}`]);
-    expect(requestedTexts()).toEqual([ONE, HEADING, SHORT, TWO, THREE]);
+    expect(requestedTexts()).toEqual([ONE, SHORT, DONE, TWO, THREE]);
     await endRun();
 
     expect(played).toEqual([ONE, TWO, THREE].map((unit) => `blob:${unit}`));
@@ -98,10 +98,10 @@ describe("the part an armed cell prepares", () => {
     await setPart("section");
     await armedWith(ANSWER);
     await setPart("body");
-    expect(requestedTexts()).toEqual([ONE, HEADING, SHORT]);
+    expect(requestedTexts()).toEqual([ONE, SHORT, DONE]);
 
     await emitUtterance("cell-b", "b-1", "Other.");
-    expect(requestedTexts()).toEqual([ONE, HEADING, SHORT, "Other.", TWO, THREE]);
+    expect(requestedTexts()).toEqual([ONE, SHORT, DONE, "Other.", TWO, THREE]);
   });
 
   it("no unit is preloaded twice, whatever the part of a later pass", () => {

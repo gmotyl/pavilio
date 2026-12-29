@@ -320,6 +320,12 @@ export interface SpeechUnit {
    * with `block === b`. See `prepareBlocks` in `prepare.ts`.
    */
   block?: number;
+  /**
+   * How many `80/20` headings the voice skips between the unit before and this
+   * one; absent for none. They are rendered but have no unit, so matching blocks
+   * to units has to count them.
+   */
+  skippedBefore?: number;
 }
 
 /**
@@ -336,6 +342,6 @@ export interface PreparedSpeech {
   /** May be empty — an utterance with nothing to say. */
   units: SpeechUnit[];
   language: "pl" | "en";
-  /** Index of the first unit of the 80/20 section; null when the answer has none. */
+  /** Index of the first unit under the 80/20 heading, itself never a unit; null when the answer has no section. */
   sectionStart: number | null;
 }

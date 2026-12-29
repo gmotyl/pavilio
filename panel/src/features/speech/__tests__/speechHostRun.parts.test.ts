@@ -7,7 +7,7 @@ import { prepare } from "../prepare";
 import { partRange, type RunPart } from "../runPart";
 import { type Event, type Facts, initialFacts, step } from "../speechHostMachine";
 
-const ANSWER = prepare("One.\n\nTwo.\n\n## 80/20\n\nShort.");
+const ANSWER = prepare("One.\n\nTwo.\n\n## 80/20\n\nShort.\n\nDone.");
 const HEARD = [{ type: "finishUtterance", sessionId: "cell-a", utteranceId: "a-1" }];
 
 const play = (part: RunPart, fromUnit = 0): Event => ({

@@ -43,7 +43,7 @@ import type { SpeechRunEvent } from "../speechHostTypes";
 import { useSpeechHost } from "../useSpeechHost";
 import { storeAnswerWaiting } from "./answerWaitingPort";
 
-const TEXT = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.";
+const TEXT = "One.\n\nTwo.\n\nThree.\n\n## 80/20\n\nShort.\n\nDone.";
 const UNITS = unitsOf(TEXT);
 const urls = (from: number, to: number) => UNITS.slice(from, to).map((text) => `blob:${text}`);
 
@@ -77,7 +77,7 @@ describe("useSpeechHost runs of one part", () => {
     expect(result.current.runRangeFor("cell-a")).toBeNull();
   });
 
-  it("a section run starts at the heading, and the answer is heard at its last unit", async () => {
+  it("a section run starts under the heading, and the answer is heard at its last unit", async () => {
     const result = await renderWithAnswer();
     await settle(() => host.speak("cell-a", "section"));
     await endCurrentUnit();
