@@ -441,6 +441,7 @@ export function useSpeechHost({
       onJumpToUnit: controls.onJumpToUnit,
       onNextUnit: controls.onNextUnit,
       onPrevUnit: controls.onPrevUnit,
+      onRestartUnit: controls.onRestartUnit,
       preparingSessionIds,
       // Run-level state, so it moves this object's identity when a run starts,
       // is held or ends, never on the 4 Hz clock: `progress` and `unitDurations`
@@ -474,6 +475,7 @@ export function useSpeechHost({
       controls.onPause,
       controls.onPrevUnit,
       controls.onPrevious,
+      controls.onRestartUnit,
       controls.onResume,
       onSeekBackward,
       controls.onSpeak,
@@ -496,5 +498,3 @@ export function useSpeechHost({
     ],
   );
 }
-
-export default useSpeechHost;

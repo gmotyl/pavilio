@@ -37,6 +37,8 @@ interface RailVoiceSelectProps {
   voice: string;
   /** The project the source speaks for; none follows the default voice. */
   project: string | undefined;
+  /** Told after a pick, once the voice is in effect: the host starts the sentence again in it. */
+  onPicked: () => void;
 }
 
 /**
@@ -44,13 +46,13 @@ interface RailVoiceSelectProps {
  * its engine's voices in the Settings picker's groups. A pick goes where that
  * voice is kept: to the project's own voice for the engine when it has one
  * (`speech.voiceByProject`), else to the engine's voice on Settings
- * (`speech.voice`). The run that is speaking keeps the voice it started in; the
- * next start, and a step or a seek of this one, take the pick.
+ * (`speech.voice`). The sentence that speaks starts again in the voice picked
+ * (`onRestartUnit`); a held run stays held, and does so when it is resumed.
  *
  * Nothing under the cascade, which has no one voice, nor while the voice is not
  * one of the engine's catalog: an engine with no voices, or a list not loaded yet.
  */
-export function RailVoiceSelect({ sourceKey, voice, project }: RailVoiceSelectProps) {
+export function RailVoiceSelect({ sourceKey, voice, project, onPicked }: RailVoiceSelectProps) {
   // A project on an engine other than the global one carries it in the key.
   const keyed = engineVoiceOf(voice);
   const engine = keyed?.engine ?? getStoredEngine();
@@ -76,6 +78,7 @@ export function RailVoiceSelect({ sourceKey, voice, project }: RailVoiceSelectPr
         const own = project !== undefined && getProjectVoices(project)[engine] !== undefined;
         if (own) setProjectEngineVoice(project, engine, e.target.value);
         else setEngineVoice(engine, e.target.value);
+        onPicked();
       }}
     >
       {groups.map((group) => (

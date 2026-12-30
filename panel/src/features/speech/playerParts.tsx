@@ -91,7 +91,14 @@ export function usePlayerParts(player: Player, sourceKey: string, { inView, plac
           }
           onPress={() => onPlayPause(sourceKey)}
         />
-        {rail && <RailVoiceSelect sourceKey={sourceKey} voice={transport.voice} project={source.project?.name} />}
+        {rail && (
+          <RailVoiceSelect
+            sourceKey={sourceKey}
+            voice={transport.voice}
+            project={source.project?.name}
+            onPicked={() => speech.onRestartUnit(sourceKey)}
+          />
+        )}
         {source.project && (
           <RateButton project={source.project.name} testId={`speech-player-rate-${sourceKey}`} />
         )}

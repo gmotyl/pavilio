@@ -1,13 +1,13 @@
 /**
  * The speech host's presses: play, stop, Stop and Close, hold and continue, the
- * answer steps, the cursor's way home, a segment click, the unit steps and the
- * speech mode.
+ * answer steps, the cursor's way home, a segment click, the unit steps, the
+ * restart of the unit that speaks and the speech mode.
  *
  * Callbacks only, no effect. What a step does to the queue, the wave and
  * autoplay is decided by the answer-waiting port and `speechHostAutoplay.ts`;
  * this reads the queue around the cursor and reports the press.
  */
-import { type RefObject, useCallback } from "react";
+import { type RefObject, useCallback, useRef } from "react";
 import { isDocSpeechKey } from "./docKey";
 import { notePlayPress } from "./playPresses";
 import type { Preparations } from "./preparations";
@@ -33,6 +33,7 @@ type TransportControls = Pick<
   | "onPause"
   | "onPrevUnit"
   | "onPrevious"
+  | "onRestartUnit"
   | "onResume"
   | "onSpeak"
   | "onStop"
@@ -117,18 +118,6 @@ export function useTransportControls({
       pausePlayback();
     },
     [pausePlayback, speakingSessionId],
-  );
-
-  const onResume = useCallback(
-    (sessionId: string): void => {
-      if (pausedSessionId !== sessionId) return;
-      notePlayPress(sessionId);
-      // Deliberately NOT `player.unlock()`: the element is holding the paused
-      // unit, so unlocking would play it here rather than through `resume()` —
-      // and the gesture was already spent on the click that started the run.
-      resumePlayback();
-    },
-    [pausedSessionId, resumePlayback],
   );
 
   // The two transport steps. Three surfaces raise them: the row's control, the
@@ -236,7 +225,7 @@ export function useTransportControls({
    * not running steps the utterance under its cursor, from unit 0.
    */
   const stepUnit = useCallback(
-    (key: string, delta: 1 | -1): void => {
+    (key: string, delta: 1 | 0 | -1): void => {
       const targetIn = ({ from, to }: UnitRange): number | null => {
         const target = (runProgressFor(key)?.unitIndex ?? from) + delta;
         return target < from || target >= to ? null : target;
@@ -259,6 +248,41 @@ export function useTransportControls({
       else jumpToUnit(utterance, target, "whole");
     },
     [jumpToUnit, languageOf, preparations, queueFor, runProgressFor, speakDocument, store, unlock],
+  );
+
+  /**
+   * Start the unit under the playhead of `key`'s run again: the same run's part
+   * and units, in the voice in effect now, as a step does. A held run is not
+   * started: the restart is owed to it, and paid by its resume. Nothing for a
+   * key with no run.
+   */
+  const restartOwed = useRef<number | null>(null);
+  const onRestartUnit = useCallback(
+    (key: string): void => {
+      const { current: run } = store.facts().run;
+      if (run?.sessionId !== key) return;
+      if (pausedSessionId === key) restartOwed.current = run.runId;
+      else stepUnit(key, 0);
+    },
+    [pausedSessionId, stepUnit, store],
+  );
+
+  const onResume = useCallback(
+    (sessionId: string): void => {
+      if (pausedSessionId !== sessionId) return;
+      // To this run alone: a step since has started another, in the voice in effect.
+      if (restartOwed.current !== null && restartOwed.current === store.facts().run.current?.runId) {
+        restartOwed.current = null;
+        stepUnit(sessionId, 0);
+        return;
+      }
+      notePlayPress(sessionId);
+      // Deliberately NOT `player.unlock()`: the element is holding the paused
+      // unit, so unlocking would play it here rather than through `resume()` —
+      // and the gesture was already spent on the click that started the run.
+      resumePlayback();
+    },
+    [pausedSessionId, resumePlayback, stepUnit, store],
   );
 
   const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
@@ -295,6 +319,7 @@ export function useTransportControls({
     onPause,
     onPrevUnit,
     onPrevious,
+    onRestartUnit,
     onResume,
     onSpeak,
     onStop,
