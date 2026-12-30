@@ -1,8 +1,13 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
+import { homedir, userInfo } from "node:os";
 import { broadcast } from "../watcher.js";
-import { rememberUtterance } from "../lib/speech/recentUtterances.js";
-import { getSession } from "../lib/terminal-manager.js";
+import { findUtterance, rememberUtterance } from "../lib/speech/recentUtterances.js";
+import { answerImageCandidates } from "../lib/speech/answerImagePath.js";
+import { readAsOwner } from "../lib/speech/readAsOwner.js";
+import { detectImageType } from "../lib/speech/imageType.js";
+import { getSession, getSessionOwner, type TerminalOwner } from "../lib/terminal-manager.js";
+import { listOsUsers } from "../lib/os-users.js";
 
 // Keep in sync with panel/src/features/speech/types.ts
 /**
@@ -80,6 +85,55 @@ speechRouter.post("/utterance", (req, res) => {
 
 speechRouter.get("/latest", (_req, res) => {
   res.json({ utterances: [...latestBySession.values()] });
+});
+
+/**
+ * The home a `~/` in an answer stands for: the account the session runs as.
+ * Without another owner that is the panel's own home; an owner that matches no
+ * known account has none, so its `~/` paths are refused.
+ */
+function sessionHome(owner: TerminalOwner | undefined): string | undefined {
+  if (!owner || owner.uid === userInfo().uid) return homedir();
+  return listOsUsers().find((user) => user.uid === owner.uid)?.homeDir;
+}
+
+/**
+ * An image file that an answer names, read with the rights of the session's
+ * user. Every refusal is the same 404, so the reply does not reveal whether a
+ * file exists; the reason goes to the server log.
+ */
+speechRouter.get("/image", async (req, res) => {
+  const { utterance: id, src } = req.query;
+  res.set({ "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+  const refuse = (reason: string, detail?: string) => {
+    // Never the answer's text, and so never the path either. The id comes
+    // from the request, hence the quoting.
+    console.warn(
+      `[speech] image refused: utterance=${JSON.stringify(id)} reason=${reason}${detail ? ` (${detail})` : ""}`,
+    );
+    res.status(404).json({ error: "Image not found" });
+  };
+
+  // A repeated parameter arrives as an array and `a[b]=c` as an object.
+  if (typeof id !== "string" || typeof src !== "string") return refuse("bad-parameters");
+  const answer = findUtterance(id);
+  if (!answer) return refuse("unknown-utterance");
+
+  const owner = getSessionOwner(answer.sessionId);
+  let reason = "not-named";
+  let detail: string | undefined;
+  for (const path of answerImageCandidates(answer.text, src, sessionHome(owner))) {
+    const read = await readAsOwner(owner, path);
+    if (!read.ok) {
+      ({ reason, detail } = read);
+      continue;
+    }
+    const type = detectImageType(read.bytes);
+    if (type) return void res.type(type).send(read.bytes);
+    reason = "not-an-image";
+    detail = undefined;
+  }
+  refuse(reason, detail);
 });
 
 // An over-limit body throws inside the app-level parser mounted at
