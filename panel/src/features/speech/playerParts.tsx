@@ -5,10 +5,10 @@ import { isDocSpeechKey } from "./docKey";
 import { usePlayHint } from "./playHint";
 import type { PlayerSourcePort } from "./playerSource";
 import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
+import { RailVoiceSelect } from "./RailVoiceSelect";
 import { RateButton } from "./RateButton";
 import { QUEUE_PILL, ROW_BUTTON } from "./rowClasses";
 import type { SpeechHost } from "./speechHostTypes";
-import { SentenceCounter } from "./SentenceCounter";
 import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
 import { usePlayerFocus } from "./usePlayerFocus";
 import { useVoiceChanges } from "./useVoiceChanges";
@@ -36,7 +36,7 @@ interface PartsOptions {
   inView: boolean;
   /** Whose slot the player stands in or by. */
   place: string;
-  /** The rail form: play/pause is a disc, and a sentence counter follows the steps. */
+  /** The rail form: a voice select follows the steps where the row has room. */
   rail?: boolean;
 }
 
@@ -82,7 +82,6 @@ export function usePlayerParts(player: Player, sourceKey: string, { inView, plac
       <>
         <SpeechTransport
           {...transport}
-          primary={rail ? "disc" : "button"}
           state={
             speech.pausedSessionId === sourceKey
               ? "paused"
@@ -92,7 +91,14 @@ export function usePlayerParts(player: Player, sourceKey: string, { inView, plac
           }
           onPress={() => onPlayPause(sourceKey)}
         />
-        {rail && <SentenceCounter speechKey={sourceKey} speech={transport.speech} />}
+        {rail && (
+          <RailVoiceSelect
+            sourceKey={sourceKey}
+            voice={transport.voice}
+            project={source.project?.name}
+            onPicked={() => speech.onRestartUnit(sourceKey)}
+          />
+        )}
         {source.project && (
           <RateButton project={source.project.name} testId={`speech-player-rate-${sourceKey}`} />
         )}

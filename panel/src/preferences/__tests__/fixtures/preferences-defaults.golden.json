@@ -55,7 +55,7 @@
   "speech.pronunciationByEngine": {},
   "speech.rateByProject": {},
   "speech.route": "auto",
-  "speech.voice": {"edge":"fr-FR-VivienneMultilingualNeural"},
+  "speech.voice": {"edge":"en-GB-RyanNeural"},
   "speech.voiceByProject": {},
   "terminal.drawer.open": false,
   "terminal.drawer.side": "left",

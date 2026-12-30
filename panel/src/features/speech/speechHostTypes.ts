@@ -72,6 +72,14 @@ export interface SpeechHost extends GridSpeech, MediaSessionTransportTarget, Pag
   preparingSessionIds: ReadonlySet<string>;
   /** What the speech player draws; {@link GridSpeech.subscribeProgress} notifies on it too. */
   runReadings: RunReadings;
+  /**
+   * Start the unit under the playhead of `key`'s run again, in the voice in
+   * effect now: the rail's voice pick. Only where the voice changes what is
+   * heard: not in the run's own voice, nor for a page's unit in hand. A held run
+   * stays held and starts the unit again when it is resumed. Nothing for a key
+   * with no run.
+   */
+  onRestartUnit: (key: string) => void;
 }
 
 export interface SpeechHostOptions {

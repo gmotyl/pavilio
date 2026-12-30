@@ -198,6 +198,15 @@ export interface SpeechPlayer {
    * gives. Kept as the player-level primitive those tests measure against.
    */
   jumpToUnit(sessionId: string, unitIndex: number): void;
+  /**
+   * The unit of `sessionId`'s run to start again for the voice in effect now,
+   * or null where that would change nothing heard: the session's voice is
+   * still the one the run started in, or the unit's audio plays the same
+   * whatever the voice ({@link outlivesVoice}: a page unit in hand), or the
+   * session has no run. The unit is the one the player is on as of this call,
+   * which {@link SpeechPlayer.progress} tells a render later.
+   */
+  voiceRestartUnit(sessionId: string): number | null;
   /** Moves inside the unit being spoken. Re-synthesizes nothing. */
   seekWithinUnit(seconds: number): void;
   /**
@@ -248,6 +257,8 @@ export interface SpeechPlayer {
  */
 interface PlaybackRun {
   readonly sessionId: string;
+  /** The voice the run resolved at its start, and loads every unit in. */
+  readonly voice: string;
   /** The host's session-to-project lookup, as of the run's start. */
   readonly projectFor: SpeechPlayerOptions["projectFor"];
   active: boolean;
@@ -363,9 +374,8 @@ async function loadUnit(
   voice: string,
 ): Promise<LoadedUnit> {
   try {
-    // The voice is always explicit: `synth.ts` keeps a private
-    // `DEFAULT_VOICE = "en-GB-RyanNeural"` from motyl, so an omitted voice
-    // silently overrides the panel's default voice.
+    // The voice is always explicit: an omitted one would be whatever the
+    // seam defaults to, not the voice this run resolved at its start.
     //
     // The run's signal, as the cascade carries it: a stopped or barged-in run
     // stops waiting on a unit's cache fetch instead of hanging the ladder.
@@ -764,6 +774,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       publishUnit(start, landAt);
       const run: PlaybackRun = {
         sessionId,
+        voice,
         projectFor: projectForRef.current,
         active: true,
         paused: false,
@@ -951,6 +962,15 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
     [play],
   );
 
+  const voiceRestartUnit = useCallback((sessionId: string): number | null => {
+    const run = runRef.current;
+    const index = unitIndexRef.current;
+    const unit = index === null ? undefined : playedRef.current.get(sessionId)?.units[index];
+    if (!run?.active || run.sessionId !== sessionId || index === null || unit === undefined) return null;
+    const changes = voiceForRef.current(sessionId) !== run.voice && !outlivesVoice(sessionId, unit);
+    return changes ? index : null;
+  }, []);
+
   const seekWithinUnit = useCallback(
     (seconds: number): void => {
       const run = runRef.current;
@@ -1086,6 +1106,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       resume,
       stop,
       jumpToUnit,
+      voiceRestartUnit,
       seekWithinUnit,
       seekBackward,
       unlock,
@@ -1102,6 +1123,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       resume,
       stop,
       jumpToUnit,
+      voiceRestartUnit,
       seekWithinUnit,
       seekBackward,
       unlock,

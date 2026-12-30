@@ -14,7 +14,7 @@ import { RailPlayer } from "./RailPlayer";
 
 /**
  * The narrowest cell with the player in its row, in px: the row's padding, its
- * own controls and the player's six, without the sentence counter.
+ * own controls and the player's six.
  * `CellPlayer.layout.test.tsx` holds the row to it.
  */
 export const ROW_PLAYER_MIN_WIDTH = 628;

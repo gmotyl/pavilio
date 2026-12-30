@@ -259,7 +259,7 @@ const DEFAULTS: readonly [string, unknown, "global" | "project" | "repo"][] = [
     "global",
   ],
   ["speech.pronunciationByEngine", {}, "global"],
-  ["speech.voice", { edge: "fr-FR-VivienneMultilingualNeural" }, "global"],
+  ["speech.voice", { edge: "en-GB-RyanNeural" }, "global"],
   ["speech.engineByProject", {}, "global"],
   ["speech.rateByProject", {}, "global"],
   ["speech.voiceByProject", {}, "global"],

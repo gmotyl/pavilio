@@ -39,9 +39,11 @@ const voiceIds = (): string[] => listVoices("edge").map((voice) => voice.id);
 const effectiveVoice = (): string => voiceForProject(undefined);
 
 describe("default voice", () => {
-  it("defaults to Vivienne when nothing is stored", () => {
-    expect(DEFAULT_SPEECH_VOICE).toBe("fr-FR-VivienneMultilingualNeural");
-    expect(effectiveVoice()).toBe("fr-FR-VivienneMultilingualNeural");
+  it("defaults to Ryan when nothing is stored", () => {
+    expect(DEFAULT_SPEECH_VOICE).toBe("en-GB-RyanNeural");
+    // A voice of the default engine's catalog, so nothing falls back from it.
+    expect(voiceIds()).toContain(DEFAULT_SPEECH_VOICE);
+    expect(effectiveVoice()).toBe("en-GB-RyanNeural");
 
     setEngineVoice("edge", "en-US-EmmaMultilingualNeural");
     expect(effectiveVoice()).toBe("en-US-EmmaMultilingualNeural");

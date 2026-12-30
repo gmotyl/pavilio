@@ -14,7 +14,9 @@ import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
 import { DocumentSpeechBar } from "../DocumentSpeechBar";
 import { PlayerDock } from "../PlayerDock";
 import { PlayerSlot } from "../PlayerSlot";
+import { RAIL_VOICE_MIN_WIDTH } from "../RailVoiceSelect";
 import type { SpeechHost } from "../speechHostTypes";
+import { voiceForProject } from "../voices";
 import { PlayerHost, setRun } from "./playerHost.harness";
 import { makeSpeech } from "./speech.harness";
 
@@ -67,7 +69,7 @@ async function renderSpeaking(ui: ReactNode, key: string, over: Partial<SpeechHo
   cleanup();
   await renderAtWidth(
     <MemoryRouter>
-      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })}>
+      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })} voiceFor={() => voiceForProject("acme")}>
         <div style={{ width }}>{ui}</div>
       </PlayerHost>
     </MemoryRouter>,
@@ -82,7 +84,7 @@ const player = () => screen.getByRole("group", { name: "Speech player" });
 const control = (name: string | RegExp) => within(player()).getByRole("button", { name });
 const style = (el: Element) => getComputedStyle(el);
 const size = (el: Element) => [box(el).width, box(el).height];
-const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]')!;
+const voice = () => player().querySelector<HTMLSelectElement>('select[data-testid^="speech-player-voice-"]')!;
 /** The colour a token of the stylesheet resolves to. */
 function ink(token: string): string {
   const probe = document.body.appendChild(document.createElement("i"));
@@ -164,15 +166,27 @@ it("a stalled run turns the disc and the next step red", async () => {
   }
 });
 
-it("the floating player keeps its play button", async () => {
-  await renderSpeaking(<div data-testid="dock"><PlayerDock /></div>, "elsewhere");
+it("the dock and the floating player wear the rail's disc", async () => {
+  const forms = <div data-testid="dock"><PlayerDock /></div>;
   for (const place of ["player-window-slot", "dock"]) {
-    const button = within(screen.getByTestId(place)).getByRole("button", { name: "Pause" });
-    expect(size(button), place).toEqual([40, 40]);
-    expect(style(button).borderRadius).toBe("8px");
-    expect(style(button).color).toBe(GREEN);
-    expect(style(button).backgroundColor).not.toBe(GREEN);
-    expect(style(button).backgroundColor).not.toBe(CLEAR);
+    const disc = (name: string) => within(screen.getByTestId(place)).getByRole("button", { name });
+    await renderSpeaking(forms, "elsewhere");
+    for (const [label, glyph] of [["Pause", "lucide-pause"], ["Play", "lucide-play"]]) {
+      if (label === "Play") speak("elsewhere", { speakingSessionId: null, pausedSessionId: "elsewhere" });
+      expect(size(disc(label)), `${place} ${label}`).toEqual([36, 36]);
+      expect(style(disc(label)).borderRadius).toBe("50%");
+      expect([style(disc(label)).backgroundColor, style(disc(label)).color]).toEqual([GREEN, DARK]);
+      const icon = disc(label).querySelector("svg")!;
+      expect(icon).toHaveClass(glyph);
+      expect([box(icon).width, style(icon).fill]).toEqual([18, DARK]);
+      // The voice is picked on the rail alone.
+      expect(within(screen.getByTestId(place)).queryByRole("combobox"), place).toBeNull();
+      // The steps beside it stand where a 40px button's would: the disc and its margins take 40px.
+      const [previous, next] = ["Previous sentence", "Next sentence"].map(disc);
+      expect(box(next).left - box(previous).right, place).toBeCloseTo(44, 1);
+    }
+    await renderSpeaking(forms, "elsewhere", { stateFor: () => "stalled" });
+    expect([style(disc("Pause")).backgroundColor, style(disc("Pause")).color], place).toEqual([RED, "rgb(28, 13, 13)"]);
   }
 });
 
@@ -190,22 +204,6 @@ it("the disc shows a focus ring from the keyboard, and a held Enter presses it o
   expect(onPause).toHaveBeenCalledTimes(1);
 });
 
-it("the counter reads the playing sentence and the part's total", async () => {
-  for (const name of Object.keys(ROWS)) {
-    const playing = at(6);
-    await inRow(name, { progressFor: () => playing });
-    expect(counter().textContent?.replace(/\s+/g, " "), name).toBe("7 / 23");
-    // After the next step and before the rate.
-    expect(box(counter()).left).toBeGreaterThanOrEqual(box(control("Next sentence")).right);
-    expect(box(counter()).right).toBeLessThanOrEqual(box(control(/speed/)).left);
-    const now = counter().querySelector("b")!;
-    expect([style(now).color, style(now).fontWeight]).toEqual([ink("--text-primary"), "600"]);
-    expect([style(counter()).color, style(counter()).fontWeight]).toEqual([ink("--text-secondary"), "400"]);
-    expect(style(counter()).fontVariantNumeric).toBe("tabular-nums");
-    expect(style(counter()).whiteSpace).toBe("nowrap");
-  }
-});
-
 it("a step of the playing sentence moves no other control", async () => {
   const boxes = () => within(player()).getAllByRole("button").map((button) => box(button).toJSON());
   const first = at(0);
@@ -214,20 +212,44 @@ it("a step of the playing sentence moves no other control", async () => {
   for (const unit of [8, 9, 22]) {
     const playing = at(unit);
     speak(CELL, { progressFor: () => playing });
-    expect(counter()).toHaveAccessibleName(`Sentence ${unit + 1} of 23`);
+    expect(screen.getByRole("img", { name: `Sentence ${unit + 1} of 23` })).toHaveAttribute("data-testid", `speech-player-scrubber-${CELL}`);
     expect(boxes(), `at unit ${unit}`).toEqual(before);
   }
 });
 
-it("a tight row hides the counter and clips nothing", async () => {
+it("the voice select is bare, between the steps and the rate", async () => {
   for (const name of Object.keys(ROWS)) {
-    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [719, false], [720, true]] as const) {
+    await inRow(name);
+    const row = player().closest('[data-testid*="speech-bar-"]')!;
+    expect(isVisible(voice()), name).toBe(true);
+    expect(within(player()).getByRole("combobox", { name: "Voice" })).toBe(voice());
+    expect(box(voice()).left).toBeGreaterThanOrEqual(box(control("Next sentence")).right);
+    expect(box(voice()).right).toBeLessThanOrEqual(box(control(/speed/)).left);
+    const own = style(voice());
+    expect([own.borderTopWidth, own.borderLeftWidth, own.backgroundColor, own.fontSize], name).toEqual(["0px", "0px", CLEAR, "12px"]);
+    expect(own.color).toBe(ink("--text-secondary"));
+    // The native popup's scrollbar and highlight follow it.
+    expect(own.colorScheme).toBe("dark");
+    // As wide whatever the voice's name: a pick moves no other control.
+    expect(size(voice())).toEqual([128, 40]);
+    expect(voice().scrollWidth).toBeLessThanOrEqual(128);
+    // The row keeps its height, and the player its place in the middle of the free space.
+    expect(box(row).height).toBe(57);
+    const [before, after] = [player().previousElementSibling!, player().nextElementSibling!];
+    expect(box(player()).left - box(before).right, name).toBeCloseTo(box(after).left - box(player()).right, 0);
+  }
+});
+
+it("a tight row hides the voice select and clips nothing", async () => {
+  for (const name of Object.keys(ROWS)) {
+    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [RAIL_VOICE_MIN_WIDTH - 1, false], [RAIL_VOICE_MIN_WIDTH, true]] as const) {
       const playing = at(22);
       await inRow(name, { progressFor: () => playing }, width);
-      expect(isVisible(counter()), `${name} at ${width}px`).toBe(shown);
+      expect(isVisible(voice()), `${name} at ${width}px`).toBe(shown);
       const row = player().closest('[data-testid*="speech-bar-"]')!;
+      expect(box(row).height).toBe(57);
       expect(overflowsX(row.firstElementChild!), `${name} at ${width}px`).toBe(false);
-      for (const button of within(row as HTMLElement).getAllByRole("button")) {
+      for (const button of [...within(row as HTMLElement).getAllByRole("button"), ...(shown ? [voice()] : [])]) {
         expect(box(button).left, button.title).toBeGreaterThanOrEqual(box(row).left);
         expect(box(button).right, button.title).toBeLessThanOrEqual(box(row).right);
         const { left, top, width: across, height } = box(button);

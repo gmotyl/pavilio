@@ -130,9 +130,10 @@ describe("the buffering underline", () => {
     expect(states()[1]).toBe("ready");
   });
 
-  it("is a graphic, not a row of buttons: no role, no tab stop, no press", () => {
+  it("is a graphic, not a row of buttons: one named image, no tab stop, no press", () => {
     const host = speak(1);
-    expect(blocks()[0].parentElement).toHaveAttribute("aria-hidden", "true");
+    expect(blocks()[0].parentElement).toHaveAttribute("role", "img");
+    expect(blocks()[0].parentElement).toHaveAccessibleName("Sentence 2 of 4");
     for (const block of blocks()) {
       for (const name of ["role", "tabindex", "aria-label"]) expect(block).not.toHaveAttribute(name);
       fireEvent.mouseDown(block, { clientX: 150 });

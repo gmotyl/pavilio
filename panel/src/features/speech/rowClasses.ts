@@ -88,28 +88,6 @@ export const UNIT_STEP_BUTTON =
   "[&:hover:not([disabled]):not([data-loading=true])]:text-(--speech-seg) " +
   "data-[loading=true]:enabled:text-(--red)";
 
-/*
- * A play control borrows the speak button's colour channel wholesale — green
- * for "something here is unheard", red for "blocked on synthesis" — so the bar
- * and the header never disagree about where the audio is.
- *
- * A reply still on its way (`data-pending`), after the user pressed the
- * transport and took the pane's body back to the text. A ring rather than a
- * fill: the fill is already spoken for by the colour channel, and this has to
- * be legible ON TOP of it. Nothing pulses: the colour is the cue.
- */
-const PLAY_LOOKS =
-  "data-[speech=ready]:text-[#9ece6a] data-[speech=ready]:bg-(--green-dim) " +
-  "data-[speech=speaking]:text-[#9ece6a] data-[speech=speaking]:bg-(--green-dim) " +
-  "data-[speech=paused]:text-[#9ece6a] data-[speech=paused]:bg-(--green-dim) " +
-  "data-[speech=heard]:text-[#9ece6a] data-[speech=heard]:bg-(--green-dim) " +
-  "data-[speech=preparing]:text-(--red) data-[speech=preparing]:bg-(--red-dim) " +
-  "data-[speech=stalled]:text-(--red) data-[speech=stalled]:bg-(--red-dim) " +
-  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)]";
-
-/** Play/pause on the floating player and the dock. */
-export const PRIMARY_BUTTON = `${ROW_BUTTON} ${PLAY_LOOKS}`;
-
 /**
  * The row's `Play` start, by its look (`PlayStartLook`): green ink while its
  * answer waits unheard with no run yet, red ink while it is synthesized, and the
@@ -120,14 +98,18 @@ export const PLAY_START =
   "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)]";
 
 /*
- * Play/pause on the rail: the row's one filled control. A 36px disc, solid green
- * with a dark, filled glyph; solid red while the run is stalled on synthesis.
- * Its 2px margins set it off the steps. The ring is drawn for the keyboard
- * alone, in the accent, so it shows against either fill.
+ * Play/pause, in every form of the player: its one filled control. A disc,
+ * solid green with a dark, filled glyph; solid red while the run is stalled on
+ * synthesis. It stands in a button's square (`--speech-btn`): 36px across, the
+ * rest of the square its margins, 2px a side where the buttons are 40px. In a
+ * dock or a bar too narrow for those it is the whole square and shrinks with
+ * the buttons, its glyph with it. The ring is drawn for the keyboard alone, in
+ * the accent, so it shows against either fill.
  */
 export const DISC_BUTTON =
-  "size-9 mx-0.5 flex-none grid place-items-center border-none rounded-[50%] cursor-pointer " +
-  "bg-(--speech-seg) text-[#14180e] [&_svg]:fill-current " +
+  "[--disc:min(36px,var(--speech-btn,2.75rem))] size-(--disc) mx-[calc((var(--speech-btn,2.75rem)-var(--disc))/2)] " +
+  "flex-none grid place-items-center border-none rounded-[50%] cursor-pointer " +
+  "bg-(--speech-seg) text-[#14180e] [&_svg]:fill-current [&_svg]:max-w-[55%] [&_svg]:max-h-[55%] " +
   "data-[speech=stalled]:bg-(--red) data-[speech=stalled]:text-[#1c0d0d] " +
   "transition-[filter] duration-200 ease-[ease] [&:hover]:brightness-110 " +
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)";

@@ -229,6 +229,9 @@ export const pageCacheCalls = (): number =>
 
 /** The texts that reached the active synthesizer, in order. */
 export const requestedTexts = (): string[] => current().requests.map((request) => request.text);
+/** The voices `text` was requested in, in order. */
+export const voicesRequestedFor = (text: string): Array<string | undefined> =>
+  current().requests.filter((request) => request.text === text).map((request) => request.voice);
 export const timesRequested = (text: string): number =>
   requestedTexts().filter((requested) => requested === text).length;
 
@@ -463,6 +466,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     onJumpToUnit: vi.fn(),
     onNextUnit: vi.fn(),
     onPrevUnit: vi.fn(),
+    onRestartUnit: vi.fn(),
     speakingSessionId: null,
     pausedSessionId: null,
     autoplaySessionIds: [],

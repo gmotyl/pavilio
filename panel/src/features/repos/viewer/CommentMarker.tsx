@@ -106,7 +106,7 @@ function playIntent(state: CellSpeechState): PlayIntent {
 const LIT: ReadonlySet<CellSpeechState> = new Set(["preparing", "stalled", "speaking", "paused"]);
 const WAITING: ReadonlySet<CellSpeechState> = new Set(["preparing", "stalled"]);
 /**
- * The transport's play colours (`PRIMARY_BUTTON` in the speech row), per `data-speech`: green while it
+ * The speech channel's play colours (as the Speech row's `Play` start), per `data-speech`: green while it
  * plays or is held, red while it waits on synthesis. Important because `.fv-cmplay`'s ink is an
  * unlayered rule in FileViewer.css, which outranks any utility that is not.
  */
