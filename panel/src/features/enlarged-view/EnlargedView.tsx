@@ -195,15 +195,30 @@ function OpenView({ items, startIndex, onClose }: EnlargedViewProps) {
               <span className="shrink-0 text-[13px] text-(--text-secondary) tabular-nums">
                 {index + 1} / {items.length}
               </span>
-              <button type="button" className={BTN} onClick={() => liveRef.current.step(-1)}>
+              <button
+                type="button"
+                data-testid="enlarged-view-previous"
+                className={BTN}
+                onClick={() => liveRef.current.step(-1)}
+              >
                 Previous
               </button>
-              <button type="button" className={BTN} onClick={() => liveRef.current.step(1)}>
+              <button
+                type="button"
+                data-testid="enlarged-view-next"
+                className={BTN}
+                onClick={() => liveRef.current.step(1)}
+              >
                 Next
               </button>
             </>
           )}
-          <button type="button" className={BTN} onClick={() => liveRef.current.close()}>
+          <button
+            type="button"
+            data-testid="enlarged-view-close"
+            className={BTN}
+            onClick={() => liveRef.current.close()}
+          >
             Close
           </button>
         </div>
