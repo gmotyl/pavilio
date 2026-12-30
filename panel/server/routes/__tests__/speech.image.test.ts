@@ -1,25 +1,30 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import request from "supertest";
 
 // `lib/auth.ts` reads PANEL_TOKEN once, at module load, so the token has to be
 // in the environment before that module is imported (vi.hoisted runs first).
-const { TOKEN, previousToken, broadcast } = vi.hoisted(() => {
+const { TOKEN, previousToken, broadcast, session, listOsUsers } = vi.hoisted(() => {
   const previousToken = process.env.PANEL_TOKEN;
   process.env.PANEL_TOKEN = "speech-image-test-token";
-  return { TOKEN: "speech-image-test-token", previousToken, broadcast: vi.fn() };
+  return {
+    TOKEN: "speech-image-test-token",
+    previousToken,
+    broadcast: vi.fn(),
+    // What the terminal manager knows about the one session of these tests.
+    session: { live: true, owner: undefined as { uid: number; gid: number } | undefined },
+    listOsUsers: vi.fn((): unknown[] => []),
+  };
 });
 vi.mock("../../watcher", () => ({ broadcast }));
-// Every session is live and runs as the panel's own user, so the panel reads
-// the files itself.
-vi.mock("../../lib/terminal-manager", async () => {
-  const { userInfo } = await import("node:os");
-  const { uid, gid } = userInfo();
-  return { getSession: () => ({}), getSessionOwner: () => (uid < 0 ? undefined : { uid, gid }) };
-});
+vi.mock("../../lib/terminal-manager", () => ({
+  getSession: () => (session.live ? {} : undefined),
+  getSessionOwner: () => (session.live ? session.owner : undefined),
+}));
+vi.mock("../../lib/os-users", () => ({ listOsUsers }));
 // The real reader, wrapped so a test can count its calls or script one refusal.
 vi.mock("../../lib/speech/readAsOwner", async (original) => {
   const actual = await original<typeof import("../../lib/speech/readAsOwner")>();
@@ -39,6 +44,11 @@ afterAll(() => {
 const COOKIE = `panel_token=${TOKEN}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const MARKER = "the answer's own words";
+const { uid: PANEL_UID, gid: PANEL_GID } = userInfo();
+/** What a live session run by the panel's own user has; none without POSIX uids. */
+const PANEL_OWNER = PANEL_UID < 0 ? undefined : { uid: PANEL_UID, gid: PANEL_GID };
+/** Another account's session. Its reads are scripted: spawning as it needs root. */
+const GUEST = { uid: PANEL_UID + 4242, gid: PANEL_GID + 4242 };
 
 // Mirrors the production mount: the global parser, both auth gates, the router.
 const app = express();
@@ -53,6 +63,10 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "panel-speech-image-"));
   vi.stubEnv("PANEL_AUTH_STATE_DIR", dir);
   vi.mocked(readAsOwner).mockClear();
+  // A live session of the panel's own user, so the panel reads the files itself.
+  session.live = true;
+  session.owner = PANEL_OWNER;
+  listOsUsers.mockReset().mockReturnValue([]);
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -83,7 +97,40 @@ describe("GET /api/speech/image", () => {
     expect(res.headers["content-type"]).toBe("image/png");
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
     expect(res.headers["cache-control"]).toBe("no-store");
+    // With an ETag a conditional request would be answered 304 despite `no-store`.
+    expect(res.headers.etag).toBeUndefined();
     expect(Buffer.compare(res.body, PNG)).toBe(0);
+    expect((await image({ utterance, src }).set("If-None-Match", "*")).status).toBe(200);
+  });
+
+  it("reads with the session owner's rights", async () => {
+    const src = join(dir, "shot.png");
+    session.owner = GUEST;
+    const utterance = await answer(`![shot](${src})`);
+    vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: true, bytes: PNG });
+
+    const res = await image({ utterance, src });
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(readAsOwner).mock.calls).toEqual([[GUEST, src]]);
+  });
+
+  it("expands ~ to the session owner's home", async () => {
+    const home = join(dir, "guest-home");
+    session.owner = GUEST;
+    const utterance = await answer("![shot](~/x.png)");
+
+    // No account has the owner's uid: there is no home to expand to.
+    listOsUsers.mockReturnValue([{ username: "other", homeDir: join(dir, "other-home"), shell: "/bin/sh", uid: GUEST.uid + 1, gid: GUEST.gid }]);
+    expect((await image({ utterance, src: "~/x.png" })).status).toBe(404);
+    expect(readAsOwner).not.toHaveBeenCalled();
+
+    listOsUsers.mockReturnValue([{ username: "guest", homeDir: home, shell: "/bin/sh", ...GUEST }]);
+    vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: true, bytes: PNG });
+    const res = await image({ utterance, src: "~/x.png" });
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(readAsOwner).mock.calls).toEqual([[GUEST, join(home, "x.png")]]);
   });
 
   it("falls back to the decoded path", async () => {
@@ -97,6 +144,16 @@ describe("GET /api/speech/image", () => {
     expect(res.status).toBe(200);
     expect(Buffer.compare(res.body, PNG)).toBe(0);
     expect(readAsOwner).toHaveBeenCalledTimes(2);
+
+    // A first candidate that reads fine but is no image does not end the search.
+    writeFileSync(src, "not an image");
+    vi.mocked(readAsOwner).mockClear();
+    const second = await image({ utterance, src });
+
+    expect(second.status).toBe(200);
+    expect(second.headers["content-type"]).toBe("image/png");
+    expect(Buffer.compare(second.body, PNG)).toBe(0);
+    expect(vi.mocked(readAsOwner).mock.calls.map(([, path]) => path)).toEqual([src, join(dir, "my shot.png")]);
   });
 
   it("gives the same 404 for every refusal", async () => {
@@ -105,8 +162,10 @@ describe("GET /api/speech/image", () => {
     const missing = join(dir, "missing.png");
     writeFileSync(shot, PNG);
     writeFileSync(text, "<svg onload='x()'/>");
-    const utterance = await answer(`${MARKER} ![a](${shot}) ![b](${text}) ![c](${missing})`);
-    const cases: Array<[reason: string, query: Record<string, string>, prepare?: () => void]> = [
+    const utterance = await answer(`${MARKER} ![a](${shot}) ![b](${text}) ![c](${missing}) ![d](~/shot.png)`);
+    // The panel's own home must never stand in for that of a session that is gone.
+    vi.stubEnv("HOME", dir);
+    const cases: Array<[reason: string, query: Record<string, string>, prepare?: () => void, readsNothing?: boolean]> = [
       ["unknown-utterance", { utterance: "no-such-id", src: shot }],
       ["not-named", { utterance, src: join(dir, "other.png") }],
       ["unreadable", { utterance, src: missing }],
@@ -114,13 +173,24 @@ describe("GET /api/speech/image", () => {
       ["spawn-failed", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: false, reason: "spawn-failed", detail: "EPERM" })],
       ["too-large", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: false, reason: "too-large" })],
       ["timeout", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: false, reason: "timeout" })],
+      ["internal", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockRejectedValueOnce(new Error("reader broke"))],
+      // The session ended, or never was: nothing is read in its name.
+      ["unknown-session", { utterance, src: shot }, () => { session.live = false; }, true],
+      ["unknown-session", { utterance, src: "~/shot.png" }, () => { session.live = false; }, true],
+      // No owner on a host with uids: the reader refuses, and `~` has no home.
+      ["no-owner", { utterance, src: shot }, () => { session.owner = undefined; }],
+      ["not-named", { utterance, src: "~/shot.png" }, () => { session.owner = undefined; }, true],
     ];
 
     const replies: unknown[] = [];
-    for (const [reason, query, prepare] of cases) {
+    for (const [reason, query, prepare, readsNothing] of cases) {
       warn.mockClear();
+      vi.mocked(readAsOwner).mockClear();
+      session.live = true;
+      session.owner = PANEL_OWNER;
       prepare?.();
       const res = await image(query);
+      if (readsNothing) expect(readAsOwner).not.toHaveBeenCalled();
       const { date: _date, ...headers } = res.headers;
       replies.push({ status: res.status, text: res.text, headers });
 

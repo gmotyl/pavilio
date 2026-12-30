@@ -89,11 +89,15 @@ speechRouter.get("/latest", (_req, res) => {
 
 /**
  * The home a `~/` in an answer stands for: the account the session runs as.
- * Without another owner that is the panel's own home; an owner that matches no
- * known account has none, so its `~/` paths are refused.
+ * An owner that matches no known account has none, so its `~/` paths are
+ * refused. A missing owner gets the panel's home only on a host without POSIX
+ * uids, where no session has one; with POSIX uids it means the session is
+ * gone, and a session that is gone has no home here.
  */
 function sessionHome(owner: TerminalOwner | undefined): string | undefined {
-  if (!owner || owner.uid === userInfo().uid) return homedir();
+  const panelUid = userInfo().uid;
+  if (!owner) return panelUid < 0 ? homedir() : undefined;
+  if (owner.uid === panelUid) return homedir();
   return listOsUsers().find((user) => user.uid === owner.uid)?.homeDir;
 }
 
@@ -114,26 +118,40 @@ speechRouter.get("/image", async (req, res) => {
     res.status(404).json({ error: "Image not found" });
   };
 
-  // A repeated parameter arrives as an array and `a[b]=c` as an object.
-  if (typeof id !== "string" || typeof src !== "string") return refuse("bad-parameters");
-  const answer = findUtterance(id);
-  if (!answer) return refuse("unknown-utterance");
+  try {
+    // A repeated parameter arrives as an array and `a[b]=c` as an object.
+    if (typeof id !== "string" || typeof src !== "string") return refuse("bad-parameters");
+    const answer = findUtterance(id);
+    if (!answer) return refuse("unknown-utterance");
+    // The rights and the home are those of a live session. One that is gone
+    // lends neither, and the panel's own are never used in its place.
+    if (!getSession(answer.sessionId)) return refuse("unknown-session");
 
-  const owner = getSessionOwner(answer.sessionId);
-  let reason = "not-named";
-  let detail: string | undefined;
-  for (const path of answerImageCandidates(answer.text, src, sessionHome(owner))) {
-    const read = await readAsOwner(owner, path);
-    if (!read.ok) {
-      ({ reason, detail } = read);
-      continue;
+    const owner = getSessionOwner(answer.sessionId);
+    let reason = "not-named";
+    let detail: string | undefined;
+    for (const path of answerImageCandidates(answer.text, src, sessionHome(owner))) {
+      const read = await readAsOwner(owner, path);
+      if (!read.ok) {
+        ({ reason, detail } = read);
+        continue;
+      }
+      const type = detectImageType(read.bytes);
+      if (type) {
+        // `end`, not `send`: `send` would add an ETag, and a conditional
+        // request would then be answered 304 in spite of `no-store`.
+        res.status(200).type(type).set("Content-Length", String(read.bytes.length)).end(read.bytes);
+        return;
+      }
+      reason = "not-an-image";
+      detail = undefined;
     }
-    const type = detectImageType(read.bytes);
-    if (type) return void res.type(type).send(read.bytes);
-    reason = "not-an-image";
-    detail = undefined;
+    refuse(reason, detail);
+  } catch (err) {
+    // A helper that throws must not become Express's 500 page with a stack.
+    if (res.headersSent) return void res.end();
+    refuse("internal", err instanceof Error ? err.message : String(err));
   }
-  refuse(reason, detail);
 });
 
 // An over-limit body throws inside the app-level parser mounted at
