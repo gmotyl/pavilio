@@ -1,10 +1,12 @@
 import { HardDrive, Trash2 } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { alerts } from "../alerts/store";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
+import { RowPlayer, usePageRow, usePlayerOnPageRow } from "./CellPlayer";
 import { formatBytes } from "./formatBytes";
 import { clearPage, loadPageList, pageCachedShare, subscribePageCache } from "./pageCache";
+import { PlayerContext, playerSourceKey } from "./playerParts";
 import { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } from "./rowClasses";
 import { SpeechRow } from "./SpeechRow";
 import { usePageSpeech, usePanelSpeech } from "./SpeechHostProvider";
@@ -28,7 +30,8 @@ export interface DocumentSpeechBarProps {
  * page cache toggle (`speech.pageCacheEnabled`), then the page audio cache's
  * share of the page — "N of M cached · size" — and last the clear-cache icon.
  * The toolbar's Play starts the page and the speech player carries its
- * transport. A page is not a terminal cell — it is never armed, has no answer
+ * transport: between the share and the clear-cache icon while the page speaks
+ * and the row is wide enough for it (`usePlayerOnPageRow`). A page is not a terminal cell — it is never armed, has no answer
  * queue and no answer pane to open — so the cell row's mode switch, answer
  * steps, eye button and launchers have no counterpart here.
  *
@@ -67,11 +70,9 @@ export function DocumentSpeechBar({ docKey }: DocumentSpeechBarProps) {
 
   const clearCache = async (): Promise<void> => {
     // The run goes first, so nothing it plays or warms lands after the clear.
-    // A stop, not `stopDocument`: the latter also forgets the page — its
-    // utterance, preparation and units — which would empty this very bar's
-    // share. Clearing the cache stops the audio; the page stays loaded.
-    // Only when the page's run owns the player: an answer playing while the
-    // page merely warms keeps speaking.
+    // Its end forgets the page, as every end of a page's run does, and the
+    // row folds with it. Only when the page's run owns the player: an answer
+    // playing while the page merely warms keeps speaking.
     pageSpeech.stopPageRun(docKey);
     setClearing(true);
     try {
@@ -95,11 +96,17 @@ export function DocumentSpeechBar({ docKey }: DocumentSpeechBarProps) {
     }
   };
 
+  const row = useRef<HTMLDivElement>(null);
+  usePageRow(docKey, row);
+  const player = useContext(PlayerContext);
+  const playerHere = usePlayerOnPageRow(docKey) && player !== null && playerSourceKey(player) === docKey;
+
   const cacheState = cacheEnabled ? "on" : "off";
   const nothingToClear = cached === 0 && !clearFailed;
 
   return (
     <SpeechRow
+      rowRef={row}
       speechKey={docKey}
       testIdPrefix="document-speech-bar"
       lead={
@@ -118,15 +125,18 @@ export function DocumentSpeechBar({ docKey }: DocumentSpeechBarProps) {
         </button>
       }
       middleExtra={
-        units.length > 0 ? (
-          <span data-testid={`speech-bar-cached-${docKey}`} className="text-[12px] text-(--text-muted) whitespace-nowrap flex-none">
-            {cached > 0
-              ? `${cached} of ${units.length} cached · ${formatBytes(bytes)}`
-              : clearFailed
-                ? "cache state unknown"
-                : `0 of ${units.length} cached`}
-          </span>
-        ) : null
+        <>
+          {units.length > 0 ? (
+            <span data-testid={`speech-bar-cached-${docKey}`} className="text-[12px] text-(--text-muted) whitespace-nowrap flex-none">
+              {cached > 0
+                ? `${cached} of ${units.length} cached · ${formatBytes(bytes)}`
+                : clearFailed
+                  ? "cache state unknown"
+                  : `0 of ${units.length} cached`}
+            </span>
+          ) : null}
+          {playerHere && <RowPlayer sourceKey={docKey} />}
+        </>
       }
       trail={
         <button

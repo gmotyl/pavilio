@@ -423,7 +423,7 @@ export function SpeechControlBar({
       middleExtra={
         <>
           {silent ? <LauncherPills sessionId={sessionId} send={send} /> : null}
-          {player === "row" ? <RowPlayer cellId={sessionId} /> : null}
+          {player === "row" ? <RowPlayer sourceKey={sessionId} /> : null}
         </>
       }
       trail={

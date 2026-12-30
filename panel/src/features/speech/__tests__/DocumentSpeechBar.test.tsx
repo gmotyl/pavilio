@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { makeSpeech, resetSpeechHarness, synthMock } from "./speech.harness";
 import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
@@ -407,6 +407,33 @@ describe("DocumentSpeechBar", () => {
     await waitFor(() => expect(clearButton()?.hasAttribute("disabled") ?? false).toBe(false));
 
     expect(cache.loadPageList).not.toHaveBeenCalled();
+  });
+
+  const players = () => screen.queryAllByRole("group", { name: "Speech player" });
+  const stop = () => within(players()[0]).getByTestId(/^speech-player-stop-/);
+
+  it("a speaking page has the player in its row", () => {
+    renderBar({ speakingSessionId: KEY, unitsFor: () => unitList(3) });
+    expect(players()).toHaveLength(1);
+    // Between the cached share and the clear-cache icon, and nothing floats.
+    expect(cachedLabel()!.nextElementSibling).toBe(players()[0]);
+    expect(players()[0].nextElementSibling).toBe(clearButton());
+    expect(screen.queryByTestId("player-window-slot")).toBeNull();
+  });
+
+  it("Stop is named for a page", () => {
+    renderBar({ speakingSessionId: KEY });
+    expect(screen.getByTestId(`document-speech-bar-${KEY}`)).toContainElement(stop());
+    expect(stop()).toHaveAccessibleName("Stop — done with this page");
+
+    // The page not on screen: the window slot, which names its source.
+    cleanup();
+    stub.host = makeSpeech({ speakingSessionId: KEY });
+    render(<Host>{null}</Host>);
+    expect(players()).toHaveLength(1);
+    expect(screen.getByTestId("player-window-slot")).toContainElement(stop());
+    expect(players()[0]).toHaveTextContent("page.md");
+    expect(stop()).toHaveAccessibleName("Stop — done with this page");
   });
 
   it("the cell bar has no cache controls", () => {

@@ -4,6 +4,7 @@
  */
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
@@ -12,8 +13,10 @@ import FileListSidebar from "../../projects/FileListSidebar";
 import { FloatingActionProvider, Layout, useFloatingAction } from "../../shell/Layout";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
+import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
 import { DocumentSpeechBar } from "../DocumentSpeechBar";
 import { PagePlayFromHere } from "../PagePlayFromHere";
+import { preparePage } from "../pageText";
 import { PlayerSlot } from "../PlayerSlot";
 import { emptyUtteranceQueue } from "../utteranceQueue";
 import { PlayerHost, setRun } from "./playerHost.harness";
@@ -67,8 +70,28 @@ const FilesTab = () => (
   </div>
 );
 
+/** The page under its Speech row, in a box the test sizes. */
+const RowPage = () => (
+  <div className="p-6">
+    <div data-testid="row-box">
+      <DocumentSpeechBar docKey={KEY} />
+    </div>
+    <PagePlayFromHere docKey={KEY} text={TEXT}>
+      <MarkdownRenderer content={TEXT} />
+    </PagePlayFromHere>
+  </div>
+);
+
+/** Called in every commit of the panel, with the DOM as that commit left it. */
+let onCommit = (): void => {};
+
 async function renderPage(viewport = 1280, text = TEXT, page = <Page text={text} />) {
-  const { wrapper: Wrapper } = queryWrapper();
+  const { wrapper: Query } = queryWrapper();
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <Profiler id="panel" onRender={() => onCommit()}>
+      <Query>{children}</Query>
+    </Profiler>
+  );
   await renderAtWidth(
     <Wrapper>
       <MemoryRouter initialEntries={["/view/acme/notes/page.md"]}>
@@ -95,8 +118,66 @@ const toEnd = () => act(() => void (scroller().scrollTop = scroller().scrollHeig
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200 }))));
 afterEach(() => {
+  onCommit = () => {};
   setRun({});
   vi.unstubAllGlobals();
+});
+
+const pageRow = () => screen.getByTestId(`document-speech-bar-${KEY}`);
+const players = () => [...document.querySelectorAll("[data-speech-player]")];
+/** Where the page's player stands. */
+const place = () =>
+  pageRow().contains(player()) ? "row" : player().closest("[data-player-slot]") ? "foot" : "elsewhere";
+/** The row takes `width`, and the frame that sees it is over. */
+async function resizeRow(width: number) {
+  screen.getByTestId("row-box").style.width = `${width}px`;
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
+const pageRun = (run: Parameters<typeof setRun>[0] = {}) =>
+  setRun({ speakingSessionId: KEY, unitsFor: () => preparePage(TEXT, "en").units, ...run });
+
+it("a narrow page row leaves the player floating at the page's foot", async () => {
+  await renderPage(1280, TEXT, <RowPage />);
+  pageRun();
+  const [toggle, share, clear] = ["page-cache", "cached", "clear-cache"].map((id) => screen.getByTestId(`speech-bar-${id}-${KEY}`));
+
+  await resizeRow(ROW_PLAYER_MIN_WIDTH);
+  expect(place()).toBe("row");
+  expect(players()).toHaveLength(1);
+  // Between the cached share and the clear-cache icon, all of it inside the row.
+  expect(box(share).right).toBeLessThanOrEqual(box(player()).left);
+  expect(box(player()).right).toBeLessThanOrEqual(box(clear).left);
+  expect(box(clear).right).toBeLessThanOrEqual(box(pageRow()).right);
+  for (const button of within(player()).getAllByRole("button")) expect(isVisible(button), button.title).toBe(true);
+
+  await resizeRow(ROW_PLAYER_MIN_WIDTH - 1);
+  expect(place()).toBe("foot");
+  expect(players()).toHaveLength(1);
+  expect(player().closest("[data-player-slot]")).toHaveAttribute("data-player-slot", KEY);
+  for (const control of [toggle, share, clear]) expect(isVisible(control)).toBe(true);
+});
+
+it("the player is never in the row and floating at once", async () => {
+  const ends = { onDone: vi.fn(), onClose: vi.fn(), onPause: vi.fn(), onStop: vi.fn() };
+  await renderPage(1280, TEXT, <RowPage />);
+  pageRun(ends);
+  const seen: string[] = [];
+  onCommit = () => seen.push(`${players().length} ${place()}`);
+  for (const width of [ROW_PLAYER_MIN_WIDTH - 1, ROW_PLAYER_MIN_WIDTH, ROW_PLAYER_MIN_WIDTH - 1, 900]) await resizeRow(width);
+  // One player in every commit, and it changed place each time the row crossed the minimum.
+  expect(seen.filter((at, i) => at !== seen[i - 1])).toEqual(["1 foot", "1 row", "1 foot", "1 row"]);
+  for (const end of Object.values(ends)) expect(end).not.toHaveBeenCalled();
+});
+
+it("below 768px a speaking page's player is the dock, whatever its row's width", async () => {
+  await renderPage(767, TEXT, <RowPage />);
+  pageRun();
+  expect(players()).toHaveLength(1);
+  expect(place()).toBe("elsewhere");
+  expect(screen.queryByTestId("player-window-slot")).toBeNull();
+  // The dock is in flow under the page area.
+  expect(box(player()).top).toBeGreaterThanOrEqual(box(scroller()).bottom);
+  expect(within(player()).getByRole("button", { name: "Stop — done with this page" })).toBeVisible();
 });
 
 it("the player sits at the bottom-centre of the page", async () => {
