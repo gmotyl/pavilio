@@ -238,6 +238,36 @@ describe("SpeechControlBar: the Play start's colour", () => {
     expect(look()).toEqual(["ready", "neutral"]);
   });
 
+  it("Play stays neutral after Close, whichever start spoke and whichever part", async () => {
+    await renderCell(BOTH);
+    await press("section");
+    await settle(() => host.onClose());
+    expect(look()).toEqual(["ready", "neutral"]);
+  });
+
+  it("Play stays neutral after Close of a run autoplay started", async () => {
+    await renderCell();
+    await autoplay();
+    await emitUtterance(KEY, "a-0", BOTH);
+    expect(look()).toEqual(["speaking", "neutral"]);
+    await settle(() => host.onClose());
+    expect(look()).toEqual(["ready", "neutral"]);
+  });
+
+  it("Play is neutral in a cell with no answer", async () => {
+    await renderCell();
+    expect(look()).toEqual(["empty", "neutral"]);
+  });
+
+  it("Play is neutral for a heard answer, whether or not it had a run", () => {
+    for (const hadRun of [false, true]) {
+      const speech = makeSpeech({ stateFor: () => "heard", hadRunFor: () => hadRun });
+      const view = render(<SpeechControlBar sessionId={KEY} speech={speech} answerOpen={false} onToggleAnswer={() => {}} send={() => true} />);
+      expect(look()).toEqual(["heard", "neutral"]);
+      view.unmount();
+    }
+  });
+
   it("Play stays neutral after Stop", async () => {
     await renderCell(BOTH);
     await press("play");
