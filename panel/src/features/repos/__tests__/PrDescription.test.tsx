@@ -1,20 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { makeSpeech, synthMock } from "../../speech/__tests__/speech.harness";
-import type { AnswerWaitingPort, SpeechHost } from "../../speech/useSpeechHost";
+import { hostStub as stub, makePageSpeech, speechHostStubMock, synthMock } from "../../speech/__tests__/speech.harness";
+import type { AnswerWaitingPort } from "../../speech/useSpeechHost";
 
 /**
  * The real `SpeechHostProvider` with only its host swapped (as in
  * ViewerActions.speech.test): Play must reach the panel's one host.
  */
-const stub = vi.hoisted(() => ({ host: null as SpeechHost | null }));
 
 vi.mock("../../speech/synth", () => synthMock());
-vi.mock("../../speech/useSpeechHost", () => {
-  const useSpeechHost = () => stub.host;
-  return { useSpeechHost, default: useSpeechHost };
-});
+vi.mock("../../speech/useSpeechHost", () => speechHostStubMock());
 vi.mock("../../speech/useMediaSessionTransport", () => ({ useMediaSessionTransport: () => {} }));
 vi.mock("../../speech/useSpeechKeys", () => ({ useSpeechKeys: () => {} }));
 vi.mock("../../realtime/useWebSocket", () => ({ useWebSocket: () => ({ lastMessage: null }) }));
@@ -61,7 +57,7 @@ const view = () => screen.getByRole("region", { name: "Pull request description"
 const play = () => within(view()).getByTestId("pr-description-play");
 
 beforeEach(() => {
-  stub.host = makeSpeech();
+  stub.host = makePageSpeech();
 });
 afterEach(() => {
   stub.host = null;

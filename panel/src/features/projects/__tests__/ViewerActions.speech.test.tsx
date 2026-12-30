@@ -3,23 +3,26 @@ import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useContext, useState, type ReactNode } from "react";
-import { makeSpeech, synthMock } from "../../speech/__tests__/speech.harness";
+import {
+  hostStub as stub,
+  makePageSpeech,
+  setStubRun,
+  speechHostStubMock,
+  synthMock,
+} from "../../speech/__tests__/speech.harness";
 import { testQueryClient } from "../../../test-support/queryWrapper";
-import type { AnswerWaitingPort, SpeechHost } from "../../speech/useSpeechHost";
+import type { AnswerWaitingPort } from "../../speech/useSpeechHost";
 
 /**
  * The host is stubbed, NOT `usePageSpeech`: the toolbar must reach the panel's
  * one host, and mocking the hook would delete the provider's throw. So the real
  * `SpeechHostProvider` is mounted and only the host it publishes is swapped —
- * its `speakDocument` / `stopDocument` are the spies asserted on.
+ * its `speakDocument` / `stopDocument` are the spies asserted on. The stub
+ * keeps the run as the host does (`makePageSpeech`): the toolbar reads whether
+ * its page has one off the host, so a press that started nothing unfolds nothing.
  */
-const stub = vi.hoisted(() => ({ host: null as SpeechHost | null }));
-
 vi.mock("../../speech/synth", () => synthMock());
-vi.mock("../../speech/useSpeechHost", () => {
-  const useSpeechHost = () => stub.host;
-  return { useSpeechHost, default: useSpeechHost };
-});
+vi.mock("../../speech/useSpeechHost", () => speechHostStubMock());
 vi.mock("../../speech/useMediaSessionTransport", () => ({
   useMediaSessionTransport: () => {},
 }));
@@ -107,7 +110,7 @@ function toolbar(speech?: { key: string; text: string }) {
 }
 
 beforeEach(() => {
-  stub.host = makeSpeech();
+  stub.host = makePageSpeech();
 });
 
 afterEach(() => {
@@ -147,45 +150,103 @@ describe("ViewerActions Play", () => {
     expect(stop()).not.toHaveBeenCalled();
   });
 
-  it("second Play folds and stops", () => {
+  it("the toolbar's Stop ends the page's run and leaves the autoplay queue", () => {
     render(toolbar({ key: KEY, text: "# Page" }));
 
     fireEvent.click(play());
     fireEvent.click(play());
 
-    expect(bar()).toBeNull();
-    expect(play()).toHaveAccessibleName("Play");
+    // The page's run alone is ended, and the page forgotten: `stopDocument`.
     expect(stop()).toHaveBeenCalledTimes(1);
     expect(stop()).toHaveBeenCalledWith(KEY);
+    expect(bar()).toBeNull();
+    expect(play()).toHaveAccessibleName("Play");
     expect(speak()).toHaveBeenCalledTimes(1);
+    // Neither of the player's endings, which reach into the queue: its Stop
+    // marks heard and moves on, its Close clears what is queued.
+    expect(stub.host!.onStop).not.toHaveBeenCalled();
+    expect(stub.host!.onDone).not.toHaveBeenCalled();
+    expect(stub.host!.onClose).not.toHaveBeenCalled();
+    expect(stub.host!.cycleSpeechMode).not.toHaveBeenCalled();
   });
 
-  it("unmount stops the page", () => {
+  it("unmounting the toolbar keeps the page speaking", () => {
     const view = render(toolbar({ key: KEY, text: "# Page" }));
     fireEvent.click(play());
 
     view.unmount();
 
-    expect(stop()).toHaveBeenCalledTimes(1);
-    expect(stop()).toHaveBeenCalledWith(KEY);
+    expect(stop()).not.toHaveBeenCalled();
+    expect(stub.host!.onStop).not.toHaveBeenCalled();
+    expect(stub.host!.speakingSessionId).toBe(KEY);
   });
 
-  it("key change stops the old page", () => {
+  it("opening another file keeps the first page speaking", () => {
     const view = render(toolbar({ key: KEY, text: "# Page" }));
     fireEvent.click(play());
 
     view.rerender(toolbar({ key: OTHER_KEY, text: "# Other" }));
 
-    expect(stop()).toHaveBeenCalledTimes(1);
-    expect(stop()).toHaveBeenCalledWith(KEY);
-    // The new page starts folded and is not spoken until its own Play.
+    expect(stop()).not.toHaveBeenCalled();
+    expect(stub.host!.onStop).not.toHaveBeenCalled();
+    expect(stub.host!.speakingSessionId).toBe(KEY);
+    // The new page's row is folded, and it is not spoken until its own Play.
     expect(bar(KEY)).toBeNull();
     expect(bar(OTHER_KEY)).toBeNull();
+    expect(play()).toHaveAccessibleName("Play");
     expect(speak()).toHaveBeenCalledTimes(1);
 
-    // A key change while folded stops nothing.
+    // Back on the first page: its row is there again, with no press.
     view.rerender(toolbar({ key: KEY, text: "# Page" }));
-    expect(stop()).toHaveBeenCalledTimes(1);
+    expect(bar(KEY)).not.toBeNull();
+    expect(play()).toHaveAccessibleName("Stop");
+    expect(speak()).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["playing", false],
+    ["paused", true],
+  ])("a toolbar mounted over a running page shows Stop and the row (%s)", (_name, paused) => {
+    stub.host = makePageSpeech({ speakingSessionId: KEY, pausedSessionId: paused ? KEY : null });
+
+    render(toolbar({ key: KEY, text: "# Page" }));
+
+    expect(bar()).not.toBeNull();
+    expect(play()).toHaveAccessibleName("Stop");
+    expect(play()).toHaveAttribute("title", "Stop reading this page");
+    // Without a press: nothing was started again.
+    expect(speak()).not.toHaveBeenCalled();
+  });
+
+  it("a toolbar mounted over another page's run stays folded", () => {
+    stub.host = makePageSpeech({ speakingSessionId: OTHER_KEY });
+
+    render(toolbar({ key: KEY, text: "# Page" }));
+
+    expect(bar()).toBeNull();
+    expect(play()).toHaveAccessibleName("Play");
+  });
+
+  it("the row folds when the run ends", () => {
+    render(toolbar({ key: KEY, text: "# Page" }));
+    fireEvent.click(play());
+    expect(bar()).not.toBeNull();
+
+    // Held, the run is still the page's.
+    act(() => setStubRun(KEY, { paused: true }));
+    expect(bar()).not.toBeNull();
+    expect(play()).toHaveAccessibleName("Stop");
+
+    // Ended by the host, whatever the cause: the player's Stop or Close, the
+    // end of the text, another cell or page taking the voice.
+    act(() => setStubRun("cell-a"));
+    expect(bar()).toBeNull();
+    expect(play()).toHaveAccessibleName("Play");
+    expect(stop()).not.toHaveBeenCalled();
+
+    act(() => setStubRun(null));
+    expect(bar()).toBeNull();
+    expect(play()).toHaveAccessibleName("Play");
   });
 
   it("text change does not restart the run", () => {
@@ -214,6 +275,7 @@ describe("ViewerActions Play", () => {
     expect(play()).toHaveAccessibleDescription("Nothing to speak yet");
     fireEvent.click(play());
     expect(speak()).not.toHaveBeenCalled();
+    expect(bar()).toBeNull();
 
     // Frontmatter alone is nothing to speak either.
     view.rerender(toolbar({ key: KEY, text: "---\ntitle: X\n---\n" }));
@@ -334,6 +396,8 @@ describe("markdown surfaces", () => {
       speak().mockClear();
       fireEvent.click(button);
       expect(speak()).toHaveBeenCalledWith({ key, text });
+      // The run would outlive this surface, and the next one shows the same page.
+      act(() => setStubRun(null));
     };
 
     // Section file viewer: a real viewer path keys by the projects dir.
@@ -425,10 +489,11 @@ describe("markdown surfaces", () => {
     mockup.unmount();
   });
 
-  // Leaving a page stops its run as soon as the next file is asked for, not
-  // when that file has loaded: until then the viewer still holds the previous
-  // page's path, and a key built from it would keep the old run going.
-  it("navigating the /view/* viewer stops the old page before the next one loads", async () => {
+  // Leaving a page leaves its run alone, and its speech is not offered for the
+  // next file while that one loads: until then the viewer still holds the
+  // previous page's path, and a key built from it would show the old page's
+  // row, and its Stop, over a file that is not it.
+  it("navigating the /view/* viewer keeps the old page speaking and folds its row before the next one loads", async () => {
     const OTHER = `${PROJECTS}/pavilio/wiki/y.md`;
     const served = vi.mocked(fetch);
     const serve = served.getMockImplementation()!;
@@ -466,16 +531,17 @@ describe("markdown surfaces", () => {
     act(() => navigate("/view/pavilio/wiki/y.md"));
 
     // Not one render for y.md offered x.md's speech — not even the first one,
-    // before the switch effect had run — and x.md's run is already stopped.
+    // before the switch effect had run — and x.md's run goes on.
     expect(spoken.paths.length).toBeGreaterThan(mark);
     expect(spoken.paths.slice(mark)).not.toContain(NOTE);
-    expect(stop()).toHaveBeenCalledWith("doc:pavilio/wiki/x.md");
+    expect(stop()).not.toHaveBeenCalled();
+    expect(stub.host!.speakingSessionId).toBe("doc:pavilio/wiki/x.md");
     expect(bar("doc:pavilio/wiki/x.md")).toBeNull();
     // ...all while the next file's read is still pending; let it land now.
     await act(async () => release());
   });
 
-  it("switching the section file viewer stops the old page before the next one loads", async () => {
+  it("switching the section file viewer keeps the old page speaking and folds its row before the next one loads", async () => {
     const OTHER = `${PROJECTS}/pavilio/wiki/y.md`;
     const served = vi.mocked(fetch);
     const serve = served.getMockImplementation()!;
@@ -518,7 +584,8 @@ describe("markdown surfaces", () => {
 
     expect(spoken.paths.length).toBeGreaterThan(mark);
     expect(spoken.paths.slice(mark)).not.toContain(NOTE);
-    expect(stop()).toHaveBeenCalledWith("doc:pavilio/wiki/x.md");
+    expect(stop()).not.toHaveBeenCalled();
+    expect(stub.host!.speakingSessionId).toBe("doc:pavilio/wiki/x.md");
     expect(bar("doc:pavilio/wiki/x.md")).toBeNull();
 
     // The next file's speech arrives with its content.
@@ -571,7 +638,8 @@ describe("markdown surfaces", () => {
     await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
     expect(screen.queryByTestId("markdown-viewer-play")).toBeNull();
     expect(spoken.paths.slice(mark)).not.toContain(NOTE);
-    expect(stop()).toHaveBeenCalledWith("doc:pavilio/wiki/x.md");
+    expect(stop()).not.toHaveBeenCalled();
+    expect(stub.host!.speakingSessionId).toBe("doc:pavilio/wiki/x.md");
     expect(bar("doc:pavilio/wiki/x.md")).toBeNull();
   });
 
@@ -610,7 +678,8 @@ describe("markdown surfaces", () => {
     expect(screen.queryByText("Loading...")).toBeNull();
     expect(screen.queryByTestId("file-viewer-play")).toBeNull();
     expect(spoken.paths.slice(mark)).not.toContain(NOTE);
-    expect(stop()).toHaveBeenCalledWith("doc:pavilio/wiki/x.md");
+    expect(stop()).not.toHaveBeenCalled();
+    expect(stub.host!.speakingSessionId).toBe("doc:pavilio/wiki/x.md");
     expect(bar("doc:pavilio/wiki/x.md")).toBeNull();
   });
 });

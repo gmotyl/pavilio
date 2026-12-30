@@ -3,8 +3,8 @@ import { act, fireEvent, render as renderUi, screen, waitFor } from "@testing-li
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
 import { installMatchMedia } from "../../../test-utils";
-import { makeSpeech, synthMock } from "../../speech/__tests__/speech.harness";
-import type { AnswerWaitingPort, SpeechHost } from "../../speech/useSpeechHost";
+import { hostStub as stub, makePageSpeech, speechHostStubMock, synthMock } from "../../speech/__tests__/speech.harness";
+import type { AnswerWaitingPort } from "../../speech/useSpeechHost";
 import type { ReactElement } from "react";
 import { queryWrapper } from "../../../test-support/queryWrapper";
 
@@ -16,13 +16,9 @@ const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrap
  * its sticky wrapper, right under the tab row — not in the tab's own header
  * toolbar, which scrolls away with the page.
  */
-const stub = vi.hoisted(() => ({ host: null as SpeechHost | null }));
 
 vi.mock("../../speech/synth", () => synthMock());
-vi.mock("../../speech/useSpeechHost", () => {
-  const useSpeechHost = () => stub.host;
-  return { useSpeechHost, default: useSpeechHost };
-});
+vi.mock("../../speech/useSpeechHost", () => speechHostStubMock());
 vi.mock("../../speech/useMediaSessionTransport", () => ({ useMediaSessionTransport: () => {} }));
 vi.mock("../../speech/useSpeechKeys", () => ({ useSpeechKeys: () => {} }));
 vi.mock("../../shell/vscode", () => ({ openInVSCode: vi.fn() }));
@@ -100,7 +96,7 @@ function Speech({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
-  stub.host = makeSpeech();
+  stub.host = makePageSpeech();
   installMatchMedia();
   vi.stubGlobal(
     "fetch",
