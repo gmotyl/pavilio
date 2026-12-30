@@ -20,7 +20,7 @@ import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import { dismissAttentionOnArrival } from "./attentionArrival";
 import { newestUtteranceId, utteranceUnderCursor } from "../speech/utteranceQueue";
 import type { RunPart } from "../speech/runPart";
-import type { GridSpeech, SpeechMode } from "../speech/types";
+import type { CellSpeechState, GridSpeech, SpeechMode } from "../speech/types";
 
 export interface SpeechControlBarProps {
   sessionId: string;
@@ -78,6 +78,15 @@ const QUEUE_COUNT =
   "@max-[768px]:px-1 @max-[768px]:py-0 @max-[768px]:rounded-[8px] @max-[768px]:bg-(--speech-seg) " +
   "@max-[768px]:text-[#10200a] @max-[768px]:font-[ui-sans-serif,system-ui,sans-serif] @max-[768px]:text-[10px] " +
   "@max-[768px]:font-bold @max-[768px]:leading-[16px] @max-[768px]:text-center @max-[768px]:pointer-events-none";
+
+/** The Play start's colour, and nothing else about the cell. */
+type PlayStartLook = "waiting" | "synthesizing" | "neutral";
+
+/** Green only until the answer gets a player: a run, however it ended, leaves it neutral. */
+function playStartLook(state: CellSpeechState, hadRun: boolean): PlayStartLook {
+  if (state === "preparing" || state === "stalled") return "synthesizing";
+  return state === "ready" && !hadRun ? "waiting" : "neutral";
+}
 
 /**
  * The cell's speech row: one 56px rail with 44px tap targets carrying, in this
@@ -474,6 +483,7 @@ export function SpeechControlBar({
         aria-label={playLabel}
         data-testid={`speech-bar-play-${sessionId}`}
         data-speech={state}
+        data-look={playStartLook(state, speech.hadRunFor(sessionId))}
         // A reply the cell is still waiting for, from the moment the draft goes
         // out until the reply lands. The arrival is noticed HERE (see the
         // effects above), so it outlives a transport press and a closed pane.

@@ -76,6 +76,7 @@ const READERS = new Set([
   "heardFor",
   "unitsFor",
   "hasSectionFor",
+  "hadRunFor",
   "subscribeProgress",
   "progressFor",
   "runRangeFor",

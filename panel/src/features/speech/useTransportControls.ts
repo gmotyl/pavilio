@@ -23,6 +23,7 @@ import type { VoiceLanguage } from "./voiceLanguage";
 type TransportControls = Pick<
   SpeechHost,
   | "cycleSpeechMode"
+  | "hadRunFor"
   | "onClose"
   | "onDone"
   | "onJumpToUnit"
@@ -273,8 +274,18 @@ export function useTransportControls({
     [cycleChannelSpeechMode, unlock],
   );
 
+  /** Read off the machine's facts, which move with a run and so with the host's value. */
+  const hadRunFor = useCallback(
+    (sessionId: string): boolean => {
+      const under = utteranceUnderCursor(queueFor(sessionId));
+      return under !== null && store.facts().run.ranIn.has(under.id);
+    },
+    [queueFor, store],
+  );
+
   return {
     cycleSpeechMode,
+    hadRunFor,
     onClose,
     onDone,
     onJumpToUnit,

@@ -432,6 +432,7 @@ export function useSpeechHost({
       cycleSpeechMode: controls.cycleSpeechMode,
       unitsFor,
       hasSectionFor,
+      hadRunFor: controls.hadRunFor,
       subscribeProgress,
       progressFor,
       runRangeFor,
@@ -458,6 +459,7 @@ export function useSpeechHost({
     [
       autoplaySessionIds,
       controls.cycleSpeechMode,
+      controls.hadRunFor,
       hasSectionFor,
       heardFor,
       isSessionOpen,
