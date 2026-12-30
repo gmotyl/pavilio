@@ -16,9 +16,10 @@ Agent guidance for the `panel/` app. Read this before making panel-specific chan
 
 - `agents/` — agent cards and agent settings page
 - `skills/` — skill list and skill loading hook (right sidebar)
+- `enlarged-view/` — the shared enlarged view: one overlay for a picture or a diagram with its caption, Previous, Next and Close
 - `explorer/` — file tree, active file context, file index hook
 - `git/` — git views, git summary, diff helpers, git tree utilities, git hooks
-- `markdown/` — markdown viewer, renderer, mermaid integration, image drop zone
+- `markdown/` — markdown viewer, renderer, mermaid integration, image drop zone, image grid (answer pane)
 - `projects/` — dashboard, project page, project/favorites hooks
 - `realtime/` — shared websocket invalidation hook
 - `search/` — quick finder, grep row, grep result type
