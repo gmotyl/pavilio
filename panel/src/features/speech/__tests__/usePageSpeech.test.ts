@@ -82,6 +82,25 @@ describe("usePageSpeech", () => {
     expect(host().speakingSessionId).toBe("cell-a");
   });
 
+  it("a page with nothing to say is forgotten: no run will ever end for it", async () => {
+    const host = renderHost();
+
+    await settle(() => host().speakDocument({ key: PAGE, text: "```\ncode only\n```" }));
+
+    expect(host().speakingSessionId).toBeNull();
+    expect(forgotten.mock.calls).toEqual([[PAGE]]);
+  });
+
+  it("a page replayed with nothing to say is forgotten once", async () => {
+    const host = renderHost();
+    await settle(() => host().speakDocument({ key: PAGE, text: response(2, "Page") }));
+
+    await settle(() => host().speakDocument({ key: PAGE, text: "```\ncode only\n```" }));
+
+    expect(host().speakingSessionId).toBeNull();
+    expectForgotten(host);
+  });
+
   it("a play spends its gesture on the element", async () => {
     const host = renderHost();
     await settle(() => host().speakDocument({ key: PAGE, text: response(2, "Page") }));

@@ -9,20 +9,18 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
-import { makeSpeech, synthMock } from "./speech.harness";
-import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
-
-const stub = vi.hoisted(() => ({ host: null as SpeechHost | null }));
+import { hostStub as stub, makePageSpeech, speechHostStubMock, synthMock } from "./speech.harness";
+import type { AnswerWaitingPort } from "../useSpeechHost";
 
 // Browser-mode mocks must keep every named export, so each spreads the original.
 vi.mock("../synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../synth")>()),
   ...synthMock(),
 }));
-vi.mock("../useSpeechHost", async (importOriginal) => {
-  const useSpeechHost = () => stub.host;
-  return { ...(await importOriginal<typeof import("../useSpeechHost")>()), useSpeechHost, default: useSpeechHost };
-});
+vi.mock("../useSpeechHost", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useSpeechHost")>()),
+  ...speechHostStubMock(),
+}));
 vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useMediaSessionTransport")>()),
   useMediaSessionTransport: () => {},
@@ -128,7 +126,7 @@ async function unfold() {
 
 beforeEach(() => {
   content = TEXT;
-  stub.host = makeSpeech();
+  stub.host = makePageSpeech();
   __resetWorkspaceRootForTests();
   vi.stubGlobal(
     "WebSocket",

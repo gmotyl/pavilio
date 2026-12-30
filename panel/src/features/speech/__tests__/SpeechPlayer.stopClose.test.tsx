@@ -3,6 +3,7 @@
  * under the real cells, with only the audio, the socket and the terminals stubbed.
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useContext, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -45,8 +46,11 @@ import { TerminalSpeechHost } from "../../terminal/TerminalSpeechHost";
 import { TerminalView } from "../../terminal/TerminalView";
 import { PagePlayFromHere } from "../PagePlayFromHere";
 import { PageStage } from "../PageStage";
-import { usePanelSpeech } from "../SpeechHostProvider";
+import { PlayerContext } from "../playerParts";
+import type { PlayerSourcePort } from "../playerSource";
+import { usePageSpeech, usePanelSpeech } from "../SpeechHostProvider";
 import type { GridSpeech } from "../types";
+import type { PageSpeech, SpeechHost } from "../useSpeechHost";
 import { unplayedSinceLastPlayed } from "../unreadAnswers";
 
 const CELLS = ["cell-a", "cell-b"];
@@ -65,7 +69,17 @@ function Cells() {
   ));
 }
 
+let pages: PageSpeech;
+let port: PlayerSourcePort;
+let showPage: (shown: boolean) => void = () => {};
+
+/** The page's viewer; `showPage(false)` takes it away, as leaving the page does. */
 function Page() {
+  const [shown, setShown] = useState(true);
+  showPage = setShown;
+  pages = usePageSpeech();
+  port = useContext(PlayerContext)!.port;
+  if (!shown) return null;
   return (
     <PageStage>
       <ViewerActions
@@ -103,6 +117,8 @@ const player = () => screen.queryByRole("group", { name: "Speech player" });
 const control = (name: string) => within(player()!).getByRole("button", { name });
 const grid = (id: string) => screen.getByTestId(`grid-${id}`);
 const owed = (id: string) => unplayedSinceLastPlayed(speech.queueFor(id), speech.heardFor(id));
+/** The host behind the grid's view of it: who has the voice, and who is on autoplay. */
+const host = () => speech as SpeechHost;
 const pageButton = () => screen.getByTestId("file-viewer-play");
 /** Whether the key is open for the host: a page's, while the provider holds it. */
 const open = (key: string) => (speech as GridSpeech & { isSessionOpen: (key: string) => boolean }).isSessionOpen(key);
@@ -208,6 +224,50 @@ it.each([
   expect(player()).toBeNull();
   expect(pageSyntheses().every((signal) => signal?.aborted === true)).toBe(true);
   expect(open(PAGE)).toBe(false);
+});
+
+it("a page goes on speaking after its viewer is gone", async () => {
+  await mount();
+  await settle(() => void fireEvent.click(pageButton()));
+  expect(host().speakingSessionId).toBe(PAGE);
+
+  await settle(() => showPage(false));
+
+  expect(host().speakingSessionId).toBe(PAGE);
+  expect(player()).toHaveAttribute("data-speech-player", PAGE);
+  expect(pageSyntheses().some((signal) => signal?.aborted)).toBe(false);
+  expect(open(PAGE)).toBe(true);
+
+  // Back on the page: its toolbar finds the run and offers its Stop.
+  await settle(() => showPage(true));
+  expect(pageButton()).toHaveAccessibleName("Stop");
+});
+
+it("the page toolbar's Stop ends the page's run and leaves the autoplay queue", async () => {
+  await mount();
+  await answer("cell-a", "a-1", 1);
+  await answer("cell-b", "b-1", 2);
+  await settle(() => void fireEvent.click(pageButton()));
+  expect(host().speakingSessionId).toBe(PAGE);
+  const queued = { owed: CELLS.map(owed), autoplay: host().autoplaySessionIds };
+
+  await settle(() => void fireEvent.click(pageButton()));
+
+  expect(host().speakingSessionId).not.toBe(PAGE);
+  expect(pageButton()).toHaveAccessibleName("Play");
+  expect(pageSyntheses().every((signal) => signal?.aborted === true)).toBe(true);
+  expect(open(PAGE)).toBe(false);
+  expect({ owed: CELLS.map(owed), autoplay: host().autoplaySessionIds }).toEqual(queued);
+});
+
+it("a page started with nothing to say does not stay open", async () => {
+  await mount();
+
+  await settle(() => pages.speakDocument({ key: PAGE, text: "```\ncode only\n```" }));
+
+  expect(host().speakingSessionId).toBeNull();
+  expect(open(PAGE)).toBe(false);
+  expect(port.sourceFor(PAGE).exists).toBe(false);
 });
 
 it("Close on a cell's answer aborts nothing", async () => {

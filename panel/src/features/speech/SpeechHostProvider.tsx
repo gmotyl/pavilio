@@ -82,6 +82,8 @@ export interface PanelPageSpeech extends PageSpeech {
 
 const SpeechHostContext = createContext<GridSpeech | null>(null);
 const PageSpeechContext = createContext<PanelPageSpeech | null>(null);
+/** Whether a page's key has a run, playing or paused; a new function whenever the answer may differ. */
+const PageRunContext = createContext<((key: string) => boolean) | null>(null);
 /** The `languageFor` port as the provider was handed it; null without a provider. */
 const LanguageForContext = createContext<((key: string) => VoiceLanguage | undefined) | null>(null);
 
@@ -349,13 +351,18 @@ export function SpeechHostProvider({
 
   // Page speech, with the open-page record kept beside it so the two cannot
   // drift: every Play and stop a page makes goes through here. Stable for the
-  // provider's life — the host's own pair moves with every arrival, and a page
-  // that stops on cleanup must not read that as a reason to stop — so the
-  // host's pair is read through a mirror, like the ports above. Synced in a
+  // provider's life — the host's own pair moves with every arrival, and a
+  // surface that stops its page in an effect's cleanup must not read that as a
+  // reason to stop — so the host's pair is read through a mirror, like the
+  // ports above. Synced in a
   // LAYOUT effect, not a passive one: a page calls these from its own effects,
   // and a child's passive effect runs before its parent's, so a passive mirror
   // would hand it the host of the render before.
-  const { speakDocument, stopDocument, onStop, speakingSessionId } = speech;
+  const { speakDocument, stopDocument, onStop, speakingSessionId, pausedSessionId } = speech;
+  const pageHasRun = useCallback(
+    (key: string): boolean => speakingSessionId === key || pausedSessionId === key,
+    [speakingSessionId, pausedSessionId],
+  );
   const pageHostRef = useRef({ speakDocument, stopDocument, onStop, speakingSessionId });
   useLayoutEffect(() => {
     pageHostRef.current = { speakDocument, stopDocument, onStop, speakingSessionId };
@@ -400,11 +407,13 @@ export function SpeechHostProvider({
   return (
     <SpeechHostContext.Provider value={speech}>
       <PageSpeechContext.Provider value={pageSpeech}>
-        <LanguageForContext.Provider value={languageFor}>
-          {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
-          <PlayerContext.Provider value={player}>{children}</PlayerContext.Provider>
-          <SpeechPlayer player={player} />
-        </LanguageForContext.Provider>
+        <PageRunContext.Provider value={pageHasRun}>
+          <LanguageForContext.Provider value={languageFor}>
+            {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
+            <PlayerContext.Provider value={player}>{children}</PlayerContext.Provider>
+            <SpeechPlayer player={player} />
+          </LanguageForContext.Provider>
+        </PageRunContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>
   );
@@ -445,6 +454,25 @@ export function usePageSpeech(): PanelPageSpeech {
   }
 
   return pageSpeech;
+}
+
+/**
+ * Whether the page has a run, playing or paused: the voice is its key's, held
+ * or not. What unfolds a page's row and turns its Play into Stop, read from the
+ * host rather than kept by the toolbar, because the run outlives the viewer
+ * that started it. A hook of its own, not a reader on {@link PanelPageSpeech}:
+ * that object is stable for the provider's life, so it could not re-render a
+ * toolbar when the run starts or ends. Throws without a provider, for the same
+ * reason {@link usePanelSpeech} does.
+ */
+export function usePageHasRun(key: string): boolean {
+  const pageHasRun = useContext(PageRunContext);
+
+  if (!pageHasRun) {
+    throw new Error("usePageHasRun: no <SpeechHostProvider> above this page.");
+  }
+
+  return pageHasRun(key);
 }
 
 const NO_PAGE_RUNS = (): void => {};

@@ -94,6 +94,34 @@ export function usePageSpeech({
     [preparations, store],
   );
 
+  /**
+   * Forgets a page whose run is over, or that never had one: what `stopDocument`
+   * does after its stop.
+   */
+  const forgetPage = useCallback(
+    (key: string): void => {
+      // Forgotten here, so the end of a run this very call stopped finds nothing left to forget.
+      if (pageRunRef.current === key) pageRunRef.current = null;
+      const id = pageUtterancesRef.current.get(key);
+      pageUtterancesRef.current.delete(key);
+      // Its work is called off and its warm mark forgotten, so the next Play warms
+      // (and shows red) afresh rather than trusting a warm this end called off.
+      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
+      if (id !== undefined) preparations.forget(id);
+      dropKey(key);
+      onPageForgottenRef.current?.(key);
+    },
+    [dropKey, preparations, store],
+  );
+
+  const stopDocument = useCallback(
+    (key: string): void => {
+      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
+      forgetPage(key);
+    },
+    [forgetPage, store],
+  );
+
   const speakDocument = useCallback(
     ({ key, text: source, startUnit = 0 }: { key: string; text: string; startUnit?: number }): void => {
       // The page's source as its surface loaded it; what is spoken — and
@@ -134,8 +162,10 @@ export function usePageSpeech({
       if (units.length === 0) {
         // Nothing to say: the key stays `empty`, as the channel left it — and
         // the page's previous text, if it is still playing, stops with it
-        // rather than speaking on under a key that no longer holds it.
-        store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
+        // rather than speaking on under a key that no longer holds it. No run
+        // starts, so none will end: the page is forgotten here, or whoever
+        // follows `onPageForgotten` would hold it for ever.
+        stopDocument(key);
         return;
       }
       // The page's cached units, then its orphans dropped: listed first, so
@@ -185,37 +215,10 @@ export function usePageSpeech({
       languageOf,
       preparations,
       speakUtterance,
+      stopDocument,
       store,
       unlock,
     ],
-  );
-
-  /**
-   * Forgets a page whose run is over, or that never had one: what `stopDocument`
-   * does after its stop.
-   */
-  const forgetPage = useCallback(
-    (key: string): void => {
-      // Forgotten here, so the end of a run this very call stopped finds nothing left to forget.
-      if (pageRunRef.current === key) pageRunRef.current = null;
-      const id = pageUtterancesRef.current.get(key);
-      pageUtterancesRef.current.delete(key);
-      // Its work is called off and its warm mark forgotten, so the next Play warms
-      // (and shows red) afresh rather than trusting a warm this end called off.
-      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
-      if (id !== undefined) preparations.forget(id);
-      dropKey(key);
-      onPageForgottenRef.current?.(key);
-    },
-    [dropKey, preparations, store],
-  );
-
-  const stopDocument = useCallback(
-    (key: string): void => {
-      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
-      forgetPage(key);
-    },
-    [forgetPage, store],
   );
 
   const runChanged = useCallback(
