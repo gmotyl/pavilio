@@ -165,6 +165,16 @@ export function getSessionOwner(id: string): TerminalOwner | undefined {
   return sessions.get(id)?.owner;
 }
 
+/**
+ * The home directory a session's shell has — the target account's for a
+ * `runAsUser` session, the panel's own otherwise. Taken from the session
+ * and not looked up by uid: two accounts can share a uid and still have
+ * different homes. `undefined` for an unknown session id.
+ */
+export function getSessionHome(id: string): string | undefined {
+  return sessions.get(id)?.identityHomeDir;
+}
+
 /** The panel process's own identity; `uid` is -1 on win32, where there is none. */
 function panelOwner(): TerminalOwner | undefined {
   const { uid, gid } = userInfo();
