@@ -56,6 +56,7 @@ import { unplayedSinceLastPlayed } from "../unreadAnswers";
 const CELLS = ["cell-a", "cell-b"];
 const PAGE = "doc:acme/notes/page.md";
 const STOP = "Stop — done with this answer";
+const PAGE_STOP = "Stop — done with this page";
 const CLOSE = "Close — stop and clear the queue";
 
 let speech: GridSpeech;
@@ -205,12 +206,12 @@ it("Stop on a page ends its run", async () => {
   await mount();
   await settle(() => void fireEvent.click(pageButton()));
   expect(player()).toHaveAttribute("data-speech-player", PAGE);
-  await press(control(STOP));
+  await press(control(PAGE_STOP));
   expect(player()).toBeNull();
 });
 
 it.each([
-  ["Stop on a speaking page aborts the page's syntheses", STOP],
+  ["Stop on a speaking page aborts the page's syntheses", PAGE_STOP],
   ["Close on a speaking page aborts the page's syntheses", CLOSE],
 ])("%s", async (_name, button) => {
   await mount();
@@ -250,10 +251,14 @@ it("the page toolbar's Stop ends the page's run and leaves the autoplay queue", 
   await settle(() => void fireEvent.click(pageButton()));
   expect(host().speakingSessionId).toBe(PAGE);
   const queued = { owed: CELLS.map(owed), autoplay: host().autoplaySessionIds };
+  const ends = [vi.spyOn(speech, "onDone"), vi.spyOn(speech, "onClose")];
 
   await settle(() => void fireEvent.click(pageButton()));
 
-  expect(host().speakingSessionId).not.toBe(PAGE);
+  // Neither of the player's ends. Close would keep the queued answers from following. Stop would
+  // mark the page heard, which nothing shows once the page is forgotten: the call itself is watched.
+  for (const end of ends) expect(end).not.toHaveBeenCalled();
+  expect(CELLS).toContain(host().speakingSessionId);
   expect(pageButton()).toHaveAccessibleName("Play");
   expect(pageSyntheses().every((signal) => signal?.aborted === true)).toBe(true);
   expect(open(PAGE)).toBe(false);

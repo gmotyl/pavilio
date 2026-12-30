@@ -3,7 +3,8 @@
  * exists, playing or paused. This is its floating form, from 768px up: at the
  * foot of the page that speaks, or of the window for a source that is not on
  * screen. A terminal cell on screen has the player on its Speech row instead
- * (`CellPlayer`), and below 768px it is a dock (`PlayerDock`). It only shows
+ * (`CellPlayer`), as has a page whose row is wide enough, and below 768px it is
+ * a dock (`PlayerDock`). It only shows
  * the run, so moving between places never touches it. `SpeechHostProvider`
  * mounts this once.
  */
@@ -11,6 +12,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { createPortal } from "react-dom";
 import { useFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
 import { useIsMobile } from "../shell/useIsMobile";
+import { usePlayerOnPageRow } from "./CellPlayer";
 import { playerSourceKey, usePlayerParts, type Player } from "./playerParts";
 import { usePlayerSlots, useUncoveredSlot } from "./playerSlots";
 
@@ -60,8 +62,11 @@ function usePlayerHeight(line: RefObject<HTMLElement | null>): void {
     const publish = (): void => root.style.setProperty("--player-height", `${player.offsetHeight}px`);
     publish();
     const observer = new ResizeObserver(publish);
-    observer.observe(player);
+    // From the next frame: a page row grown too narrow raises this player within a ResizeObserver's
+    // turn, and a box first observed there is left undelivered, which the browser reports as an error.
+    const frame = requestAnimationFrame(() => observer.observe(player));
     return () => {
+      cancelAnimationFrame(frame);
       observer.disconnect();
       root.style.removeProperty("--player-height");
     };
@@ -138,13 +143,15 @@ function WindowSlot({ overLayer, children }: { overLayer: boolean; children: Rea
 }
 
 export function SpeechPlayer({ player }: { player: Player }) {
-  // Nothing floats below 768px, nor over a cell.
+  // Nothing floats below 768px, nor over a cell, nor for a page whose row carries the player.
   const sourceKey = useIsMobile() ? null : playerSourceKey(player);
   const slot = useUncoveredSlot(sourceKey);
   const layerOpen = useFullscreenLayerActive();
   const inCell = Boolean(slot?.closest("[data-terminal-area]"));
-  usePlayerRoom(slot && !inCell ? 0 : null);
-  if (sourceKey === null || inCell) return null;
+  // The reading the page's row goes by too (`DocumentSpeechBar`).
+  const onPageRow = usePlayerOnPageRow(sourceKey);
+  usePlayerRoom(slot && !inCell && !onPageRow ? 0 : null);
+  if (sourceKey === null || inCell || onPageRow) return null;
 
   return slot ? (
     createPortal(<PlayerBar player={player} sourceKey={sourceKey} inView />, slot)
