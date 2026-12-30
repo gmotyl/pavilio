@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { PRIMARY_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
+import { DISC_BUTTON, PRIMARY_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
 import type { GridSpeech } from "./types";
 import { useUnitSteps, type UnitSpeech } from "./useUnitSteps";
@@ -15,12 +15,16 @@ interface TransportSurface {
   voice: string;
 }
 
+/** How play/pause looks: a row button, or the rail's filled disc. */
+type PrimaryLook = "button" | "disc";
+
 interface SpeechTransportProps extends TransportSurface {
   speech: UnitSpeech & Pick<GridSpeech, "onPause" | "onResume">;
   /** The run's: a player is up only while there is one. */
   state: "speaking" | "stalled" | "paused";
   /** Every press of play/pause, before it acts. */
   onPress: () => void;
+  primary?: PrimaryLook;
 }
 
 interface BufferingUnderlineProps extends TransportSurface {
@@ -37,8 +41,8 @@ interface BufferingUnderlineProps extends TransportSurface {
  * control. Blocks are equal and sit flush so a fully buffered answer reads as
  * one continuous green line.
  *
- * Out of flow, along the bottom edge of the nearest positioned box, the player: it sits BENEATH the buttons, as in the mockup, and takes no
- * width from them. The box's own padding (4px+) holds the 4px line, so it never
+ * Out of flow, along the bottom edge of the nearest positioned box, the player or a Speech row's
+ * underline slot: it sits BENEATH the buttons, as in the mockup, and takes no width from them. The box's own padding (4px+) holds the 4px line, so it never
  * touches a button.
  *
  * ...but not with no units (`data-empty`): no segments, nothing to draw. Gone
@@ -110,10 +114,13 @@ export function SpeechTransport({
   voice,
   state,
   onPress,
+  primary = "button",
 }: SpeechTransportProps) {
   const steps = useUnitSteps(speech, speechKey, voice);
   const paused = state === "paused";
   const label = paused ? "Play" : "Pause";
+  const Glyph = paused ? Play : Pause;
+  const disc = primary === "disc";
   return (
     <>
       <button
@@ -135,7 +142,7 @@ export function SpeechTransport({
         data-testid={`speech-player-playpause-${speechKey}`}
         data-speech={state}
         data-icon={paused ? "resume" : "pause"}
-        className={PRIMARY_BUTTON}
+        className={disc ? DISC_BUTTON : PRIMARY_BUTTON}
         // The focus may come here from the start just pressed (`useRowFocus`), so
         // a held Enter would pause the run it started.
         onKeyDown={(e) => {
@@ -147,7 +154,7 @@ export function SpeechTransport({
           else speech.onPause(speechKey);
         }}
       >
-        {paused ? <Play size={16} /> : <Pause size={16} />}
+        <Glyph size={disc ? 18 : 16} />
       </button>
 
       <button

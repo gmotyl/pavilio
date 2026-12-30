@@ -21,6 +21,11 @@ export interface SpeechRowProps {
   answerOpen?: boolean;
   /** The cell has never spoken (state `empty`): `data-silent="1"` on the row root. Cell only. */
   silent?: boolean;
+  /**
+   * The buffering underline of the player the row holds: drawn as the row's bottom edge, and
+   * `data-rail` on the root while it is. Absent with no player in the row.
+   */
+  underline?: ReactNode;
   /** The row's root, for the page's adapter to measure. */
   rowRef?: RefObject<HTMLDivElement | null>;
 }
@@ -67,9 +72,17 @@ export interface SpeechRowProps {
  * chain the whole in-flow row exists to avoid. Transparent keeps the box
  * exactly where it was and lets the row's background paint through, because a
  * background fills the border box.
+ *
+ * `data-rail`: the same, for the same reason, while the row holds the player in
+ * its rail form. The buffering underline is then the row's bottom edge, 4px over
+ * the hairline's place and the full width of the row: out of flow (`UNDERLINE`),
+ * so the row is 56px with it and without.
  */
 const ROOT =
-  "group/bar flex-none @container bg-(--speech-surface) border-b border-b-(--border-strong) data-[answer-open=1]:border-b-transparent";
+  "group/bar relative flex-none @container bg-(--speech-surface) border-b border-b-(--border-strong) data-[answer-open=1]:border-b-transparent data-rail:border-b-transparent";
+
+/** Over the hairline: the root's padding box ends 1px above its bottom edge. */
+const UNDERLINE = "absolute inset-x-0 -bottom-px h-1";
 
 /*
  * The cell's six buttons fit at every width, so no width hides one: below 410px
@@ -95,6 +108,7 @@ export function SpeechRow({
   testIdPrefix,
   answerOpen,
   silent,
+  underline,
   rowRef,
 }: SpeechRowProps) {
   const root = useRowFocus(speechKey, `${testIdPrefix}-eye-${speechKey}`);
@@ -110,6 +124,7 @@ export function SpeechRow({
       // Present or absent, never "0": the row keys on presence, and a
       // page row (which never passes it) must not match by accident.
       data-silent={silent ? "1" : undefined}
+      data-rail={underline ? "" : undefined}
       // A cell header is `draggable` and a cell root focuses on click, so every
       // gesture that could reach either stops here.
       draggable={false}
@@ -129,6 +144,7 @@ export function SpeechRow({
 
         {trail}
       </div>
+      {underline ? <div className={UNDERLINE}>{underline}</div> : null}
     </div>
   );
 }

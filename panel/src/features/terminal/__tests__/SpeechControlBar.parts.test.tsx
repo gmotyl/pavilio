@@ -35,6 +35,7 @@ vi.mock("../sessionProject", async (importOriginal) => ({
 import { storeAnswerWaiting } from "../../speech/__tests__/answerWaitingPort";
 import { useSpeechHost } from "../../speech/useSpeechHost";
 import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
+import { CellSpeakButton } from "../CellSpeakButton";
 import { voiceForSession } from "../sessionVoice";
 import { SpeechControlBar } from "../SpeechControlBar";
 
@@ -53,13 +54,16 @@ function Cell() {
     answerWaiting: storeAnswerWaiting,
   });
   return (
-    <SpeechControlBar
-      sessionId={KEY}
-      speech={speech}
-      answerOpen={false}
-      onToggleAnswer={() => {}}
-      send={() => true}
-    />
+    <>
+      <CellSpeakButton sessionId={KEY} state={speech.stateFor(KEY)} onPause={speech.onPause} />
+      <SpeechControlBar
+        sessionId={KEY}
+        speech={speech}
+        answerOpen={false}
+        onToggleAnswer={() => {}}
+        send={() => true}
+      />
+    </>
   );
 }
 
@@ -69,6 +73,7 @@ async function renderCell(...answers: string[]) {
 }
 
 const control = (name: string) => screen.getByTestId(`speech-bar-${name}-${KEY}`);
+const row = () => screen.getByTestId(`speech-bar-${KEY}`);
 const press = (name: string) => settle(() => void fireEvent.click(control(name)));
 
 beforeEach(() => {
@@ -148,5 +153,42 @@ describe("SpeechControlBar: the two starts", () => {
       expect(control("section")).toHaveAttribute("title", "Play 80/20 section");
       await (state === "ready" ? press("play") : endRun());
     }
+  });
+
+  it("the starts are a filled triangle with a label", async () => {
+    await renderCell(BOTH);
+    const starts = [
+      ["play", "Play", "Play answer body"],
+      ["section", "80/20", "Play 80/20 section"],
+    ];
+    for (const [name, label, title] of starts) {
+      expect(control(name)).toHaveAccessibleName(title);
+      expect(control(name).querySelector("span")).toHaveTextContent(label, { normalizeWhitespace: false });
+      expect(control(name).querySelectorAll("svg.lucide-play")).toHaveLength(1);
+    }
+    // One triangle, one size: the two differ by their label alone.
+    expect(control("play").querySelector("svg")!.outerHTML).toBe(control("section").querySelector("svg")!.outerHTML);
+  });
+
+  it("a ready answer pulses nothing in the row", async () => {
+    await renderCell(BOTH);
+    expect(control("play")).toHaveAttribute("data-speech", "ready");
+    expect(row().querySelectorAll("[data-pulse]")).toHaveLength(0);
+    // Neither does a newer one, nor the answer once it has been heard.
+    await emitUtterance(KEY, "a-1", PLAIN);
+    await press("play");
+    await endRun();
+    expect(row().querySelectorAll("[data-pulse]")).toHaveLength(0);
+  });
+
+  it("the header speak control still pulses while speaking", async () => {
+    await renderCell(BOTH);
+    const speaker = () => screen.queryByTestId(`terminal-cell-speak-${KEY}`);
+    expect(speaker()).toBeNull();
+    await press("play");
+    expect(speaker()).toHaveAttribute("data-pulse", "1");
+    expect(row().querySelectorAll("[data-pulse]")).toHaveLength(0);
+    await endRun();
+    expect(speaker()).toBeNull();
   });
 });

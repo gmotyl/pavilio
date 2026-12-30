@@ -75,7 +75,7 @@ export interface PanelPageSpeech extends PageSpeech {
    * Stops the open page whose run owns the player, if any — a cache wipe's
    * first step, so nothing the run plays or warms lands after it. An answer
    * owning the player keeps speaking. `onStop`, not
-   * `stopDocument`: the page stays loaded, only its audio stops.
+   * `stopDocument`: the run's end forgets the page, as every end of a page's run does.
    */
   stopPageRuns(): void;
 }

@@ -54,7 +54,8 @@ const renderPage = () =>
 const players = () => screen.queryAllByRole("group", { name: "Speech player" });
 const row = () => screen.queryByTestId(`document-speech-bar-${KEY}`);
 const toggle = () => settle(() => void fireEvent.click(screen.getByTestId("file-viewer-play")));
-const segments = () => [...players()[0].querySelectorAll<HTMLElement>("[data-segment]")];
+/** The blocks of the underline, which the page's row draws for its player. */
+const segments = () => [...row()!.querySelectorAll<HTMLElement>("[data-segment]")];
 
 beforeEach(() => resetSpeechHarness());
 
