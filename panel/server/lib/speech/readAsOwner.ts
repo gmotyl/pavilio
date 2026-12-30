@@ -21,7 +21,9 @@ export type ReadRefusalReason =
   /** A directory, pipe, socket or device (only told apart when the panel reads it itself). */
   | "not-a-file"
   /** The child could not be started, e.g. the panel may not switch to that user. */
-  | "spawn-failed";
+  | "spawn-failed"
+  /** No owner was given on a host with POSIX uids: an unknown or ended session. */
+  | "no-owner";
 
 export type ReadAsOwnerResult =
   | { ok: true; bytes: Buffer }
@@ -58,8 +60,17 @@ const errorDetail = (err: unknown): string =>
  * read. The child has no supplementary groups, so a file readable only
  * through one of those is refused.
  *
- * With no other owner (the panel's own user, or a host without POSIX uids)
- * the panel reads the file itself. Both ways stop at the size and time limit.
+ * When the owner is the panel's own user, or the host has no POSIX uids
+ * (the panel's own `uid` is below zero), the panel reads the file itself.
+ * Both ways stop at the size and time limit.
+ *
+ * An `undefined` owner is what `getSessionOwner` gives for an unknown or
+ * ended session, and on a host without POSIX uids for every session. With
+ * POSIX uids each live session has an owner — the panel's own identity when
+ * it runs as the panel user — so `undefined` there means there is no session
+ * whose rights could be used: the read is refused as `no-owner` and nothing
+ * is opened. Without POSIX uids `undefined` is the normal case and is read
+ * as the panel process; there the caller has to check the session is live.
  *
  * The path is used as given; the caller resolves it to an absolute one.
  */
@@ -71,10 +82,10 @@ export function readAsOwner(
   const maxBytes = options.maxBytes ?? MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   const panel = options.panel ?? userInfo();
+  const posix = panel.uid >= 0;
+  if (!owner && posix) return Promise.resolve(refuse("no-owner"));
   const other =
-    owner && panel.uid >= 0 && (owner.uid !== panel.uid || owner.gid !== panel.gid)
-      ? owner
-      : undefined;
+    owner && posix && (owner.uid !== panel.uid || owner.gid !== panel.gid) ? owner : undefined;
   return other
     ? readThroughChild(other, path, maxBytes, timeoutMs, options.spawn ?? spawn)
     : readDirectly(path, maxBytes, timeoutMs);

@@ -1,7 +1,9 @@
 /**
  * Decides which files an image source in an answer may stand for. A file is
- * only ever a candidate when the answer's own text names it, so a request
- * cannot reach a path the agent did not write.
+ * only ever a candidate when the source stands in the answer's own text, as
+ * written or URL-decoded once. The match is by substring: the source may be
+ * part of a longer string there, so this does not prove the agent wrote it
+ * as a path of its own.
  */
 
 /** `src` URL-decoded once, or undefined when it holds a malformed escape. */

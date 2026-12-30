@@ -67,6 +67,17 @@ describe("readAsOwner", () => {
     await expect(second).resolves.toEqual({ ok: true, bytes: Buffer.alloc(0) });
     expect(sameUid.spawnFn.mock.calls[0][2]).toMatchObject({ uid: PANEL.uid, gid: 7 });
 
+    // Another user in the panel's own group is still another user.
+    const sameGid = fakeChild();
+    const sameGroup = readAsOwner({ uid: 1001, gid: PANEL.gid }, path, {
+      spawn: sameGid.spawnFn,
+      panel: PANEL,
+    });
+    sameGid.finish(0);
+    await expect(sameGroup).resolves.toEqual({ ok: true, bytes: Buffer.alloc(0) });
+    expect(sameGid.spawnFn).toHaveBeenCalledTimes(1);
+    expect(sameGid.spawnFn.mock.calls[0][2]).toMatchObject({ uid: 1001, gid: PANEL.gid });
+
     // A child that cannot read the file is a refusal, not empty content.
     const denied = fakeChild();
     const third = readAsOwner(OTHER, path, { spawn: denied.spawnFn, panel: PANEL });
@@ -115,11 +126,10 @@ describe("readAsOwner", () => {
       ok: true,
       bytes: Buffer.from("direct bytes"),
     });
-    // No owner: a host without POSIX uids.
-    await expect(readAsOwner(undefined, path, { spawn: spawnFn, panel: PANEL })).resolves.toEqual({
-      ok: true,
-      bytes: Buffer.from("direct bytes"),
-    });
+    // No owner on a host without POSIX uids, where no session has one.
+    await expect(
+      readAsOwner(undefined, path, { spawn: spawnFn, panel: { uid: -1, gid: -1 } }),
+    ).resolves.toEqual({ ok: true, bytes: Buffer.from("direct bytes") });
     // The panel itself has no uid there either (`userInfo()` gives -1).
     await expect(
       readAsOwner(OTHER, path, { spawn: spawnFn, panel: { uid: -1, gid: -1 } }),
@@ -135,6 +145,26 @@ describe("readAsOwner", () => {
       ok: false,
       reason: "not-a-file",
     });
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown owner where sessions have one", async () => {
+    // With POSIX uids every live session has an owner, so none means the
+    // session is unknown or has ended: nobody's rights are left to read with.
+    const path = join(dir, "shot.png");
+    writeFileSync(path, "readable by the panel");
+    const spawnFn = vi.fn<SpawnReader>();
+
+    await expect(
+      readAsOwner(undefined, path, { spawn: spawnFn, panel: PANEL }),
+    ).resolves.toEqual({ ok: false, reason: "no-owner" });
+    // The default identity is the running process, which has a uid here.
+    if (process.platform !== "win32") {
+      await expect(readAsOwner(undefined, path, { spawn: spawnFn })).resolves.toEqual({
+        ok: false,
+        reason: "no-owner",
+      });
+    }
     expect(spawnFn).not.toHaveBeenCalled();
   });
 
@@ -194,10 +224,11 @@ describe("readAsOwner", () => {
       if (child!.signalCode === null) await once(child!, "exit");
       expect(child!.signalCode).toBe("SIGKILL");
 
-      // The panel's own read does not hang on it either.
+      // The panel's own read does not even wait for the limit: the pipe opens
+      // at once without blocking and is refused for what it is.
       await expect(
         readAsOwner(PANEL, pipe, { panel: PANEL, timeoutMs: 150 }),
-      ).resolves.toMatchObject({ ok: false });
+      ).resolves.toMatchObject({ ok: false, reason: "not-a-file" });
       expect(Date.now() - started).toBeLessThan(2000);
 
       // Without an override the limit is 5 seconds.
