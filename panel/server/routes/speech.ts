@@ -150,7 +150,9 @@ speechRouter.get("/image", async (req, res) => {
   } catch (err) {
     // A helper that throws must not become Express's 500 page with a stack.
     if (res.headersSent) return void res.end();
-    refuse("internal", err instanceof Error ? err.message : String(err));
+    // Not the message: an fs-style one carries the path, and the path is part
+    // of the answer's text.
+    refuse("internal", err instanceof Error ? ((err as NodeJS.ErrnoException).code ?? err.name) : "unknown");
   }
 });
 

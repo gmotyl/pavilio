@@ -103,6 +103,18 @@ describe("GET /api/speech/image", () => {
     expect((await image({ utterance, src }).set("If-None-Match", "*")).status).toBe(200);
   });
 
+  it("expands ~ for the panel's own user", async () => {
+    writeFileSync(join(dir, "shot.png"), PNG);
+    vi.stubEnv("HOME", dir);
+    const utterance = await answer("![shot](~/shot.png)");
+
+    const res = await image({ utterance, src: "~/shot.png" });
+
+    expect(res.status).toBe(200);
+    expect(Buffer.compare(res.body, PNG)).toBe(0);
+    expect(vi.mocked(readAsOwner).mock.calls).toEqual([[PANEL_OWNER, join(dir, "shot.png")]]);
+  });
+
   it("reads with the session owner's rights", async () => {
     const src = join(dir, "shot.png");
     session.owner = GUEST;
@@ -165,7 +177,7 @@ describe("GET /api/speech/image", () => {
     const utterance = await answer(`${MARKER} ![a](${shot}) ![b](${text}) ![c](${missing}) ![d](~/shot.png)`);
     // The panel's own home must never stand in for that of a session that is gone.
     vi.stubEnv("HOME", dir);
-    const cases: Array<[reason: string, query: Record<string, string>, prepare?: () => void, readsNothing?: boolean]> = [
+    const cases: Array<[reason: string, query: Record<string, string>, prepare?: () => void, readsNothing?: boolean, logged?: string]> = [
       ["unknown-utterance", { utterance: "no-such-id", src: shot }],
       ["not-named", { utterance, src: join(dir, "other.png") }],
       ["unreadable", { utterance, src: missing }],
@@ -173,7 +185,8 @@ describe("GET /api/speech/image", () => {
       ["spawn-failed", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: false, reason: "spawn-failed", detail: "EPERM" })],
       ["too-large", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: false, reason: "too-large" })],
       ["timeout", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: false, reason: "timeout" })],
-      ["internal", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockRejectedValueOnce(new Error("reader broke"))],
+      // An fs-style error: its message carries the path, its code does not.
+      ["internal", { utterance, src: shot }, () => vi.mocked(readAsOwner).mockRejectedValueOnce(Object.assign(new Error(`ENOENT: no such file or directory, open '${shot}'`), { code: "ENOENT" })), false, "ENOENT"],
       // The session ended, or never was: nothing is read in its name.
       ["unknown-session", { utterance, src: shot }, () => { session.live = false; }, true],
       ["unknown-session", { utterance, src: "~/shot.png" }, () => { session.live = false; }, true],
@@ -183,7 +196,7 @@ describe("GET /api/speech/image", () => {
     ];
 
     const replies: unknown[] = [];
-    for (const [reason, query, prepare, readsNothing] of cases) {
+    for (const [reason, query, prepare, readsNothing, logged] of cases) {
       warn.mockClear();
       vi.mocked(readAsOwner).mockClear();
       session.live = true;
@@ -198,6 +211,7 @@ describe("GET /api/speech/image", () => {
       expect(warn).toHaveBeenCalledTimes(1);
       const line = warn.mock.calls[0].join(" ");
       expect(line).toContain(reason);
+      if (logged) expect(line).toContain(logged);
       expect(line).toContain(query.utterance);
       expect(line).not.toContain(MARKER);
       expect(line).not.toContain(dir);
