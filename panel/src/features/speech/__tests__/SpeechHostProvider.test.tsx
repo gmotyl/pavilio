@@ -8,8 +8,9 @@ import {
   usePanelSpeech,
   type FocusedCellPort,
 } from "../SpeechHostProvider";
-import type { AnswerWaitingPort, PageSpeech } from "../useSpeechHost";
-import type { GridSpeech } from "../types";
+import type { AnswerWaitingPort, PageSpeech, SpeechRunEvent } from "../useSpeechHost";
+import type { GridSpeech, Utterance } from "../types";
+import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 
 /**
  * The provider knows nothing about terminals: sessions, focus, drawer
@@ -50,6 +51,7 @@ vi.mock("../useSpeechKeys", () => ({
 }));
 
 afterEach(() => {
+  __resetAlertsForTests();
   seen.hostArgs.length = 0;
   seen.host.speakDocument.mockClear();
   seen.host.stopDocument.mockClear();
@@ -274,6 +276,79 @@ describe("SpeechHostProvider", () => {
     } finally {
       visibilitySpy.mockRestore();
     }
+  });
+
+  describe("alerts for a cell that is not looked at", () => {
+    /**
+     * The standalone page with `cell-a` focused and `cell-b` listed but not
+     * looked at. Returns the focus port's levers and the host's latest args.
+     */
+    function mountLookingAtCellA() {
+      const focus = { current: "cell-a" as string | null, changed: () => {} };
+      render(
+        <MemoryRouter initialEntries={["/terminals"]}>
+          <SpeechHostProvider
+            sessionOf={(sessionId) =>
+              sessionId === "cell-b" ? { project: "beta", name: "agent two" } : undefined
+            }
+            isSessionOpen={() => true}
+            focusedCell={{
+              read: () => null,
+              readStandalone: () => focus.current,
+              subscribe: (onChange) => {
+                focus.changed = onChange;
+                return () => {};
+              },
+            }}
+            drawerVisible={false}
+            onArrival={vi.fn()}
+            answerWaiting={{
+              transport: () => {},
+              transportBack: () => "none",
+              transportForward: () => "moved",
+              snapshot: () => ({ waiting: false, pending: false }),
+            }}
+            voiceFor={() => "a-voice"}
+            languageFor={() => "en"}
+          >
+            {null}
+          </SpeechHostProvider>
+        </MemoryRouter>,
+      );
+      return { focus, hostArgs: () => seen.hostArgs.at(-1) };
+    }
+
+    it("a run on a cell that is not looked at raises no speaking alert", () => {
+      const { hostArgs } = mountLookingAtCellA();
+      const onRunChange = hostArgs()?.onRunChange as (event: SpeechRunEvent) => void;
+
+      // Manual and autoplay runs reach the provider as the same event.
+      act(() => onRunChange({ type: "start", sessionId: "cell-b" }));
+
+      expect(getAlertsSnapshot().map((entry) => entry.id)).not.toContain("speech-speaking");
+      expect(getAlertsSnapshot()).toEqual([]);
+    });
+
+    it("an arriving answer still raises the answer alert", () => {
+      const { hostArgs } = mountLookingAtCellA();
+      const onAnswer = hostArgs()?.onAnswer as (utterance: Utterance, recovered: boolean) => void;
+
+      act(() => onAnswer({ id: "u-1", sessionId: "cell-b", text: "Done.", at: 1 }, false));
+
+      expect(getAlertsSnapshot()).toEqual([
+        expect.objectContaining({ id: "answer-cell-b", project: "beta", detail: "Done." }),
+      ]);
+    });
+
+    it("a focus change still updates the looked-at cell", () => {
+      const { focus, hostArgs } = mountLookingAtCellA();
+      expect(hostArgs()?.lookedAtSessionId).toBe("cell-a");
+
+      focus.current = "cell-b";
+      act(() => focus.changed());
+
+      expect(hostArgs()?.lookedAtSessionId).toBe("cell-b");
+    });
   });
 
   it("usePageSpeech throws without a provider", () => {

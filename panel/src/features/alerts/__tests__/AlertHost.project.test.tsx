@@ -49,20 +49,23 @@ describe("AlertHost project identity", () => {
     expect(within(card).queryByTestId("alert-project-name")).toBeNull();
   });
 
-  it.each([
-    ["claude", "claude · claude 2", ""],
-    ["claude", "Speaking — claude · claude 2", "Speaking — "],
-    ["Speaking", "Speaking — Speaking · claude 2", "Speaking — "],
-    ["speaking", "Speaking — speaking · claude 2", "Speaking — "],
-  ])("colours the %s project segment of %j, not an earlier match", (project, title, prefix) => {
-    alerts.info(title, { project });
+  it("colours the leading project segment, not a later match", () => {
+    alerts.info("claude · claude 2", { project: "claude" });
     render(<AlertHost />);
     const el = screen.getByTestId("alert-title");
     const name = within(el).getByTestId("alert-project-name");
-    expect(name.textContent).toBe(project);
-    expect(el.textContent).toBe(title);
-    expect(name.previousSibling?.textContent ?? "").toBe(prefix);
+    expect(name.textContent).toBe("claude");
+    expect(el.textContent).toBe("claude · claude 2");
+    expect(name.previousSibling).toBeNull();
     expect(name.nextSibling?.textContent).toBe(" · claude 2");
+  });
+
+  it("a title that does not lead with the project colours no segment", () => {
+    alerts.info("Speaking — claude · claude 2", { project: "claude" });
+    render(<AlertHost />);
+    const el = screen.getByTestId("alert-title");
+    expect(within(el).queryByTestId("alert-project-name")).toBeNull();
+    expect(el.textContent).toBe("Speaking — claude · claude 2");
   });
 
   it("uses the derived default colour when none is stored", () => {

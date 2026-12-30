@@ -173,8 +173,7 @@ export interface AnswerWaitingPort {
 }
 
 /**
- * What the voice is doing, for whatever has to follow it around the panel (the
- * speaking alert, `speakingAlert.ts`).
+ * What the voice is doing, for whatever has to follow it around the panel.
  *
  * - `start` — a run started in `sessionId`, manual or autoplay. A barge-in is a
  *   `start` with no `end` before it: the run it replaced is not the voice any
