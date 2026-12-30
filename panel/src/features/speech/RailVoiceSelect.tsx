@@ -10,23 +10,25 @@ import { voicesOf } from "./voicesOf";
  * The narrowest Speech row that shows the voice select, in px. A cell's row is
  * the fuller one: the narrowest with the player (`ROW_PLAYER_MIN_WIDTH`, 628),
  * the 41px its trail grows by from 768px up, where the count of waiting answers
- * is a pill beside the eye (measured with two digits), and the select's 128px
- * with the rail's 2px gap: 799, and one to spare. `CellPlayer.layout.test.tsx`
- * holds the row to it. The class below spells the same number: the stylesheet
- * is built from literals.
+ * is a pill beside the eye, and the select's 128px with the rail's 2px gap:
+ * 799, and one to spare. That holds for a count of two digits; one of three
+ * takes up to 6px of the row's right padding between 800 and 807px, and
+ * clips or overlaps nothing. `CellPlayer.layout.test.tsx` holds the row to it.
+ * The class below spells the same number: the stylesheet is built from literals.
  */
 export const RAIL_VOICE_MIN_WIDTH = 800;
 
 /*
  * Bare, as the rate beside it: no border or fill, the row's small text. A fixed
- * width, so a pick moves no other control; a longer name is cut short. The
- * options are painted for the popup, which takes the select's own ground. A row
+ * width, so a pick moves no other control; a longer name is cut short, and
+ * whole in the title. The options are painted for the popup, which takes the
+ * select's own ground, and its scrollbar and highlight go by the dark scheme. A row
  * (the nearest container) under the minimum hides it: every other control has
  * its room first.
  */
 const SELECT =
   "h-(--speech-btn,2.75rem) w-32 flex-none rounded-lg border-none bg-transparent px-1 text-[12px] text-ellipsis " +
-  "text-(--text-secondary) cursor-pointer transition-[color,background] duration-200 ease-[ease] " +
+  "text-(--text-secondary) cursor-pointer transition-[color,background] duration-200 ease-[ease] [color-scheme:dark] " +
   "[&:hover]:bg-[rgba(255,255,255,0.06)] [&:hover]:text-(--text-primary) " +
   "[&_optgroup]:bg-(--bg-elevated) [&_optgroup]:text-(--text-primary) [&_option]:bg-(--bg-elevated) [&_option]:text-(--text-primary) " +
   "@max-[800px]:hidden";
@@ -66,11 +68,12 @@ export function RailVoiceSelect({ sourceKey, voice, project, onPicked }: RailVoi
     () => groupVoices(catalog, typeof navigator === "undefined" ? "" : navigator.language),
     [catalog],
   );
-  if (isCascadeVoiceKey(voice) || !catalog.some((option) => option.id === id)) return null;
+  const picked = catalog.find((option) => option.id === id);
+  if (isCascadeVoiceKey(voice) || !picked) return null;
   return (
     <select
       aria-label="Voice"
-      title="Voice"
+      title={picked.label}
       data-testid={`speech-player-voice-${sourceKey}`}
       value={id}
       className={SELECT}

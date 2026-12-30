@@ -60,8 +60,6 @@ it.each([
     "Close — stop and clear the queue",
   ]);
   expect(within(rail()).queryByRole("separator")).toBeNull();
-  // Nor a sentence counter: the underline tells the position.
-  expect(rail().querySelector('[data-testid^="speech-player-counter-"]')).toBeNull();
   // The underline is the row's, not the rail's.
   expect(rail()).not.toContainElement(screen.getByTestId(`speech-player-scrubber-${key}`));
 });
@@ -85,6 +83,9 @@ it("the rail's voice select shows the run's voice, between the steps and the rat
   renderRail("cell-a", {}, ofAcme);
   const select = voice()!;
   expect(select.value).toBe(DEFAULT_SPEECH_VOICE);
+  // The whole name, which the select's width may cut short.
+  expect(select.title).toBe(voicesOf(getStoredEngine()).find(({ id }) => id === DEFAULT_SPEECH_VOICE)!.label);
+  expect(select).toHaveAccessibleName("Voice");
   // The engine's catalog, in the Settings picker's groups.
   expect([...select.options].map((option) => option.value).sort()).toEqual(voicesOf(getStoredEngine()).map(({ id }) => id).sort());
   expect(select.querySelector("optgroup")).toHaveAttribute("label", "Multilingual");

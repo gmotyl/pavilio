@@ -43,3 +43,11 @@ it("a source that is gone does not exist", () => {
   expect(playerSource("gone", deps())).toMatchObject({ title: "Terminal", project: null, exists: false });
   expect(playerSource("doc:acme/a.md", deps({ isPageOpen: () => false })).exists).toBe(false);
 });
+
+it("a padded project name is the project the host's voice goes by", () => {
+  const padded = deps({ sessionOf: () => ({ name: "zsh-1", project: " acme ", title: "" }) });
+  expect(playerSource("s1", padded).project?.name).toBe("acme");
+  expect(playerSource("s1", padded).onScreenProject).toBe(true);
+  // A blank one is no project.
+  expect(playerSource("s1", deps({ sessionOf: () => ({ name: "zsh-1", project: "  ", title: "" }) })).project).toBeNull();
+});

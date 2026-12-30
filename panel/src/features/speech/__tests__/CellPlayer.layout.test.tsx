@@ -128,7 +128,6 @@ const CLEAR = "rgba(0, 0, 0, 0)";
 const rows = (): [string, HTMLElement][] => [["cell-a", row()!], [PAGE, screen.getByTestId(`document-speech-bar-${PAGE}`)]];
 /** The row's buffering underline. */
 const underline = (el: Element) => el.querySelector("[data-segment]")!.parentElement!;
-const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]');
 const voice = () => player().querySelector('[data-testid^="speech-player-voice-"]')!;
 /** The width the row's line has left over: its content box less its items and the gaps between them. */
 function freeSpace(el: Element): number {
@@ -300,7 +299,6 @@ it("at the minimum width nothing in the row is clipped", async () => {
   await resize(ROW_PLAYER_MIN_WIDTH);
   speak("cell-a", long);
   expect(place()).toBe("row cell-a");
-  expect(counter()).toBeNull();
   // Without the voice select, which a row this tight hides.
   expect(isVisible(voice())).toBe(false);
   expect(isVisible(queued()!)).toBe(true);

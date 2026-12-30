@@ -146,6 +146,9 @@ it.each([
       return box(button).width + parseFloat(marginLeft) + parseFloat(marginRight);
     });
     expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.1);
+    // The disc's glyph shrinks with it: never more than 55% of the disc.
+    const disc = within(player()).getByRole("button", { name: "Pause" });
+    expect(box(disc.querySelector("svg")!).width).toBeLessThanOrEqual(Math.min(18, box(disc).width * 0.55) + 0.1);
     // On one line, by their centres: the disc is the shorter where the buttons are whole.
     expect(new Set(controls().map((button) => box(button).top + box(button).height / 2)).size).toBe(1);
     expect(box(controls()[0]).top).toBeGreaterThanOrEqual(box(label()).bottom);

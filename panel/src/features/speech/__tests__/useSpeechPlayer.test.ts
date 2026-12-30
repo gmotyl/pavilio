@@ -7,10 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * which unit synthesizes, which one fails, and which one never resolves at all
  * — "never resolves" is the only way to prove that a unit was not awaited.
  *
- * The fake also records the resolved voice of every request. `synth.ts` keeps a
- * private `DEFAULT_VOICE = "en-GB-RyanNeural"` inherited from motyl, so a
- * caller that omits the voice silently gets Ryan instead of the panel's own
- * default; these recordings are what pin that the player always passes one.
+ * The fake also records the resolved voice of every request. A request that
+ * omits the voice gets whatever the seam defaults to, not the voice its run
+ * resolved; these recordings are what pin that the player always passes one.
  */
 const synth = vi.hoisted(() => {
   type Mode = "resolve" | "reject" | "hang" | "defer";

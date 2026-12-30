@@ -179,6 +179,8 @@ it("the dock and the floating player wear the rail's disc", async () => {
       const icon = disc(label).querySelector("svg")!;
       expect(icon).toHaveClass(glyph);
       expect([box(icon).width, style(icon).fill]).toEqual([18, DARK]);
+      // The voice is picked on the rail alone.
+      expect(within(screen.getByTestId(place)).queryByRole("combobox"), place).toBeNull();
       // The steps beside it stand where a 40px button's would: the disc and its margins take 40px.
       const [previous, next] = ["Previous sentence", "Next sentence"].map(disc);
       expect(box(next).left - box(previous).right, place).toBeCloseTo(44, 1);
@@ -226,6 +228,8 @@ it("the voice select is bare, between the steps and the rate", async () => {
     const own = style(voice());
     expect([own.borderTopWidth, own.borderLeftWidth, own.backgroundColor, own.fontSize], name).toEqual(["0px", "0px", CLEAR, "12px"]);
     expect(own.color).toBe(ink("--text-secondary"));
+    // The native popup's scrollbar and highlight follow it.
+    expect(own.colorScheme).toBe("dark");
     // As wide whatever the voice's name: a pick moves no other control.
     expect(size(voice())).toEqual([128, 40]);
     expect(voice().scrollWidth).toBeLessThanOrEqual(128);
