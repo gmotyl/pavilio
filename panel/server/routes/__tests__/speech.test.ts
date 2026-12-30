@@ -16,6 +16,13 @@ import request from "supertest";
 const { broadcast } = vi.hoisted(() => ({ broadcast: vi.fn() }));
 vi.mock("../../watcher", () => ({ broadcast }));
 
+// The route asks the terminal manager one thing: is this session id live? The
+// real module spawns PTYs, so it is replaced by a list of the live cells.
+const { liveSessions } = vi.hoisted(() => ({ liveSessions: new Set<string>() }));
+vi.mock("../../lib/terminal-manager", () => ({
+  getSession: (id: string) => (liveSessions.has(id) ? { id } : undefined),
+}));
+
 interface Frame {
   type: string;
   id: string;
@@ -137,7 +144,11 @@ const postRawTo = (app: Express, path: string, body: string) =>
 const postRaw = (app: Express, body: string) => postRawTo(app, "/api/speech/utterance", body);
 
 describe("POST /api/speech/utterance", () => {
-  beforeEach(() => broadcast.mockClear());
+  beforeEach(() => {
+    broadcast.mockClear();
+    liveSessions.clear();
+    for (const id of ["cell-1", "cell-2"]) liveSessions.add(id);
+  });
 
   it("accepts a valid utterance and broadcasts it", async () => {
     const { app } = await loadApp();
@@ -220,6 +231,65 @@ describe("POST /api/speech/utterance", () => {
     expect(bySession.get("cell-1")).toBe("a2");
     expect(bySession.get("cell-2")).toBe("b");
     expect(bySession.size).toBe(2);
+  });
+
+  it("finds a remembered answer by id", async () => {
+    const { app } = await loadApp();
+    // Loaded after loadApp's resetModules, so this is the store the route writes to.
+    const { findUtterance } = await import("../../lib/speech/recentUtterances");
+
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text: "  older\n" });
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text: "newer" });
+
+    const [older, newer] = frames();
+    // The older one is no longer the session's latest, and is still found.
+    expect(findUtterance(older.id)).toEqual({ id: older.id, sessionId: "cell-1", text: "  older\n" });
+    expect(findUtterance(newer.id)).toEqual({ id: newer.id, sessionId: "cell-1", text: "newer" });
+    expect(findUtterance("no-such-id")).toBeUndefined();
+  });
+
+  it("does not remember an answer for a session that is not live", async () => {
+    const { app } = await loadApp();
+    const { findUtterance } = await import("../../lib/speech/recentUtterances");
+
+    // No live cell has this id: a made-up one, or a Stop hook that landed after
+    // its session ended. Nothing would ever forget what is remembered for it.
+    const res = await request(app)
+      .post("/api/speech/utterance")
+      .send({ sessionId: "cell-gone", text: "late answer" });
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text: "live answer" });
+
+    const [gone, live] = frames();
+    expect(findUtterance(gone.id)).toBeUndefined();
+    // The live session next to it is remembered, so the check is per session.
+    expect(findUtterance(live.id)).toEqual({ id: live.id, sessionId: "cell-1", text: "live answer" });
+
+    // Everything else is as before: accepted, broadcast, and the latest of its id.
+    expect(res.status).toBe(204);
+    expect(gone).toMatchObject({ type: "speech-utterance", sessionId: "cell-gone", text: "late answer" });
+    const latest = await request(app).get("/api/speech/latest");
+    expect((latest.body.utterances as Frame[]).map((u) => [u.sessionId, u.text]).sort()).toEqual([
+      ["cell-1", "live answer"],
+      ["cell-gone", "late answer"],
+    ]);
+  });
+
+  it("latest still returns one utterance per session", async () => {
+    const { app } = await loadApp();
+
+    for (const text of ["a", "a2", "a3"]) {
+      await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text });
+    }
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-2", text: "b" });
+
+    const res = await request(app).get("/api/speech/latest");
+    const utterances = res.body.utterances as Frame[];
+    expect(utterances.map((u) => [u.sessionId, u.text]).sort()).toEqual([
+      ["cell-1", "a3"],
+      ["cell-2", "b"],
+    ]);
+    // Exactly the stored shape: remembering more answers adds no field here.
+    expect(Object.keys(utterances[0]).sort()).toEqual(["at", "id", "sessionId", "text"]);
   });
 
   it("restores nothing after a restart", async () => {

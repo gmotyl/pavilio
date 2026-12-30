@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { platform, homedir, userInfo } from "os";
 import { removeReport } from "./keepAwake/reports";
 import { recordOutput, removeSession } from "./terminalActivity";
+import { forgetSessionUtterances } from "./speech/recentUtterances";
 import {
   createModeState,
   modePreamble,
@@ -398,6 +399,7 @@ export function createSession(opts: {
     destroyReplay(id);
     removeSession(id);
     removeReport(id);
+    forgetSessionUtterances(id);
     removeName(id, session.identityHomeDir);
     sessions.delete(id);
     // Frozen during the shutdown sweep, so a panel stop keeps the snapshot.
