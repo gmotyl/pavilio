@@ -10,6 +10,8 @@ import WikiLinkHoverCard from "./WikiLinkHoverCard";
 import { numberStoryDiff } from "./storyDiff";
 import { createNoteHitStore, hastText, NoteHitContext, rehypeStoryNotes, type HastLike, type StoryHast } from "./storyNotes";
 import { StoryDiffCode, StoryNoteItem } from "./StoryDiffCode";
+import { ImageGrid, ImageGridScope, ResolvedImage } from "./ImageGrid";
+import { rehypeImageGrid, type GridHast } from "./rehypeImageGrid";
 import { extractWikiLinks } from "../../../server/lib/wiki/wikilinks";
 import remarkWikiLinks, {
   owningProject,
@@ -34,6 +36,8 @@ interface MarkdownRendererProps {
   untrusted?: { linkBase: string; imageBase?: string };
   /** Open links to another http(s) origin in a new browser tab. Off by default. */
   externalLinksInNewTab?: boolean;
+  /** Turns an image source into a URL. Given only by the answer pane; it also switches the grid on. */
+  resolveImage?: (src: string) => string;
 }
 
 /** `url` made safe (`defaultUrlTransform`) and absolute against `base`; "" when it can't be. */
@@ -246,9 +250,9 @@ function useMissingWikiLinks(targets: string): ReadonlySet<string> {
   return missing;
 }
 
-export default function MarkdownRenderer({ content, basePath, untrusted, externalLinksInNewTab = false }: MarkdownRendererProps) {
+export default function MarkdownRenderer({ content, basePath, untrusted, externalLinksInNewTab = false, resolveImage }: MarkdownRendererProps) {
   if (untrusted) return <UntrustedMarkdown content={content} linkBase={untrusted.linkBase} imageBase={untrusted.imageBase} />;
-  return <TrustedMarkdown content={content} basePath={basePath} externalLinksInNewTab={externalLinksInNewTab} />;
+  return <TrustedMarkdown content={content} basePath={basePath} externalLinksInNewTab={externalLinksInNewTab} resolveImage={resolveImage} />;
 }
 
 /**
@@ -283,11 +287,15 @@ function UntrustedMarkdown({ content, linkBase, imageBase }: { content: string; 
   );
 }
 
-function TrustedMarkdown({ content, basePath, externalLinksInNewTab }: {
+function TrustedMarkdown({ content, basePath, externalLinksInNewTab, resolveImage }: {
   content: string;
   basePath?: string;
   externalLinksInNewTab: boolean;
+  resolveImage?: (src: string) => string;
 }) {
+  // Only whether there is a resolver shapes the overrides; the resolver itself
+  // reaches the images through `ImageGridScope`, so a new one remounts nothing.
+  const imageGrid = resolveImage !== undefined;
   const navigate = useNavigate();
   const targets = useMemo(() => wikiLinkTargets(content, basePath), [content, basePath]);
   const missingWikiLinks = useMissingWikiLinks(targets);
@@ -483,8 +491,20 @@ function TrustedMarkdown({ content, basePath, externalLinksInNewTab }: {
     // `isExternalHref` calls local could load another site in this tab.
     const noBaseTag: Components = externalLinksInNewTab ? { base: () => null } : {};
 
+    // With a resolver, consecutive images are image grids (`rehypeImageGrid`
+    // marks them) and every other image is resolved where it stands.
+    const images: Components = imageGrid
+      ? {
+          div: ({ node, ...props }) => {
+            const grid = (node as GridHast | undefined)?.data?.imageGrid;
+            return grid ? <ImageGrid data={grid} /> : <div {...props} />;
+          },
+          img: ({ node: _node, ...props }) => <ResolvedImage {...props} />,
+        }
+      : {};
+
     // Relative links and images can only be resolved against a known base.
-    if (!basePath) return { ...codeBlocks, ...noBaseTag, a };
+    if (!basePath || imageGrid) return { ...codeBlocks, ...noBaseTag, a, ...images };
 
     return {
       ...codeBlocks,
@@ -499,18 +519,21 @@ function TrustedMarkdown({ content, basePath, externalLinksInNewTab }: {
         return <img src={rawFileUrl(resolved)} alt={alt} {...props} />;
       },
     };
-  }, [basePath, navigate, missingWikiLinks, externalLinksInNewTab]);
+  }, [basePath, navigate, missingWikiLinks, externalLinksInNewTab, imageGrid]);
 
+  const markdown = (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, [remarkWikiLinks, { basePath, generated: generatedWikiLinks }]]}
+      rehypePlugins={[[rehypeHighlight, { plainText: ["mermaid"] }], rehypeRaw, rehypeStoryNotes, ...(imageGrid ? [rehypeImageGrid] : [])]}
+      components={components}
+    >
+      {content}
+    </ReactMarkdown>
+  );
   return (
     <div className="prose prose-invert prose-zinc max-w-none">
       <NoteHitContext.Provider value={noteHitStore}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, [remarkWikiLinks, { basePath, generated: generatedWikiLinks }]]}
-          rehypePlugins={[[rehypeHighlight, { plainText: ["mermaid"] }], rehypeRaw, rehypeStoryNotes]}
-          components={components}
-        >
-          {content}
-        </ReactMarkdown>
+        {resolveImage ? <ImageGridScope resolveImage={resolveImage}>{markdown}</ImageGridScope> : markdown}
       </NoteHitContext.Provider>
     </div>
   );
