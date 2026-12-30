@@ -57,10 +57,13 @@ export interface RunFacts {
   readonly heldSessionId: string | null;
   /**
    * The utterances that have had a run, by a start or by autoplay, whatever the
-   * part. A run the browser refused or that failed is taken back: its answer is
-   * still unheard. Never stored, so a reload forgets them, as it does the queue.
+   * part, each with its cell. A run the browser refused or that failed is taken
+   * back: its answer is still unheard. Never stored, so a reload forgets them,
+   * as it does the queue, and an answer its cell's queue has let go of is
+   * forgotten with it ({@link withoutUnqueuedRuns}): the record cannot outgrow
+   * what the cursors can reach.
    */
-  readonly ranUtteranceIds: ReadonlySet<string>;
+  readonly ranIn: ReadonlyMap<string, string>;
 }
 
 export type RunEvent =
@@ -124,7 +127,7 @@ export const initialRunFacts: RunFacts = {
   lastRunId: 0,
   endPending: false,
   heldSessionId: null,
-  ranUtteranceIds: new Set(),
+  ranIn: new Map(),
 };
 
 /** Nothing happened: the very facts handed in, and nothing to run. */
@@ -142,6 +145,23 @@ function withRun(facts: Facts, patch: Partial<RunFacts>): Facts {
  */
 function stamp(facts: Facts, run: Run, outcome: RunOutcome): Facts {
   return run.outcome === outcome ? facts : withRun(facts, { current: { ...run, outcome } });
+}
+
+/**
+ * The facts without the marks of answers their cells' queues have let go of.
+ * `cells` is what each cell holds now; a cell left out holds nothing, so
+ * whoever raises the release lists every cell in {@link RunFacts.ranIn}. The
+ * answer being spoken keeps its mark whatever the queues say.
+ */
+export function withoutUnqueuedRuns(
+  facts: Facts,
+  cells: ReadonlyMap<string, { readonly queuedIds: readonly string[] }>,
+): Facts {
+  const { ranIn, current } = facts.run;
+  const kept = [...ranIn].filter(
+    ([id, sessionId]) => id === current?.utteranceId || cells.get(sessionId)?.queuedIds.includes(id),
+  );
+  return kept.length === ranIn.size ? facts : withRun(facts, { ranIn: new Map(kept) });
 }
 
 function countEnd(view: HostView): HostView {
@@ -190,7 +210,7 @@ export const runHandlers: StepHandlers<RunEvent> = {
           lastRunId: runId,
           // The voice goes on, in this cell: whatever ended before is not an end.
           endPending: false,
-          ranUtteranceIds: new Set(facts.run.ranUtteranceIds).add(utteranceId),
+          ranIn: new Map(facts.run.ranIn).set(utteranceId, sessionId),
         },
         view: spokenIn(facts.view, sessionId),
       },
@@ -232,9 +252,9 @@ export const runHandlers: StepHandlers<RunEvent> = {
     // stays `ready`, which keeps inviting the retry. Read off the error's
     // `kind`, never the player's `unlocked`: that says a gesture reached the
     // element, not that playback is permitted, and is never cleared.
-    const ranUtteranceIds = new Set(facts.run.ranUtteranceIds);
-    ranUtteranceIds.delete(current.utteranceId);
-    return same(withRun(stamp(facts, current, kind === "refused" ? "refused" : "failed"), { ranUtteranceIds }));
+    const ranIn = new Map(facts.run.ranIn);
+    ranIn.delete(current.utteranceId);
+    return same(withRun(stamp(facts, current, kind === "refused" ? "refused" : "failed"), { ranIn }));
   },
 
   stopRequested(before, { sessionId, onlyOwnRun }) {

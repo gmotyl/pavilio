@@ -74,8 +74,12 @@ export function useSynthesisAhead({
   useEffect(() => {
     preparations.dropUnqueued((sessionId, id) => queuedIn(store, queueFor, sessionId).includes(id));
     // Every session with work out, pages included: one left out reads as empty.
+    // Those with an answer that had a run too, so that record follows the
+    // queues: the machine forgets a mark here once its answer is out of reach.
+    const { run, synthesis } = store.facts();
+    const sessionIds = [...synthesis.work.values()].map(({ sessionId }) => sessionId);
     const cells = new Map<string, CellWork>();
-    for (const { sessionId } of store.facts().synthesis.work.values()) {
+    for (const sessionId of new Set([...sessionIds, ...run.ranIn.values()])) {
       cells.set(sessionId, {
         queuedIds: queuedIn(store, queueFor, sessionId),
         heardIds: heardFor(sessionId),

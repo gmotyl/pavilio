@@ -278,7 +278,7 @@ export function useTransportControls({
   const hadRunFor = useCallback(
     (sessionId: string): boolean => {
       const under = utteranceUnderCursor(queueFor(sessionId));
-      return under !== null && store.facts().run.ranUtteranceIds.has(under.id);
+      return under !== null && store.facts().run.ranIn.has(under.id);
     },
     [queueFor, store],
   );

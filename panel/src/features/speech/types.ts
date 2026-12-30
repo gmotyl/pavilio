@@ -203,7 +203,7 @@ export interface GridSpeech {
   unitsFor: (sessionId: string) => readonly SpeechUnit[];
   /** Whether the utterance the cell's transport is on has an 80/20 section. */
   hasSectionFor: (sessionId: string) => boolean;
-  /** Whether the utterance the cell's transport is on has had a run: see `RunFacts.ranUtteranceIds`. */
+  /** Whether the utterance the cell's transport is on has had a run: see `RunFacts.ranIn`. */
   hadRunFor: (sessionId: string) => boolean;
   /**
    * Subscribe to the playhead. This — rather than a `progress` FIELD — is why
