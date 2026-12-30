@@ -6,10 +6,11 @@
  * cursor, as `onJumpToUnit` does. Both spend the gesture (`unlock()`) and
  * supersede the outgoing run.
  */
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   drain,
+  elements,
   emitUtterance,
   endCurrentUnit,
   languageFor,
@@ -262,6 +263,31 @@ describe("useSpeechHost restart of the unit that speaks, for a voice picked duri
     await endCurrentUnit();
     expect(played.at(-1)).toBe(`blob:${units[2]}`);
     expect(voicesRequestedFor(units[2]).at(-1)).toBe(EMMA);
+  });
+
+  it("the unit restarted is the one the player is on, ahead of the host's mirror of it", async () => {
+    const units = unitsOf(response(4));
+    const result = renderHost();
+    await emitUtterance("cell-a", "u-1", response(4));
+    await settle(() => result.current.onJumpToUnit("cell-a", 1));
+    const before = played.length;
+    pick();
+
+    // One turn: the player moves on to the next unit, and the pick lands before
+    // the render that mirrors the new playhead into the host's readings.
+    await act(async () => {
+      elements.at(-1)!.dispatchEvent(new Event("ended"));
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      expect(played.slice(before)).toEqual([`blob:${units[2]}`]);
+      expect(result.current.runReadings.progressFor("cell-a")?.unitIndex).toBe(1);
+      result.current.onRestartUnit("cell-a");
+      await drain();
+    });
+
+    expect(played.slice(before)).toEqual([`blob:${units[2]}`, `blob:${units[2]}`]);
+    expect(voicesRequestedFor(units[2]).at(-1)).toBe(EMMA);
+    expect(voicesRequestedFor(units[1])).not.toContain(EMMA);
+    expect(result.current.progressFor("cell-a")?.unitIndex).toBe(2);
   });
 
   it("a held run stays held, and its resume starts the unit again in that voice", async () => {

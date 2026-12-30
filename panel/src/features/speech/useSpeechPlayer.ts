@@ -199,13 +199,14 @@ export interface SpeechPlayer {
    */
   jumpToUnit(sessionId: string, unitIndex: number): void;
   /**
-   * Whether starting the unit under the playhead of `sessionId`'s run again
-   * would change what is heard: the session's voice is no longer the one the
-   * run started in, and the unit's audio is not one that plays the same
-   * whatever the voice ({@link outlivesVoice}: a page unit in hand). False
-   * with no run of the session.
+   * The unit of `sessionId`'s run to start again for the voice in effect now,
+   * or null where that would change nothing heard: the session's voice is
+   * still the one the run started in, or the unit's audio plays the same
+   * whatever the voice ({@link outlivesVoice}: a page unit in hand), or the
+   * session has no run. The unit is the one the player is on as of this call,
+   * which {@link SpeechPlayer.progress} tells a render later.
    */
-  restartChangesVoice(sessionId: string): boolean;
+  voiceRestartUnit(sessionId: string): number | null;
   /** Moves inside the unit being spoken. Re-synthesizes nothing. */
   seekWithinUnit(seconds: number): void;
   /**
@@ -961,11 +962,13 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
     [play],
   );
 
-  const restartChangesVoice = useCallback((sessionId: string): boolean => {
+  const voiceRestartUnit = useCallback((sessionId: string): number | null => {
     const run = runRef.current;
-    const unit = playedRef.current.get(sessionId)?.units[unitIndexRef.current ?? -1];
-    if (!run?.active || run.sessionId !== sessionId || unit === undefined) return false;
-    return voiceForRef.current(sessionId) !== run.voice && !outlivesVoice(sessionId, unit);
+    const index = unitIndexRef.current;
+    const unit = index === null ? undefined : playedRef.current.get(sessionId)?.units[index];
+    if (!run?.active || run.sessionId !== sessionId || index === null || unit === undefined) return null;
+    const changes = voiceForRef.current(sessionId) !== run.voice && !outlivesVoice(sessionId, unit);
+    return changes ? index : null;
   }, []);
 
   const seekWithinUnit = useCallback(
@@ -1103,7 +1106,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       resume,
       stop,
       jumpToUnit,
-      restartChangesVoice,
+      voiceRestartUnit,
       seekWithinUnit,
       seekBackward,
       unlock,
@@ -1120,7 +1123,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       resume,
       stop,
       jumpToUnit,
-      restartChangesVoice,
+      voiceRestartUnit,
       seekWithinUnit,
       seekBackward,
       unlock,

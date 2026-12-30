@@ -73,10 +73,10 @@ export function useTransportControls({
   const {
     pause: pausePlayback,
     pausedSessionId,
-    restartChangesVoice,
     resume: resumePlayback,
     speakingSessionId,
     unlock,
+    voiceRestartUnit,
   } = player;
 
   const onSpeak = useCallback(
@@ -226,7 +226,7 @@ export function useTransportControls({
    * not running steps the utterance under its cursor, from unit 0.
    */
   const stepUnit = useCallback(
-    (key: string, delta: 1 | 0 | -1): void => {
+    (key: string, delta: 1 | -1): void => {
       const targetIn = ({ from, to }: UnitRange): number | null => {
         const target = (runProgressFor(key)?.unitIndex ?? from) + delta;
         return target < from || target >= to ? null : target;
@@ -254,20 +254,34 @@ export function useTransportControls({
   /**
    * Start the unit under the playhead of `key`'s run again: the same run's part
    * and units, in the voice in effect now, as a step does. Only where that
-   * changes what is heard (`restartChangesVoice`): not in the voice the run
+   * changes what is heard (`voiceRestartUnit`): not in the voice the run
    * speaks in already, nor for a page's unit in hand, which plays the same
-   * audio in any voice. A held run is not started: the restart is owed to it,
+   * audio in any voice. The unit is the player's own, read as of the press:
+   * the playhead the steps go by is mirrored a render later, and would name
+   * the sentence before. A held run is not started: the restart is owed to it,
    * and its resume pays it if it still changes anything by then. Nothing for a
    * key with no run.
    */
+  const restartForVoice = useCallback(
+    (key: string): boolean => {
+      const { current: run } = store.facts().run;
+      const fromUnit = voiceRestartUnit(key);
+      if (run?.sessionId !== key || fromUnit === null) return false;
+      const { utteranceId, part, range } = run;
+      notePlayPress(key);
+      unlock();
+      store.dispatch({ type: "playRequested", sessionId: key, utteranceId, part, range, fromUnit });
+      return true;
+    },
+    [store, unlock, voiceRestartUnit],
+  );
   const restartOwed = useRef<number | null>(null);
   const onRestartUnit = useCallback(
     (key: string): void => {
-      // Either way only for the key whose run holds the player: the held one, or the one it asks about.
       if (pausedSessionId === key) restartOwed.current = store.facts().run.current?.runId ?? null;
-      else if (restartChangesVoice(key)) stepUnit(key, 0);
+      else restartForVoice(key);
     },
-    [pausedSessionId, restartChangesVoice, stepUnit, store],
+    [pausedSessionId, restartForVoice, store],
   );
 
   const onResume = useCallback(
@@ -276,17 +290,14 @@ export function useTransportControls({
       // To this run alone: a step since has started another, in the voice in effect.
       const owed = restartOwed.current !== null && restartOwed.current === store.facts().run.current?.runId;
       restartOwed.current = null;
-      if (owed && restartChangesVoice(sessionId)) {
-        stepUnit(sessionId, 0);
-        return;
-      }
+      if (owed && restartForVoice(sessionId)) return;
       notePlayPress(sessionId);
       // Deliberately NOT `player.unlock()`: the element is holding the paused
       // unit, so unlocking would play it here rather than through `resume()` —
       // and the gesture was already spent on the click that started the run.
       resumePlayback();
     },
-    [pausedSessionId, restartChangesVoice, resumePlayback, stepUnit, store],
+    [pausedSessionId, restartForVoice, resumePlayback, store],
   );
 
   const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
