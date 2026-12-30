@@ -48,7 +48,7 @@ export function playerSource(key: string, deps: PlayerSourceDeps): PlayerSource 
   const isPage = isDocSpeechKey(key);
   const session = isPage ? undefined : deps.sessionOf(key);
   // Trimmed, as the host places a session in its project (`projectOfSession`).
-  const name = isPage ? projectOfDocKey(key) : session?.project.trim();
+  const name = isPage ? projectOfDocKey(key) : session?.project?.trim();
   return {
     title: isPage ? pageTitle(key) : session ? terminalLabel(session) : "Terminal",
     project: isPreferenceScope(name)

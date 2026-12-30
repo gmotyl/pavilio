@@ -198,6 +198,14 @@ export interface SpeechPlayer {
    * gives. Kept as the player-level primitive those tests measure against.
    */
   jumpToUnit(sessionId: string, unitIndex: number): void;
+  /**
+   * Whether starting the unit under the playhead of `sessionId`'s run again
+   * would change what is heard: the session's voice is no longer the one the
+   * run started in, and the unit's audio is not one that plays the same
+   * whatever the voice ({@link outlivesVoice}: a page unit in hand). False
+   * with no run of the session.
+   */
+  restartChangesVoice(sessionId: string): boolean;
   /** Moves inside the unit being spoken. Re-synthesizes nothing. */
   seekWithinUnit(seconds: number): void;
   /**
@@ -248,6 +256,8 @@ export interface SpeechPlayer {
  */
 interface PlaybackRun {
   readonly sessionId: string;
+  /** The voice the run resolved at its start, and loads every unit in. */
+  readonly voice: string;
   /** The host's session-to-project lookup, as of the run's start. */
   readonly projectFor: SpeechPlayerOptions["projectFor"];
   active: boolean;
@@ -763,6 +773,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       publishUnit(start, landAt);
       const run: PlaybackRun = {
         sessionId,
+        voice,
         projectFor: projectForRef.current,
         active: true,
         paused: false,
@@ -950,6 +961,13 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
     [play],
   );
 
+  const restartChangesVoice = useCallback((sessionId: string): boolean => {
+    const run = runRef.current;
+    const unit = playedRef.current.get(sessionId)?.units[unitIndexRef.current ?? -1];
+    if (!run?.active || run.sessionId !== sessionId || unit === undefined) return false;
+    return voiceForRef.current(sessionId) !== run.voice && !outlivesVoice(sessionId, unit);
+  }, []);
+
   const seekWithinUnit = useCallback(
     (seconds: number): void => {
       const run = runRef.current;
@@ -1085,6 +1103,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       resume,
       stop,
       jumpToUnit,
+      restartChangesVoice,
       seekWithinUnit,
       seekBackward,
       unlock,
@@ -1101,6 +1120,7 @@ export function useSpeechPlayer(options: SpeechPlayerOptions): SpeechPlayer {
       resume,
       stop,
       jumpToUnit,
+      restartChangesVoice,
       seekWithinUnit,
       seekBackward,
       unlock,

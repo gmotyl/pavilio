@@ -20,6 +20,7 @@ import {
   response,
   setVoiceLanguage,
   settle,
+  synth,
   synthMock,
   unlocks,
   unitsOf,
@@ -306,14 +307,116 @@ describe("useSpeechHost restart of the unit that speaks, for a voice picked duri
     expect(result.current.stateFor("cell-a")).toBe("speaking");
   });
 
-  it("with no run of the key nothing starts", async () => {
+  it("a key with no run starts nothing, and cuts off no other cell's run", async () => {
     const result = renderHost();
     await emitUtterance("cell-a", "u-1", response(4));
+    await emitUtterance("cell-b", "u-2", response(3, "Other"));
     await settle(() => result.current.onRestartUnit("cell-a"));
     expect(played).toEqual([]);
     await settle(() => result.current.onJumpToUnit("cell-a", 1));
     const before = played.length;
+    pick();
     await settle(() => result.current.onRestartUnit("cell-b"));
     expect(played).toHaveLength(before);
+    expect(result.current.speakingSessionId).toBe("cell-a");
+    expect(result.current.stateFor("cell-b")).not.toBe("speaking");
+  });
+
+  it("the voice the run speaks in already restarts nothing", async () => {
+    const result = renderHost();
+    await emitUtterance("cell-a", "u-1", response(4));
+    await settle(() => result.current.onJumpToUnit("cell-a", 1));
+    const made = vi.spyOn(URL, "createObjectURL");
+    const before = played.length;
+    // A pick of the voice in use: the stored value moves, the resolved voice does not.
+    writePreference(preferences.speechVoice, { edge: voiceForSession("cell-a") });
+    await settle(() => result.current.onRestartUnit("cell-a"));
+    expect(played).toHaveLength(before);
+    expect(made).not.toHaveBeenCalled();
+  });
+
+  it("a held run picked away and back resumes where it stopped", async () => {
+    const result = renderHost();
+    await emitUtterance("cell-a", "u-1", response(4));
+    await settle(() => result.current.onJumpToUnit("cell-a", 1));
+    const was = voiceForSession("cell-a");
+    await settle(() => result.current.onPause("cell-a"));
+    pick();
+    await settle(() => result.current.onRestartUnit("cell-a"));
+    writePreference(preferences.speechVoice, { edge: was });
+    await settle(() => result.current.onRestartUnit("cell-a"));
+    const made = vi.spyOn(URL, "createObjectURL");
+
+    await settle(() => result.current.onResume("cell-a"));
+    // The audio in hand goes on: no unit was loaded again.
+    expect(made).not.toHaveBeenCalled();
+    expect(result.current.stateFor("cell-a")).toBe("speaking");
+  });
+
+  it("a run stalled on its first unit asks for it in the voice picked, and plays it once", async () => {
+    const units = unitsOf(response(4));
+    const result = renderHost();
+    await emitUtterance("cell-a", "u-1", response(4));
+    synth.hold(units[1]);
+    await settle(() => result.current.onJumpToUnit("cell-a", 1));
+    expect(result.current.stateFor("cell-a")).toBe("stalled");
+    const before = played.length;
+
+    pick();
+    await settle(() => result.current.onRestartUnit("cell-a"));
+    expect(voicesRequestedFor(units[1]).at(-1)).toBe(EMMA);
+    expect(played).toHaveLength(before);
+    expect(result.current.stateFor("cell-a")).toBe("stalled");
+
+    await settle(() => synth.release(units[1]));
+    expect(played.slice(before)).toEqual([`blob:${units[1]}`]);
+    expect(result.current.stateFor("cell-a")).toBe("speaking");
+  });
+
+  describe("on a page, whose cached audio is kept by its text whatever the voice", () => {
+    const text = response(4, "Page");
+    /** The page cache as it is keyed: by the unit's text alone, the first audio kept. */
+    function cachePagesByText() {
+      const kept = new Map<string, Promise<ArrayBuffer>>();
+      pageCache.pageAudio.mockImplementation((_key, unit, options) => {
+        if (!kept.has(unit.text)) kept.set(unit.text, synth.synthesizeSpeech(unit.text, options));
+        return kept.get(unit.text)!;
+      });
+      pageCache.pageUnitState.mockImplementation((_key, unit) => (kept.has(unit.text) ? "ready" : undefined));
+    }
+
+    it("a cached unit is not started again: the same audio would play", async () => {
+      cachePagesByText();
+      const units = unitsOf(text);
+      const result = renderHost();
+      await settle(() => result.current.speakDocument({ key: PAGE, text, startUnit: 1 }));
+      const [before, asked] = [played.length, pageCache.pageAudio.mock.calls.length];
+      const made = vi.spyOn(URL, "createObjectURL");
+
+      pick();
+      await settle(() => result.current.onRestartUnit(PAGE));
+      expect(played).toHaveLength(before);
+      expect(made).not.toHaveBeenCalled();
+      expect(pageCache.pageAudio.mock.calls).toHaveLength(asked);
+      expect(voicesRequestedFor(units[1])).not.toContain(EMMA);
+
+      // Nor by the resume of a held run.
+      await settle(() => result.current.onPause(PAGE));
+      await settle(() => result.current.onRestartUnit(PAGE));
+      await settle(() => result.current.onResume(PAGE));
+      expect(made).not.toHaveBeenCalled();
+      expect(result.current.speakingSessionId).toBe(PAGE);
+    });
+
+    it("a unit the cache does not hold starts again in the voice picked, as a cell's does", async () => {
+      const units = unitsOf(text);
+      const result = renderHost();
+      await settle(() => result.current.speakDocument({ key: PAGE, text, startUnit: 1 }));
+      const before = played.length;
+      pick();
+      await settle(() => result.current.onRestartUnit(PAGE));
+      expect(played.slice(before)).toEqual([`blob:${units[1]}`]);
+      expect(voicesRequestedFor(units[1]).at(-1)).toBe(EMMA);
+    });
   });
 });

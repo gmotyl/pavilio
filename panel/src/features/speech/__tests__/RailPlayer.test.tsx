@@ -134,8 +134,10 @@ it("the cascade has no one voice to pick, nor has a voice outside the catalog", 
 });
 
 it("a pick tells the host to start the sentence again, once the voice is in effect", () => {
-  const onRestartUnit = vi.fn(() => expect(ofAcme()).toBe(EMMA));
+  const inEffect: string[] = [];
+  const onRestartUnit = vi.fn(() => void inEffect.push(ofAcme()));
   renderRail("cell-a", { onRestartUnit }, ofAcme);
   fireEvent.change(voice()!, { target: { value: EMMA } });
   expect(onRestartUnit).toHaveBeenCalledExactlyOnceWith("cell-a");
+  expect(inEffect).toEqual([EMMA]);
 });

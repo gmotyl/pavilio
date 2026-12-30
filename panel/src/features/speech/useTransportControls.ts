@@ -73,6 +73,7 @@ export function useTransportControls({
   const {
     pause: pausePlayback,
     pausedSessionId,
+    restartChangesVoice,
     resume: resumePlayback,
     speakingSessionId,
     unlock,
@@ -252,27 +253,30 @@ export function useTransportControls({
 
   /**
    * Start the unit under the playhead of `key`'s run again: the same run's part
-   * and units, in the voice in effect now, as a step does. A held run is not
-   * started: the restart is owed to it, and paid by its resume. Nothing for a
+   * and units, in the voice in effect now, as a step does. Only where that
+   * changes what is heard (`restartChangesVoice`): not in the voice the run
+   * speaks in already, nor for a page's unit in hand, which plays the same
+   * audio in any voice. A held run is not started: the restart is owed to it,
+   * and its resume pays it if it still changes anything by then. Nothing for a
    * key with no run.
    */
   const restartOwed = useRef<number | null>(null);
   const onRestartUnit = useCallback(
     (key: string): void => {
-      const { current: run } = store.facts().run;
-      if (run?.sessionId !== key) return;
-      if (pausedSessionId === key) restartOwed.current = run.runId;
-      else stepUnit(key, 0);
+      // Either way only for the key whose run holds the player: the held one, or the one it asks about.
+      if (pausedSessionId === key) restartOwed.current = store.facts().run.current?.runId ?? null;
+      else if (restartChangesVoice(key)) stepUnit(key, 0);
     },
-    [pausedSessionId, stepUnit, store],
+    [pausedSessionId, restartChangesVoice, stepUnit, store],
   );
 
   const onResume = useCallback(
     (sessionId: string): void => {
       if (pausedSessionId !== sessionId) return;
       // To this run alone: a step since has started another, in the voice in effect.
-      if (restartOwed.current !== null && restartOwed.current === store.facts().run.current?.runId) {
-        restartOwed.current = null;
+      const owed = restartOwed.current !== null && restartOwed.current === store.facts().run.current?.runId;
+      restartOwed.current = null;
+      if (owed && restartChangesVoice(sessionId)) {
         stepUnit(sessionId, 0);
         return;
       }
@@ -282,7 +286,7 @@ export function useTransportControls({
       // and the gesture was already spent on the click that started the run.
       resumePlayback();
     },
-    [pausedSessionId, resumePlayback, stepUnit, store],
+    [pausedSessionId, restartChangesVoice, resumePlayback, stepUnit, store],
   );
 
   const onNextUnit = useCallback((key: string): void => stepUnit(key, 1), [stepUnit]);
