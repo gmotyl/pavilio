@@ -82,6 +82,8 @@ export interface PanelPageSpeech extends PageSpeech {
 
 const SpeechHostContext = createContext<GridSpeech | null>(null);
 const PageSpeechContext = createContext<PanelPageSpeech | null>(null);
+/** Whether a page's key has a run, playing or paused; a new function whenever the answer may differ. */
+const PageRunContext = createContext<((key: string) => boolean) | null>(null);
 /** The `languageFor` port as the provider was handed it; null without a provider. */
 const LanguageForContext = createContext<((key: string) => VoiceLanguage | undefined) | null>(null);
 
@@ -161,6 +163,9 @@ function RouterBridge({
 }
 
 const NEVER_CHANGES = () => () => {};
+
+/** The address a page's run was started from: the router's pathname plus search. */
+type PageStartAddress = { pathname: string; search: string };
 
 /** Mount once, above every terminals surface. See `App.tsx`. */
 export function SpeechHostProvider({
@@ -254,9 +259,15 @@ export function SpeechHostProvider({
   }, [subscribeFocus, recheckLookedAt]);
 
   // The pages being spoken right now, by key. A page's key is open from its
-  // Play until its stop — which is what the idle transport asks, and the
-  // terminal's port, which knows only sessions, cannot answer for a page.
-  const openPagesRef = useRef<Set<string>>(new Set());
+  // Play until its run ends, whatever ends it — which is what the idle
+  // transport asks, and the terminal's port, which knows only sessions, cannot
+  // answer for a page. The host says when: it forgets the page then. Each
+  // with the address its run was started from, which is the way back to a page
+  // left behind: a project tab's or a pull request's route is not in its key.
+  const openPagesRef = useRef<Map<string, PageStartAddress>>(new Map());
+  const onPageForgotten = useCallback((key: string): void => {
+    openPagesRef.current.delete(key);
+  }, []);
   const isKeyOpen = useCallback(
     (sessionId: string): boolean =>
       isDocSpeechKey(sessionId)
@@ -275,12 +286,20 @@ export function SpeechHostProvider({
         }),
       subscribe: subscribeSessions,
       openSource: (key) => {
-        // A page's run ends with its viewer, so a speaking page is on this very
-        // route, as is a cell of the drawer on screen.
-        const project = sessionOf(key)?.project;
-        const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
+        const { navigate, pathname, search, hash } = routerView.current;
         const slot = playerSlotOf(key);
         const covered = coveredByLayer(isFullscreenLayerActive(), slot);
+        // A page's run outlives its viewer. One with no slot on screen was left
+        // behind, unless this is the very address it was started from; the way
+        // back is that address, and playback is not touched.
+        const started = slot === null ? openPagesRef.current.get(key) : undefined;
+        if (started && (started.pathname !== pathname || started.search !== search)) {
+          void navigate?.(started);
+          return;
+        }
+        // Any other page is on this very route, as is a cell of the drawer on screen.
+        const project = sessionOf(key)?.project;
+        const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
         // A cell in view is only focused: a navigation, even to this very URL, would close its layer.
         const inView = slot !== null && !covered;
         const plumbing = inView ? { ...cellPlumbing, navigate: () => {} } : cellPlumbing;
@@ -288,7 +307,6 @@ export function SpeechHostProvider({
         if (!onThisRoute || !covered) return;
         // Every fullscreen layer closes on a navigation, and one to the same URL keeps the page
         // mounted, so its run goes on. The entry's state is dropped: a fullscreen mockup is in it.
-        const { navigate, pathname, search, hash } = routerView.current;
         void navigate?.({ pathname, search, hash }, { replace: true });
       },
     }),
@@ -302,6 +320,7 @@ export function SpeechHostProvider({
       if (event.type === "end") forgetStopFocus();
       onRunChange?.(event);
     },
+    onPageForgotten,
     voiceFor,
     projectFor,
     languageFor,
@@ -332,20 +351,27 @@ export function SpeechHostProvider({
 
   // Page speech, with the open-page record kept beside it so the two cannot
   // drift: every Play and stop a page makes goes through here. Stable for the
-  // provider's life — the host's own pair moves with every arrival, and a page
-  // that stops on cleanup must not read that as a reason to stop — so the
-  // host's pair is read through a mirror, like the ports above. Synced in a
+  // provider's life — the host's own pair moves with every arrival, and a
+  // surface that stops its page in an effect's cleanup must not read that as a
+  // reason to stop — so the host's pair is read through a mirror, like the
+  // ports above. Synced in a
   // LAYOUT effect, not a passive one: a page calls these from its own effects,
   // and a child's passive effect runs before its parent's, so a passive mirror
   // would hand it the host of the render before.
-  const { speakDocument, stopDocument, onStop, speakingSessionId } = speech;
+  const { speakDocument, stopDocument, onStop, speakingSessionId, pausedSessionId } = speech;
+  const pageHasRun = useCallback(
+    (key: string): boolean => speakingSessionId === key || pausedSessionId === key,
+    [speakingSessionId, pausedSessionId],
+  );
   const pageHostRef = useRef({ speakDocument, stopDocument, onStop, speakingSessionId });
   useLayoutEffect(() => {
     pageHostRef.current = { speakDocument, stopDocument, onStop, speakingSessionId };
   }, [speakDocument, stopDocument, onStop, speakingSessionId]);
   const [pageSpeech] = useState<PanelPageSpeech>(() => ({
     speakDocument: (input) => {
-      openPagesRef.current.add(input.key);
+      // Where it is started from, replacing where it was started from before.
+      const { pathname, search } = routerView.current;
+      openPagesRef.current.set(input.key, { pathname, search });
       pageHostRef.current.speakDocument(input);
     },
     stopDocument: (key) => {
@@ -381,11 +407,13 @@ export function SpeechHostProvider({
   return (
     <SpeechHostContext.Provider value={speech}>
       <PageSpeechContext.Provider value={pageSpeech}>
-        <LanguageForContext.Provider value={languageFor}>
-          {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
-          <PlayerContext.Provider value={player}>{children}</PlayerContext.Provider>
-          <SpeechPlayer player={player} />
-        </LanguageForContext.Provider>
+        <PageRunContext.Provider value={pageHasRun}>
+          <LanguageForContext.Provider value={languageFor}>
+            {inRouter && <RouterBridge view={routerView} onRouteChange={recheckLookedAt} />}
+            <PlayerContext.Provider value={player}>{children}</PlayerContext.Provider>
+            <SpeechPlayer player={player} />
+          </LanguageForContext.Provider>
+        </PageRunContext.Provider>
       </PageSpeechContext.Provider>
     </SpeechHostContext.Provider>
   );
@@ -426,6 +454,25 @@ export function usePageSpeech(): PanelPageSpeech {
   }
 
   return pageSpeech;
+}
+
+/**
+ * Whether the page has a run, playing or paused: the voice is its key's, held
+ * or not. What unfolds a page's row and turns its Play into Stop, read from the
+ * host rather than kept by the toolbar, because the run outlives the viewer
+ * that started it. A hook of its own, not a reader on {@link PanelPageSpeech}:
+ * that object is stable for the provider's life, so it could not re-render a
+ * toolbar when the run starts or ends. Throws without a provider, for the same
+ * reason {@link usePanelSpeech} does.
+ */
+export function usePageHasRun(key: string): boolean {
+  const pageHasRun = useContext(PageRunContext);
+
+  if (!pageHasRun) {
+    throw new Error("usePageHasRun: no <SpeechHostProvider> above this page.");
+  }
+
+  return pageHasRun(key);
 }
 
 const NO_PAGE_RUNS = (): void => {};

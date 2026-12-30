@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { copyToClipboard } from "../../lib/clipboard";
 import { DocumentSpeechBar } from "../speech/DocumentSpeechBar";
-import { useLanguageFor, usePageSpeech } from "../speech/SpeechHostProvider";
+import { useLanguageFor, usePageHasRun, usePageSpeech } from "../speech/SpeechHostProvider";
 import { usePageSpeechRowHost } from "../speech/PageSpeechRowHost";
 import { usePlayFromHereHandler } from "../speech/PagePlayFromHere";
 import { pageHasSpeech } from "../speech/pageText";
@@ -220,10 +220,13 @@ export function ViewerActions({
  * needs the panel's speech host — a toolbar without `speech` must render
  * outside a `SpeechHostProvider` too.
  *
- * The run belongs to the open page: folding the bar, switching to another page
- * (a new key) and unmounting all stop it, through the one effect that owns the
- * open key. A new `text` for the same key does not restart it; the next Play
- * speaks whatever was loaded at that moment.
+ * The run belongs to the host, not to this toolbar: whether the bar is
+ * unfolded, and whether the button reads Play or Stop, is read from the host
+ * (`usePageHasRun`). So leaving the page — another key, an unmount — changes
+ * nothing about its run, and coming back to a page that still has one finds
+ * the bar unfolded without a press. Only Stop here ends it, and whatever else
+ * ends it folds the bar. A new `text` for the same key does not restart it;
+ * the next Play speaks whatever was loaded at that moment.
  */
 export function SpeakingToolbar({
   speech,
@@ -235,42 +238,26 @@ export function SpeakingToolbar({
   children: (play: ReactNode) => ReactNode;
 }) {
   const pageSpeech = usePageSpeech();
-  // The key whose bar is unfolded. Kept as the KEY rather than a flag so a
-  // page switch folds the bar on the very render it happens.
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const open = openKey !== null && openKey === speech.key;
+  const open = usePageHasRun(speech.key);
 
-  useEffect(() => {
-    if (openKey !== null && openKey !== speech.key) setOpenKey(null);
-  }, [openKey, speech.key]);
-
-  // Whatever ends an open key — fold, page switch, unmount — stops its run.
-  useEffect(() => {
-    if (openKey === null) return;
-    return () => pageSpeech.stopDocument(openKey);
-  }, [openKey, pageSpeech]);
-
+  // Stop ends this page's run alone and forgets the page; the autoplay queue
+  // is the player's to step through and is not touched.
   const toggle = () => {
-    if (open) {
-      setOpenKey(null);
-      return;
-    }
-    setOpenKey(speech.key);
-    pageSpeech.speakDocument({ key: speech.key, text: speech.text });
+    if (open) pageSpeech.stopDocument(speech.key);
+    else pageSpeech.speakDocument({ key: speech.key, text: speech.text });
   };
 
-  // A ▶ on one of the page's blocks (`PlayFromHere`): the bar unfolds if it
-  // was folded, and the run starts — or jumps — at that block's first unit.
+  // A ▶ on one of the page's blocks (`PlayFromHere`): the run starts — or
+  // jumps — at that block's first unit, and the bar unfolds with it.
   usePlayFromHereHandler(speech.key, (startUnit) => {
-    setOpenKey(speech.key);
     pageSpeech.speakDocument({ key: speech.key, text: speech.text, startUnit });
   });
 
   // A page that prepares to nothing — still loading, code blocks only,
   // frontmatter only — offers no Play. Prepared once per text and voice
   // language, not per render, in the language the host will play it in.
-  // An unfolded bar keeps its Stop whatever the text became: folding is how
-  // the run ends.
+  // A page with a run keeps its Stop whatever the text became: that is how
+  // the run is ended from here.
   const language = useLanguageFor()(speech.key);
   // Speakability does not depend on the language; passing it only warms the
   // LRU entry the host will play from.

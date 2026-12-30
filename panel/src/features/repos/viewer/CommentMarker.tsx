@@ -167,7 +167,8 @@ export default function CommentMarker({ thread, speechKey, viewer, forge }: Prop
   useEffect(() => cancelClose, [cancelClose]);
 
   // Speech this marker started stops with it: leaving the file or PR must not leave a comment
-  // playing, nor a stale key for the global Play shortcut to resume (as `SpeakingToolbar` does).
+  // playing, nor a stale key for the global Play shortcut to resume. (A page's toolbar does not:
+  // `SpeakingToolbar` leaves its run to the host.)
   // Inside a file viewer the viewer owns that instead, so a layout switch remounting the marker
   // keeps the comment playing.
   const scope = useContext(CommentSpeechScope);

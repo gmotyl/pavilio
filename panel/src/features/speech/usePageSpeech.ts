@@ -5,14 +5,18 @@
  * arrival. What the machine keeps of it goes by its id; the id each page last
  * landed is kept here, because a page is edited and played again under the same
  * key, and the old text's work has to be called off by name.
+ *
+ * A page's run belongs to the host, not to the viewer that started it: the page
+ * is forgotten when its run ends, whatever ended it, and not before.
  */
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { isDocSpeechKey } from "./docKey";
 import { loadPageList, prunePage } from "./pageCache";
 import { pageSpeechText } from "./pageText";
 import type { Preparations } from "./preparations";
 import type { SpeakUtterance } from "./runPart";
 import type { SpeechHostStore } from "./speechHostStore";
-import type { PageSpeech } from "./speechHostTypes";
+import type { PageSpeech, SpeechRunEvent } from "./speechHostTypes";
 import type { Utterance } from "./types";
 import type { SpeechPlayer } from "./useSpeechPlayer";
 import type { Channel } from "./useUtteranceChannel";
@@ -26,6 +30,18 @@ interface PageSpeechInput {
   /** Plays one part of a named utterance in a cell or page. */
   speakUtterance: SpeakUtterance;
   unlock: SpeechPlayer["unlock"];
+  /** Told of every page forgotten; see `SpeechHostOptions.onPageForgotten`. */
+  onPageForgotten?: (key: string) => void;
+}
+
+/** Page speech, and the host's end of it: the run events a page's life hangs on. */
+interface HostPageSpeech extends PageSpeech {
+  /**
+   * Told of every run event, before the host's caller is. The run of a page
+   * ends when the voice falls silent or starts in another cell or page; a pause
+   * is no end. The page it belonged to is forgotten then.
+   */
+  runChanged(event: SpeechRunEvent): void;
 }
 
 /**
@@ -48,14 +64,22 @@ function pageUtteranceId(key: string, text: string): string {
 export function usePageSpeech({
   channel,
   languageOf,
+  onPageForgotten,
   preparations,
   speakUtterance,
   store,
   unlock,
-}: PageSpeechInput): PageSpeech {
+}: PageSpeechInput): HostPageSpeech {
   const { arriveLocal, drop: dropKey } = channel;
   /** Each spoken page's key → the id of the utterance it landed. */
   const pageUtterancesRef = useRef<Map<string, string>>(new Map());
+  /** The page whose run is the voice, playing or paused; null for a cell's run and for silence. */
+  const pageRunRef = useRef<string | null>(null);
+  // Mirrored, so forgetting a page keeps one identity whatever the caller hands in.
+  const onPageForgottenRef = useRef(onPageForgotten);
+  useEffect(() => {
+    onPageForgottenRef.current = onPageForgotten;
+  }, [onPageForgotten]);
 
   /**
    * Calls a page utterance's work off, and drops what is kept of it: its warm
@@ -68,6 +92,34 @@ export function usePageSpeech({
       preparations.forget(id);
     },
     [preparations, store],
+  );
+
+  /**
+   * Forgets a page whose run is over, or that never had one: what `stopDocument`
+   * does after its stop.
+   */
+  const forgetPage = useCallback(
+    (key: string): void => {
+      // Forgotten here, so the end of a run this very call stopped finds nothing left to forget.
+      if (pageRunRef.current === key) pageRunRef.current = null;
+      const id = pageUtterancesRef.current.get(key);
+      pageUtterancesRef.current.delete(key);
+      // Its work is called off and its warm mark forgotten, so the next Play warms
+      // (and shows red) afresh rather than trusting a warm this end called off.
+      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
+      if (id !== undefined) preparations.forget(id);
+      dropKey(key);
+      onPageForgottenRef.current?.(key);
+    },
+    [dropKey, preparations, store],
+  );
+
+  const stopDocument = useCallback(
+    (key: string): void => {
+      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
+      forgetPage(key);
+    },
+    [forgetPage, store],
   );
 
   const speakDocument = useCallback(
@@ -110,8 +162,10 @@ export function usePageSpeech({
       if (units.length === 0) {
         // Nothing to say: the key stays `empty`, as the channel left it — and
         // the page's previous text, if it is still playing, stops with it
-        // rather than speaking on under a key that no longer holds it.
-        store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
+        // rather than speaking on under a key that no longer holds it. No run
+        // starts, so none will end: the page is forgotten here, or whoever
+        // follows `onPageForgotten` would hold it for ever.
+        stopDocument(key);
         return;
       }
       // The page's cached units, then its orphans dropped: listed first, so
@@ -161,24 +215,24 @@ export function usePageSpeech({
       languageOf,
       preparations,
       speakUtterance,
+      stopDocument,
       store,
       unlock,
     ],
   );
 
-  const stopDocument = useCallback(
-    (key: string): void => {
-      store.dispatch({ type: "stopRequested", sessionId: key, onlyOwnRun: true });
-      const id = pageUtterancesRef.current.get(key);
-      pageUtterancesRef.current.delete(key);
-      // Its work is called off and its warm mark forgotten, so the next Play warms
-      // (and shows red) afresh rather than trusting a warm this stop called off.
-      store.dispatch({ type: "pageStopped", sessionId: key, utteranceId: id ?? null });
-      if (id !== undefined) preparations.forget(id);
-      dropKey(key);
+  const runChanged = useCallback(
+    (event: SpeechRunEvent): void => {
+      // Held and continued, the run is still the page's.
+      if (event.type !== "start" && event.type !== "end") return;
+      const ended = pageRunRef.current;
+      // A start in the page's own key is a jump or a replay: the same page goes on.
+      pageRunRef.current =
+        event.type === "start" && isDocSpeechKey(event.sessionId) ? event.sessionId : null;
+      if (ended !== null && ended !== pageRunRef.current) forgetPage(ended);
     },
-    [dropKey, preparations, store],
+    [forgetPage],
   );
 
-  return { speakDocument, stopDocument };
+  return { speakDocument, stopDocument, runChanged };
 }

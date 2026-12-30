@@ -185,7 +185,8 @@ describe("useSpeechHost — Stop", () => {
     await settle(() => host().speakDocument({ key: PAGE, text }));
     await endRun();
     const natural = { state: host().stateFor(PAGE), queue: host().queueFor(PAGE) };
-    expect(natural.state).toBe("heard");
+    // A page whose run ended is forgotten, whatever ended it.
+    expect(natural.state).toBe("empty");
 
     await settle(() => host().speakDocument({ key: PAGE, text }));
     await answer("cell-b", "b-1", "Other", 2);
