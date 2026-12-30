@@ -222,6 +222,39 @@ describe("POST /api/speech/utterance", () => {
     expect(bySession.size).toBe(2);
   });
 
+  it("finds a remembered answer by id", async () => {
+    const { app } = await loadApp();
+    // Loaded after loadApp's resetModules, so this is the store the route writes to.
+    const { findUtterance } = await import("../../lib/speech/recentUtterances");
+
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text: "  older\n" });
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text: "newer" });
+
+    const [older, newer] = frames();
+    // The older one is no longer the session's latest, and is still found.
+    expect(findUtterance(older.id)).toEqual({ id: older.id, sessionId: "cell-1", text: "  older\n" });
+    expect(findUtterance(newer.id)).toEqual({ id: newer.id, sessionId: "cell-1", text: "newer" });
+    expect(findUtterance("no-such-id")).toBeUndefined();
+  });
+
+  it("latest still returns one utterance per session", async () => {
+    const { app } = await loadApp();
+
+    for (const text of ["a", "a2", "a3"]) {
+      await request(app).post("/api/speech/utterance").send({ sessionId: "cell-1", text });
+    }
+    await request(app).post("/api/speech/utterance").send({ sessionId: "cell-2", text: "b" });
+
+    const res = await request(app).get("/api/speech/latest");
+    const utterances = res.body.utterances as Frame[];
+    expect(utterances.map((u) => [u.sessionId, u.text]).sort()).toEqual([
+      ["cell-1", "a3"],
+      ["cell-2", "b"],
+    ]);
+    // Exactly the stored shape: remembering more answers adds no field here.
+    expect(Object.keys(utterances[0]).sort()).toEqual(["at", "id", "sessionId", "text"]);
+  });
+
   it("restores nothing after a restart", async () => {
     const { app } = await loadApp();
 

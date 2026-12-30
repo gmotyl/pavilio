@@ -1,14 +1,17 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { broadcast } from "../watcher.js";
+import { rememberUtterance } from "../lib/speech/recentUtterances.js";
 
 // Keep in sync with panel/src/features/speech/types.ts
 /**
  * An utterance is a live notification, not a log: the agent's finished response
  * arrives from the `Stop` hook inside the PTY, is kept as the *latest* one for
  * its session, and is broadcast to every open tab. Only the latest per session
- * is retained — heard or not, so it stays replayable — and nothing is ever
- * written to disk, so a restart leaves the panel with nothing to restore.
+ * is handed out again — heard or not, so it stays replayable — and nothing is
+ * ever written to disk, so a restart leaves the panel with nothing to restore.
+ * A session's last few answers are also remembered by id (`recentUtterances`),
+ * for lookups only.
  */
 interface Utterance {
   /** Server-assigned; a fresh one on every utterance. */
@@ -65,6 +68,8 @@ speechRouter.post("/utterance", (req, res) => {
   // id and at are the server's to assign — anything the client sent is ignored.
   const utterance: Utterance = { id: randomUUID(), sessionId, text, at: Date.now() };
   latestBySession.set(sessionId, utterance);
+  // Older answers stay findable by id for as long as a browser can show them.
+  rememberUtterance(utterance);
   broadcast({ type: "speech-utterance", ...utterance });
 
   res.status(204).end();
