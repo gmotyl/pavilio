@@ -1,13 +1,11 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
-import { homedir, userInfo } from "node:os";
 import { broadcast } from "../watcher.js";
 import { findUtterance, rememberUtterance } from "../lib/speech/recentUtterances.js";
 import { answerImageCandidates } from "../lib/speech/answerImagePath.js";
 import { readAsOwner } from "../lib/speech/readAsOwner.js";
 import { detectImageType } from "../lib/speech/imageType.js";
-import { getSession, getSessionOwner, type TerminalOwner } from "../lib/terminal-manager.js";
-import { listOsUsers } from "../lib/os-users.js";
+import { getSession, getSessionHome, getSessionOwner } from "../lib/terminal-manager.js";
 
 // Keep in sync with panel/src/features/speech/types.ts
 /**
@@ -88,20 +86,6 @@ speechRouter.get("/latest", (_req, res) => {
 });
 
 /**
- * The home a `~/` in an answer stands for: the account the session runs as.
- * An owner that matches no known account has none, so its `~/` paths are
- * refused. A missing owner gets the panel's home only on a host without POSIX
- * uids, where no session has one; with POSIX uids it means the session is
- * gone, and a session that is gone has no home here.
- */
-function sessionHome(owner: TerminalOwner | undefined): string | undefined {
-  const panelUid = userInfo().uid;
-  if (!owner) return panelUid < 0 ? homedir() : undefined;
-  if (owner.uid === panelUid) return homedir();
-  return listOsUsers().find((user) => user.uid === owner.uid)?.homeDir;
-}
-
-/**
  * An image file that an answer names, read with the rights of the session's
  * user. Every refusal is the same 404, so the reply does not reveal whether a
  * file exists; the reason goes to the server log.
@@ -128,9 +112,12 @@ speechRouter.get("/image", async (req, res) => {
     if (!getSession(answer.sessionId)) return refuse("unknown-session");
 
     const owner = getSessionOwner(answer.sessionId);
+    // The session's own home, not one looked up by the owner's uid: accounts
+    // can share a uid and differ in home. Without one, `~/` paths are refused.
+    const home = getSessionHome(answer.sessionId);
     let reason = "not-named";
     let detail: string | undefined;
-    for (const path of answerImageCandidates(answer.text, src, sessionHome(owner))) {
+    for (const path of answerImageCandidates(answer.text, src, home)) {
       const read = await readAsOwner(owner, path);
       if (!read.ok) {
         ({ reason, detail } = read);

@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import request from "supertest";
 
 // `lib/auth.ts` reads PANEL_TOKEN once, at module load, so the token has to be
 // in the environment before that module is imported (vi.hoisted runs first).
-const { TOKEN, previousToken, broadcast, session, listOsUsers } = vi.hoisted(() => {
+const { TOKEN, previousToken, broadcast, session } = vi.hoisted(() => {
   const previousToken = process.env.PANEL_TOKEN;
   process.env.PANEL_TOKEN = "speech-image-test-token";
   return {
@@ -15,16 +15,19 @@ const { TOKEN, previousToken, broadcast, session, listOsUsers } = vi.hoisted(() 
     previousToken,
     broadcast: vi.fn(),
     // What the terminal manager knows about the one session of these tests.
-    session: { live: true, owner: undefined as { uid: number; gid: number } | undefined },
-    listOsUsers: vi.fn((): unknown[] => []),
+    session: {
+      live: true,
+      owner: undefined as { uid: number; gid: number } | undefined,
+      home: undefined as string | undefined,
+    },
   };
 });
 vi.mock("../../watcher", () => ({ broadcast }));
 vi.mock("../../lib/terminal-manager", () => ({
   getSession: () => (session.live ? {} : undefined),
   getSessionOwner: () => (session.live ? session.owner : undefined),
+  getSessionHome: () => (session.live ? session.home : undefined),
 }));
-vi.mock("../../lib/os-users", () => ({ listOsUsers }));
 // The real reader, wrapped so a test can count its calls or script one refusal.
 vi.mock("../../lib/speech/readAsOwner", async (original) => {
   const actual = await original<typeof import("../../lib/speech/readAsOwner")>();
@@ -66,7 +69,7 @@ beforeEach(() => {
   // A live session of the panel's own user, so the panel reads the files itself.
   session.live = true;
   session.owner = PANEL_OWNER;
-  listOsUsers.mockReset().mockReturnValue([]);
+  session.home = dir;
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -105,7 +108,7 @@ describe("GET /api/speech/image", () => {
 
   it("expands ~ for the panel's own user", async () => {
     writeFileSync(join(dir, "shot.png"), PNG);
-    vi.stubEnv("HOME", dir);
+    session.home = dir;
     const utterance = await answer("![shot](~/shot.png)");
 
     const res = await image({ utterance, src: "~/shot.png" });
@@ -132,17 +135,37 @@ describe("GET /api/speech/image", () => {
     session.owner = GUEST;
     const utterance = await answer("![shot](~/x.png)");
 
-    // No account has the owner's uid: there is no home to expand to.
-    listOsUsers.mockReturnValue([{ username: "other", homeDir: join(dir, "other-home"), shell: "/bin/sh", uid: GUEST.uid + 1, gid: GUEST.gid }]);
+    // The session has no known home: there is nothing to expand to.
+    session.home = undefined;
     expect((await image({ utterance, src: "~/x.png" })).status).toBe(404);
     expect(readAsOwner).not.toHaveBeenCalled();
 
-    listOsUsers.mockReturnValue([{ username: "guest", homeDir: home, shell: "/bin/sh", ...GUEST }]);
+    session.home = home;
     vi.mocked(readAsOwner).mockResolvedValueOnce({ ok: true, bytes: PNG });
     const res = await image({ utterance, src: "~/x.png" });
 
     expect(res.status).toBe(200);
     expect(vi.mocked(readAsOwner).mock.calls).toEqual([[GUEST, join(home, "x.png")]]);
+  });
+
+  it("takes ~ from the session's home, not from the owner's uid", async () => {
+    // Two accounts can share a uid and still have different homes: the uid of
+    // the panel's own user says nothing about where this session's `~` is.
+    const panelHome = join(dir, "panel-home");
+    const sessionHome = join(dir, "session-home");
+    mkdirSync(panelHome);
+    mkdirSync(sessionHome);
+    writeFileSync(join(sessionHome, "x.png"), PNG);
+    vi.stubEnv("HOME", panelHome);
+    session.owner = PANEL_OWNER;
+    session.home = sessionHome;
+    const utterance = await answer("![shot](~/x.png)");
+
+    const res = await image({ utterance, src: "~/x.png" });
+
+    expect(res.status).toBe(200);
+    expect(Buffer.compare(res.body, PNG)).toBe(0);
+    expect(vi.mocked(readAsOwner).mock.calls).toEqual([[PANEL_OWNER, join(sessionHome, "x.png")]]);
   });
 
   it("falls back to the decoded path", async () => {
@@ -190,9 +213,10 @@ describe("GET /api/speech/image", () => {
       // The session ended, or never was: nothing is read in its name.
       ["unknown-session", { utterance, src: shot }, () => { session.live = false; }, true],
       ["unknown-session", { utterance, src: "~/shot.png" }, () => { session.live = false; }, true],
-      // No owner on a host with uids: the reader refuses, and `~` has no home.
+      // No owner on a host with uids: the reader refuses.
       ["no-owner", { utterance, src: shot }, () => { session.owner = undefined; }],
-      ["not-named", { utterance, src: "~/shot.png" }, () => { session.owner = undefined; }, true],
+      // A session whose home is not known: `~` stands for nothing.
+      ["not-named", { utterance, src: "~/shot.png" }, () => { session.home = undefined; }, true],
     ];
 
     const replies: unknown[] = [];
@@ -201,6 +225,7 @@ describe("GET /api/speech/image", () => {
       vi.mocked(readAsOwner).mockClear();
       session.live = true;
       session.owner = PANEL_OWNER;
+      session.home = dir;
       prepare?.();
       const res = await image(query);
       if (readsNothing) expect(readAsOwner).not.toHaveBeenCalled();
