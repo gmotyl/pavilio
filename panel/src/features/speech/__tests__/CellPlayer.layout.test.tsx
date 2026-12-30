@@ -50,7 +50,7 @@ const PAGE = "doc:acme/notes/page.md";
 const WIDE = 900;
 const NARROW = ROW_PLAYER_MIN_WIDTH - 1;
 /** The narrowest row that shows the sentence counter (`SentenceCounter`'s container query): room for three digits. */
-const COUNTER_MIN_WIDTH = 704;
+const COUNTER_MIN_WIDTH = 720;
 const ANSWER = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a long answer.`).join("\n\n");
 const UNITS = ["One.", "Two.", "Three."].map((text) => ({ text, chars: 4, source: text }));
 const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };

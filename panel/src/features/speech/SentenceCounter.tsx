@@ -7,7 +7,7 @@ import type { UnitSpeech } from "./useUnitSteps";
  * part; with no playhead yet it shows the part's first unit, as the unit steps do.
  *
  * The playing unit is as wide as the total's digits, so a step moves no other control: in `ch`, as
- * the face may lack tabular numerals. A row (the nearest container) under 704px hides the counter:
+ * the face may lack tabular numerals. A row (the nearest container) under 720px hides the counter:
  * every other control has its room first.
  */
 export function SentenceCounter({ speechKey, speech }: { speechKey: string; speech: UnitSpeech }) {
@@ -23,7 +23,7 @@ export function SentenceCounter({ speechKey, speech }: { speechKey: string; spee
       role="img"
       aria-label={`Sentence ${playing} of ${total}`}
       data-testid={`speech-player-counter-${speechKey}`}
-      className="flex-none whitespace-nowrap px-2 text-[14px] tabular-nums text-(--text-secondary) @max-[704px]:hidden"
+      className="flex-none whitespace-nowrap px-2 text-[14px] tabular-nums text-(--text-secondary) @max-[720px]:hidden"
     >
       <b className="inline-block text-right font-semibold text-(--text-primary)" style={{ minWidth: `${String(total).length}ch` }}>
         {playing}

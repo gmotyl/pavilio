@@ -17,7 +17,7 @@ import { RailPlayer } from "./RailPlayer";
  * own controls and the player's six, without the sentence counter.
  * `CellPlayer.layout.test.tsx` holds the row to it.
  */
-export const ROW_PLAYER_MIN_WIDTH = 612;
+export const ROW_PLAYER_MIN_WIDTH = 628;
 
 /** Tells `report` whether the element is under {@link ROW_PLAYER_MIN_WIDTH}, now and at every resize; returns the stop. */
 function watchNarrow(element: HTMLElement, report: (narrow: boolean) => void): () => void {

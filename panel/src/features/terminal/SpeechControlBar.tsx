@@ -6,20 +6,18 @@ import { CellDock } from "../speech/PlayerDock";
 import { SpeechRow } from "../speech/SpeechRow";
 import {
   EYE_OPEN_LOOK,
-  PRIMARY_BUTTON,
+  PLAY_START,
   QUEUE_PILL,
   ROW_BUTTON,
-  SECTION_BUTTON,
   SILENT_PHONE_HIDDEN,
   SPEECH_MODE_LOOKS,
+  START_BUTTON,
   TRAIL,
 } from "../speech/rowClasses";
 import { LauncherPills } from "./LauncherPills";
 import { noteRetryUtterance } from "./answerRetry";
 import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import { dismissAttentionOnArrival } from "./attentionArrival";
-import { speechPulse } from "./CellSpeakButton";
-import { useReadyPulseWindow } from "../speech/useReadyPulseWindow";
 import { newestUtteranceId, utteranceUnderCursor } from "../speech/utteranceQueue";
 import type { RunPart } from "../speech/runPart";
 import type { GridSpeech, SpeechMode } from "../speech/types";
@@ -64,7 +62,6 @@ const SPEECH_MODE_CONTROL: Record<SpeechMode, { Icon: typeof Radio; label: strin
 
 const MODE_BUTTON = `${ROW_BUTTON} ${SPEECH_MODE_LOOKS}`;
 const ANSWER_STEP = `${ROW_BUTTON} ${SILENT_PHONE_HIDDEN}`;
-const PLAY_BUTTON = `${PRIMARY_BUTTON} ${SILENT_PHONE_HIDDEN}`;
 const EYE_BUTTON = `${ROW_BUTTON} ${EYE_OPEN_LOOK}`;
 
 /** The eye and the answers waiting behind this one: the pill's containing block on phones, a flex pair wider. */
@@ -168,17 +165,8 @@ export function SpeechControlBar({
   );
   const runs = useSyncExternalStore(speech.subscribeProgress, () => speech.runRangeFor(sessionId) !== null);
 
-  // Ten seconds from the moment this answer became ready — see the play
-  // button's `data-pulse` below for why it is capped. Keyed on the utterance
-  // under the cursor, so a newer answer is a new arrival and gets its own window.
-  //
-  // The `&&` below leans on an invariant of `stateFor` in
-  // `features/speech/useUtteranceChannel.ts`: a session with nothing under the
-  // cursor is reported `empty`, never `ready`. So on the only path where this
-  // window decides anything — `state === "ready"` — there IS a cursor utterance
-  // and the key is never null; a null key means the window is inactive anyway.
+  // The answer under the cursor: a session with nothing there is `empty`.
   const answerId = utteranceUnderCursor(queue)?.id ?? null;
-  const withinReadyPulse = useReadyPulseWindow(state === "ready", answerId);
 
   /**
    * The newest answer the cell HOLDS — not the one under the cursor. Declared
@@ -486,23 +474,19 @@ export function SpeechControlBar({
         aria-label={playLabel}
         data-testid={`speech-bar-play-${sessionId}`}
         data-speech={state}
-        // `speechPulse` says whether the cell is asking (only `ready` is) — not
-        // a second rule computed here. This button is where a ready answer
-        // announces itself, for ten seconds: a 56px rail directly above the
-        // terminal that pulses forever reads as a nag over the work.
-        data-pulse={speechPulse(state) === "1" && withinReadyPulse ? "1" : "0"}
         // A reply the cell is still waiting for, from the moment the draft goes
         // out until the reply lands. The arrival is noticed HERE (see the
         // effects above), so it outlives a transport press and a closed pane.
         data-pending={pending ? "1" : "0"}
-        className={PLAY_BUTTON}
+        className={PLAY_START}
         // `preparing` keeps `aria-disabled` alone: the audio IS on its way, so
         // the button stays reachable while it lands.
         disabled={silent}
         aria-disabled={!canStart || undefined}
         onClick={() => (canStart ? start("body") : noteTransportPress())}
       >
-        <Play size={16} />
+        <Play size={14} />
+        <span>Play</span>
       </button>
 
       <button
@@ -510,7 +494,7 @@ export function SpeechControlBar({
         title="Play 80/20 section"
         aria-label="Play 80/20 section"
         data-testid={`speech-bar-section-${sessionId}`}
-        className={SECTION_BUTTON}
+        className={START_BUTTON}
         disabled={!speech.hasSectionFor(sessionId)}
         onClick={() => start("section")}
       >

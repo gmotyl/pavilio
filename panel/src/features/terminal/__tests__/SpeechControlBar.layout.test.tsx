@@ -4,7 +4,7 @@
  * other, never with literal sizes or colours, and query by test id, role or
  * `data-*` — so the CSS can move (class names included) without a test edit.
  */
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
@@ -24,6 +24,7 @@ vi.mock("../terminalInstances", async (importOriginal) => ({
 }));
 
 const { SpeechControlBar } = await import("../SpeechControlBar");
+const { dispatch, __resetAnswerWaitingForTests } = await import("../answerWaiting");
 const { SpeechRow } = await import("../../speech/SpeechRow");
 const { PAGE_LEAD_BUTTON, PAGE_TRAIL_BUTTON } = await import("../../speech/rowClasses");
 
@@ -119,6 +120,12 @@ const contentRight = (el: Element) => box(el).right - Number.parseFloat(getCompu
 
 const opacity = (el: Element) => Number(getComputedStyle(el).opacity);
 
+/** The two starts, Play then 80/20, each with its triangle and its label. */
+const starts = () => [byId("speech-bar-play"), byId("speech-bar-section")];
+const glyph = (start: Element) => start.querySelector("svg")!;
+const label = (start: Element) => start.querySelector("span")!;
+const style = (el: Element) => getComputedStyle(el);
+
 /** Width of each button and the space between each displayed neighbour pair. */
 function geometry() {
   const buttons = Array.from(row().querySelectorAll<HTMLElement>("button")).filter(isVisible);
@@ -134,7 +141,10 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
       const enabled = byId("speech-bar-section") as HTMLButtonElement;
       expect(enabled.disabled).toBe(false);
       expect(overflowsX(enabled), `label at ${width}px`).toBe(false);
-      expect(inside(enabled.querySelector("span")!, enabled), `label at ${width}px`).toBe(true);
+      // The label from 410px, the triangle alone under it.
+      const content = [...enabled.children].filter(isVisible);
+      expect(content, `at ${width}px`).toHaveLength(width >= 410 ? 2 : 1);
+      for (const part of content) expect(inside(part, enabled), `content at ${width}px`).toBe(true);
       const lit = opacity(enabled);
 
       await renderBar(width, { section: false });
@@ -143,6 +153,73 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
       expect(shown(dimmed), `at ${width}px`).toBe(true);
       expect(opacity(dimmed), `at ${width}px`).toBeLessThan(lit);
     }
+  });
+
+  it("the starts are a filled triangle with a label", async () => {
+    for (const width of [1280, 410]) {
+      await renderBar(width);
+      expect(starts().map((start) => label(start).textContent)).toEqual(["Play", "80/20"]);
+      const look = (start: HTMLElement) => {
+        // Filled with the start's own ink, and before the label.
+        expect(style(glyph(start)).fill, `at ${width}px`).toBe(style(start).color);
+        expect(isVisible(glyph(start)) && isVisible(label(start)), `at ${width}px`).toBe(true);
+        expect(inside(glyph(start), start) && inside(label(start), start), `at ${width}px`).toBe(true);
+        expect(overflowsX(start), `at ${width}px`).toBe(false);
+        const own = style(start);
+        return {
+          box: [box(start).height, own.paddingLeft, own.paddingRight, own.borderRadius],
+          glyph: [box(glyph(start)).width, box(glyph(start)).height, spaceBetween(glyph(start), label(start))],
+          type: [own.fontSize, own.fontWeight, own.fontFamily],
+        };
+      };
+      // One class and size: the two differ by their label alone.
+      const [play, section] = starts().map(look);
+      expect(play, `at ${width}px`).toEqual(section);
+      expect(play.glyph[2]).toBeGreaterThan(0);
+      // As tall as the row's squares, and wider by the label.
+      const square = box(byId("speech-bar-previous"));
+      expect(play.box[0]).toBe(square.height);
+      for (const start of starts()) expect(box(start).width).toBeGreaterThan(square.width);
+    }
+  });
+
+  it("a narrow row shows the starts as triangles alone", async () => {
+    for (const width of [409, 360, 320]) {
+      await renderBar(width);
+      const square = box(byId("speech-bar-previous"));
+      expect([square.width, square.height]).toEqual([40, 40]);
+      for (const start of starts()) {
+        expect(isVisible(glyph(start)), `${start.title} at ${width}px`).toBe(true);
+        expect(isVisible(label(start)), `${start.title} at ${width}px`).toBe(false);
+        expect([box(start).width, box(start).height], `${start.title} at ${width}px`).toEqual([40, 40]);
+        expect(style(glyph(start)).fill).toBe(style(start).color);
+        // The triangle stands in the middle of its square.
+        const [g, s] = [box(glyph(start)), box(start)];
+        expect(g.left + g.width / 2).toBeCloseTo(s.left + s.width / 2, 0);
+      }
+      const [play, section] = starts().map((start) => box(glyph(start)));
+      expect([play.width, play.height]).toEqual([section.width, section.height]);
+    }
+  });
+
+  it("a ready answer pulses nothing in the row", async () => {
+    __resetAnswerWaitingForTests();
+    await renderBar(1280);
+    const root = screen.getByTestId(`speech-bar-${KEY}`);
+    const still = () => {
+      expect(root.querySelector('[data-pulse="1"]')).toBeNull();
+      for (const el of [root, ...root.querySelectorAll("*")]) expect(style(el).animationName, el.outerHTML).toBe("none");
+      expect(root.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSAnimation)).toEqual([]);
+    };
+    expect(byId("speech-bar-play").dataset.speech).toBe("ready");
+    still();
+    // A reply on its way is a ring on the play start, and no motion either.
+    const ringless = style(byId("speech-bar-play")).boxShadow;
+    act(() => void dispatch(KEY, { type: "beginWaiting", sentOn: "u-1" }));
+    expect(byId("speech-bar-play").dataset.pending).toBe("1");
+    expect(style(byId("speech-bar-play")).boxShadow).not.toBe(ringless);
+    still();
+    __resetAnswerWaitingForTests();
   });
 
   it("queue count is a pill at 1280px and a badge on the eye at 360px", async () => {

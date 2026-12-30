@@ -221,7 +221,7 @@ it("a step of the playing sentence moves no other control", async () => {
 
 it("a tight row hides the counter and clips nothing", async () => {
   for (const name of Object.keys(ROWS)) {
-    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [703, false], [704, true]] as const) {
+    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [719, false], [720, true]] as const) {
       const playing = at(22);
       await inRow(name, { progressFor: () => playing }, width);
       expect(isVisible(counter()), `${name} at ${width}px`).toBe(shown);

@@ -776,11 +776,8 @@ describe("autoplay — the armed cell", () => {
     expect(synth.requests).toEqual(["Nobody armed this cell."]);
     expect(played).toEqual([]);
     expect(speakState("cell-b")).toBe("ready");
-    // The pulse is the whole notification: same attribute the activity LED uses,
-    // on the bar's play button — the header control stays away until it speaks.
-    expect(
-      screen.getByTestId("speech-bar-play-cell-b").getAttribute("data-pulse"),
-    ).toBe("1");
+    // The play start's state is the whole notification — the header control
+    // stays away until it speaks.
     expect(screen.queryByTestId("terminal-cell-speak-cell-b")).toBeNull();
   });
 
@@ -794,16 +791,13 @@ describe("autoplay — the armed cell", () => {
     await emitUtterance("cell-a", "a1", codeOnly);
     await emitUtterance("cell-b", "b1", codeOnly);
 
-    // No audio, no pip, no pulse: `empty` is the only inert state, and this is
+    // No audio, no pip: `empty` is the only inert state, and this is
     // what the click-time check could never give — by then the pip has stood
     // there for however long the user took to notice it.
     expect(played).toEqual([]);
     expect(synth.requests).toEqual([]);
     for (const id of ["cell-a", "cell-b"]) {
       expect(speakState(id)).toBe("empty");
-      expect(
-        screen.getByTestId(`speech-bar-play-${id}`).getAttribute("data-pulse"),
-      ).not.toBe("1");
       expect(screen.queryByTestId(`terminal-cell-speak-${id}`)).toBeNull();
     }
   });
@@ -1100,21 +1094,17 @@ describe("the row is reserved from mount", () => {
     // spoke: the arrival is per cell, not per grid.
     const play = screen.getByTestId("speech-bar-play-cell-a");
     expect(play).toHaveAttribute("data-speech", "ready");
-    expect(play).toHaveAttribute("data-pulse", "1");
-    // Both of the cells that did not speak, and both channels on them: the
-    // state AND the pulse. A pulse that leaked across the grid is the failure
-    // a single-cell reading cannot see.
+    // Both of the cells that did not speak: a state that leaked across the
+    // grid is the failure a single-cell reading cannot see.
     //
     // Read off the bar's play button, which is on every cell from mount —
     // disabled until that cell's own first answer — so a silent cell's state
-    // and pulse are legible as values rather than as an absence. (The header
-    // speak control is absent on all three: none of them is speaking.)
+    // is legible as a value rather than as an absence. (The header speak
+    // control is absent on all three: none of them is speaking.)
     const quiet = screen.getByTestId("speech-bar-play-cell-b");
     expect(quiet).toHaveAttribute("data-speech", "empty");
-    expect(quiet).toHaveAttribute("data-pulse", "0");
     const alsoQuiet = screen.getByTestId("speech-bar-play-cell-c");
     expect(alsoQuiet).toHaveAttribute("data-speech", "empty");
-    expect(alsoQuiet).toHaveAttribute("data-pulse", "0");
     for (const id of ["cell-a", "cell-b", "cell-c"]) {
       expect(screen.queryByTestId(`terminal-cell-speak-${id}`)).toBeNull();
     }

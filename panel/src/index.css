@@ -669,15 +669,11 @@ input[type="checkbox"] {
   background: var(--red-dim);
 }
 
-/* ONE animation, two controls. The header speak control pulses for as long as
-   it is there (it is only there while the cell speaks); the bar's play button
-   pulses while an unheard answer is ready, for its first ten seconds
-   (`speechPulse` ANDed with `useReadyPulseWindow` in `SpeechControlBar.tsx`).
-   Different reasons, one value: `--animate-speech-pulse`, which this rule and
-   the play button's `animate-speech-pulse` both read, so the two cannot drift.
+/* The header speak control pulses for as long as it is there (it is only
+   there while the cell speaks). Nothing on the Speech row pulses.
 
-   Both stop under `prefers-reduced-motion`: this one in the query at the FOOT
-   of this file, the play button by its own `motion-reduce:` utility. */
+   It stops under `prefers-reduced-motion`, in the query at the FOOT of this
+   file. */
 @theme {
   --animate-speech-pulse: terminal-led-pulse-attention 0.8s ease-in-out infinite;
 }

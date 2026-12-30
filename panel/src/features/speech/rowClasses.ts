@@ -57,13 +57,14 @@ export const ROW_BUTTON =
   "[&:hover:not([disabled])]:text-(--text-primary)";
 
 /**
- * The "80/20" start: a row button that says its part. It grows to fit a play
- * glyph beside the text where the row has room, and is a square without one.
+ * A start, `Play` or `80/20`: a row button with a filled triangle and, where the
+ * row has 410px, its label beside it. Under that it is a square with the
+ * triangle alone.
  */
-export const SECTION_BUTTON =
-  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums ` +
+export const START_BUTTON =
+  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums [&_svg]:fill-current ` +
   "@min-[410px]:w-auto @min-[410px]:px-[9px] @min-[410px]:grid-flow-col @min-[410px]:gap-1 " +
-  `@max-[410px]:[&_svg]:hidden ${SILENT_PHONE_HIDDEN}`;
+  `@max-[410px]:[&_span]:hidden ${SILENT_PHONE_HIDDEN}`;
 
 /** `+N`: how many answers wait behind the one the cell is on. */
 export const QUEUE_PILL =
@@ -88,30 +89,29 @@ export const UNIT_STEP_BUTTON =
   "data-[loading=true]:enabled:text-(--red)";
 
 /*
- * The primary control borrows the speak button's colour channel wholesale —
- * green for "something here is unheard", red for "blocked on synthesis" — so
- * the bar and the header never disagree about where the audio is.
+ * A play control borrows the speak button's colour channel wholesale — green
+ * for "something here is unheard", red for "blocked on synthesis" — so the bar
+ * and the header never disagree about where the audio is.
  *
  * A reply still on its way (`data-pending`), after the user pressed the
  * transport and took the pane's body back to the text. A ring rather than a
- * fill or a pulse: the fill is already spoken for by the colour channel, and
- * the pulse by `data-pulse` — this has to be legible ON TOP of whichever of
- * those the button is wearing, so it takes the one channel neither uses.
- *
- * The pulse is the header speak control's (`.terminal-speak` in index.css):
- * one keyframes, one timing, `--animate-speech-pulse`. It stops under
- * `prefers-reduced-motion`, as the header's does.
+ * fill: the fill is already spoken for by the colour channel, and this has to
+ * be legible ON TOP of it. Nothing pulses: the colour is the cue.
  */
-export const PRIMARY_BUTTON =
-  `${ROW_BUTTON} ` +
+const PLAY_LOOKS =
   "data-[speech=ready]:text-[#9ece6a] data-[speech=ready]:bg-(--green-dim) " +
   "data-[speech=speaking]:text-[#9ece6a] data-[speech=speaking]:bg-(--green-dim) " +
   "data-[speech=paused]:text-[#9ece6a] data-[speech=paused]:bg-(--green-dim) " +
   "data-[speech=heard]:text-[#9ece6a] data-[speech=heard]:bg-(--green-dim) " +
   "data-[speech=preparing]:text-(--red) data-[speech=preparing]:bg-(--red-dim) " +
   "data-[speech=stalled]:text-(--red) data-[speech=stalled]:bg-(--red-dim) " +
-  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)] " +
-  "data-[pulse=1]:animate-speech-pulse data-[pulse=0]:animate-none motion-reduce:data-[pulse=1]:animate-none";
+  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)]";
+
+/** Play/pause on the floating player and the dock. */
+export const PRIMARY_BUTTON = `${ROW_BUTTON} ${PLAY_LOOKS}`;
+
+/** The row's `Play` start. */
+export const PLAY_START = `${START_BUTTON} ${PLAY_LOOKS}`;
 
 /*
  * Play/pause on the rail: the row's one filled control. A 36px disc, solid green
