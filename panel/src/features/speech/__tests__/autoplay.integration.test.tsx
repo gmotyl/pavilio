@@ -23,7 +23,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { drain, emitUtterance, useWebSocketMock, ws } from "./speech.harness";
 
 /**
@@ -431,13 +431,7 @@ import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import ProjectTerminalsSurface from "../../terminal/ProjectTerminalsSurface";
 import { TerminalsPage } from "../../terminal/TerminalsPage";
 import { TerminalSpeechHost } from "../../terminal/TerminalSpeechHost";
-import {
-  __resetAlertsForTests,
-  getAlertsSnapshot,
-  subscribeAlerts,
-  userActivateAlert,
-} from "../../alerts/store";
-import { SPEAKING_ALERT_ID } from "../speakingAlert";
+import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 import { prepare } from "../prepare";
 import {
   getStoredEngine,
@@ -1801,86 +1795,6 @@ describe("autoplay — the queue across cells", () => {
     await waitFor(() => expect(speakState("cell-a")).toBe("heard"));
     expect(played).toEqual(["blob:From A."]);
     expect(speakState("cell-b")).toBe("ready");
-  });
-});
-
-describe("the speaking alert, end to end", () => {
-  /** The route, rendered where a test can read it. */
-  function LocationProbe() {
-    const { pathname } = useLocation();
-    return <div data-testid="location">{pathname}</div>;
-  }
-  const pathname = (): string | null => screen.getByTestId("location").textContent;
-
-  /** The project surface at its own route, with the store listing `sessions`. */
-  async function renderWithSessions(sessions: Array<Record<string, unknown>>): Promise<void> {
-    sessionList.current = sessions;
-    render(
-      <MemoryRouter initialEntries={["/project/tailspin/iterm"]}>
-        <TerminalSpeechHost>
-          <ProjectTerminalsSurface projectName="tailspin" active />
-          <LocationProbe />
-        </TerminalSpeechHost>
-      </MemoryRouter>,
-    );
-    await act(async () => {
-      await drain();
-    });
-  }
-
-  const speakingAlert = () => getAlertsSnapshot().find((entry) => entry.id === SPEAKING_ALERT_ID);
-
-  it("the speaking alert follows the queue to the next cell", async () => {
-    await renderWithSessions(SESSIONS as unknown as Array<Record<string, unknown>>);
-    await arm("cell-a");
-    await arm("cell-b");
-    // Every moment the voice is going, the card is up: the hand-over from one
-    // cell to the next updates it in place rather than taking it down.
-    const gaps: number[] = [];
-    let wasUp = false;
-    const unsubscribe = subscribeAlerts(() => {
-      const up = speakingAlert() !== undefined;
-      if (wasUp && !up) gaps.push(played.length);
-      wasUp = up;
-    });
-
-    await emitUtterance("cell-a", "a1", "From A.");
-    expect(speakingAlert()?.title).toBe("Speaking — tailspin · claude-a");
-    await emitUtterance("cell-b", "b1", "From B.");
-    expect(speakingAlert()?.title).toBe("Speaking — tailspin · claude-a");
-
-    await endCurrentUnit();
-    await waitFor(() => expect(lastPlayed()).toBe("blob:From B."));
-    expect(speakingAlert()?.title).toBe("Speaking — tailspin · claude-b");
-    expect(gaps).toEqual([]);
-
-    // B ends and nothing is queued: the voice is silent, and the card goes.
-    await endCurrentUnit();
-    await waitFor(() => expect(speakingAlert()).toBeUndefined());
-    unsubscribe();
-  });
-
-  it("clicking the speaking alert arrives without stopping playback", async () => {
-    await renderWithSessions([
-      ...(SESSIONS as unknown as Array<Record<string, unknown>>).filter(
-        (session) => session.id !== "cell-b",
-      ),
-      { ...SESSIONS[1], project: "beta" },
-    ]);
-    await emitUtterance("cell-b", "b1", "B first. B second.");
-    await press("cell-b");
-    expect(speakingAlert()?.title).toBe("Speaking — beta · claude-b");
-
-    await act(async () => {
-      userActivateAlert(SPEAKING_ALERT_ID);
-      await drain();
-    });
-
-    expect(pathname()).toBe("/project/beta/iterm");
-    // The voice did not notice: the run goes on to its next unit.
-    expect(played).toEqual(["blob:B first."]);
-    await endCurrentUnit();
-    expect(played).toEqual(["blob:B first.", "blob:B second."]);
   });
 });
 

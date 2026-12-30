@@ -35,9 +35,9 @@ export function TerminalsPage() {
   useEffect(() => {
     writeTerminalFocus(ALL_SCOPE, focusedId);
   }, [focusedId]);
-  // Told to the speech alerts, whose "looked at" rule reads this page's focus.
+  // Told to the answer alert, whose "looked at" rule reads this page's focus.
   // The reset is mount-only: a per-change cleanup would publish null between
-  // two focused cells and make the speaking alert flicker.
+  // two focused cells.
   useEffect(() => {
     publishStandaloneTerminalFocus(focusedId);
   }, [focusedId]);

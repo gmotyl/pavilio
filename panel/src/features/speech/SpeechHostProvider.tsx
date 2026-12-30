@@ -38,14 +38,12 @@ import {
   arriveAtCell,
   drawerShowsProject,
   focusedVisibleSessionIdFor,
-  isLookedAt,
   type AnswerAlertDeps,
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
 import { coveredByLayer, playerSlotOf } from "./playerSlots";
 import { PlayerContext, type Player } from "./playerParts";
 import { playerSource, type PlayerSourcePort } from "./playerSource";
-import { createSpeakingAlert } from "./speakingAlert";
 import { SpeechPlayer } from "./SpeechPlayer";
 import { useMediaSessionTransport, type TransportArrival } from "./useMediaSessionTransport";
 import { useOpenaiVoicesSnapshot } from "./useOpenaiVoices";
@@ -119,7 +117,7 @@ interface Props {
   /** What a person working the transport does to the cell: clear its attention LED. */
   onArrival: TransportArrival;
   answerWaiting: AnswerWaitingPort;
-  /** Told of every run event, after the speaking alert; see {@link SpeechRunEvent}. */
+  /** Told of every run event; see {@link SpeechRunEvent}. */
   onRunChange?: (event: SpeechRunEvent) => void;
   voiceFor: (sessionId: string) => string;
   /** The project a session belongs to, for its playback rate. */
@@ -131,7 +129,7 @@ interface Props {
   languageFor: (sessionId: string) => VoiceLanguage | undefined;
 }
 
-/** What the speech alerts and the player's label read off the router, kept current by {@link RouterBridge}. */
+/** What the answer alert and the player's label read off the router, kept current by {@link RouterBridge}. */
 interface RouterView {
   navigate: NavigateFunction | null;
   pathname: string;
@@ -180,8 +178,7 @@ export function SpeechHostProvider({
   languageFor,
 }: Props) {
   // The answer alert (see `answerAlert.ts`): raised for a live arrival, read at
-  // the moment it lands — what is on screen then, the session list then. The
-  // speaking alert below shares its plumbing.
+  // the moment it lands — what is on screen then, the session list then.
   const inRouter = useInRouterContext();
   const routerView = useRef<RouterView>({ navigate: null, pathname: "", search: "", hash: "" });
   // The readers are called from callbacks made once per provider, so they are
@@ -195,8 +192,8 @@ export function SpeechHostProvider({
   useEffect(() => {
     drawerVisibleRef.current = drawerVisible;
   }, [drawerVisible]);
-  // What both speech alerts read to name a cell and to arrive at it: the
-  // session list at the moment of asking, and the router's navigate.
+  // What the answer alert and the player read to name a cell and to arrive at
+  // it: the session list at the moment of asking, and the router's navigate.
   const [cellPlumbing] = useState<
     Pick<AnswerAlertDeps, "sessionOf" | "navigate" | "drawerShows">
   >(() => ({
@@ -227,33 +224,21 @@ export function SpeechHostProvider({
     [cellPlumbing, readFocusedVisible],
   );
 
-  // The speaking alert (see `speakingAlert.ts`), fed the host's run events. One
-  // per provider, like the host; taken down when the provider goes.
-  const [speakingAlert] = useState(() =>
-    createSpeakingAlert({
-      ...cellPlumbing,
-      lookedAt: (sessionId) =>
-        isLookedAt(sessionId, readFocusedVisible(), document.visibilityState === "visible"),
-    }),
-  );
-  useEffect(() => () => speakingAlert.dispose(), [speakingAlert]);
   // The cell being looked at, for the host's preload order (design D6): the
   // focused cell on screen while the tab is visible — the same rule the
-  // speaking alert reads — and null for a hidden tab. State, because the host
+  // answer alert reads — and null for a hidden tab. State, because the host
   // reacts to its change by promoting that cell's queued preloads.
   const [lookedAtSessionId, setLookedAtSessionId] = useState<string | null>(null);
   // The looked-at rule is re-evaluated whenever what is on screen can change:
   // the route (RouterBridge), the drawer, a focus change anywhere, the
   // standalone page's focus, and the tab going hidden/visible.
-  const recheckSpeakingAlert = speakingAlert.recheck;
   // The project the route shows, for the player's "elsewhere" accent; state, so a navigation reaches it.
   const [projectOnScreen, setProjectOnScreen] = useState<string | null>(null);
   const recheckLookedAt = useCallback(() => {
-    recheckSpeakingAlert();
     const { pathname } = routerView.current;
     setProjectOnScreen(matchProjectFromPath(pathname)?.name ?? matchProjectFromViewPath(pathname));
     setLookedAtSessionId(document.visibilityState === "visible" ? readFocusedVisible() : null);
-  }, [readFocusedVisible, recheckSpeakingAlert]);
+  }, [readFocusedVisible]);
   useEffect(() => {
     // After drawerVisibleRef's own effect has run (effects run in order).
     recheckLookedAt();
@@ -315,7 +300,6 @@ export function SpeechHostProvider({
     isSessionOpen: isKeyOpen,
     onRunChange: (event) => {
       if (event.type === "end") forgetStopFocus();
-      speakingAlert.onRunChange(event);
       onRunChange?.(event);
     },
     voiceFor,
