@@ -5,6 +5,7 @@ import { isDocSpeechKey } from "./docKey";
 import { usePlayHint } from "./playHint";
 import type { PlayerSourcePort } from "./playerSource";
 import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
+import { RailVoiceSelect } from "./RailVoiceSelect";
 import { RateButton } from "./RateButton";
 import { QUEUE_PILL, ROW_BUTTON } from "./rowClasses";
 import type { SpeechHost } from "./speechHostTypes";
@@ -35,6 +36,8 @@ interface PartsOptions {
   inView: boolean;
   /** Whose slot the player stands in or by. */
   place: string;
+  /** The rail form: a voice select follows the steps where the row has room. */
+  rail?: boolean;
 }
 
 const STOP = { answer: "Stop — done with this answer", page: "Stop — done with this page" };
@@ -54,7 +57,7 @@ export function PlayerUnderline({ player, sourceKey }: { player: Player; sourceK
   return <BufferingUnderline {...transportOf(player, sourceKey)} hintUnit={usePlayHint(sourceKey)} />;
 }
 
-export function usePlayerParts(player: Player, sourceKey: string, { inView, place }: PartsOptions) {
+export function usePlayerParts(player: Player, sourceKey: string, { inView, place, rail = false }: PartsOptions) {
   const { speech, port, onPlayPause, onArrival } = player;
   const focus = usePlayerFocus(place);
   useVoiceChanges();
@@ -88,6 +91,7 @@ export function usePlayerParts(player: Player, sourceKey: string, { inView, plac
           }
           onPress={() => onPlayPause(sourceKey)}
         />
+        {rail && <RailVoiceSelect sourceKey={sourceKey} voice={transport.voice} project={source.project?.name} />}
         {source.project && (
           <RateButton project={source.project.name} testId={`speech-player-rate-${sourceKey}`} />
         )}

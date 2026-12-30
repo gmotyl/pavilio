@@ -19,6 +19,8 @@ import { setProjectRate } from "../rate";
 import type { SpeechHost } from "../speechHostTypes";
 import { forgetStopFocus } from "../usePlayerFocus";
 import { emptyUtteranceQueue } from "../utteranceQueue";
+import { RAIL_VOICE_MIN_WIDTH } from "../RailVoiceSelect";
+import { voiceForProject } from "../voices";
 import { PlayerHost, setRun } from "./playerHost.harness";
 
 // Browser-mode mocks must keep every named export, so each spreads the original.
@@ -79,7 +81,7 @@ const { speech } = answerSpeech(ANSWER, { queueFor: () => QUEUED, hasSectionFor:
 
 const cells = ({ row = true, hidden = [], gone = [], page = false }: CellsProps) => (
   <MemoryRouter>
-    <PlayerHost sessionOf={(id) => (CELLS.includes(id) ? { name: `Terminal ${id}`, project: "acme" } : undefined)}>
+    <PlayerHost sessionOf={(id) => (CELLS.includes(id) ? { name: `Terminal ${id}`, project: "acme" } : undefined)} voiceFor={() => voiceForProject("acme")}>
       {CELLS.map((id, i) => gone.includes(id) ? null : (
         <PlayerSlotOnScreen.Provider key={id} value={!hidden.includes(id)}>
           <div data-testid={`grid-${id}`} className="absolute inset-y-0 overflow-hidden" style={{ left: i * 1000, width: WIDE }}>
@@ -127,6 +129,7 @@ const rows = (): [string, HTMLElement][] => [["cell-a", row()!], [PAGE, screen.g
 /** The row's buffering underline. */
 const underline = (el: Element) => el.querySelector("[data-segment]")!.parentElement!;
 const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]');
+const voice = () => player().querySelector('[data-testid^="speech-player-voice-"]')!;
 /** The width the row's line has left over: its content box less its items and the gaps between them. */
 function freeSpace(el: Element): number {
   const line = el.firstElementChild!;
@@ -218,7 +221,7 @@ it("the underline spans the row at its bottom edge", async () => {
     speak(key);
     // No underline of the player's own, as no label or count of answers.
     expect(player().contains(underline(el)), key).toBe(false);
-    expect(player().textContent).toBe("1.0×");
+    expect(within(player()).getAllByRole("button").map((button) => button.textContent).join("")).toBe("1.0×");
     const [line, edge] = [box(underline(el)), box(el)];
     expect([line.height, line.left, line.right, line.bottom], key).toEqual([4, edge.left, edge.right, edge.bottom]);
     // The hairline stays in the box and loses its colour.
@@ -298,11 +301,24 @@ it("at the minimum width nothing in the row is clipped", async () => {
   speak("cell-a", long);
   expect(place()).toBe("row cell-a");
   expect(counter()).toBeNull();
+  // Without the voice select, which a row this tight hides.
+  expect(isVisible(voice())).toBe(false);
   expect(isVisible(queued()!)).toBe(true);
   expectRowFits();
   // The minimum is the measure: the row's contents and its padding, and nothing over.
   expect(freeSpace(row()!)).toBeGreaterThanOrEqual(0);
   expect(freeSpace(row()!)).toBeLessThan(4);
+
+  // The voice select comes back once every control has its room beside it, the pill by the eye too.
+  await resize(RAIL_VOICE_MIN_WIDTH);
+  expect(isVisible(voice())).toBe(true);
+  expect(voice()).toHaveAccessibleName("Voice");
+  expectRowFits();
+  expect(freeSpace(row()!)).toBeGreaterThanOrEqual(0);
+  expect(freeSpace(row()!)).toBeLessThan(4);
+  await resize(RAIL_VOICE_MIN_WIDTH - 1);
+  expect(isVisible(voice())).toBe(false);
+  expectRowFits();
 
   // A page's row holds less, so the same minimum clips nothing there.
   speak(PAGE, long);
@@ -558,9 +574,10 @@ it("Tab held goes on through play/pause and Stop", async () => {
   await renderCells();
   speak("cell-a", { onPause });
   act(() => control("Previous sentence").focus());
-  await userEvent.keyboard("{Tab>6/}");
+  // Seven stops on: the voice select is one, between the steps and the rate.
+  await userEvent.keyboard("{Tab>7/}");
   expect(onRow("eye")).toHaveFocus();
-  await userEvent.keyboard("{Shift>}{Tab>6/}{/Shift}");
+  await userEvent.keyboard("{Shift>}{Tab>7/}{/Shift}");
   expect(control("Previous sentence")).toHaveFocus();
 });
 

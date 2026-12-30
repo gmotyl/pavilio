@@ -8,13 +8,15 @@ import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
-import { box, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
+import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
 import { DocumentSpeechBar } from "../DocumentSpeechBar";
 import { PlayerDock } from "../PlayerDock";
 import { PlayerSlot } from "../PlayerSlot";
+import { RAIL_VOICE_MIN_WIDTH } from "../RailVoiceSelect";
 import type { SpeechHost } from "../speechHostTypes";
+import { voiceForProject } from "../voices";
 import { PlayerHost, setRun } from "./playerHost.harness";
 import { makeSpeech } from "./speech.harness";
 
@@ -67,7 +69,7 @@ async function renderSpeaking(ui: ReactNode, key: string, over: Partial<SpeechHo
   cleanup();
   await renderAtWidth(
     <MemoryRouter>
-      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })}>
+      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })} voiceFor={() => voiceForProject("acme")}>
         <div style={{ width }}>{ui}</div>
       </PlayerHost>
     </MemoryRouter>,
@@ -82,6 +84,15 @@ const player = () => screen.getByRole("group", { name: "Speech player" });
 const control = (name: string | RegExp) => within(player()).getByRole("button", { name });
 const style = (el: Element) => getComputedStyle(el);
 const size = (el: Element) => [box(el).width, box(el).height];
+const voice = () => player().querySelector<HTMLSelectElement>('select[data-testid^="speech-player-voice-"]')!;
+/** The colour a token of the stylesheet resolves to. */
+function ink(token: string): string {
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.style.color = `var(${token})`;
+  const { color } = style(probe);
+  probe.remove();
+  return color;
+}
 
 beforeEach(() => cache.clear());
 afterEach(() => setRun({}));
@@ -204,15 +215,37 @@ it("a step of the playing sentence moves no other control", async () => {
   }
 });
 
-it("a tight row clips nothing", async () => {
+it("the voice select is bare, between the steps and the rate", async () => {
   for (const name of Object.keys(ROWS)) {
-    for (const width of [ROW_PLAYER_MIN_WIDTH, 720]) {
+    await inRow(name);
+    const row = player().closest('[data-testid*="speech-bar-"]')!;
+    expect(isVisible(voice()), name).toBe(true);
+    expect(within(player()).getByRole("combobox", { name: "Voice" })).toBe(voice());
+    expect(box(voice()).left).toBeGreaterThanOrEqual(box(control("Next sentence")).right);
+    expect(box(voice()).right).toBeLessThanOrEqual(box(control(/speed/)).left);
+    const own = style(voice());
+    expect([own.borderTopWidth, own.borderLeftWidth, own.backgroundColor, own.fontSize], name).toEqual(["0px", "0px", CLEAR, "12px"]);
+    expect(own.color).toBe(ink("--text-secondary"));
+    // As wide whatever the voice's name: a pick moves no other control.
+    expect(size(voice())).toEqual([128, 40]);
+    expect(voice().scrollWidth).toBeLessThanOrEqual(128);
+    // The row keeps its height, and the player its place in the middle of the free space.
+    expect(box(row).height).toBe(57);
+    const [before, after] = [player().previousElementSibling!, player().nextElementSibling!];
+    expect(box(player()).left - box(before).right, name).toBeCloseTo(box(after).left - box(player()).right, 0);
+  }
+});
+
+it("a tight row hides the voice select and clips nothing", async () => {
+  for (const name of Object.keys(ROWS)) {
+    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [RAIL_VOICE_MIN_WIDTH - 1, false], [RAIL_VOICE_MIN_WIDTH, true]] as const) {
       const playing = at(22);
       await inRow(name, { progressFor: () => playing }, width);
-      expect(player().querySelector('[data-testid^="speech-player-counter-"]'), name).toBeNull();
+      expect(isVisible(voice()), `${name} at ${width}px`).toBe(shown);
       const row = player().closest('[data-testid*="speech-bar-"]')!;
+      expect(box(row).height).toBe(57);
       expect(overflowsX(row.firstElementChild!), `${name} at ${width}px`).toBe(false);
-      for (const button of within(row as HTMLElement).getAllByRole("button")) {
+      for (const button of [...within(row as HTMLElement).getAllByRole("button"), ...(shown ? [voice()] : [])]) {
         expect(box(button).left, button.title).toBeGreaterThanOrEqual(box(row).left);
         expect(box(button).right, button.title).toBeLessThanOrEqual(box(row).right);
         const { left, top, width: across, height } = box(button);
