@@ -13,6 +13,7 @@ This file defines your project registry and workflow for AI agents (Claude Code,
 
 - **Every separate point is a list item**, one per line; the panel glues plain lines into one paragraph.
 - **Bold key actions** so the bold text alone conveys the answer.
+- **Screenshots shown for approval go into the final message as images** — `![short description](/absolute/path.png)`, never a bare path and not through a question dialog; a path with spaces goes in angle brackets.
 - End **every answer** with `---` then `## 80/20`: summary only, nothing new, one list item per line, only lines with content. Emoji fixed, label in the reply language:
   - ✅ `Result:`/`Wynik:` — always, one line
   - 👉 `Next:`/`Dalej:` — only when I must act; numbered, actions bold
