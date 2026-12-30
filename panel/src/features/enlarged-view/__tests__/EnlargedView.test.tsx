@@ -308,4 +308,178 @@ describe("EnlargedView", () => {
     expect(press("Tab")).toBe(false);
     expect(view.contains(document.activeElement)).toBe(true);
   });
+
+  it("skips content that cannot take the focus", () => {
+    const withDeadControls: EnlargedItem = {
+      key: "controls",
+      caption: "Controls",
+      content: (
+        <div>
+          <button type="button" style={{ display: "none" }}>
+            Not rendered
+          </button>
+          <div style={{ visibility: "hidden" }}>
+            <button type="button">Invisible</button>
+          </div>
+          <div hidden>
+            <button type="button">In a hidden block</button>
+          </div>
+          <div aria-hidden="true">
+            <a href="/somewhere">Hidden from assistive technology</a>
+          </div>
+          <button type="button" disabled>
+            Disabled
+          </button>
+          <button type="button" tabIndex={-1}>
+            Out of the tab order
+          </button>
+          <img src="/shot-9.png" alt="Controls" />
+        </div>
+      ),
+    };
+    const { view } = openView({ items: [withDeadControls, picture(1)] });
+    const previous = within(view).getByRole("button", { name: "Previous" });
+    const close = within(view).getByRole("button", { name: "Close" });
+
+    // The first and the last real controls are the view's own buttons: the
+    // wrap goes to them, not to something in the content that Tab cannot reach.
+    close.focus();
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(previous);
+
+    expect(press("Tab", { shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+
+    // From the view itself (where the focus is on open) Tab enters at the
+    // first real control too.
+    view.focus();
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(previous);
+  });
+
+  it("falls back to the neighbour at the item's last position", () => {
+    const { view, rerender } = openView({ startIndex: 1 });
+    expect(shownSrc(view)).toBe("/shot-2.png");
+
+    // An item arrives in front: the shown one moves from position 1 to 2.
+    rerender(<Opener items={[picture(0), ...THREE]} startIndex={1} />);
+    expect(shownSrc(view)).toBe("/shot-2.png");
+
+    // The shown item goes away: its place (2) is taken by the one after it,
+    // not by the one at the position it was opened at (1).
+    rerender(<Opener items={[picture(0), picture(1), picture(3)]} startIndex={1} />);
+    expect(shownSrc(view)).toBe("/shot-3.png");
+    expect(within(view).getByText("3 / 3")).toBeTruthy();
+  });
+
+  it("scrolls content that does not fit instead of clipping it", () => {
+    const table: EnlargedItem = {
+      key: "table",
+      caption: "A wide table",
+      content: <table data-testid="wide-table" style={{ width: 5000, height: 5000 }} />,
+    };
+    const { view } = openView({ items: [table] });
+    const classes = within(view).getByTestId("wide-table").parentElement!.className.split(/\s+/);
+
+    // Anything but a picture can be larger than the stage: it is reached by
+    // scrolling, from its start (a plain centred flex box would cut that off).
+    expect(classes).toContain("overflow-auto");
+    expect(classes).not.toContain("overflow-hidden");
+    expect(classes).toEqual(expect.arrayContaining(["items-center-safe", "justify-center-safe"]));
+    // Pictures and inline SVG are still scaled to fit.
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "[&_img]:block",
+        "[&_img]:h-auto",
+        "[&_img]:max-h-[76vh]",
+        "[&_img]:w-auto",
+        "[&_img]:max-w-full",
+        "[&_img]:object-contain",
+        "[&_svg]:block",
+        "[&_svg]:h-auto",
+        "[&_svg]:max-h-[76vh]",
+        "[&_svg]:w-full",
+        "[&_svg]:max-w-full",
+      ]),
+    );
+  });
+
+  describe("under a dialog opened above it", () => {
+    /**
+     * Another modal dialog on the body, opened while the view is mounted (the
+     * quick finder by its shortcut, an alert), with the focus in its field and
+     * its own key handler.
+     */
+    function openDialogAbove(attrs: Record<string, string>) {
+      const onDialogKey = vi.fn();
+      const dialog = document.createElement("div");
+      for (const [name, value] of Object.entries(attrs)) dialog.setAttribute(name, value);
+      const field = document.createElement("input");
+      const button = document.createElement("button");
+      dialog.append(field, button);
+      dialog.addEventListener("keydown", (e) => onDialogKey(e.key));
+      document.body.append(dialog);
+      field.focus();
+      return { dialog, field, button, onDialogKey };
+    }
+
+    afterEach(() => {
+      for (const el of document.querySelectorAll("[data-above]")) el.remove();
+    });
+
+    it.each([
+      ["an aria-modal dialog", { role: "dialog", "aria-modal": "true", "data-above": "" }],
+      ["an alert dialog", { role: "alertdialog", "data-above": "" }],
+    ])("leaves the keys to a dialog opened above it (%s)", (_name, attrs) => {
+      const onClose = vi.fn();
+      const { view } = openView({ onClose, startIndex: 1 });
+      const { field, button, onDialogKey } = openDialogAbove(attrs);
+
+      // Escape is the upper dialog's: it gets there uncancelled and the view
+      // stays open.
+      expect(press("Escape")).toBe(true);
+      expect(onDialogKey).toHaveBeenLastCalledWith("Escape");
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "Enlarged view" })).toBe(view);
+      expect(document.activeElement).toBe(field);
+
+      // Tab is the upper dialog's own cycle: not cancelled, the focus not
+      // pulled into the view — from its field and from its last control.
+      expect(press("Tab")).toBe(true);
+      expect(document.activeElement).toBe(field);
+      button.focus();
+      expect(press("Tab")).toBe(true);
+      expect(press("Tab", { shiftKey: true })).toBe(true);
+      expect(document.activeElement).toBe(button);
+      expect(onDialogKey).toHaveBeenLastCalledWith("Tab");
+
+      // An arrow does not step the view underneath.
+      expect(press("ArrowRight")).toBe(true);
+      expect(onDialogKey).toHaveBeenLastCalledWith("ArrowRight");
+      expect(shownSrc(view)).toBe("/shot-2.png");
+      expect(onDialogKey).toHaveBeenCalledTimes(5);
+    });
+
+    it("leaves the focus in a dialog opened above it when it closes", () => {
+      const { view, opener } = openView();
+      const { field } = openDialogAbove({ role: "dialog", "aria-modal": "true", "data-above": "" });
+
+      // Closed from under the dialog (a click does not move the focus here).
+      fireEvent.click(within(view).getByRole("button", { name: "Close" }));
+
+      expect(screen.queryByRole("dialog", { name: "Enlarged view" })).toBeNull();
+      expect(document.activeElement).toBe(field);
+      expect(document.activeElement).not.toBe(opener);
+    });
+
+    it("takes the keys back once the dialog above is gone", () => {
+      const onClose = vi.fn();
+      openView({ onClose });
+      const { dialog } = openDialogAbove({ role: "dialog", "aria-modal": "true", "data-above": "" });
+
+      dialog.remove();
+      expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
 });
