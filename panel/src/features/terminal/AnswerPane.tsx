@@ -26,6 +26,7 @@ import { dispatch, useAnswerHeld, useAnswerWaiting } from "./answerWaiting";
 import { usePlayPressCount } from "../speech/playPresses";
 import { PlayerSlot } from "../speech/PlayerSlot";
 import { PlayFromHere } from "../speech/PlayFromHere";
+import { answerImageUrl } from "../speech/answerImageUrl";
 import { projectOfSession } from "./sessionProject";
 import { useActivityState } from "./useTerminalActivityChannel";
 import { useSwipeTargetRef } from "./swipeTargets";
@@ -73,6 +74,23 @@ function blockOfUnit(
     if (block !== undefined && units[first]?.block === block) return el;
   }
   return null;
+}
+
+/**
+ * The viewport top of the first line of `block`'s words, or of the block when
+ * it has none. An image inside the block (the image grid keeps it in place and
+ * adds no text) that stands before the words pushes them down without moving
+ * the block's own top; one after them moves neither.
+ */
+function wordsTop(block: HTMLElement): number {
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && !node.textContent?.trim()) node = walker.nextNode();
+  const range = block.ownerDocument.createRange();
+  if (node) range.selectNodeContents(node);
+  // A range has no boxes outside a browser (jsdom), nor when its text is not rendered.
+  const line = node && typeof range.getClientRects === "function" ? range.getClientRects()[0] : undefined;
+  return (line ?? block.getBoundingClientRect()).top;
 }
 
 /** `el`'s top inside `container`, summed up the offset-parent chain. */
@@ -301,6 +319,20 @@ const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
  * does the body being rebuilt on the way out of a wait. Pulling the text along
  * under someone who is reading, or who has scrolled elsewhere on purpose,
  * costs more than the pinned ▶ already says about where the voice is.
+ *
+ * ## Why a late screenshot does not move the block being read
+ *
+ * A screenshot's height is unknown until it has loaded once, so a full-width
+ * one above the reader grows after the text is on screen. Above the body's top
+ * edge the browser's own scroll anchoring absorbs that. It does not when the
+ * image is itself in view above the block the voice is on: the browser anchors
+ * on the first thing in view, which is the image, and the block is pushed down
+ * and out. So while a unit of this cell plays and its block is in view, the
+ * pane remembers where the block's words start in the body, and when the text
+ * changes height it scrolls by exactly what they moved. The words, not the
+ * block's top edge: an image inside the block, above its words, grows without
+ * moving that edge. That is the opposite of following the voice: the text
+ * stays where the reader has it.
  */
 export function AnswerPane({
   sessionId,
@@ -310,6 +342,7 @@ export function AnswerPane({
 }: AnswerPaneProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
   // The body is also a target of the surface's session swipe (mobile).
   const swipeBodyRef = useSwipeTargetRef(sessionId, "body");
   // The root is what the answer carousel slides.
@@ -379,6 +412,12 @@ export function AnswerPane({
     () => speech.progressFor(sessionId)?.unitIndex ?? null,
   );
   const answerId = answer?.id ?? null;
+  // A local screenshot is served through the answer that names it. One
+  // function per answer: the renderer's images follow its identity.
+  const resolveImage = useCallback(
+    (src: string): string => (answerId === null ? src : answerImageUrl(answerId, src)),
+    [answerId],
+  );
 
   // Whether this cell is still waiting for the reply to a draft it sent. Only
   // `waiting` is the body's business: `pending` is the bar's, and is what keeps
@@ -552,6 +591,10 @@ export function AnswerPane({
   // neither cancelled nor stopped, so outer listeners still see it.
   const onEscapeKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    // A held key repeats. The press that started it may have been somebody
+    // else's — the enlarged view closes on Escape and hands the focus back to
+    // its thumbnail in here — so only a fresh press is the pane's.
+    if (e.repeat) return;
     send("\x1b");
     focusTerminal?.();
   };
@@ -574,6 +617,60 @@ export function AnswerPane({
     // opens, and a later change must not bring this back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Hold the block being read in place while the text around it changes height
+  // (a screenshot that loads late) — see the note on the component. Declared
+  // after the mount scroll, so the place first remembered is where that left it.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const text = textRef.current;
+    if (unitIndex === null || !body || !text) return;
+    let held: { block: HTMLElement; top: number } | null = null;
+    /** Where the pane's own correction left the scroll, until its scroll event has come. */
+    let ownScroll: number | null = null;
+    const bodyTop = (): number => body.getBoundingClientRect().top;
+    // Only a block in view is held: one the reader scrolled away from is not
+    // what they are looking at, and the browser's anchoring keeps the rest.
+    // What is remembered is where the block's words start, not its top edge:
+    // an image of the block's own, above its words, moves only the former.
+    const hold = (): void => {
+      const block = blockOfUnit(body, units, unitIndex);
+      const top = block ? block.getBoundingClientRect().top - bodyTop() : 0;
+      held =
+        block && top + block.offsetHeight > 0 && top < body.clientHeight
+          ? { block, top: wordsTop(block) - bodyTop() }
+          : null;
+    };
+    const settle = (): void => {
+      if (held?.block.isConnected) {
+        const moved = wordsTop(held.block) - bodyTop() - held.top;
+        if (moved !== 0) {
+          const from = body.scrollTop;
+          body.scrollTop += moved;
+          if (body.scrollTop !== from) ownScroll = body.scrollTop;
+        }
+      }
+      hold();
+    };
+    // The scroll event of the pane's own correction arrives a frame later, and
+    // by then another image may have grown: remembering the place again there
+    // would keep the text where that pushed it. `settle` has already
+    // remembered it, so that one event is skipped; a reader's scroll is not.
+    const onScroll = (): void => {
+      const own = ownScroll !== null && body.scrollTop === ownScroll;
+      ownScroll = null;
+      if (!own) hold();
+    };
+    hold();
+    body.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(settle);
+    observer.observe(text);
+    return () => {
+      body.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+    // `waiting` and the answer: either replaces the text this observes.
+  }, [unitIndex, units, waiting, answerId]);
 
   // A ▶ press jumps the cell's run there — also the pinned ▶ while paused,
   // which jumps to the paused unit and so restarts the paused sentence.
@@ -673,7 +770,7 @@ export function AnswerPane({
               onActivate={() => dispatch(sessionId, { type: "release" })}
             />
           ) : null}
-          <div className={TEXT}>
+          <div ref={textRef} className={TEXT}>
             {answer ? (
               <PlayFromHere
                 speechKey={sessionId}
@@ -683,7 +780,15 @@ export function AnswerPane({
                 onPlay={onPlay}
                 onPause={onPause}
               >
-                <MarkdownRenderer content={answer.text} externalLinksInNewTab />
+                {/* Keyed by the answer: two answers can have the same text,
+                    and what the renderer keeps per document (the open
+                    enlarged view, the images that failed) is per answer. */}
+                <MarkdownRenderer
+                  key={answer.id}
+                  content={answer.text}
+                  externalLinksInNewTab
+                  resolveImage={resolveImage}
+                />
               </PlayFromHere>
             ) : null}
           </div>
