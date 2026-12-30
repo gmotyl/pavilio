@@ -1,6 +1,7 @@
 /** What the speech player is made of, whichever form it takes: the floating bar, the one in a cell's row or the dock. */
 import { Square, X } from "lucide-react";
 import { createContext } from "react";
+import { isDocSpeechKey } from "./docKey";
 import { usePlayHint } from "./playHint";
 import type { PlayerSourcePort } from "./playerSource";
 import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
@@ -36,7 +37,7 @@ interface PartsOptions {
   place: string;
 }
 
-const STOP = "Stop — done with this answer";
+const STOP = { answer: "Stop — done with this answer", page: "Stop — done with this page" };
 const CLOSE = "Close — stop and clear the queue";
 
 export function usePlayerParts(
@@ -48,6 +49,7 @@ export function usePlayerParts(
   useVoiceChanges();
   const source = usePlayerSource(sourceKey, port);
   const hintUnit = usePlayHint(sourceKey);
+  const stop = isDocSpeechKey(sourceKey) ? STOP.page : STOP.answer;
   const queued = speech.queueFor(sourceKey).pending.length;
   const transport = {
     speechKey: sourceKey,
@@ -100,8 +102,8 @@ export function usePlayerParts(
         <button
           ref={focus.stop}
           type="button"
-          title={STOP}
-          aria-label={STOP}
+          title={stop}
+          aria-label={stop}
           data-testid={`speech-player-stop-${sourceKey}`}
           className={ROW_BUTTON}
           // The focus follows to the next player's Stop, so a held Enter would
@@ -110,7 +112,7 @@ export function usePlayerParts(
             if (e.repeat && e.key === "Enter") e.preventDefault();
           }}
           onClick={() => {
-            // Done with the answer: a person is at the source.
+            // Done with the answer or page: a person is at the source.
             onArrival(sourceKey);
             speech.onDone();
           }}

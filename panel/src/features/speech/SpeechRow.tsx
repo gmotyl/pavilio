@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useRowFocus } from "./usePlayerFocus";
 
 export interface SpeechRowProps {
@@ -21,6 +21,8 @@ export interface SpeechRowProps {
   answerOpen?: boolean;
   /** The cell has never spoken (state `empty`): `data-silent="1"` on the row root. Cell only. */
   silent?: boolean;
+  /** The row's root, for the page's adapter to measure. */
+  rowRef?: RefObject<HTMLDivElement | null>;
 }
 
 /*
@@ -93,11 +95,15 @@ export function SpeechRow({
   testIdPrefix,
   answerOpen,
   silent,
+  rowRef,
 }: SpeechRowProps) {
   const root = useRowFocus(speechKey, `${testIdPrefix}-eye-${speechKey}`);
   return (
     <div
-      ref={root}
+      ref={(node) => {
+        root.current = node;
+        if (rowRef) rowRef.current = node;
+      }}
       className={ROOT}
       data-testid={`${testIdPrefix}-${speechKey}`}
       data-answer-open={answerOpen === undefined ? undefined : answerOpen ? "1" : "0"}

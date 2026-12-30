@@ -17,7 +17,7 @@ import {
  * the breadcrumb bar for `/view/*`, a header row in the project tabs — whose
  * box is only as wide as its buttons and, for a project tab, scrolls away with
  * the page. A sticky box sticks only within its parent, and a portal is the one
- * way to draw the row elsewhere without moving the run's owner. So the shell
+ * way to draw the row elsewhere without moving the row's owner. So the shell
  * publishes a slot (`PageSpeechRowSlot`, above both the breadcrumb bar and the
  * routed page), the page viewer mounts the host where the row belongs
  * (`PageSpeechRowHost`), and the toolbar portals into whatever host is mounted.
