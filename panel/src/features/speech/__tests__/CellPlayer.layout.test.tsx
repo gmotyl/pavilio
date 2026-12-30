@@ -165,16 +165,12 @@ it("the player is in the speaking cell's row, between the 80/20 start and the ey
   expect(names(row("cell-b")!)).toEqual(plain);
 });
 
-it("the player in the row has a separator, a ground and an underline of its own, and no label or count", async () => {
+it("the player in the row has an underline of its own, and no label or count", async () => {
   await renderCells();
   speak("cell-a");
   expect(player().textContent).toBe("1.0×");
-  const separator = box(within(player()).getByRole("separator"));
-  expect(separator.left).toBeGreaterThanOrEqual(box(control(/speed/)).right);
-  expect(separator.right).toBeLessThanOrEqual(box(control(/^Stop/)).left);
-  expect(getComputedStyle(player()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   const underline = box(player().querySelector("[data-segment]")!.parentElement!);
-  expect(underline.bottom).toBeCloseTo(box(player()).bottom - 1, 0);
+  expect(underline.bottom).toBeCloseTo(box(player()).bottom, 0);
   expect(underline.top).toBeGreaterThanOrEqual(box(control("Pause")).bottom);
   expect(box(player()).top).toBeGreaterThan(box(row()!).top);
   expect(box(player()).bottom).toBeLessThan(box(row()!).bottom);

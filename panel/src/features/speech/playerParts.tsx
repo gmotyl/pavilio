@@ -8,7 +8,7 @@ import { PlayerSourceLabel, usePlayerSource } from "./PlayerSourceLabel";
 import { RateButton } from "./RateButton";
 import { QUEUE_PILL, ROW_BUTTON } from "./rowClasses";
 import type { SpeechHost } from "./speechHostTypes";
-import { BufferingUnderline, SpeechTransport } from "./SpeechTransport";
+import { BufferingUnderline, SpeechTransport, type PrimaryLook } from "./SpeechTransport";
 import { usePlayerFocus } from "./usePlayerFocus";
 import { useVoiceChanges } from "./useVoiceChanges";
 
@@ -35,6 +35,8 @@ interface PartsOptions {
   inView: boolean;
   /** Whose slot the player stands in or by. */
   place: string;
+  /** The look of play/pause: a disc on the rail. */
+  primary?: PrimaryLook;
 }
 
 const STOP = { answer: "Stop — done with this answer", page: "Stop — done with this page" };
@@ -43,7 +45,7 @@ const CLOSE = "Close — stop and clear the queue";
 export function usePlayerParts(
   { speech, port, voiceFor, onPlayPause, onArrival }: Player,
   sourceKey: string,
-  { inView, place }: PartsOptions,
+  { inView, place, primary }: PartsOptions,
 ) {
   const focus = usePlayerFocus(place);
   useVoiceChanges();
@@ -74,6 +76,7 @@ export function usePlayerParts(
       <>
         <SpeechTransport
           {...transport}
+          primary={primary}
           state={
             speech.pausedSessionId === sourceKey
               ? "paused"

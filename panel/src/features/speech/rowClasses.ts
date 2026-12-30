@@ -114,6 +114,19 @@ export const PRIMARY_BUTTON =
   "data-[pulse=1]:animate-speech-pulse data-[pulse=0]:animate-none motion-reduce:data-[pulse=1]:animate-none";
 
 /*
+ * Play/pause on the rail: the row's one filled control. A 36px disc, solid green
+ * with a dark, filled glyph; solid red while the run is stalled on synthesis.
+ * Its 2px margins set it off the steps. The ring is drawn for the keyboard
+ * alone, in the accent, so it shows against either fill.
+ */
+export const DISC_BUTTON =
+  "size-9 mx-0.5 flex-none grid place-items-center border-none rounded-[50%] cursor-pointer " +
+  "bg-(--speech-seg) text-[#14180e] [&_svg]:fill-current " +
+  "data-[speech=stalled]:bg-(--red) data-[speech=stalled]:text-[#1c0d0d] " +
+  "transition-[filter] duration-200 ease-[ease] [&:hover]:brightness-110 " +
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)";
+
+/*
  * Toggle looks, one per state. `off` dims only the glyph, at the disabled
  * floor's 0.6 (3.13:1) so it reads as "nothing happening here" without reading
  * as unclickable — the button keeps its hover fill and pointer, and a hover

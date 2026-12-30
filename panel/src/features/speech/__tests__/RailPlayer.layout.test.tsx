@@ -1,0 +1,177 @@
+/**
+ * The rail form of the speech player in a cell's and a page's Speech row, measured in real
+ * Chromium against the shipped stylesheet: option A of
+ * `projects/pavilio/mockups/2026-12-30-docked-speech-player-options.html`.
+ */
+import { act, cleanup, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+import { box, renderAtWidth } from "../../../test/layoutHarness";
+import { SpeechControlBar } from "../../terminal/SpeechControlBar";
+import { DocumentSpeechBar } from "../DocumentSpeechBar";
+import { PlayerDock } from "../PlayerDock";
+import { PlayerSlot } from "../PlayerSlot";
+import type { SpeechHost } from "../speechHostTypes";
+import { PlayerHost, setRun } from "./playerHost.harness";
+import { makeSpeech } from "./speech.harness";
+
+// Browser-mode mocks must keep every named export, so each spreads the original.
+const cache = vi.hoisted(() => new Map<string, "warming" | "ready">());
+vi.mock("../synth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../synth")>()),
+  speechCacheState: (text: string) => cache.get(text) ?? "cold",
+  subscribeSpeechCache: () => () => {},
+}));
+vi.mock("../useSpeechHost", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useSpeechHost")>()),
+  ...(await import("./playerHost.stub")).stubHostModule(),
+}));
+vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useMediaSessionTransport")>()),
+  useMediaSessionTransport: () => {},
+}));
+
+const CELL = "cell-a";
+const PAGE = "doc:acme/notes/page.md";
+const UNITS = ["One.", "Two.", "Three.", "Four."].map((text) => ({ text, chars: 5, source: text }));
+const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
+// The mockup's `--live`, `--blocked` and the disc's dark glyph.
+const GREEN = "rgb(158, 206, 106)";
+const RED = "rgb(248, 113, 113)";
+const DARK = "rgb(20, 24, 14)";
+const CLEAR = "rgba(0, 0, 0, 0)";
+
+/** Each Speech row with its player on it; the cell's slot keeps the floating form away. */
+const ROWS: Record<string, { key: string; row: ReactNode }> = {
+  cell: {
+    key: CELL,
+    row: (
+      <div data-terminal-area="" className="relative">
+        <SpeechControlBar sessionId={CELL} speech={makeSpeech({ stateFor: () => "heard" })} answerOpen={false} onToggleAnswer={() => {}} send={() => true} player="row" />
+        <PlayerSlot sourceKey={CELL} />
+      </div>
+    ),
+  },
+  page: { key: PAGE, row: <DocumentSpeechBar docKey={PAGE} /> },
+};
+
+const speak = (key: string, over: Partial<SpeechHost> = {}) =>
+  setRun({ speakingSessionId: key, unitsFor: () => UNITS, progressFor: () => PROGRESS, ...over });
+
+/** Renders `ui` under the host, a run of `key` speaking. */
+async function renderSpeaking(ui: ReactNode, key: string, over: Partial<SpeechHost> = {}) {
+  cleanup();
+  await renderAtWidth(
+    <MemoryRouter>
+      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })}>{ui}</PlayerHost>
+    </MemoryRouter>,
+    { viewport: 1280 },
+  );
+  speak(key, over);
+}
+const inRow = (name: string, over: Partial<SpeechHost> = {}) => renderSpeaking(ROWS[name].row, ROWS[name].key, over);
+
+const player = () => screen.getByRole("group", { name: "Speech player" });
+const control = (name: string | RegExp) => within(player()).getByRole("button", { name });
+const style = (el: Element) => getComputedStyle(el);
+const size = (el: Element) => [box(el).width, box(el).height];
+
+beforeEach(() => cache.clear());
+afterEach(() => setRun({}));
+
+it("the rail has no box and no separator", async () => {
+  for (const name of Object.keys(ROWS)) {
+    await inRow(name);
+    const row = player().closest('[data-testid*="speech-bar-"]')!;
+    expect(row, name).not.toBeNull();
+    const own = style(player());
+    expect([own.borderTopWidth, own.borderRightWidth, own.borderBottomWidth, own.borderLeftWidth], name).toEqual(Array(4).fill("0px"));
+    expect([own.backgroundColor, own.boxShadow], name).toEqual([CLEAR, "none"]);
+    expect(within(player()).queryByRole("separator")).toBeNull();
+    // Inside the row, which keeps its height.
+    expect(box(row).height).toBe(57);
+    expect(box(player()).top).toBeGreaterThanOrEqual(box(row).top);
+    expect(box(player()).bottom).toBeLessThanOrEqual(box(row).bottom);
+  }
+});
+
+it("the rail's controls come in the mockup's order", async () => {
+  for (const name of Object.keys(ROWS)) {
+    await inRow(name);
+    const controls = ["Previous sentence", "Pause", "Next sentence", /speed/, /^Stop/, /^Close/].map(control);
+    expect(within(player()).getAllByRole("button"), name).toEqual(controls);
+    const [previous, disc, next, rate, stop, close] = controls;
+    controls.slice(1).forEach((b, i) => expect(box(b).left, b.title).toBeGreaterThanOrEqual(box(controls[i]).right));
+    for (const button of [previous, next, stop, close]) expect(size(button), button.title).toEqual([40, 40]);
+    // The disc's 2px margins within the rail's 2px gaps.
+    expect(box(disc).left - box(previous).right).toBeCloseTo(4, 1);
+    expect(box(next).left - box(disc).right).toBeCloseTo(4, 1);
+    expect(box(close).left - box(stop).right).toBeCloseTo(2, 1);
+    // A 16px spacer sets the ends apart, between the rail's gaps.
+    const gap = rate.nextElementSibling!;
+    expect(gap.nextElementSibling).toBe(stop);
+    expect(box(gap).width).toBe(16);
+    expect(box(stop).left - box(rate).right).toBeCloseTo(20, 1);
+  }
+});
+
+it("play/pause is a solid green disc, pause while speaking and a triangle while paused", async () => {
+  for (const name of Object.keys(ROWS)) {
+    await inRow(name);
+    for (const [label, glyph] of [["Pause", "lucide-pause"], ["Play", "lucide-play"]]) {
+      if (label === "Play") speak(ROWS[name].key, { speakingSessionId: null, pausedSessionId: ROWS[name].key });
+      const disc = control(label);
+      expect(size(disc), `${name} ${label}`).toEqual([36, 36]);
+      expect(style(disc).borderRadius).toBe("50%");
+      expect([style(disc).backgroundColor, style(disc).color]).toEqual([GREEN, DARK]);
+      const icon = disc.querySelector("svg")!;
+      expect(icon).toHaveClass(glyph);
+      expect(style(icon).fill).toBe(DARK);
+      // The row's one filled control.
+      for (const other of within(player()).getAllByRole("button")) {
+        if (other !== disc) expect(style(other).backgroundColor, other.title).toBe(CLEAR);
+      }
+    }
+  }
+});
+
+it("a stalled run turns the disc and the next step red", async () => {
+  for (const name of Object.keys(ROWS)) {
+    cache.set("Three.", "warming");
+    await inRow(name, { stateFor: () => "stalled" });
+    expect(style(control("Pause")).backgroundColor, name).toBe(RED);
+    expect(size(control("Pause"))).toEqual([36, 36]);
+    const next = control("Next sentence");
+    expect(next.title).toBe("Next sentence (still loading)");
+    await vi.waitFor(() => expect(style(next).color, name).toBe(RED));
+    expect(style(control("Previous sentence")).color).toBe(GREEN);
+  }
+});
+
+it("the floating player keeps its play button", async () => {
+  await renderSpeaking(<div data-testid="dock"><PlayerDock /></div>, "elsewhere");
+  for (const place of ["player-window-slot", "dock"]) {
+    const button = within(screen.getByTestId(place)).getByRole("button", { name: "Pause" });
+    expect(size(button), place).toEqual([40, 40]);
+    expect(style(button).borderRadius).toBe("8px");
+    expect(style(button).color).toBe(GREEN);
+    expect(style(button).backgroundColor).not.toBe(GREEN);
+    expect(style(button).backgroundColor).not.toBe(CLEAR);
+  }
+});
+
+it("the disc shows a focus ring from the keyboard, and a held Enter presses it once", async () => {
+  const onPause = vi.fn();
+  await inRow("cell", { onPause });
+  act(() => control("Previous sentence").focus());
+  await userEvent.keyboard("{Tab}");
+  const disc = control("Pause");
+  expect(disc).toHaveFocus();
+  expect([style(disc).outlineStyle, style(disc).outlineWidth, style(disc).outlineOffset]).toEqual(["solid", "2px", "2px"]);
+  // Nothing of the rail clips it.
+  expect(style(player()).overflow).toBe("visible");
+  await userEvent.keyboard("{Enter>5/}");
+  expect(onPause).toHaveBeenCalledTimes(1);
+});

@@ -146,14 +146,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("the player ends with Stop and Close after a separator", async () => {
+it("the player ends with Stop and Close", async () => {
   await mount();
   await answer("cell-a", "a-1", 1);
-  const separator = within(player()!).getByRole("separator");
-  const after = within(player()!)
-    .getAllByRole("button")
-    .filter((el) => separator.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(after).toEqual([control(STOP), control(CLOSE)]);
+  expect(within(player()!).getAllByRole("button").slice(-2)).toEqual([control(STOP), control(CLOSE)]);
 });
 
 it("Stop and Close are named for what they do", async () => {
