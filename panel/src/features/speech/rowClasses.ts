@@ -110,8 +110,14 @@ const PLAY_LOOKS =
 /** Play/pause on the floating player and the dock. */
 export const PRIMARY_BUTTON = `${ROW_BUTTON} ${PLAY_LOOKS}`;
 
-/** The row's `Play` start. */
-export const PLAY_START = `${START_BUTTON} ${PLAY_LOOKS}`;
+/**
+ * The row's `Play` start, by its look (`PlayStartLook`): green ink while its
+ * answer waits unheard with no run yet, red ink while it is synthesized, and the
+ * other start's ink otherwise. The ink alone, and the pending ring over it.
+ */
+export const PLAY_START =
+  `${START_BUTTON} data-[look=waiting]:text-[#9ece6a] data-[look=synthesizing]:text-(--red) ` +
+  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)]";
 
 /*
  * Play/pause on the rail: the row's one filled control. A 36px disc, solid green

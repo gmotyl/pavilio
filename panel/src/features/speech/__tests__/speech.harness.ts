@@ -444,6 +444,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     heardFor: () => NOTHING_HEARD,
     unitsFor: () => NO_UNITS,
     hasSectionFor: () => false,
+    hadRunFor: () => false,
     subscribeProgress: () => () => {},
     progressFor: () => null,
     runRangeFor: () => null,

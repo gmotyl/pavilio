@@ -55,6 +55,12 @@ export interface RunFacts {
   readonly endPending: boolean;
   /** The cell last seen paused. */
   readonly heldSessionId: string | null;
+  /**
+   * The utterances that have had a run, by a start or by autoplay, whatever the
+   * part. A run the browser refused or that failed is taken back: its answer is
+   * still unheard. Never stored, so a reload forgets them, as it does the queue.
+   */
+  readonly ranUtteranceIds: ReadonlySet<string>;
 }
 
 export type RunEvent =
@@ -118,6 +124,7 @@ export const initialRunFacts: RunFacts = {
   lastRunId: 0,
   endPending: false,
   heldSessionId: null,
+  ranUtteranceIds: new Set(),
 };
 
 /** Nothing happened: the very facts handed in, and nothing to run. */
@@ -183,6 +190,7 @@ export const runHandlers: StepHandlers<RunEvent> = {
           lastRunId: runId,
           // The voice goes on, in this cell: whatever ended before is not an end.
           endPending: false,
+          ranUtteranceIds: new Set(facts.run.ranUtteranceIds).add(utteranceId),
         },
         view: spokenIn(facts.view, sessionId),
       },
@@ -224,7 +232,9 @@ export const runHandlers: StepHandlers<RunEvent> = {
     // stays `ready`, which keeps inviting the retry. Read off the error's
     // `kind`, never the player's `unlocked`: that says a gesture reached the
     // element, not that playback is permitted, and is never cleared.
-    return same(stamp(facts, current, kind === "refused" ? "refused" : "failed"));
+    const ranUtteranceIds = new Set(facts.run.ranUtteranceIds);
+    ranUtteranceIds.delete(current.utteranceId);
+    return same(withRun(stamp(facts, current, kind === "refused" ? "refused" : "failed"), { ranUtteranceIds }));
   },
 
   stopRequested(before, { sessionId, onlyOwnRun }) {
