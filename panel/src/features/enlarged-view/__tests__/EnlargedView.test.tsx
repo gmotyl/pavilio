@@ -64,11 +64,21 @@ function openView(props: Parameters<typeof Opener>[0] = {}) {
 const press = (key: string, init: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
 
-/** Every `z-[n]` written in a source file of the panel, as numbers. */
-const tiersIn = (...path: string[]): number[] =>
-  Array.from(readFileSync(join(__dirname, "..", "..", ...path), "utf8").matchAll(/\bz-\[(\d+)\]/g), (m) =>
-    Number(m[1]),
-  );
+/** Source text without its comments: blocks (JSX ones included) and `//` lines. */
+const withoutComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+/**
+ * Every `z-[n]` in the code of a source file of the panel, as numbers. A tier
+ * that is only mentioned in a comment does not count, and a file that has none
+ * left is an error: the class the test relies on is gone from it.
+ */
+const tiersIn = (...path: string[]): number[] => {
+  const code = withoutComments(readFileSync(join(__dirname, "..", "..", ...path), "utf8"));
+  const tiers = Array.from(code.matchAll(/\bz-\[(\d+)\]/g), (m) => Number(m[1]));
+  if (tiers.length === 0) throw new Error(`no z-[n] class left in the code of ${path.join("/")}`);
+  return tiers;
+};
 
 /** An item whose content is some controls in front of a picture. */
 const withControls = (content: ReactNode): EnlargedItem => ({
@@ -355,6 +365,11 @@ describe("EnlargedView", () => {
             <input aria-label="Disabled by its fieldset too" />
           </fieldset>
           <input type="hidden" name="token" />
+          {/* A hidden input takes no focus, whatever its tabindex says — and
+              whatever a stylesheet makes of its `display`: without the rule
+              below, `display: none` alone would keep this one out. */}
+          <style>{".shown-anyway { display: block !important; }"}</style>
+          <input type="hidden" name="token-with-tabindex" tabIndex={0} className="shown-anyway" />
           <button type="button" tabIndex={-1}>
             Out of the tab order
           </button>
@@ -447,6 +462,36 @@ describe("EnlargedView", () => {
     summary.tabIndex = 0; // jsdom cannot focus a summary without it
     expect(press("Tab")).toBe(false);
     expect(document.activeElement).toBe(summary);
+    cleanup();
+
+    // A summary is a stop by itself, with no tabindex written on it. jsdom
+    // does not move the focus to one, so what is checked is that the view
+    // asks for it, and that the control after it is not taken for the first.
+    const plain = openView({
+      items: [
+        withControls(
+          <>
+            <details>
+              <summary>More</summary>
+            </details>
+            <button type="button">After the summary</button>
+          </>,
+        ),
+      ],
+    });
+    const plainSummary = within(plain.view).getByText("More");
+    const after = within(plain.view).getByRole("button", { name: "After the summary" });
+    expect(plainSummary.hasAttribute("tabindex")).toBe(false);
+    const focusSummary = vi.spyOn(plainSummary, "focus");
+    within(plain.view).getByRole("button", { name: "Close" }).focus();
+    expect(press("Tab")).toBe(false);
+    expect(focusSummary).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(after);
+    // The summary comes before this button: Shift+Tab from it is the
+    // browser's own step back, not a wrap to the end.
+    after.focus();
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(after);
     cleanup();
 
     const second = openView({

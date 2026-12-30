@@ -94,6 +94,8 @@ function standsForItsGroup(radio: HTMLInputElement, dialog: HTMLElement): boolea
 function isTabStop(el: HTMLElement, dialog: HTMLElement): boolean {
   const written = writtenTabIndex(el);
   if (written === null ? !el.matches(NATIVE_STOP) : written < 0) return false;
+  // A hidden input takes no focus, whatever tabindex is written on it.
+  if (el instanceof HTMLInputElement && el.type === "hidden") return false;
   if (el.matches(":disabled")) return false;
   if (el.closest("[hidden], [inert]")) return false;
   if (el instanceof HTMLInputElement && el.type === "radio" && !standsForItsGroup(el, dialog)) return false;
