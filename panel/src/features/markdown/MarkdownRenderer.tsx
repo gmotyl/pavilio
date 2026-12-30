@@ -491,8 +491,9 @@ function TrustedMarkdown({ content, basePath, externalLinksInNewTab, resolveImag
     // `isExternalHref` calls local could load another site in this tab.
     const noBaseTag: Components = externalLinksInNewTab ? { base: () => null } : {};
 
-    // With a resolver, consecutive images are image grids (`rehypeImageGrid`
-    // marks them) and every other image is resolved where it stands.
+    // With a resolver, every image is numbered and stands in an image grid
+    // (`rehypeImageGrid` builds them); one inside a link or a table is only
+    // resolved where it stands.
     const images: Components = imageGrid
       ? {
           div: ({ node, ...props }) => {
@@ -533,7 +534,7 @@ function TrustedMarkdown({ content, basePath, externalLinksInNewTab, resolveImag
   return (
     <div className="prose prose-invert prose-zinc max-w-none">
       <NoteHitContext.Provider value={noteHitStore}>
-        {resolveImage ? <ImageGridScope resolveImage={resolveImage}>{markdown}</ImageGridScope> : markdown}
+        {resolveImage ? <ImageGridScope resolveImage={resolveImage} content={content}>{markdown}</ImageGridScope> : markdown}
       </NoteHitContext.Provider>
     </div>
   );

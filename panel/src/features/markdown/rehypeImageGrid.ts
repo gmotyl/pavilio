@@ -1,18 +1,27 @@
+import { defaultUrlTransform } from "react-markdown";
+
 /** One image of an answer, as the image grid shows it. */
 export interface GridImage {
-  /** Its place among the answer's grid images, from 1. */
+  /** Its place among the answer's numbered images, from 1. */
   number: number;
   /** The source exactly as the markdown parser gives it (percent-encoded where it encodes). */
   src: string;
   alt: string;
   /** The source as the author wrote it, for display. */
   written: string;
+  /** Whether the renderer's URL check lets the source through. One it rejects is never resolved: the image is shown as missing. */
+  safe: boolean;
 }
 
-/** What a grid element carries: its own images and those of every grid in the document. */
+/** What a grid element carries: its own images and every numbered image of the document. */
 export interface ImageGridData {
   images: GridImage[];
   all: GridImage[];
+  /**
+   * The grid stands inside a heading, a paragraph or a list item — a block the
+   * speech feature matches by its text — so it must add no text to it.
+   */
+  inBlock: boolean;
 }
 
 /** A hast node as the grid plugin reads and builds it. */
@@ -27,6 +36,8 @@ export interface GridHast {
 }
 
 const isBlank = (node: GridHast) => node.type === "text" && !(node.value ?? "").trim();
+/** The blocks the speech feature reads as the answer's text (`speakableBlocks` in `speech/PlayFromHere.tsx`). */
+const TEXT_BLOCKS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li"]);
 const isImage = (node: GridHast) => node.type === "element" && node.tagName === "img";
 
 /** A paragraph that holds images and nothing else but white space and line breaks. */
@@ -66,45 +77,61 @@ function writtenSource(img: GridHast, src: string, source: string): string {
 }
 
 /**
- * Groups consecutive images into image grids. Paragraphs that hold only images
- * and follow each other (blank lines between them are white space) become one
- * `div` that carries the images in `data.imageGrid`; anything else between two
- * of them ends the grid. Numbers run through the whole document.
+ * Gives every image of an answer its number and groups consecutive ones into
+ * image grids. Numbers run through the whole document, in its order.
  *
- * Only such paragraphs are replaced. Every other node — a paragraph with text,
- * a link, a table — stays as it is, so an image inside one stays there, and the
- * blocks the speech feature matches against the answer text are untouched.
+ * Paragraphs that hold only images and follow each other (blank lines between
+ * them are white space) become one grid element in their place. An image that
+ * shares its block with text — a sentence, a list item, a heading — stays in
+ * that block: the run of images it belongs to (only white space and line breaks
+ * between them) becomes one grid element where the run stood, so the text
+ * before it stays before and the text after it after. Text between two images
+ * ends the grid.
+ *
+ * The blocks the speech feature matches against the answer's text keep their
+ * text: no paragraph is split, the text nodes stay as they are, and a grid
+ * inside such a block is marked `inBlock` so that it renders no text of its
+ * own. An image inside a link or a table is left alone and takes no number.
  * The mark is in `data`, which raw HTML in the document cannot set.
  */
 export function rehypeImageGrid() {
   return (tree: GridHast, file: { value?: unknown }) => {
     const source = String(file.value ?? "");
     const all: GridImage[] = [];
-    const walk = (parent: GridHast) => {
+    const walk = (parent: GridHast, inBlock: boolean) => {
       const out: GridHast[] = [];
-      let open: ImageGridData | null = null;
+      let open = null as ImageGridData | null;
+      const add = (img: GridHast) => {
+        if (!open) {
+          open = { images: [], all, inBlock };
+          out.push({ type: "element", tagName: "div", properties: {}, children: [], data: { imageGrid: open } });
+        }
+        const src = String(img.properties?.src ?? "");
+        const image = {
+          number: all.length + 1,
+          src,
+          alt: String(img.properties?.alt ?? ""),
+          written: writtenSource(img, src, source),
+          safe: defaultUrlTransform(src) === src,
+        };
+        all.push(image);
+        open.images.push(image);
+      };
       for (const child of parent.children ?? []) {
-        if (isImageParagraph(child)) {
-          if (!open) {
-            open = { images: [], all };
-            out.push({ type: "element", tagName: "div", properties: {}, children: [], data: { imageGrid: open } });
-          }
-          for (const img of (child.children ?? []).filter(isImage)) {
-            const src = String(img.properties?.src ?? "");
-            const image = { number: all.length + 1, src, alt: String(img.properties?.alt ?? ""), written: writtenSource(img, src, source) };
-            all.push(image);
-            open.images.push(image);
-          }
-          continue;
-        }
-        if (!isBlank(child)) {
+        if (isImageParagraph(child)) (child.children ?? []).filter(isImage).forEach(add);
+        else if (isImage(child)) add(child);
+        // White space keeps a grid going and stays where it is: it is part of its block's text.
+        else if (isBlank(child)) out.push(child);
+        // A line break after an image would only add an empty line under its grid.
+        else if (open && child.tagName === "br") continue;
+        else {
           open = null;
-          if (child.tagName !== "a" && child.tagName !== "table") walk(child);
+          if (child.tagName !== "a" && child.tagName !== "table") walk(child, inBlock || TEXT_BLOCKS.has(child.tagName ?? ""));
+          out.push(child);
         }
-        out.push(child);
       }
       if (parent.children) parent.children = out;
     };
-    walk(tree);
+    walk(tree, false);
   };
 }

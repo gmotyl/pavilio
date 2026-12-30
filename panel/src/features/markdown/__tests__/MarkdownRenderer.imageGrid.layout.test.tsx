@@ -18,10 +18,27 @@ function resolveImage(src: string): string {
 
 const shots = (sizes: string[]) => sizes.map((size, i) => `![Shot ${i + 1}](/home/dev/shots/${size}.png)`).join("\n");
 
-async function renderColumn(content: string, width: number) {
+/**
+ * The paddings between an answer pane cell and its text: `BODY` and `TEXT` in
+ * `features/terminal/AnswerPane.tsx`. A 390 px cell leaves a 316 px text
+ * column, a 360 px one 286 px.
+ */
+const PANE_BODY = "pl-[6px] pr-[12px]";
+const PANE_TEXT = "min-w-0 pl-[32px] pr-[24px]";
+
+async function renderIn(content: string, width: number, pane: boolean) {
+  const markdown = <MarkdownRenderer content={content} resolveImage={resolveImage} />;
   await renderAtWidth(
     <MemoryRouter>
-      <MarkdownRenderer content={content} resolveImage={resolveImage} />
+      {pane ? (
+        <div className={PANE_BODY}>
+          <div className={PANE_TEXT} data-testid="text-column">
+            {markdown}
+          </div>
+        </div>
+      ) : (
+        markdown
+      )}
     </MemoryRouter>,
     { viewport: Math.max(width, 390), container: width },
   );
@@ -30,22 +47,64 @@ async function renderColumn(content: string, width: number) {
   return images;
 }
 
+/** The markdown alone in a column `width` px wide. */
+const renderColumn = (content: string, width: number) => renderIn(content, width, false);
+/** The markdown as the text of an answer pane whose cell is `width` px wide. */
+const renderInPane = (content: string, width: number) => renderIn(content, width, true);
+
 /** How many of the boxes stand in the first row. */
 const inFirstRow = (els: Element[]) => els.filter((el) => Math.abs(box(el).top - box(els[0]).top) < 1).length;
 
 describe("MarkdownRenderer image grid layout", () => {
   it("uses two columns at 390 px", async () => {
     const four = shots(["400x100", "400x100", "400x100", "400x100"]);
-    // The answer pane's text column on a 390 px screen is a little narrower than the screen.
-    await renderColumn(four, 358);
-    const narrow = screen.getAllByRole("button");
-    expect(inFirstRow(narrow)).toBe(2);
-    expect(box(narrow[2]).top).toBeGreaterThan(box(narrow[0]).bottom);
-    document.body.replaceChildren();
+    // The answer pane's text column on a 390 px screen, and on the narrowest common phone.
+    for (const [screenWidth, column] of [[390, 316], [360, 286]]) {
+      await renderInPane(four, screenWidth);
+      const text = screen.getByTestId("text-column");
+      expect(text.clientWidth - parseFloat(getComputedStyle(text).paddingLeft) - parseFloat(getComputedStyle(text).paddingRight)).toBe(column);
+      const narrow = screen.getAllByRole("button");
+      expect(inFirstRow(narrow)).toBe(2);
+      expect(box(narrow[2]).top).toBeGreaterThan(box(narrow[0]).bottom);
+      document.body.replaceChildren();
+
+      // A list item is indented, and still has room for two.
+      await renderInPane(`- Two in a row:\n  ${four.split("\n").slice(0, 2).join(" ")}`, screenWidth);
+      expect(inFirstRow(screen.getAllByRole("button"))).toBe(2);
+      document.body.replaceChildren();
+    }
 
     // On a desktop column as many as fit: all four in one row.
     await renderColumn(four, 900);
     expect(inFirstRow(screen.getAllByRole("button"))).toBe(4);
+  });
+
+  it("keeps an image between the text it stands in", async () => {
+    const [img] = await renderInPane(`The card ${shots(["400x100"])} after the change, with its legend under the chart.`, 390);
+    const paragraph = img.closest("p")!;
+    const range = (node: Node) => {
+      const r = document.createRange();
+      r.selectNodeContents(node);
+      return r.getBoundingClientRect();
+    };
+    const before = range(paragraph.firstChild!);
+    const after = range(paragraph.lastChild!);
+    const figure = screen.getByRole("figure", { name: "1: Shot 1" });
+    // On lines of its own: under the text before it, above the text after it.
+    expect(box(figure).top).toBeGreaterThanOrEqual(before.bottom - 1);
+    expect(after.top).toBeGreaterThanOrEqual(box(figure).bottom - 1);
+    // A lone image fills the column, as between paragraphs.
+    expect(box(img).width).toBeGreaterThan(box(paragraph).width - 4);
+    expect(box(img).right).toBeLessThanOrEqual(box(paragraph).right);
+    // Number and caption are drawn under the picture without being text of the paragraph.
+    expect(paragraph.textContent).toBe("The card  after the change, with its legend under the chart.");
+    const drawn = Array.from(figure.querySelectorAll("span")).filter((el) => /^"(1|Shot 1)"$/.test(getComputedStyle(el, "::before").content));
+    expect(drawn).toHaveLength(2);
+    for (const el of drawn) {
+      expect(box(el).width).toBeGreaterThan(0);
+      expect(box(el).top).toBeGreaterThanOrEqual(box(img).bottom);
+      expect(box(el).bottom).toBeLessThanOrEqual(after.top + 1);
+    }
   });
 
   it("does not crop a thumbnail", async () => {
