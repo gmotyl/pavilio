@@ -5,6 +5,12 @@ import { createPortal } from "react-dom";
 export interface EnlargedItem {
   key: string;
   caption: ReactNode;
+  /**
+   * Rendered as given. A picture or a diagram that is to be scaled to the view
+   * is passed as the top-level element (an `<img>` or an inline `<svg>`);
+   * anything else — a picture inside a wrapper included — is shown at its own
+   * size and scrolls when it does not fit.
+   */
   content: ReactNode;
 }
 
@@ -15,8 +21,12 @@ export interface EnlargedViewProps {
   onClose: () => void;
 }
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** What the browser's Tab stops at without a `tabindex` of its own. */
+const NATIVE_STOP =
+  'a[href], area[href], button, input:not([type="hidden"]), select, textarea, iframe, summary, ' +
+  'audio[controls], video[controls], [contenteditable]:not([contenteditable="false"])';
+
+const TAB_STOP_CANDIDATE = `${NATIVE_STOP}, [tabindex]`;
 
 const BTN =
   "min-h-9 shrink-0 cursor-pointer rounded-md border border-(--border-default) bg-(--bg-elevated) px-3 " +
@@ -26,16 +36,17 @@ const BTN =
 /** Another open modal dialog; while the focus is in one, the keys belong to it. */
 const MODAL_SELECTOR = '[aria-modal="true"], [role="alertdialog"]';
 
-// Pictures and inline SVG are scaled down to fit, at any depth in the content:
-// an `<img>` keeps its ratio through `object-contain`, an inline `<svg>`
-// through its `viewBox`. Nothing else is sized here, so anything else that is
-// larger than the stage is scrolled within it. The centring is the "safe"
-// kind: content that overflows starts at the stage's edge, where the scroll
-// can reach all of it.
+// The item's own picture — an `<img>` or an inline `<svg>` that is the direct
+// child of the stage — is scaled down to fit: an `<img>` keeps its ratio
+// through `object-contain`, an inline `<svg>` through its `viewBox`. Only the
+// direct child: an icon or a logo deeper in the content keeps its size.
+// Nothing else is sized here, so anything else that is larger than the stage
+// is scrolled within it. The centring is the "safe" kind: content that
+// overflows starts at the stage's edge, where the scroll can reach all of it.
 const STAGE =
   "flex min-h-0 flex-1 items-center-safe justify-center-safe overflow-auto rounded-md bg-white " +
-  "[&_img]:block [&_img]:h-auto [&_img]:max-h-[76vh] [&_img]:w-auto [&_img]:max-w-full [&_img]:object-contain " +
-  "[&_svg]:block [&_svg]:h-auto [&_svg]:max-h-[76vh] [&_svg]:w-full [&_svg]:max-w-full";
+  "[&>img]:block [&>img]:h-auto [&>img]:max-h-[76vh] [&>img]:w-auto [&>img]:max-w-full [&>img]:object-contain " +
+  "[&>svg]:block [&>svg]:h-auto [&>svg]:max-h-[76vh] [&>svg]:w-full [&>svg]:max-w-full";
 
 /** The nearest valid index to `index` in a list of `count` (which is at least 1). */
 function clampIndex(index: number, count: number): number {
@@ -49,21 +60,56 @@ function isEditable(target: EventTarget | null): boolean {
   return target.isContentEditable || target.matches("input, textarea, select");
 }
 
+/** The `tabindex` written on `el`, or null when there is none (or not a number). */
+function writtenTabIndex(el: HTMLElement): number | null {
+  const value = Number.parseInt(el.getAttribute("tabindex") ?? "", 10);
+  return Number.isNaN(value) ? null : value;
+}
+
 /**
- * Whether Tab can land on `el`: not taken out of the order (negative
- * tabindex, disabled, a `[hidden]`, `[inert]` or `aria-hidden` ancestor) and
- * rendered — no `display: none` up to the dialog, and not `visibility: hidden`
- * (inherited, so the element's own computed value says it). Computed styles
- * only, no layout boxes, so it holds in jsdom too.
+ * Whether `radio` is the one its group is entered at: the checked radio of the
+ * group, or the first one when none is checked. A group is the enabled radios
+ * of one name under one form owner; a radio without a name is its own group.
+ */
+function standsForItsGroup(radio: HTMLInputElement, dialog: HTMLElement): boolean {
+  if (!radio.name) return true;
+  const group = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (other) => other.name === radio.name && other.form === radio.form && !other.matches(":disabled"),
+  );
+  return (group.find((other) => other.checked) ?? group[0]) === radio;
+}
+
+/**
+ * Whether Tab can land on `el`, as near to the browser's own order as a list
+ * can be without a layout: natively a stop or given a `tabindex`, not taken
+ * out of the order (negative tabindex, `:disabled` — its own or a fieldset's —
+ * a `[hidden]` or `[inert]` ancestor, a closed `<details>`) and rendered — no
+ * `display: none` up to the dialog, and not `visibility: hidden` (inherited,
+ * so the element's own computed value says it). Of a radio group only one
+ * radio counts, of a `<details>` only its first `<summary>`. `aria-hidden`
+ * does not count: it hides from assistive technology, not from the keyboard.
+ * Computed styles and attributes only — no layout boxes and no `tabIndex`
+ * property — so it holds in jsdom too.
  */
 function isTabStop(el: HTMLElement, dialog: HTMLElement): boolean {
-  if (el.tabIndex < 0) return false;
-  if ((el as HTMLButtonElement).disabled) return false;
-  if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  const written = writtenTabIndex(el);
+  if (written === null ? !el.matches(NATIVE_STOP) : written < 0) return false;
+  if (el.matches(":disabled")) return false;
+  if (el.closest("[hidden], [inert]")) return false;
+  if (el instanceof HTMLInputElement && el.type === "radio" && !standsForItsGroup(el, dialog)) return false;
+  const summaryOf = el.localName === "summary" ? el.parentElement : null;
+  const isTheSummary = summaryOf?.localName === "details" && summaryOf.querySelector(":scope > summary") === el;
+  // A summary that is not the summary of a details is plain text.
+  if (el.localName === "summary" && !isTheSummary && written === null) return false;
   const visibility = getComputedStyle(el).visibility;
   if (visibility === "hidden" || visibility === "collapse") return false;
   for (let node: HTMLElement | null = el; node && node !== dialog; node = node.parentElement) {
     if (getComputedStyle(node).display === "none") return false;
+    // A closed details renders its summary and nothing else.
+    const parent: HTMLElement | null = node.parentElement;
+    if (parent instanceof HTMLDetailsElement && !parent.open && parent.querySelector(":scope > summary") !== node) {
+      return false;
+    }
   }
   return true;
 }
@@ -79,9 +125,12 @@ function inAnotherModal(el: EventTarget | null, dialog: HTMLElement | null): boo
  * large, with its caption and the way to its neighbours. It knows nothing
  * about what an item holds — `content` is rendered as given.
  *
- * It is drawn in a portal on `document.body`, in the modal tier (`z-[100]`),
- * so it covers the whole window above a fullscreen terminal layer (`z-[90]`)
- * and that layer's menus, and stays below alerts.
+ * It is drawn in a portal on `document.body`, in a tier of its own (`z-[98]`):
+ * above a fullscreen layer (`z-[90]`), the player raised over one (`z-[91]`)
+ * and the menus a fullscreen cell opens (`z-[95]`, `z-[96]`), so it covers the
+ * whole window; and below the dialogs (`z-[100]`) and the alerts. Not in the
+ * dialogs' tier: coming later in the DOM, the view would paint over a dialog
+ * opened after it — the very dialog it leaves the keys and the focus to.
  *
  * ## Why the keys are taken on `window`, in the capture phase
  *
@@ -129,10 +178,12 @@ function OpenView({ items, startIndex, onClose }: EnlargedViewProps) {
   });
   const byKey = items.findIndex((item) => item.key === shown.key);
   const index = byKey >= 0 ? byKey : clampIndex(shown.index, items.length);
-  // The remembered position follows the item while it is there, so the
-  // fallback is the item's last position, not the one it was opened at.
-  if (byKey >= 0 && byKey !== shown.index) setShown({ index: byKey, key: shown.key });
   const item = items[index]!;
+  // What is remembered follows what is shown. While the item is there, its
+  // position: the fallback is its last position, not the one it was opened
+  // at. Once it is gone, the fallback item itself: that one is followed from
+  // then on, and the old key coming back does not take the view back.
+  if (index !== shown.index || item.key !== shown.key) setShown({ index, key: item.key });
   const several = items.length > 1;
 
   // `onClose` runs once however many ways the view is closed before the caller
@@ -192,7 +243,7 @@ function OpenView({ items, startIndex, onClose }: EnlargedViewProps) {
       if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
       // aria-modal: Tab and Shift+Tab cycle inside the view, and bring the
       // focus back when it got out.
-      const stops = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) =>
+      const stops = Array.from(dialog.querySelectorAll<HTMLElement>(TAB_STOP_CANDIDATE)).filter((el) =>
         isTabStop(el, dialog),
       );
       const first = stops[0];
@@ -220,7 +271,7 @@ function OpenView({ items, startIndex, onClose }: EnlargedViewProps) {
         e.stopPropagation();
         liveRef.current.close();
       }}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80"
+      className="fixed inset-0 z-[98] flex items-center justify-center bg-black/80"
     >
       <div
         ref={dialogRef}

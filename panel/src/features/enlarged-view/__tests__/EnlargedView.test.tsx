@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { EnlargedView, type EnlargedItem } from "../EnlargedView";
 
 const picture = (n: number): EnlargedItem => ({
@@ -62,6 +64,24 @@ function openView(props: Parameters<typeof Opener>[0] = {}) {
 const press = (key: string, init: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
 
+/** Every `z-[n]` written in a source file of the panel, as numbers. */
+const tiersIn = (...path: string[]): number[] =>
+  Array.from(readFileSync(join(__dirname, "..", "..", ...path), "utf8").matchAll(/\bz-\[(\d+)\]/g), (m) =>
+    Number(m[1]),
+  );
+
+/** An item whose content is some controls in front of a picture. */
+const withControls = (content: ReactNode): EnlargedItem => ({
+  key: "controls",
+  caption: "Controls",
+  content: (
+    <div>
+      {content}
+      <img src="/shot-9.png" alt="Controls" />
+    </div>
+  ),
+});
+
 const shownSrc = (view: HTMLElement) => within(view).getByRole("img").getAttribute("src");
 
 afterEach(() => cleanup());
@@ -77,8 +97,8 @@ describe("EnlargedView", () => {
     // In a portal on the body, not inside the element that opened it.
     expect(screen.getByTestId("pane").contains(view)).toBe(false);
     expect(view.parentElement?.parentElement).toBe(document.body);
-    // The modal tier, above the fullscreen layer's z-[90].
-    expect(view.parentElement?.className).toContain("z-[100]");
+    // Its own tier, above the fullscreen layer's z-[90].
+    expect(view.parentElement?.className).toContain("z-[98]");
     expect(view.contains(document.activeElement)).toBe(true);
   });
 
@@ -324,12 +344,17 @@ describe("EnlargedView", () => {
           <div hidden>
             <button type="button">In a hidden block</button>
           </div>
-          <div aria-hidden="true">
-            <a href="/somewhere">Hidden from assistive technology</a>
+          <div inert>
+            <a href="/somewhere">In an inert block</a>
           </div>
           <button type="button" disabled>
             Disabled
           </button>
+          <fieldset disabled>
+            <button type="button">Disabled by its fieldset</button>
+            <input aria-label="Disabled by its fieldset too" />
+          </fieldset>
+          <input type="hidden" name="token" />
           <button type="button" tabIndex={-1}>
             Out of the tab order
           </button>
@@ -355,6 +380,216 @@ describe("EnlargedView", () => {
     view.focus();
     expect(press("Tab")).toBe(false);
     expect(document.activeElement).toBe(previous);
+  });
+
+  it("counts what the browser's Tab reaches in the content", () => {
+    const { view } = openView({
+      items: [
+        withControls(
+          <>
+            <div contentEditable suppressContentEditableWarning data-testid="note">
+              Note
+            </div>
+            <div contentEditable={false} suppressContentEditableWarning>
+              Not editable
+            </div>
+            <details open>
+              <summary>More</summary>
+              <summary>Not the summary of the details</summary>
+            </details>
+            {/* Hidden from assistive technology, not from the keyboard. */}
+            <div aria-hidden="true">
+              <button type="button">Decoration</button>
+            </div>
+          </>,
+        ),
+      ],
+    });
+    const close = within(view).getByRole("button", { name: "Close" });
+    const note = within(view).getByTestId("note");
+    const decoration = within(view).getByText("Decoration");
+
+    // The editable block is the first stop: the wrap from the end lands on it.
+    close.focus();
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(note);
+    expect(press("Tab", { shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+
+    // The stops between the ends are the browser's own steps, in its order:
+    // the first summary and the aria-hidden button are among them, the
+    // non-editable block and the second summary are not.
+    const summary = within(view).getByText("More");
+    summary.tabIndex = 0; // jsdom cannot focus a summary without it
+    summary.focus();
+    expect(press("Tab")).toBe(true);
+    decoration.focus();
+    expect(press("Tab")).toBe(true);
+    expect(document.activeElement).toBe(decoration);
+  });
+
+  it("ends the cycle on a summary or an aria-hidden control when it is the last stop", () => {
+    // With the view's own buttons out of the way (one item: only Close, which
+    // comes last), the first stop decides where the wrap from Close lands.
+    // What a closed details folds away is not rendered, so it is no stop.
+    const first = openView({
+      items: [
+        withControls(
+          <details>
+            <button type="button">Folded away</button>
+            <summary>More</summary>
+          </details>,
+        ),
+      ],
+    });
+    within(first.view).getByRole("button", { name: "Close" }).focus();
+    const summary = within(first.view).getByText("More");
+    summary.tabIndex = 0; // jsdom cannot focus a summary without it
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(summary);
+    cleanup();
+
+    const second = openView({
+      items: [
+        withControls(
+          <div aria-hidden="true">
+            <button type="button">Decoration</button>
+          </div>,
+        ),
+      ],
+    });
+    within(second.view).getByRole("button", { name: "Close" }).focus();
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(within(second.view).getByText("Decoration"));
+  });
+
+  it("treats a radio group as one stop", () => {
+    const { view } = openView({
+      items: [
+        withControls(
+          <>
+            <input type="radio" name="size" aria-label="Small" />
+            <input type="radio" name="size" aria-label="Medium" defaultChecked />
+            <input type="radio" name="size" aria-label="Large" />
+          </>,
+        ),
+      ],
+    });
+    const close = within(view).getByRole("button", { name: "Close" });
+
+    // The group is entered at its checked radio, not at its first one.
+    close.focus();
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(within(view).getByLabelText("Medium"));
+    cleanup();
+
+    // Nothing checked: the first one stands for the group.
+    const unchecked = openView({
+      items: [
+        withControls(
+          <>
+            <input type="radio" name="size" aria-label="Small" />
+            <input type="radio" name="size" aria-label="Large" />
+          </>,
+        ),
+      ],
+    });
+    within(unchecked.view).getByRole("button", { name: "Close" }).focus();
+    expect(press("Tab")).toBe(false);
+    expect(document.activeElement).toBe(within(unchecked.view).getByLabelText("Small"));
+    cleanup();
+
+    // Radios without a name are no group — each is a stop, checked or not —
+    // and the same name under another form is another group.
+    for (const content of [
+      <>
+        <input type="radio" aria-label="First" />
+        <input type="radio" aria-label="Second" defaultChecked />
+      </>,
+      <>
+        <form>
+          <input type="radio" name="size" aria-label="First" />
+        </form>
+        <form>
+          <input type="radio" name="size" aria-label="Second" defaultChecked />
+        </form>
+      </>,
+    ]) {
+      const apart = openView({ items: [withControls(content)] });
+      within(apart.view).getByRole("button", { name: "Close" }).focus();
+      expect(press("Tab")).toBe(false);
+      expect(document.activeElement).toBe(within(apart.view).getByLabelText("First"));
+      cleanup();
+    }
+  });
+
+  it("follows the fallback item once the original is gone", () => {
+    const [a, b, c] = THREE as [EnlargedItem, EnlargedItem, EnlargedItem];
+    const { view, rerender } = openView({ startIndex: 1 });
+    expect(shownSrc(view)).toBe("/shot-2.png");
+
+    // B goes away: its place is taken by the one after it.
+    rerender(<Opener items={[a, c]} startIndex={1} />);
+    expect(shownSrc(view)).toBe("/shot-3.png");
+
+    // That item is the shown one from now on: it is followed when it moves…
+    rerender(<Opener items={[picture(0), a, c]} startIndex={1} />);
+    expect(shownSrc(view)).toBe("/shot-3.png");
+    expect(within(view).getByText("3 / 3")).toBeTruthy();
+
+    // …and B coming back does not take the view back.
+    rerender(<Opener items={[picture(0), a, b, c]} startIndex={1} />);
+    expect(shownSrc(view)).toBe("/shot-3.png");
+    expect(within(view).getByText("4 / 4")).toBeTruthy();
+  });
+
+  it("sits above the fullscreen layer and below the dialogs", () => {
+    const { view } = openView();
+    const backdrop = view.parentElement!;
+    expect(backdrop.className.split(/\s+/)).toContain("z-[98]");
+    const own = Number(/\bz-\[(\d+)\]/.exec(backdrop.className)![1]);
+
+    // The real values, read from the sources: the fullscreen layers, the
+    // menus a fullscreen cell opens and the player raised over a layer are
+    // below the view; the dialogs (the quick finder, the close-task dialog,
+    // the action modal) are above it.
+    const below = [
+      ...tiersIn("terminal", "TerminalFullscreenLayer.tsx"),
+      ...tiersIn("terminal", "TerminalLayoutGrid.tsx"),
+      ...tiersIn("speech", "SpeechPlayer.tsx"),
+      ...tiersIn("speech", "PlayerDock.tsx"),
+    ];
+    const dialogs = [
+      Math.max(...tiersIn("search", "QuickFinder.tsx")),
+      ...tiersIn("terminal", "CloseTaskDialog.tsx"),
+      ...tiersIn("projects", "ActionModal.tsx"),
+    ];
+    expect(below).toEqual(expect.arrayContaining([90, 95, 96]));
+    expect(dialogs.length).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...below)).toBeLessThan(own);
+    expect(Math.min(...dialogs)).toBeGreaterThan(own);
+  });
+
+  it("fits only the item's own picture, not pictures nested in the content", () => {
+    const wrapped: EnlargedItem = {
+      key: "wrapped",
+      caption: "A card with an icon",
+      content: (
+        <div data-testid="card">
+          <svg data-testid="icon" viewBox="0 0 16 16" width="16" height="16" />
+          <p>Some text</p>
+        </div>
+      ),
+    };
+    const { view } = openView({ items: [wrapped] });
+    const stage = within(view).getByTestId("card").parentElement!;
+    const classes = stage.className.split(/\s+/);
+
+    // The fit rules select the stage's direct child only…
+    expect(classes).toEqual(expect.arrayContaining(["[&>svg]:w-full", "[&>img]:max-h-[76vh]"]));
+    // …so no rule of the stage reaches the icon inside the card.
+    expect(classes.filter((c) => /^\[&_/.test(c))).toEqual([]);
+    expect(within(view).getByTestId("icon").getAttribute("class")).toBeNull();
   });
 
   it("falls back to the neighbour at the item's last position", () => {
@@ -386,20 +621,20 @@ describe("EnlargedView", () => {
     expect(classes).toContain("overflow-auto");
     expect(classes).not.toContain("overflow-hidden");
     expect(classes).toEqual(expect.arrayContaining(["items-center-safe", "justify-center-safe"]));
-    // Pictures and inline SVG are still scaled to fit.
+    // A top-level picture or inline SVG is still scaled to fit.
     expect(classes).toEqual(
       expect.arrayContaining([
-        "[&_img]:block",
-        "[&_img]:h-auto",
-        "[&_img]:max-h-[76vh]",
-        "[&_img]:w-auto",
-        "[&_img]:max-w-full",
-        "[&_img]:object-contain",
-        "[&_svg]:block",
-        "[&_svg]:h-auto",
-        "[&_svg]:max-h-[76vh]",
-        "[&_svg]:w-full",
-        "[&_svg]:max-w-full",
+        "[&>img]:block",
+        "[&>img]:h-auto",
+        "[&>img]:max-h-[76vh]",
+        "[&>img]:w-auto",
+        "[&>img]:max-w-full",
+        "[&>img]:object-contain",
+        "[&>svg]:block",
+        "[&>svg]:h-auto",
+        "[&>svg]:max-h-[76vh]",
+        "[&>svg]:w-full",
+        "[&>svg]:max-w-full",
       ]),
     );
   });
