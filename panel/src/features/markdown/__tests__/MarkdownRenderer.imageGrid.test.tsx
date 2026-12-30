@@ -174,6 +174,25 @@ describe("MarkdownRenderer image grid", () => {
     expect(inCell.getAttribute("src")).toBe("/resolved?src=/home/dev/shots/t.png");
   });
 
+  it("leaves a picture element whole", () => {
+    const root = renderAnswer(
+      [
+        '<picture><source srcset="/home/dev/shots/wide.webp" type="image/webp"><img src="/home/dev/shots/fallback.png" alt="Fallback"></picture>',
+        "",
+        "![After](/home/dev/shots/z.png)",
+      ].join("\n"),
+    );
+    const picture = root.querySelector("picture")!;
+    // The `<source>` candidates are only of use next to the `<img>` they belong to.
+    expect(Array.from(picture.children).map((el) => el.tagName)).toEqual(["SOURCE", "IMG"]);
+    expect(picture.querySelector("source")!.getAttribute("srcset")).toBe("/home/dev/shots/wide.webp");
+    expect(picture.querySelector("[data-image-grid], figure, [role=figure], button")).toBeNull();
+    // As for an image in a link: resolved, but not numbered.
+    expect(picture.querySelector("img")!.getAttribute("src")).toBe("/resolved?src=/home/dev/shots/fallback.png");
+    expect(captions(root)).toEqual(["1After"]);
+    expect(screen.getAllByRole("button").map((el) => el.getAttribute("aria-label"))).toEqual(["Enlarge 1: After"]);
+  });
+
   it("numbers and enlarges an image that shares a paragraph with text", async () => {
     const content = [
       "![First](/home/dev/shots/a.png)",

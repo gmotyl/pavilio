@@ -38,6 +38,13 @@ export interface GridHast {
 const isBlank = (node: GridHast) => node.type === "text" && !(node.value ?? "").trim();
 /** The blocks the speech feature reads as the answer's text (`speakableBlocks` in `speech/PlayFromHere.tsx`). */
 const TEXT_BLOCKS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li"]);
+/**
+ * Elements the plugin does not look into: an image inside one stays where it
+ * is and takes no number. A link and a table keep their own layout; a raw-HTML
+ * `<picture>` needs its `<img>` as a direct child, or the browser cannot use
+ * its `<source>` candidates.
+ */
+const KEPT_WHOLE = new Set(["a", "table", "picture"]);
 const isImage = (node: GridHast) => node.type === "element" && node.tagName === "img";
 
 /** A paragraph that holds images and nothing else but white space and line breaks. */
@@ -91,7 +98,8 @@ function writtenSource(img: GridHast, src: string, source: string): string {
  * The blocks the speech feature matches against the answer's text keep their
  * text: no paragraph is split, the text nodes stay as they are, and a grid
  * inside such a block is marked `inBlock` so that it renders no text of its
- * own. An image inside a link or a table is left alone and takes no number.
+ * own. An image inside a link, a table or a `<picture>` is left alone and takes
+ * no number (`KEPT_WHOLE`).
  * The mark is in `data`, which raw HTML in the document cannot set.
  */
 export function rehypeImageGrid() {
@@ -126,7 +134,7 @@ export function rehypeImageGrid() {
         else if (open && child.tagName === "br") continue;
         else {
           open = null;
-          if (child.tagName !== "a" && child.tagName !== "table") walk(child, inBlock || TEXT_BLOCKS.has(child.tagName ?? ""));
+          if (!KEPT_WHOLE.has(child.tagName ?? "")) walk(child, inBlock || TEXT_BLOCKS.has(child.tagName ?? ""));
           out.push(child);
         }
       }
