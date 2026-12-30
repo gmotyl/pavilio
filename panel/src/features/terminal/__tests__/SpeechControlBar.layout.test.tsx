@@ -44,7 +44,7 @@ const QUEUE = {
   pending: [waiting("u-2"), waiting("u-3")],
 };
 
-type Over = { section?: boolean; progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty"; queue?: typeof QUEUE };
+type Over = { section?: boolean; progress?: typeof PROGRESS | null; units?: never[]; state?: "ready" | "empty" | "preparing"; queue?: typeof QUEUE; hadRun?: boolean };
 
 function bar(over: Over = {}) {
   const progress = over.progress === undefined ? PROGRESS : over.progress;
@@ -61,6 +61,7 @@ function bar(over: Over = {}) {
         queueFor: () => queue,
         unitsFor: () => units,
         hasSectionFor: () => over.section ?? true,
+        hadRunFor: () => over.hadRun ?? false,
         progressFor: () => progress,
       })}
     />
@@ -220,6 +221,22 @@ describe("SpeechControlBar layout (real browser, shipped stylesheet)", () => {
     expect(style(byId("speech-bar-play")).boxShadow).not.toBe(ringless);
     still();
     __resetAnswerWaitingForTests();
+  });
+
+  it("Play is green while a ready answer waits", async () => {
+    // The ink alone: the start's ground and the triangle's fill follow the other start's.
+    const ink = async (over: Over) => {
+      await renderBar(1280, over);
+      const [play, section] = starts();
+      expect(style(play).backgroundColor).toBe(style(section).backgroundColor);
+      expect(style(glyph(play)).fill).toBe(style(play).color);
+      return [style(play).color, style(section).color];
+    };
+    const [neutral, other] = await ink({ hadRun: true });
+    expect(neutral).toBe(other);
+    // The mockup's `--live` while it waits unheard, `--blocked` while it is synthesized.
+    expect(await ink({})).toEqual(["rgb(158, 206, 106)", other]);
+    expect(await ink({ state: "preparing" })).toEqual(["rgb(248, 113, 113)", other]);
   });
 
   it("queue count is a pill at 1280px and a badge on the eye at 360px", async () => {

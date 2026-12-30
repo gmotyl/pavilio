@@ -74,8 +74,12 @@ export function useSynthesisAhead({
   useEffect(() => {
     preparations.dropUnqueued((sessionId, id) => queuedIn(store, queueFor, sessionId).includes(id));
     // Every session with work out, pages included: one left out reads as empty.
+    // Those with an answer that had a run too, so that record follows the
+    // queues: the machine forgets a mark here once its answer is out of reach.
+    const { run, synthesis } = store.facts();
+    const sessionIds = [...synthesis.work.values()].map(({ sessionId }) => sessionId);
     const cells = new Map<string, CellWork>();
-    for (const { sessionId } of store.facts().synthesis.work.values()) {
+    for (const sessionId of new Set([...sessionIds, ...run.ranIn.values()])) {
       cells.set(sessionId, {
         queuedIds: queuedIn(store, queueFor, sessionId),
         heardIds: heardFor(sessionId),
@@ -89,8 +93,8 @@ export function useSynthesisAhead({
   }, [heardFor, preparations, queueFor, speechModeOf, store, warmableUtterances]);
 
   // The end of a run moves no queue, so an answer only its run still held is let
-  // go of here. That one alone: what the pass above calls off of a queued answer
-  // waits for news of its own.
+  // go of here, its mark of having had a run included. That one alone: what the
+  // pass above calls off of a queued answer waits for news of its own.
   const queueForRef = useRef(queueFor);
   useEffect(() => {
     queueForRef.current = queueFor;
@@ -102,6 +106,11 @@ export function useSynthesisAhead({
     for (const [utteranceId, { sessionId }] of store.facts().synthesis.work) {
       if (!isQueued(sessionId, utteranceId)) store.dispatch({ type: "utteranceForgotten", utteranceId });
     }
+    const cells = new Map<string, { queuedIds: string[] }>();
+    for (const sessionId of new Set(store.facts().run.ranIn.values())) {
+      cells.set(sessionId, { queuedIds: queuedIn(store, queueForRef.current, sessionId) });
+    }
+    if (cells.size > 0) store.dispatch({ type: "runsReleased", cells });
   }, [preparations, runEnds, store]);
 
   // A host that unmounts calls off everything it still has out: queued warms

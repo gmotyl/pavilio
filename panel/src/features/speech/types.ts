@@ -38,8 +38,9 @@ export type SpeechMode = "off" | "armed" | "autoplay";
  * - `empty`     — nothing has arrived. Muted and inert; a click does nothing.
  * - `preparing` — the utterance is here, its first unit is still synthesizing.
  *                 Red, and **inert**: there is nothing yet for a click to start.
- * - `ready`     — the first unit is in the synthesis cache. Green and pulsing,
- *                 and green carries the promise: a click starts with no wait.
+ * - `ready`     — the first unit is in the synthesis cache. Green, and green
+ *                 carries the promise: a click starts with no wait. The Speech
+ *                 row's Play start alone is green only until the answer's run.
  * - `speaking`  — a live run, making sound.
  * - `stalled`   — a live run blocked on synthesis, whether on its first unit or
  *                 on a mid-response underrun. Red, because more is still
@@ -202,6 +203,8 @@ export interface GridSpeech {
   unitsFor: (sessionId: string) => readonly SpeechUnit[];
   /** Whether the utterance the cell's transport is on has an 80/20 section. */
   hasSectionFor: (sessionId: string) => boolean;
+  /** Whether the utterance the cell's transport is on has had a run: see `RunFacts.ranIn`. */
+  hadRunFor: (sessionId: string) => boolean;
   /**
    * Subscribe to the playhead. This — rather than a `progress` FIELD — is why
    * the scrubber does not cost the grid a re-render four times a second.
