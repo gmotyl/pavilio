@@ -16,7 +16,7 @@ interface TransportSurface {
 }
 
 /** How play/pause looks: a row button, or the rail's filled disc. */
-export type PrimaryLook = "button" | "disc";
+type PrimaryLook = "button" | "disc";
 
 interface SpeechTransportProps extends TransportSurface {
   speech: UnitSpeech & Pick<GridSpeech, "onPause" | "onResume">;

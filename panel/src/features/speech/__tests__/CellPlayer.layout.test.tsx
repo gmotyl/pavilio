@@ -165,10 +165,10 @@ it("the player is in the speaking cell's row, between the 80/20 start and the ey
   expect(names(row("cell-b")!)).toEqual(plain);
 });
 
-it("the player in the row has an underline of its own, and no label or count", async () => {
+it("the player in the row has an underline of its own, and no label or count of answers", async () => {
   await renderCells();
   speak("cell-a");
-  expect(player().textContent).toBe("1.0×");
+  expect(player().textContent).toBe("2 / 31.0×");
   const underline = box(player().querySelector("[data-segment]")!.parentElement!);
   expect(underline.bottom).toBeCloseTo(box(player()).bottom, 0);
   expect(underline.top).toBeGreaterThanOrEqual(box(control("Pause")).bottom);

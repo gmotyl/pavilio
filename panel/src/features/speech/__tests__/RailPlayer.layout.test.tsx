@@ -8,8 +8,9 @@ import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
-import { box, renderAtWidth } from "../../../test/layoutHarness";
+import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
+import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
 import { DocumentSpeechBar } from "../DocumentSpeechBar";
 import { PlayerDock } from "../PlayerDock";
 import { PlayerSlot } from "../PlayerSlot";
@@ -35,7 +36,8 @@ vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
 
 const CELL = "cell-a";
 const PAGE = "doc:acme/notes/page.md";
-const UNITS = ["One.", "Two.", "Three.", "Four."].map((text) => ({ text, chars: 5, source: text }));
+const UNITS = ["One.", "Two.", "Three.", "Four.", ...Array.from({ length: 19 }, (_, i) => `Later ${i}.`)].map((text) => ({ text, chars: 5, source: text }));
+const at = (unitIndex: number) => ({ unitIndex, unitTime: 0, unitDuration: 2 });
 const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
 // The mockup's `--live`, `--blocked` and the disc's dark glyph.
 const GREEN = "rgb(158, 206, 106)";
@@ -49,7 +51,7 @@ const ROWS: Record<string, { key: string; row: ReactNode }> = {
     key: CELL,
     row: (
       <div data-terminal-area="" className="relative">
-        <SpeechControlBar sessionId={CELL} speech={makeSpeech({ stateFor: () => "heard" })} answerOpen={false} onToggleAnswer={() => {}} send={() => true} player="row" />
+        <SpeechControlBar sessionId={CELL} speech={makeSpeech({ stateFor: () => "heard", hasSectionFor: () => true })} answerOpen={false} onToggleAnswer={() => {}} send={() => true} player="row" />
         <PlayerSlot sourceKey={CELL} />
       </div>
     ),
@@ -60,23 +62,35 @@ const ROWS: Record<string, { key: string; row: ReactNode }> = {
 const speak = (key: string, over: Partial<SpeechHost> = {}) =>
   setRun({ speakingSessionId: key, unitsFor: () => UNITS, progressFor: () => PROGRESS, ...over });
 
-/** Renders `ui` under the host, a run of `key` speaking. */
-async function renderSpeaking(ui: ReactNode, key: string, over: Partial<SpeechHost> = {}) {
+/** Renders `ui` under the host in a box `width` px wide, a run of `key` speaking. */
+async function renderSpeaking(ui: ReactNode, key: string, over: Partial<SpeechHost> = {}, width = 1000) {
   cleanup();
   await renderAtWidth(
     <MemoryRouter>
-      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })}>{ui}</PlayerHost>
+      <PlayerHost sessionOf={() => ({ name: "Terminal a", project: "acme" })}>
+        <div style={{ width }}>{ui}</div>
+      </PlayerHost>
     </MemoryRouter>,
     { viewport: 1280 },
   );
   speak(key, over);
 }
-const inRow = (name: string, over: Partial<SpeechHost> = {}) => renderSpeaking(ROWS[name].row, ROWS[name].key, over);
+const inRow = (name: string, over: Partial<SpeechHost> = {}, width?: number) =>
+  renderSpeaking(ROWS[name].row, ROWS[name].key, over, width);
 
 const player = () => screen.getByRole("group", { name: "Speech player" });
 const control = (name: string | RegExp) => within(player()).getByRole("button", { name });
 const style = (el: Element) => getComputedStyle(el);
 const size = (el: Element) => [box(el).width, box(el).height];
+const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]')!;
+/** The colour a token of the stylesheet resolves to. */
+function ink(token: string): string {
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.style.color = `var(${token})`;
+  const { color } = style(probe);
+  probe.remove();
+  return color;
+}
 
 beforeEach(() => cache.clear());
 afterEach(() => setRun({}));
@@ -174,4 +188,51 @@ it("the disc shows a focus ring from the keyboard, and a held Enter presses it o
   expect(style(player()).overflow).toBe("visible");
   await userEvent.keyboard("{Enter>5/}");
   expect(onPause).toHaveBeenCalledTimes(1);
+});
+
+it("the counter reads the playing sentence and the part's total", async () => {
+  for (const name of Object.keys(ROWS)) {
+    const playing = at(6);
+    await inRow(name, { progressFor: () => playing });
+    expect(counter().textContent?.replace(/\s+/g, " "), name).toBe("7 / 23");
+    // After the next step and before the rate.
+    expect(box(counter()).left).toBeGreaterThanOrEqual(box(control("Next sentence")).right);
+    expect(box(counter()).right).toBeLessThanOrEqual(box(control(/speed/)).left);
+    const now = counter().querySelector("b")!;
+    expect([style(now).color, style(now).fontWeight]).toEqual([ink("--text-primary"), "600"]);
+    expect([style(counter()).color, style(counter()).fontWeight]).toEqual([ink("--text-secondary"), "400"]);
+    expect(style(counter()).fontVariantNumeric).toBe("tabular-nums");
+    expect(style(counter()).whiteSpace).toBe("nowrap");
+  }
+});
+
+it("a step of the playing sentence moves no other control", async () => {
+  const boxes = () => within(player()).getAllByRole("button").map((button) => box(button).toJSON());
+  const first = at(0);
+  await inRow("cell", { progressFor: () => first });
+  const before = boxes();
+  for (const unit of [8, 9, 22]) {
+    const playing = at(unit);
+    speak(CELL, { progressFor: () => playing });
+    expect(counter()).toHaveAccessibleName(`Sentence ${unit + 1} of 23`);
+    expect(boxes(), `at unit ${unit}`).toEqual(before);
+  }
+});
+
+it("a tight row hides the counter and clips nothing", async () => {
+  for (const name of Object.keys(ROWS)) {
+    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [703, false], [704, true]] as const) {
+      const playing = at(22);
+      await inRow(name, { progressFor: () => playing }, width);
+      expect(isVisible(counter()), `${name} at ${width}px`).toBe(shown);
+      const row = player().closest('[data-testid*="speech-bar-"]')!;
+      expect(overflowsX(row.firstElementChild!), `${name} at ${width}px`).toBe(false);
+      for (const button of within(row as HTMLElement).getAllByRole("button")) {
+        expect(box(button).left, button.title).toBeGreaterThanOrEqual(box(row).left);
+        expect(box(button).right, button.title).toBeLessThanOrEqual(box(row).right);
+        const { left, top, width: across, height } = box(button);
+        expect(button.contains(document.elementFromPoint(left + across / 2, top + height / 2)), button.title).toBe(true);
+      }
+    }
+  }
 });
