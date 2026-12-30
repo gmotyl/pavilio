@@ -43,23 +43,28 @@ interface PartsOptions {
 const STOP = { answer: "Stop — done with this answer", page: "Stop — done with this page" };
 const CLOSE = "Close — stop and clear the queue";
 
-export function usePlayerParts(
-  { speech, port, voiceFor, onPlayPause, onArrival }: Player,
-  sourceKey: string,
-  { inView, place, rail = false }: PartsOptions,
-) {
+/** What the transport and the underline read of `sourceKey`'s run. */
+const transportOf = ({ speech, voiceFor }: Player, sourceKey: string) => ({
+  speechKey: sourceKey,
+  // The run's own readings: the cell may be showing another of its answers.
+  speech: { ...speech, ...speech.runReadings },
+  voice: voiceFor(sourceKey),
+});
+
+/** The buffering underline of `sourceKey`'s run: the player's own, or its Speech row's bottom edge. */
+export function PlayerUnderline({ player, sourceKey }: { player: Player; sourceKey: string }) {
+  useVoiceChanges();
+  return <BufferingUnderline {...transportOf(player, sourceKey)} hintUnit={usePlayHint(sourceKey)} />;
+}
+
+export function usePlayerParts(player: Player, sourceKey: string, { inView, place, rail = false }: PartsOptions) {
+  const { speech, port, onPlayPause, onArrival } = player;
   const focus = usePlayerFocus(place);
   useVoiceChanges();
   const source = usePlayerSource(sourceKey, port);
-  const hintUnit = usePlayHint(sourceKey);
   const stop = isDocSpeechKey(sourceKey) ? STOP.page : STOP.answer;
   const queued = speech.queueFor(sourceKey).pending.length;
-  const transport = {
-    speechKey: sourceKey,
-    // The run's own readings: the cell may be showing another of its answers.
-    speech: { ...speech, ...speech.runReadings },
-    voice: voiceFor(sourceKey),
-  };
+  const transport = transportOf(player, sourceKey);
   // A source in view is not elsewhere, whatever the route is (`/terminals` shows every project).
   const elsewhere = !inView && !source.onScreenProject;
   return {
@@ -136,6 +141,6 @@ export function usePlayerParts(
         </button>
       </>
     ),
-    underline: <BufferingUnderline {...transport} hintUnit={hintUnit} />,
+    underline: <PlayerUnderline player={player} sourceKey={sourceKey} />,
   };
 }

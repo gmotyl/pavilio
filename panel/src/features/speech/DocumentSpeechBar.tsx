@@ -3,7 +3,7 @@ import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "r
 import { alerts } from "../alerts/store";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
-import { RowPlayer, usePageRow, usePlayerOnPageRow } from "./CellPlayer";
+import { RowPlayer, RowUnderline, usePageRow, usePlayerOnPageRow } from "./CellPlayer";
 import { formatBytes } from "./formatBytes";
 import { clearPage, loadPageList, pageCachedShare, subscribePageCache } from "./pageCache";
 import { PlayerContext, playerSourceKey } from "./playerParts";
@@ -109,6 +109,7 @@ export function DocumentSpeechBar({ docKey }: DocumentSpeechBarProps) {
       rowRef={row}
       speechKey={docKey}
       testIdPrefix="document-speech-bar"
+      underline={playerHere && <RowUnderline sourceKey={docKey} />}
       lead={
         <button
           type="button"

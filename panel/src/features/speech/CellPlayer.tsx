@@ -8,15 +8,16 @@ import { useContext, useLayoutEffect, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useIsMobile } from "../shell/useIsMobile";
 import { usePlayerDocked } from "./PlayerDock";
-import { PlayerContext, playerSourceKey } from "./playerParts";
+import { PlayerContext, PlayerUnderline, playerSourceKey } from "./playerParts";
 import { registerPlayerSlot, useUncoveredSlot } from "./playerSlots";
 import { RailPlayer } from "./RailPlayer";
 
 /**
- * The narrowest cell with the player in its row, in px: the row's own controls
- * and the player's six. `CellPlayer.layout.test.tsx` holds the row to it.
+ * The narrowest cell with the player in its row, in px: the row's padding, its
+ * own controls and the player's six, without the sentence counter.
+ * `CellPlayer.layout.test.tsx` holds the row to it.
  */
-export const ROW_PLAYER_MIN_WIDTH = 604;
+export const ROW_PLAYER_MIN_WIDTH = 612;
 
 /** Tells `report` whether the element is under {@link ROW_PLAYER_MIN_WIDTH}, now and at every resize; returns the stop. */
 function watchNarrow(element: HTMLElement, report: (narrow: boolean) => void): () => void {
@@ -92,4 +93,10 @@ export function useCellPlayer(cell: RefObject<HTMLElement | null>, rowShown: boo
 export function RowPlayer({ sourceKey }: { sourceKey: string }) {
   const player = useContext(PlayerContext);
   return player && <RailPlayer player={player} sourceKey={sourceKey} />;
+}
+
+/** That player's buffering underline, for the row to draw as its bottom edge (`SpeechRow`). */
+export function RowUnderline({ sourceKey }: { sourceKey: string }) {
+  const player = useContext(PlayerContext);
+  return player && <PlayerUnderline player={player} sourceKey={sourceKey} />;
 }

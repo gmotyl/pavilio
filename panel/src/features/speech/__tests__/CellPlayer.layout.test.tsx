@@ -13,6 +13,7 @@ import { forgetAnswerPane, getAnswerPaneState, setAnswerPaneOpen } from "../../t
 import { TerminalView } from "../../terminal/TerminalView";
 import { answerSpeech } from "../../terminal/__tests__/answerPane.harness";
 import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
+import { DocumentSpeechBar } from "../DocumentSpeechBar";
 import { PlayerSlotOnScreen } from "../PlayerSlot";
 import { setProjectRate } from "../rate";
 import type { SpeechHost } from "../speechHostTypes";
@@ -21,6 +22,12 @@ import { emptyUtteranceQueue } from "../utteranceQueue";
 import { PlayerHost, setRun } from "./playerHost.harness";
 
 // Browser-mode mocks must keep every named export, so each spreads the original.
+const cache = vi.hoisted(() => new Map<string, "warming">());
+vi.mock("../synth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../synth")>()),
+  speechCacheState: (text: string) => cache.get(text) ?? "cold",
+  subscribeSpeechCache: () => () => {},
+}));
 vi.mock("../../terminal/terminalInstances", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../terminal/terminalInstances")>()),
   ...(await import("../../terminal/__tests__/answerPane.mocks")).terminalViewInstancesMock(),
@@ -39,8 +46,11 @@ vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
 }));
 
 const CELLS = ["cell-a", "cell-b"];
+const PAGE = "doc:acme/notes/page.md";
 const WIDE = 900;
 const NARROW = ROW_PLAYER_MIN_WIDTH - 1;
+/** The narrowest row that shows the sentence counter (`SentenceCounter`'s container query): room for three digits. */
+const COUNTER_MIN_WIDTH = 704;
 const ANSWER = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a long answer.`).join("\n\n");
 const UNITS = ["One.", "Two.", "Three."].map((text) => ({ text, chars: 4, source: text }));
 const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
@@ -60,6 +70,8 @@ interface CellsProps {
   hidden?: readonly string[];
   /** Not mounted, as a minimised cell. */
   gone?: readonly string[];
+  /** A page's Speech row beside the cells. */
+  page?: boolean;
 }
 
 const onPause = vi.fn();
@@ -67,7 +79,7 @@ const onPause = vi.fn();
 const onSpeak = vi.fn(() => speak("cell-a", { onPause }));
 const { speech } = answerSpeech(ANSWER, { queueFor: () => QUEUED, hasSectionFor: () => true, onSpeak });
 
-const cells = ({ row = true, hidden = [], gone = [] }: CellsProps) => (
+const cells = ({ row = true, hidden = [], gone = [], page = false }: CellsProps) => (
   <MemoryRouter>
     <PlayerHost sessionOf={(id) => (CELLS.includes(id) ? { name: `Terminal ${id}`, project: "acme" } : undefined)}>
       {CELLS.map((id, i) => gone.includes(id) ? null : (
@@ -77,6 +89,11 @@ const cells = ({ row = true, hidden = [], gone = [] }: CellsProps) => (
           </div>
         </PlayerSlotOnScreen.Provider>
       ))}
+      {page && (
+        <div data-testid="grid-page" className="absolute" style={{ left: 2000, width: WIDE }}>
+          <DocumentSpeechBar docKey={PAGE} />
+        </div>
+      )}
     </PlayerHost>
   </MemoryRouter>
 );
@@ -105,6 +122,21 @@ const players = () => screen.queryAllByRole("group", { name: "Speech player", hi
 const buttons = (el: Element) => [...el.querySelectorAll<HTMLElement>("button")].filter(isVisible);
 const names = (el: Element) => buttons(el).map((b) => b.getAttribute("aria-label"));
 const queued = () => screen.queryByTestId("speech-bar-queue-cell-a");
+const style = (el: Element) => getComputedStyle(el);
+const CLEAR = "rgba(0, 0, 0, 0)";
+/** Each Speech row by the key it speaks for: the cell's, and the page's of `renderCells({ page: true })`. */
+const rows = (): [string, HTMLElement][] => [["cell-a", row()!], [PAGE, screen.getByTestId(`document-speech-bar-${PAGE}`)]];
+/** The row's buffering underline. */
+const underline = (el: Element) => el.querySelector("[data-segment]")!.parentElement!;
+const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]')!;
+/** The width the row's line has left over: its content box less its items and the gaps between them. */
+function freeSpace(el: Element): number {
+  const line = el.firstElementChild!;
+  const { paddingLeft, paddingRight, columnGap } = style(line);
+  const items = [...line.children].filter(isVisible);
+  const taken = items.reduce((sum, item) => sum + box(item).width, 0) + (items.length - 1) * Number.parseFloat(columnGap);
+  return box(line).width - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight) - taken;
+}
 
 /** Where the only player is. */
 function place() {
@@ -139,6 +171,7 @@ function expectRowFits() {
 }
 
 beforeEach(() => {
+  cache.clear();
   onPause.mockClear();
   onSpeak.mockClear();
   forgetStopFocus();
@@ -165,15 +198,135 @@ it("the player is in the speaking cell's row, between the 80/20 start and the ey
   expect(names(row("cell-b")!)).toEqual(plain);
 });
 
-it("the player in the row has an underline of its own, and no label or count of answers", async () => {
+it("a cell row with the player keeps the mockup's order with both answer steps", async () => {
   await renderCells();
   speak("cell-a");
-  expect(player().textContent).toBe("2 / 31.0×");
-  const underline = box(player().querySelector("[data-segment]")!.parentElement!);
-  expect(underline.bottom).toBeCloseTo(box(player()).bottom, 0);
-  expect(underline.top).toBeGreaterThanOrEqual(box(control("Pause")).bottom);
-  expect(box(player()).top).toBeGreaterThan(box(row()!).top);
-  expect(box(player()).bottom).toBeLessThan(box(row()!).bottom);
+  const at = (id: string) => screen.getByTestId(`speech-bar-${id}-cell-a`);
+  const section = at("section");
+  // Check 1, with both answer steps: mode, previous answer, next answer, Play, 80/20, player, count, eye.
+  const order = [at("autoplay"), at("previous"), at("next"), at("play"), section, player(), queued()!, at("eye")];
+  expect(order.slice(1, 5).map((el) => el.title)).toEqual(["Previous answer", "Next answer", "Play answer body", "Play 80/20 section"]);
+  order.slice(1).forEach((el, i) => expect(box(el).left, el.dataset.testid).toBeGreaterThanOrEqual(box(order[i]).right));
+  expect(buttons(row()!)).toEqual([...order.slice(0, 5), ...buttons(player()), at("eye")]);
+  // The player is centred in the free space between the starts and the trail.
+  const before = box(player()).left - box(section).right;
+  expect(before).toBeGreaterThan(40);
+  expect(box(queued()!).left - box(player()).right).toBeCloseTo(before, 0);
+});
+
+it("the underline spans the row at its bottom edge", async () => {
+  await renderCells({ page: true });
+  for (const [key, el] of rows()) {
+    speak(key);
+    // No underline of the player's own, as no label or count of answers.
+    expect(player().contains(underline(el)), key).toBe(false);
+    expect(player().textContent).toBe("2 / 31.0×");
+    const [line, edge] = [box(underline(el)), box(el)];
+    expect([line.height, line.left, line.right, line.bottom], key).toEqual([4, edge.left, edge.right, edge.bottom]);
+    // The hairline stays in the box and loses its colour.
+    expect([style(el).borderBottomWidth, style(el).borderBottomColor], key).toEqual(["1px", CLEAR]);
+    // Every control stands clear of it, the disc with its focus ring (2px, 2px off).
+    for (const button of buttons(el)) expect(box(button).bottom, button.title).toBeLessThanOrEqual(line.top);
+    expect(box(control("Pause")).bottom + 4).toBeLessThanOrEqual(line.top);
+    expect(box(control("Pause")).top - 4).toBeGreaterThanOrEqual(edge.top);
+  }
+});
+
+it("the row is 56px with and without the player", async () => {
+  await renderCells({ page: true });
+  const hairline = style(row("cell-b")!).borderBottomColor;
+  expect(hairline).not.toBe(CLEAR);
+  const terminal = box(area()).toJSON();
+  for (const [key, el] of rows()) {
+    for (const [run, edge, blocks] of [
+      [{ speakingSessionId: null }, hairline, 0],
+      [{}, CLEAR, 3],
+      [{ speakingSessionId: null, pausedSessionId: key }, CLEAR, 3],
+      [{ speakingSessionId: null }, hairline, 0],
+    ] as const) {
+      speak(key, run);
+      // The line is 56px over the 1px hairline; no player, no underline.
+      expect([box(el.firstElementChild!).height, box(el).height], key).toEqual([56, 57]);
+      expect([style(el).borderBottomColor, el.querySelectorAll("[data-segment]").length], key).toEqual([edge, blocks]);
+      expect(box(area()).toJSON()).toEqual(terminal);
+    }
+  }
+});
+
+it("the warming unit is red on the row's underline", async () => {
+  cache.set("Three.", "warming");
+  await renderCells({ page: true });
+  for (const [key, el] of rows()) {
+    speak(key, { stateFor: () => "stalled" });
+    const blocks = [...underline(el).children] as HTMLElement[];
+    expect(blocks.slice(1).map((block) => [block.dataset.segment, style(block).backgroundColor]), key).toEqual([
+      ["playing", "rgb(158, 206, 106)"],
+      ["warming", "rgb(248, 113, 113)"],
+    ]);
+    // The red block is the last third of the row's bottom edge.
+    const [warming, edge] = [box(blocks[2]), box(el)];
+    expect([warming.height, warming.bottom], key).toEqual([4, edge.bottom]);
+    expect([warming.width, warming.right].map(Math.round), key).toEqual([edge.width / 3, edge.right]);
+  }
+});
+
+it("the cell row's and the page row's players match", async () => {
+  cache.set("Three.", "warming");
+  await renderCells({ page: true });
+  const look = ([key, el]: [string, HTMLElement]) => {
+    speak(key);
+    const [line, edge] = [box(underline(el)), box(el)];
+    return {
+      controls: buttons(player()).map((b) => [box(b).width, box(b).height, style(b).color, style(b).backgroundColor, style(b).borderRadius]),
+      player: [box(player()).height, box(player()).top - edge.top, style(player()).columnGap],
+      underline: [line.left - edge.left, line.width, line.height, edge.bottom - line.bottom],
+      blocks: [...underline(el).children].map((block) => [box(block).width, style(block).backgroundColor]),
+    };
+  };
+  const [cell, page] = rows();
+  const ofCell = look(cell);
+  expect(ofCell.controls).toHaveLength(6);
+  expect(look(page)).toEqual(ofCell);
+});
+
+it("at the minimum width nothing in the row is clipped", async () => {
+  // The widest counter a row is measured for: a part of three digits, at its last unit.
+  const units = Array.from({ length: 123 }, () => UNITS[0]);
+  const last = { ...PROGRESS, unitIndex: 122 };
+  const long = { unitsFor: () => units, progressFor: () => last };
+  await renderCells({ width: ROW_PLAYER_MIN_WIDTH, page: true });
+  grid("page").style.width = `${ROW_PLAYER_MIN_WIDTH}px`;
+  await resize(ROW_PLAYER_MIN_WIDTH);
+  speak("cell-a", long);
+  expect(place()).toBe("row cell-a");
+  // Without the counter, which a row this tight hides.
+  expect(isVisible(counter())).toBe(false);
+  expect(isVisible(queued()!)).toBe(true);
+  expectRowFits();
+  // The minimum is the measure: the row's contents and its padding, and nothing over.
+  expect(freeSpace(row()!)).toBeGreaterThanOrEqual(0);
+  expect(freeSpace(row()!)).toBeLessThan(4);
+
+  // The counter comes back once every control has its room beside it.
+  await resize(COUNTER_MIN_WIDTH);
+  expect(isVisible(counter())).toBe(true);
+  expect(counter()).toHaveAccessibleName("Sentence 123 of 123");
+  expectRowFits();
+  expect(freeSpace(row()!)).toBeGreaterThanOrEqual(0);
+  expect(freeSpace(row()!)).toBeLessThan(16);
+
+  // A page's row holds less, so the same minimum clips nothing there.
+  speak(PAGE, long);
+  const [, [, pageRow]] = rows();
+  expect(pageRow.contains(player())).toBe(true);
+  expect(isVisible(counter())).toBe(false);
+  expect(overflowsX(pageRow.firstElementChild!)).toBe(false);
+  expect(freeSpace(pageRow)).toBeGreaterThan(0);
+  expect(buttons(pageRow)).toHaveLength(8);
+  for (const button of buttons(pageRow)) {
+    expect(box(button).left, button.title).toBeGreaterThanOrEqual(box(pageRow).left);
+    expect(box(button).right, button.title).toBeLessThanOrEqual(box(pageRow).right);
+  }
 });
 
 it.each([

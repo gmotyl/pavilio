@@ -1,7 +1,7 @@
 import { Crosshair, Eye, Play, Radio, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { setAnswerPaneOpen } from "./answerPaneState";
-import { RowPlayer, type CellPlayerForm } from "../speech/CellPlayer";
+import { RowPlayer, RowUnderline, type CellPlayerForm } from "../speech/CellPlayer";
 import { CellDock } from "../speech/PlayerDock";
 import { SpeechRow } from "../speech/SpeechRow";
 import {
@@ -401,6 +401,7 @@ export function SpeechControlBar({
       // a cell that has never spoken, and only the row's own root is in reach
       // of every control it hides.
       silent={silent}
+      underline={player === "row" && <RowUnderline sourceKey={sessionId} />}
       lead={
         <button
           type="button"

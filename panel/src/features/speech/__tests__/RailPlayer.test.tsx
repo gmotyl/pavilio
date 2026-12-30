@@ -46,8 +46,8 @@ it.each([
     "Close — stop and clear the queue",
   ]);
   expect(within(rail()).queryByRole("separator")).toBeNull();
-  // The underline is the rail's last child, after every control.
-  expect(rail().lastElementChild).toHaveAttribute("data-testid", `speech-player-scrubber-${key}`);
+  // The underline is the row's, not the rail's.
+  expect(rail()).not.toContainElement(screen.getByTestId(`speech-player-scrubber-${key}`));
 });
 
 it("the disc pauses a speaking run and resumes a paused one", () => {

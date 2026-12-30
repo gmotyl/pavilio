@@ -41,8 +41,8 @@ interface BufferingUnderlineProps extends TransportSurface {
  * control. Blocks are equal and sit flush so a fully buffered answer reads as
  * one continuous green line.
  *
- * Out of flow, along the bottom edge of the nearest positioned box, the player: it sits BENEATH the buttons, as in the mockup, and takes no
- * width from them. The box's own padding (4px+) holds the 4px line, so it never
+ * Out of flow, along the bottom edge of the nearest positioned box, the player or a Speech row's
+ * underline slot: it sits BENEATH the buttons, as in the mockup, and takes no width from them. The box's own padding (4px+) holds the 4px line, so it never
  * touches a button.
  *
  * ...but not with no units (`data-empty`): no segments, nothing to draw. Gone

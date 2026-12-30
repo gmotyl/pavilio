@@ -154,9 +154,11 @@ export const EYE_OPEN_LOOK = "data-[open=1]:text-[#9ece6a] data-[open=1]:bg-[rgb
 /*
  * The trail — the cell's eye wrapper, the page's clear-cache icon — sits at
  * the row's right edge: it takes the free space as an auto margin. Where the
- * row is full (compact tiles) there is none and this is a no-op.
+ * row is full (compact tiles) there is none and this is a no-op. In a row
+ * with the player (`data-rail`) it takes none: the player's own auto margins
+ * share the free space, so it stands centred in it.
  */
-export const TRAIL = "ml-auto";
+export const TRAIL = "ml-auto group-data-rail/bar:ml-0";
 
 /** The page row's lead (the cache toggle) and trail (the clear-cache icon). */
 export const PAGE_LEAD_BUTTON = `${ROW_BUTTON} ${PAGE_CACHE_LOOKS}`;
