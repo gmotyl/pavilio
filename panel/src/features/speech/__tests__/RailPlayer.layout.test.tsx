@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
-import { box, isVisible, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
+import { box, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
 import { DocumentSpeechBar } from "../DocumentSpeechBar";
@@ -82,15 +82,6 @@ const player = () => screen.getByRole("group", { name: "Speech player" });
 const control = (name: string | RegExp) => within(player()).getByRole("button", { name });
 const style = (el: Element) => getComputedStyle(el);
 const size = (el: Element) => [box(el).width, box(el).height];
-const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]')!;
-/** The colour a token of the stylesheet resolves to. */
-function ink(token: string): string {
-  const probe = document.body.appendChild(document.createElement("i"));
-  probe.style.color = `var(${token})`;
-  const { color } = style(probe);
-  probe.remove();
-  return color;
-}
 
 beforeEach(() => cache.clear());
 afterEach(() => setRun({}));
@@ -190,22 +181,6 @@ it("the disc shows a focus ring from the keyboard, and a held Enter presses it o
   expect(onPause).toHaveBeenCalledTimes(1);
 });
 
-it("the counter reads the playing sentence and the part's total", async () => {
-  for (const name of Object.keys(ROWS)) {
-    const playing = at(6);
-    await inRow(name, { progressFor: () => playing });
-    expect(counter().textContent?.replace(/\s+/g, " "), name).toBe("7 / 23");
-    // After the next step and before the rate.
-    expect(box(counter()).left).toBeGreaterThanOrEqual(box(control("Next sentence")).right);
-    expect(box(counter()).right).toBeLessThanOrEqual(box(control(/speed/)).left);
-    const now = counter().querySelector("b")!;
-    expect([style(now).color, style(now).fontWeight]).toEqual([ink("--text-primary"), "600"]);
-    expect([style(counter()).color, style(counter()).fontWeight]).toEqual([ink("--text-secondary"), "400"]);
-    expect(style(counter()).fontVariantNumeric).toBe("tabular-nums");
-    expect(style(counter()).whiteSpace).toBe("nowrap");
-  }
-});
-
 it("a step of the playing sentence moves no other control", async () => {
   const boxes = () => within(player()).getAllByRole("button").map((button) => box(button).toJSON());
   const first = at(0);
@@ -214,17 +189,17 @@ it("a step of the playing sentence moves no other control", async () => {
   for (const unit of [8, 9, 22]) {
     const playing = at(unit);
     speak(CELL, { progressFor: () => playing });
-    expect(counter()).toHaveAccessibleName(`Sentence ${unit + 1} of 23`);
+    expect(screen.getByRole("img", { name: `Sentence ${unit + 1} of 23` })).toHaveAttribute("data-testid", `speech-player-scrubber-${CELL}`);
     expect(boxes(), `at unit ${unit}`).toEqual(before);
   }
 });
 
-it("a tight row hides the counter and clips nothing", async () => {
+it("a tight row clips nothing", async () => {
   for (const name of Object.keys(ROWS)) {
-    for (const [width, shown] of [[ROW_PLAYER_MIN_WIDTH, false], [719, false], [720, true]] as const) {
+    for (const width of [ROW_PLAYER_MIN_WIDTH, 720]) {
       const playing = at(22);
       await inRow(name, { progressFor: () => playing }, width);
-      expect(isVisible(counter()), `${name} at ${width}px`).toBe(shown);
+      expect(player().querySelector('[data-testid^="speech-player-counter-"]'), name).toBeNull();
       const row = player().closest('[data-testid*="speech-bar-"]')!;
       expect(overflowsX(row.firstElementChild!), `${name} at ${width}px`).toBe(false);
       for (const button of within(row as HTMLElement).getAllByRole("button")) {

@@ -49,8 +49,6 @@ const CELLS = ["cell-a", "cell-b"];
 const PAGE = "doc:acme/notes/page.md";
 const WIDE = 900;
 const NARROW = ROW_PLAYER_MIN_WIDTH - 1;
-/** The narrowest row that shows the sentence counter (`SentenceCounter`'s container query): room for three digits. */
-const COUNTER_MIN_WIDTH = 720;
 const ANSWER = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a long answer.`).join("\n\n");
 const UNITS = ["One.", "Two.", "Three."].map((text) => ({ text, chars: 4, source: text }));
 const PROGRESS = { unitIndex: 1, unitTime: 0, unitDuration: 2 };
@@ -128,7 +126,7 @@ const CLEAR = "rgba(0, 0, 0, 0)";
 const rows = (): [string, HTMLElement][] => [["cell-a", row()!], [PAGE, screen.getByTestId(`document-speech-bar-${PAGE}`)]];
 /** The row's buffering underline. */
 const underline = (el: Element) => el.querySelector("[data-segment]")!.parentElement!;
-const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]')!;
+const counter = () => player().querySelector('[data-testid^="speech-player-counter-"]');
 /** The width the row's line has left over: its content box less its items and the gaps between them. */
 function freeSpace(el: Element): number {
   const line = el.firstElementChild!;
@@ -220,7 +218,7 @@ it("the underline spans the row at its bottom edge", async () => {
     speak(key);
     // No underline of the player's own, as no label or count of answers.
     expect(player().contains(underline(el)), key).toBe(false);
-    expect(player().textContent).toBe("2 / 31.0×");
+    expect(player().textContent).toBe("1.0×");
     const [line, edge] = [box(underline(el)), box(el)];
     expect([line.height, line.left, line.right, line.bottom], key).toEqual([4, edge.left, edge.right, edge.bottom]);
     // The hairline stays in the box and loses its colour.
@@ -290,7 +288,7 @@ it("the cell row's and the page row's players match", async () => {
 });
 
 it("at the minimum width nothing in the row is clipped", async () => {
-  // The widest counter a row is measured for: a part of three digits, at its last unit.
+  // A long part at its last unit: the rail has no counter to grow with it.
   const units = Array.from({ length: 123 }, () => UNITS[0]);
   const last = { ...PROGRESS, unitIndex: 122 };
   const long = { unitsFor: () => units, progressFor: () => last };
@@ -299,27 +297,17 @@ it("at the minimum width nothing in the row is clipped", async () => {
   await resize(ROW_PLAYER_MIN_WIDTH);
   speak("cell-a", long);
   expect(place()).toBe("row cell-a");
-  // Without the counter, which a row this tight hides.
-  expect(isVisible(counter())).toBe(false);
+  expect(counter()).toBeNull();
   expect(isVisible(queued()!)).toBe(true);
   expectRowFits();
   // The minimum is the measure: the row's contents and its padding, and nothing over.
   expect(freeSpace(row()!)).toBeGreaterThanOrEqual(0);
   expect(freeSpace(row()!)).toBeLessThan(4);
 
-  // The counter comes back once every control has its room beside it.
-  await resize(COUNTER_MIN_WIDTH);
-  expect(isVisible(counter())).toBe(true);
-  expect(counter()).toHaveAccessibleName("Sentence 123 of 123");
-  expectRowFits();
-  expect(freeSpace(row()!)).toBeGreaterThanOrEqual(0);
-  expect(freeSpace(row()!)).toBeLessThan(16);
-
   // A page's row holds less, so the same minimum clips nothing there.
   speak(PAGE, long);
   const [, [, pageRow]] = rows();
   expect(pageRow.contains(player())).toBe(true);
-  expect(isVisible(counter())).toBe(false);
   expect(overflowsX(pageRow.firstElementChild!)).toBe(false);
   expect(freeSpace(pageRow)).toBeGreaterThan(0);
   expect(buttons(pageRow)).toHaveLength(8);

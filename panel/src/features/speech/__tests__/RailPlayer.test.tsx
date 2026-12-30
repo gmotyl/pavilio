@@ -46,6 +46,8 @@ it.each([
     "Close — stop and clear the queue",
   ]);
   expect(within(rail()).queryByRole("separator")).toBeNull();
+  // Nor a sentence counter: the underline tells the position.
+  expect(rail().querySelector('[data-testid^="speech-player-counter-"]')).toBeNull();
   // The underline is the row's, not the rail's.
   expect(rail()).not.toContainElement(screen.getByTestId(`speech-player-scrubber-${key}`));
 });

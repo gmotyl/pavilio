@@ -177,7 +177,9 @@ export function SpeechTransport({
  * The buffering underline: N equal blocks, one per unit of the run's part (of
  * the whole answer when nothing runs), coloured by `segmentStateFor` — what is
  * buffered, what plays, what is being synthesized. A read-out, not a control:
- * it takes no pointer input and is hidden from assistive tech.
+ * it takes no pointer input, and assistive tech gets it as one image named by
+ * the sentence position, `Sentence 7 of 23`: the playing unit within the part,
+ * the part's first unit with no playhead yet, as the unit steps do.
  */
 export function BufferingUnderline({
   speechKey,
@@ -221,9 +223,11 @@ export function BufferingUnderline({
       className={SCRUB}
       data-testid={`speech-player-scrubber-${speechKey}`}
       data-empty={units.length === 0 ? "1" : undefined}
-      // Announcing it would mean one item per unit, and an answer runs to
-      // fifteen of them.
-      aria-hidden="true"
+      // One name for the lot: an item per unit would run to fifteen an answer,
+      // and it is no live region, as each change would talk over the voice.
+      {...(to > from
+        ? { role: "img", "aria-label": `Sentence ${(progress?.unitIndex ?? from) - from + 1} of ${to - from}` }
+        : { "aria-hidden": true })}
     >
       {units.slice(from, to).map((_unit, offset) => {
         const index = from + offset;
