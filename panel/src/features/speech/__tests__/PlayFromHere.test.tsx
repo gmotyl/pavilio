@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
-import { makeSpeech, synthMock } from "./speech.harness";
-import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
+import { hostStub as stub, makePageSpeech, makeSpeech, speechHostStubMock, synthMock } from "./speech.harness";
+import type { AnswerWaitingPort } from "../useSpeechHost";
 
 /**
  * The ▶ on a page's blocks, end to end inside one jsdom page: the real
@@ -13,13 +13,9 @@ import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
  * `ViewerActions.speech.test.tsx`: its `speakDocument` and `onJumpToUnit` are
  * the spies, its `unitsFor` hands the bar the page's prepared units.
  */
-const stub = vi.hoisted(() => ({ host: null as SpeechHost | null }));
 
 vi.mock("../synth", () => synthMock());
-vi.mock("../useSpeechHost", () => {
-  const useSpeechHost = () => stub.host;
-  return { useSpeechHost, default: useSpeechHost };
-});
+vi.mock("../useSpeechHost", () => speechHostStubMock());
 vi.mock("../useMediaSessionTransport", () => ({ useMediaSessionTransport: () => {} }));
 vi.mock("../useSpeechKeys", () => ({ useSpeechKeys: () => {} }));
 vi.mock("../../shell/vscode", () => ({ openInVSCode: vi.fn() }));
@@ -177,7 +173,7 @@ const segment = (index: number) => screen.getByTestId(`speech-player-segment-${K
 const bar = () => screen.queryByTestId(`document-speech-bar-${KEY}`);
 
 beforeEach(() => {
-  stub.host = makeSpeech({ unitsFor: (key) => (key === KEY ? UNITS : []) });
+  stub.host = makePageSpeech({ unitsFor: (key) => (key === KEY ? UNITS : []) });
 });
 
 afterEach(() => {

@@ -187,9 +187,10 @@ describe("useSpeechHost — page speech", () => {
     const host = renderHost();
 
     await settle(() => host().speakDocument({ key: PAGE, text }));
+    // Read while it speaks: the other page takes the voice, and this one is forgotten.
+    const first = utteranceUnderCursor(host().queueFor(PAGE))?.id;
     await settle(() => host().speakDocument({ key: other, text }));
 
-    const first = utteranceUnderCursor(host().queueFor(PAGE))?.id;
     const second = utteranceUnderCursor(host().queueFor(other))?.id;
     expect(first).toBeDefined();
     expect(second).toBeDefined();

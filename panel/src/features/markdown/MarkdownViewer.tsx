@@ -133,10 +133,11 @@ export default function MarkdownViewer() {
   // empty rather than mounting a second copy of the same buttons.
   // The page's speech is withheld the same way, key and all: `absolutePath` is
   // still the previous file's until the read resolves, and a key built from it
-  // would keep the old page's run going (and its bar open) while this one loads.
+  // would show the old page's bar, and its Stop, over this one while it loads.
   // `loading` is derived from the requested path, so this holds from the very
   // first render after the switch.
-  // Without `speech` the toolbar drops its speaking half, which stops that run.
+  // Without `speech` the toolbar drops its speaking half; the old page's run is
+  // the host's and goes on.
   const speech = useDocSpeech(
     loading ? null : absolutePath,
     loading ? null : content,

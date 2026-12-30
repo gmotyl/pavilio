@@ -35,6 +35,7 @@ vi.mock("../../speech/DocumentSpeechBar", () => ({
 vi.mock("../../speech/SpeechHostProvider", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../speech/SpeechHostProvider")>()),
   usePageSpeech: () => speech,
+  usePageHasRun: () => false,
   usePanelSpeech: () => ({ stateFor: () => "empty", onPause: () => {}, onResume: () => {} }),
 }));
 
@@ -1527,14 +1528,17 @@ describe("ReviewView — a Markdown file in Code mode", () => {
     expect(screen.getAllByText(/too large to load/)).toHaveLength(1);
   });
 
-  it("leaving the file stops its speech", async () => {
+  it("leaving the file leaves its speech to the host", async () => {
     renderMd();
     const viewer = await toCode();
     fireEvent.click(within(viewer).getByTestId("review-md-play"));
+    expect(speech.speakDocument).toHaveBeenCalledWith(expect.objectContaining({ key: fileKey(GUIDE) }));
     speech.stopDocument.mockClear();
     if (!screen.queryByTestId("ft-file-src/a.ts")) fireEvent.click(screen.getByTestId("ft-dir-src"));
     fireEvent.click(screen.getByTestId("ft-file-src/a.ts"));
-    await waitFor(() => expect(speech.stopDocument).toHaveBeenCalledWith(fileKey(GUIDE)));
+    // The Markdown file's toolbar is gone with it; its run is not the toolbar's to stop.
+    await waitFor(() => expect(screen.queryByTestId("review-md-play")).toBeNull());
+    expect(speech.stopDocument).not.toHaveBeenCalledWith(fileKey(GUIDE));
   });
 
   it("another file opens Rendered again", async () => {
