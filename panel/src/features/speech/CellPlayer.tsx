@@ -8,14 +8,16 @@ import { useContext, useLayoutEffect, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useIsMobile } from "../shell/useIsMobile";
 import { usePlayerDocked } from "./PlayerDock";
-import { PlayerContext, playerSourceKey, usePlayerParts, type Player } from "./playerParts";
+import { PlayerContext, PlayerUnderline, playerSourceKey } from "./playerParts";
 import { registerPlayerSlot, useUncoveredSlot } from "./playerSlots";
+import { RailPlayer } from "./RailPlayer";
 
 /**
- * The narrowest cell with the player in its row, in px: the row's own controls
- * and the player's six. `CellPlayer.layout.test.tsx` holds the row to it.
+ * The narrowest cell with the player in its row, in px: the row's padding, its
+ * own controls and the player's six, without the sentence counter.
+ * `CellPlayer.layout.test.tsx` holds the row to it.
  */
-export const ROW_PLAYER_MIN_WIDTH = 600;
+export const ROW_PLAYER_MIN_WIDTH = 628;
 
 /** Tells `report` whether the element is under {@link ROW_PLAYER_MIN_WIDTH}, now and at every resize; returns the stop. */
 function watchNarrow(element: HTMLElement, report: (narrow: boolean) => void): () => void {
@@ -87,24 +89,14 @@ export function useCellPlayer(cell: RefObject<HTMLElement | null>, rowShown: boo
   return rowShown && !narrow ? "row" : "dock";
 }
 
-/** The player in its source's Speech row. The cell or page names the source and the pill by the eye the count, so it does neither. */
+/** The player in its source's Speech row, in its rail form. */
 export function RowPlayer({ sourceKey }: { sourceKey: string }) {
   const player = useContext(PlayerContext);
-  return player && <RowBar player={player} cellId={sourceKey} />;
+  return player && <RailPlayer player={player} sourceKey={sourceKey} />;
 }
 
-function RowBar({ player, cellId }: { player: Player; cellId: string }) {
-  const { box, controls, ends, underline } = usePlayerParts(player, cellId, { inView: true, place: cellId });
-  return (
-    <div
-      {...box}
-      // As tall as the row's buttons: 36px ones over the underline's 4px.
-      className="relative flex h-11 flex-none items-center gap-[2px] overflow-hidden rounded-lg border border-(--border-strong) bg-[rgba(255,255,255,0.04)] px-1 pb-[5px] pt-px [--speech-btn:36px]"
-    >
-      {controls}
-      <span role="separator" aria-orientation="vertical" className="mx-1 h-5 w-px flex-none bg-(--border-strong)" />
-      {ends}
-      {underline}
-    </div>
-  );
+/** That player's buffering underline, for the row to draw as its bottom edge (`SpeechRow`). */
+export function RowUnderline({ sourceKey }: { sourceKey: string }) {
+  const player = useContext(PlayerContext);
+  return player && <PlayerUnderline player={player} sourceKey={sourceKey} />;
 }

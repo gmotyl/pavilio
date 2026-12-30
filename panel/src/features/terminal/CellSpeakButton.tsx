@@ -17,22 +17,6 @@ export interface CellSpeakButtonProps {
 const LABEL = "Pause speaking";
 
 /**
- * Whether a cell's state is asking for something — the fact the speech control
- * bar's play button encodes as `data-pulse` for `index.css`.
- *
- * It lives here because the header control used to read it too. The header
- * control now exists only while the cell speaks and always pulses (see
- * `CellSpeakButton` below), so the bar is the one reader left; the rule itself
- * is unchanged.
- *
- * Only `ready` pulses: `speaking` and `paused` are also green, but a run
- * already in hand is not asking, and `heard` has been answered.
- */
-export function speechPulse(state: CellSpeechState): "1" | "0" {
-  return state === "ready" ? "1" : "0";
-}
-
-/**
  * The cell header's speak control: a pulsing speaker that exists ONLY while the
  * cell is speaking (`speaking`, or `stalled` on its next unit). Every other
  * state renders nothing — no placeholder, so the rest of the header's controls

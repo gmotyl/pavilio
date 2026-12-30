@@ -6,7 +6,7 @@
  */
 import { cleanup, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 import { box, overflowsX, renderAtWidth } from "../../../test/layoutHarness";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 import type { Utterance } from "../../speech/types";
@@ -133,7 +133,9 @@ describe("the cell speech row's surface (real browser)", () => {
       const top = b.top - box(root()).top;
       expect(top).toBeCloseTo(CONTROL_TOP, 1);
       expect(b.height).toBeCloseTo(CONTROL_SIZE, 1);
-      expect(b.width).toBeCloseTo(CONTROL_SIZE, 1);
+      // The eye is a square; the play start is wider by its label.
+      if (control === eye()) expect(b.width).toBeCloseTo(CONTROL_SIZE, 1);
+      else expect(b.width).toBeGreaterThan(CONTROL_SIZE);
       expect(top + b.height / 2).toBeCloseTo(CONTROL_CENTRE_Y, 1);
     }
   });
@@ -170,24 +172,5 @@ describe("the cell speech row's surface (real browser)", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(style(pill).backgroundColor).not.toBe(rest);
     await userEvent.unhover(pill);
-  });
-
-  it("stops the play button's pulse under reduced motion", async () => {
-    await renderBar(1280);
-    const play = () => byId("speech-bar-play");
-    expect(play().dataset.pulse).toBe("1");
-    expect(style(play()).animationName).not.toBe("none");
-    // The Playwright provider's CDP session; its type is not augmented here.
-    const session = cdp() as unknown as { send(method: string, params: object): Promise<unknown> };
-    await session.send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    });
-    try {
-      await renderBar(1280);
-      expect(play().dataset.pulse).toBe("1");
-      expect(style(play()).animationName).toBe("none");
-    } finally {
-      await session.send("Emulation.setEmulatedMedia", { features: [] });
-    }
   });
 });

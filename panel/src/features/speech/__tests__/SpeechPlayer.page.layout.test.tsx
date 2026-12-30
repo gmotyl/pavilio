@@ -11,6 +11,7 @@ import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
 import MarkdownRenderer from "../../markdown/MarkdownRenderer";
 import FileListSidebar from "../../projects/FileListSidebar";
 import { FloatingActionProvider, Layout, useFloatingAction } from "../../shell/Layout";
+import { holdFullscreenLayer } from "../../shell/Layout/fullscreenLayer";
 import { SpeechControlBar } from "../../terminal/SpeechControlBar";
 import { TerminalDrawerProvider } from "../../terminal/useTerminalDrawer";
 import { ROW_PLAYER_MIN_WIDTH } from "../CellPlayer";
@@ -154,7 +155,38 @@ it("a narrow page row leaves the player floating at the page's foot", async () =
   expect(place()).toBe("foot");
   expect(players()).toHaveLength(1);
   expect(player().closest("[data-player-slot]")).toHaveAttribute("data-player-slot", KEY);
+  // Away from its row the player says whose it is.
+  expect(isVisible(within(player()).getByText("page.md"))).toBe(true);
   for (const control of [toggle, share, clear]) expect(isVisible(control)).toBe(true);
+});
+
+it("under a fullscreen layer the player leaves the page's row for the window, and returns", async () => {
+  await renderPage(1280, TEXT, <RowPage />);
+  pageRun();
+  expect(place()).toBe("row");
+  let release = (): void => {};
+  act(() => void (release = holdFullscreenLayer()));
+  try {
+    expect(players()).toHaveLength(1);
+    expect(player().closest('[data-testid="player-window-slot"]')).not.toBeNull();
+  } finally {
+    act(() => release());
+  }
+  expect(players()).toHaveLength(1);
+  expect(place()).toBe("row");
+});
+
+it("the page gives no room while the player stands in its row", async () => {
+  await renderPage(1280, TEXT, <RowPage />);
+  const room = () => document.documentElement.style.getPropertyValue("--player-room");
+  pageRun();
+  await resizeRow(ROW_PLAYER_MIN_WIDTH - 1);
+  expect(place()).toBe("foot");
+  expect(room()).not.toBe("");
+  await resizeRow(ROW_PLAYER_MIN_WIDTH);
+  expect(place()).toBe("row");
+  expect(room()).toBe("");
+  expect(getComputedStyle(scroller()).paddingBottom).toBe("0px");
 });
 
 it("the player is never in the row and floating at once", async () => {
