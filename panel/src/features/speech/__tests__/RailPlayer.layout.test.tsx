@@ -155,15 +155,25 @@ it("a stalled run turns the disc and the next step red", async () => {
   }
 });
 
-it("the floating player keeps its play button", async () => {
-  await renderSpeaking(<div data-testid="dock"><PlayerDock /></div>, "elsewhere");
+it("the dock and the floating player wear the rail's disc", async () => {
+  const forms = <div data-testid="dock"><PlayerDock /></div>;
   for (const place of ["player-window-slot", "dock"]) {
-    const button = within(screen.getByTestId(place)).getByRole("button", { name: "Pause" });
-    expect(size(button), place).toEqual([40, 40]);
-    expect(style(button).borderRadius).toBe("8px");
-    expect(style(button).color).toBe(GREEN);
-    expect(style(button).backgroundColor).not.toBe(GREEN);
-    expect(style(button).backgroundColor).not.toBe(CLEAR);
+    const disc = (name: string) => within(screen.getByTestId(place)).getByRole("button", { name });
+    await renderSpeaking(forms, "elsewhere");
+    for (const [label, glyph] of [["Pause", "lucide-pause"], ["Play", "lucide-play"]]) {
+      if (label === "Play") speak("elsewhere", { speakingSessionId: null, pausedSessionId: "elsewhere" });
+      expect(size(disc(label)), `${place} ${label}`).toEqual([36, 36]);
+      expect(style(disc(label)).borderRadius).toBe("50%");
+      expect([style(disc(label)).backgroundColor, style(disc(label)).color]).toEqual([GREEN, DARK]);
+      const icon = disc(label).querySelector("svg")!;
+      expect(icon).toHaveClass(glyph);
+      expect([box(icon).width, style(icon).fill]).toEqual([18, DARK]);
+      // The steps beside it stand where a 40px button's would: the disc and its margins take 40px.
+      const [previous, next] = ["Previous sentence", "Next sentence"].map(disc);
+      expect(box(next).left - box(previous).right, place).toBeCloseTo(44, 1);
+    }
+    await renderSpeaking(forms, "elsewhere", { stateFor: () => "stalled" });
+    expect([style(disc("Pause")).backgroundColor, style(disc("Pause")).color], place).toEqual([RED, "rgb(28, 13, 13)"]);
   }
 });
 

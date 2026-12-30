@@ -13,7 +13,6 @@ export function RailPlayer({ player, sourceKey }: { player: Player; sourceKey: s
   const { box, controls, ends } = usePlayerParts(player, sourceKey, {
     inView: true,
     place: sourceKey,
-    rail: true,
   });
   return (
     <div {...box} className="mx-auto flex flex-none items-center gap-[2px] [--speech-btn:40px]">

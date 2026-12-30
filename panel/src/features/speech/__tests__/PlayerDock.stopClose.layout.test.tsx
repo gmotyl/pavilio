@@ -65,7 +65,10 @@ it("the dock carries Stop and Close before the eye", async () => {
 it("seven dock buttons fit 350px", async () => {
   const line = await renderDock(350);
   const controls = buttons(line);
-  expect(controls.map((b) => [box(b).width, box(b).height])).toEqual(Array(7).fill([40, 40]));
+  // Six 40px squares, and the disc: 36px in a square of its own.
+  const squares = controls.map((b) => [box(b).width, box(b).height]);
+  expect(squares).toEqual([[40, 40], [36, 36], ...Array(5).fill([40, 40])]);
+  expect(box(controls[2]).left - box(controls[0]).right).toBeCloseTo(44, 1);
   expect(controls.every(takesPress)).toBe(true);
   expect(box(controls[6]).right).toBeLessThanOrEqual(350);
   expect(overflowsX(line)).toBe(false);

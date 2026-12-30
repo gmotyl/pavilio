@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { DISC_BUTTON, PRIMARY_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
+import { DISC_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
 import type { GridSpeech } from "./types";
 import { useUnitSteps, type UnitSpeech } from "./useUnitSteps";
@@ -15,16 +15,12 @@ interface TransportSurface {
   voice: string;
 }
 
-/** How play/pause looks: a row button, or the rail's filled disc. */
-type PrimaryLook = "button" | "disc";
-
 interface SpeechTransportProps extends TransportSurface {
   speech: UnitSpeech & Pick<GridSpeech, "onPause" | "onResume">;
   /** The run's: a player is up only while there is one. */
   state: "speaking" | "stalled" | "paused";
   /** Every press of play/pause, before it acts. */
   onPress: () => void;
-  primary?: PrimaryLook;
 }
 
 interface BufferingUnderlineProps extends TransportSurface {
@@ -114,13 +110,11 @@ export function SpeechTransport({
   voice,
   state,
   onPress,
-  primary = "button",
 }: SpeechTransportProps) {
   const steps = useUnitSteps(speech, speechKey, voice);
   const paused = state === "paused";
   const label = paused ? "Play" : "Pause";
   const Glyph = paused ? Play : Pause;
-  const disc = primary === "disc";
   return (
     <>
       <button
@@ -142,7 +136,7 @@ export function SpeechTransport({
         data-testid={`speech-player-playpause-${speechKey}`}
         data-speech={state}
         data-icon={paused ? "resume" : "pause"}
-        className={disc ? DISC_BUTTON : PRIMARY_BUTTON}
+        className={DISC_BUTTON}
         // The focus may come here from the start just pressed (`useRowFocus`), so
         // a held Enter would pause the run it started.
         onKeyDown={(e) => {
@@ -154,7 +148,7 @@ export function SpeechTransport({
           else speech.onPause(speechKey);
         }}
       >
-        <Glyph size={disc ? 18 : 16} />
+        <Glyph size={18} />
       </button>
 
       <button

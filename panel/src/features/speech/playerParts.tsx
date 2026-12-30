@@ -35,8 +35,6 @@ interface PartsOptions {
   inView: boolean;
   /** Whose slot the player stands in or by. */
   place: string;
-  /** The rail form: play/pause is a disc. */
-  rail?: boolean;
 }
 
 const STOP = { answer: "Stop — done with this answer", page: "Stop — done with this page" };
@@ -56,7 +54,7 @@ export function PlayerUnderline({ player, sourceKey }: { player: Player; sourceK
   return <BufferingUnderline {...transportOf(player, sourceKey)} hintUnit={usePlayHint(sourceKey)} />;
 }
 
-export function usePlayerParts(player: Player, sourceKey: string, { inView, place, rail = false }: PartsOptions) {
+export function usePlayerParts(player: Player, sourceKey: string, { inView, place }: PartsOptions) {
   const { speech, port, onPlayPause, onArrival } = player;
   const focus = usePlayerFocus(place);
   useVoiceChanges();
@@ -81,7 +79,6 @@ export function usePlayerParts(player: Player, sourceKey: string, { inView, plac
       <>
         <SpeechTransport
           {...transport}
-          primary={rail ? "disc" : "button"}
           state={
             speech.pausedSessionId === sourceKey
               ? "paused"
