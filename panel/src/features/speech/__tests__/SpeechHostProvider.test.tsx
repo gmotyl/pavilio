@@ -472,6 +472,17 @@ describe("SpeechHostProvider", () => {
       expect(seen.host.stopDocument).not.toHaveBeenCalled();
     });
 
+    it("a page left behind in the same tab under another file is led back to", () => {
+      const { panel, speak, go, pressLabel } = mountPanel();
+      speak();
+      // The same pathname: only the search says which file the tab shows.
+      go("/project/acme/notes?file=notes%2Fother.md");
+
+      pressLabel();
+
+      expect(panel.at).toBe(STARTED);
+    });
+
     it("pressing the label of a page on screen navigates nowhere", () => {
       const { panel, speak, go, pressLabel } = mountPanel();
       speak();
