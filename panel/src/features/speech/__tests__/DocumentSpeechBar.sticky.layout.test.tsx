@@ -4,25 +4,23 @@
  * boxes with each other, never with literal sizes, and query by test id or role
  * — so the CSS can move (class names included) without a test edit.
  */
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { box, isVisible, renderAtWidth } from "../../../test/layoutHarness";
-import { makeSpeech, synthMock } from "./speech.harness";
-import type { AnswerWaitingPort, SpeechHost } from "../useSpeechHost";
-
-const stub = vi.hoisted(() => ({ host: null as SpeechHost | null }));
+import { hostStub as stub, makePageSpeech, speechHostStubMock, synthMock } from "./speech.harness";
+import type { AnswerWaitingPort } from "../useSpeechHost";
 
 // Browser-mode mocks must keep every named export, so each spreads the original.
 vi.mock("../synth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../synth")>()),
   ...synthMock(),
 }));
-vi.mock("../useSpeechHost", async (importOriginal) => {
-  const useSpeechHost = () => stub.host;
-  return { ...(await importOriginal<typeof import("../useSpeechHost")>()), useSpeechHost, default: useSpeechHost };
-});
+vi.mock("../useSpeechHost", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useSpeechHost")>()),
+  ...speechHostStubMock(),
+}));
 vi.mock("../useMediaSessionTransport", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useMediaSessionTransport")>()),
   useMediaSessionTransport: () => {},
@@ -128,7 +126,7 @@ async function unfold() {
 
 beforeEach(() => {
   content = TEXT;
-  stub.host = makeSpeech();
+  stub.host = makePageSpeech();
   __resetWorkspaceRootForTests();
   vi.stubGlobal(
     "WebSocket",
@@ -197,6 +195,30 @@ describe("sticky page speech row", () => {
     await waitFor(() => expect(row()).toBeNull());
     expect(box(host()).height).toBe(0);
     expect(vi.mocked(stub.host!.stopDocument)).toHaveBeenCalledWith(KEY);
+  });
+
+  it("a page row with the player keeps the mockup's order", async () => {
+    const units = ["One.", "Two.", "Three."].map((text) => ({ text, chars: 4, source: text }));
+    stub.host = makePageSpeech({ unitsFor: () => units });
+    await renderViewer(1280);
+    await unfold();
+    const el = row()!;
+    const player = await within(el).findByRole("group", { name: "Speech player" });
+    // Check 9: page cache toggle, the cached share, the player, the clear-cache icon.
+    const [toggle, share, clear] = ["page-cache", "cached", "clear-cache"].map((id) => screen.getByTestId(`speech-bar-${id}-${KEY}`));
+    expect(share.textContent).toBe("0 of 3 cached");
+    const order = [toggle, share, player, clear];
+    order.slice(1).forEach((item, i) => expect(box(item).left).toBeGreaterThanOrEqual(box(order[i]).right));
+    expect(within(el).getAllByRole("button")).toEqual([toggle, ...within(player).getAllByRole("button"), clear]);
+    // Centred in the free space between the share and the trail.
+    const before = box(player).left - box(share).right;
+    expect(before).toBeGreaterThan(40);
+    expect(box(clear).left - box(player).right).toBeCloseTo(before, 0);
+    // The underline is the row's bottom edge, in the hairline's place.
+    const [line, edge] = [box(el.querySelector("[data-segment]")!.parentElement!), box(el)];
+    expect([line.height, line.left, line.right, line.bottom]).toEqual([4, edge.left, edge.right, edge.bottom]);
+    expect(getComputedStyle(el).borderBottomColor).toBe("rgba(0, 0, 0, 0)");
+    expect([box(el.firstElementChild!).height, edge.height]).toEqual([56, 57]);
   });
 
   it("page speech row spans the full viewer width", async () => {

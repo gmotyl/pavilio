@@ -20,7 +20,6 @@ import {
 } from "./store";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
-import { SPEAKING_TITLE_PREFIX } from "../speech/speakingAlert";
 import { ProjectMark } from "../projects/ProjectMark";
 import { useProjectColors } from "../terminal/useProjectColors";
 import { FLICK_MIN_PX, isPastSwipeThreshold } from "../../lib/swipeThresholds";
@@ -44,17 +43,14 @@ const palette: Record<AlertKind, { color: string; icon: LucideIcon }> = {
 
 /**
  * Where the project name sits in a project alert's title: `<project> · …`
- * (answer cards) or `Speaking — <project> · …`. Anchored on those shapes, not
- * the first substring match, so a project called "claude" or "speaking" is
- * not coloured inside another word. Null when the title has neither shape.
+ * (answer cards). Anchored on that shape, not the first substring match, so a
+ * project called "claude" is not coloured inside another word. Null when the
+ * title does not have the shape.
  */
 function projectSpan(title: string, project: string): [number, number] | null {
-  for (const prefix of ["", SPEAKING_TITLE_PREFIX]) {
-    if (!title.startsWith(prefix + project)) continue;
-    const end = prefix.length + project.length;
-    if (end === title.length || title.startsWith(" · ", end)) return [prefix.length, end];
-  }
-  return null;
+  if (!title.startsWith(project)) return null;
+  const end = project.length;
+  return end === title.length || title.startsWith(" · ", end) ? [0, end] : null;
 }
 
 /**

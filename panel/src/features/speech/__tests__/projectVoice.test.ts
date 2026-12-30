@@ -22,7 +22,7 @@ const globals = globalThis as unknown as PrefGlobals;
 const VOICE_KEY = storageKey(preferences.speechVoice);
 const BY_PROJECT_KEY = storageKey(preferences.speechVoiceByProject);
 
-const VIVIENNE = "fr-FR-VivienneMultilingualNeural";
+const RYAN = "en-GB-RyanNeural";
 const ANDREW = "en-US-AndrewMultilingualNeural";
 const EMMA = "en-US-EmmaMultilingualNeural";
 
@@ -40,15 +40,15 @@ describe("project voice", () => {
     expect(getProjectVoice("p")).toBe(EMMA);
     expect(voiceForProject("p")).toBe(EMMA);
     expect(getProjectVoice("q")).toBeNull();
-    expect(voiceForProject("q")).toBe(VIVIENNE);
-    expect(voiceForProject(undefined)).toBe(VIVIENNE);
+    expect(voiceForProject("q")).toBe(RYAN);
+    expect(voiceForProject(undefined)).toBe(RYAN);
   });
 
   it("a stale project voice falls back to the default", () => {
     globals.__PAVILIO_PREFS__![BY_PROJECT_KEY] = { p: "xx-XX-NobodyNeural" };
 
     expect(getProjectVoice("p")).toBeNull();
-    expect(voiceForProject("p")).toBe(VIVIENNE);
+    expect(voiceForProject("p")).toBe(RYAN);
   });
 
   it("clearing a project voice deletes its entry", () => {

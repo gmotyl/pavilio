@@ -25,7 +25,11 @@ export interface PageSpeech {
    * utterance restarts at that unit, as a segment click restarts it.
    */
   speakDocument(input: { key: string; text: string; startUnit?: number }): void;
-  /** Stops the page's run, if it holds the element, and forgets the page. */
+  /**
+   * Stops the page's run, if it holds the element, and forgets the page. A run
+   * that ends any other way — the player's Stop or Close, the end of the text,
+   * another cell or page taking the voice — forgets its page just the same.
+   */
   stopDocument(key: string): void;
 }
 
@@ -68,6 +72,14 @@ export interface SpeechHost extends GridSpeech, MediaSessionTransportTarget, Pag
   preparingSessionIds: ReadonlySet<string>;
   /** What the speech player draws; {@link GridSpeech.subscribeProgress} notifies on it too. */
   runReadings: RunReadings;
+  /**
+   * Start the unit under the playhead of `key`'s run again, in the voice in
+   * effect now: the rail's voice pick. Only where the voice changes what is
+   * heard: not in the run's own voice, nor for a page's unit in hand. A held run
+   * stays held and starts the unit again when it is resumed. Nothing for a key
+   * with no run.
+   */
+  onRestartUnit: (key: string) => void;
 }
 
 export interface SpeechHostOptions {
@@ -87,6 +99,12 @@ export interface SpeechHostOptions {
    * cell it is in and whoever started it. See {@link SpeechRunEvent}.
    */
   onRunChange?: (event: SpeechRunEvent) => void;
+  /**
+   * Told of every page the host forgets: its run ended, however it ended, or
+   * `stopDocument` named it. Its syntheses are called off and its preparation
+   * is gone by then; before the `onRunChange` of the event that ended the run.
+   */
+  onPageForgotten?: (key: string) => void;
   /**
    * The voice a session speaks with. One port for the player's runs and the
    * host's warms and preloads alike: the synthesis cache keys on voice + text,
@@ -173,8 +191,7 @@ export interface AnswerWaitingPort {
 }
 
 /**
- * What the voice is doing, for whatever has to follow it around the panel (the
- * speaking alert, `speakingAlert.ts`).
+ * What the voice is doing, for whatever has to follow it around the panel.
  *
  * - `start` — a run started in `sessionId`, manual or autoplay. A barge-in is a
  *   `start` with no `end` before it: the run it replaced is not the voice any

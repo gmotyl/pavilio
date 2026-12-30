@@ -31,9 +31,9 @@ import { answerPreview, terminalLabel } from "../notifications/notificationText"
 import { matchProjectFromPath } from "../projects/matchProjectFromPath";
 
 /**
- * The one "looked at" predicate both speech alerts share: the cell is the one on
- * screen (`focusedVisibleSessionId`) and the tab is visible. A hidden tab looks
- * at nothing.
+ * The "looked at" predicate: the cell is the one on screen
+ * (`focusedVisibleSessionId`) and the tab is visible. A hidden tab looks at
+ * nothing.
  */
 export function isLookedAt(
   sessionId: string,
@@ -121,10 +121,10 @@ export function alertOnAnswer(
 }
 
 /**
- * A click on a speech alert: the notification's own tap, `arriveFromNotification`
+ * A click on the answer alert: the notification's own tap, `arriveFromNotification`
  * — route to the cell's project, focus the cell, clear its attention LED. Shared
- * by the answer alert and the speaking alert (`speakingAlert.ts`), so both land
- * on a cell exactly the way a tapped system notification does.
+ * by the answer alert and the player's label, so both land on a cell exactly the
+ * way a tapped system notification does.
  */
 export function arriveAtCell(
   sessionId: string,

@@ -38,7 +38,8 @@ function Page() {
     pages.speakDocument({ key: PAGE, text: "Hello." });
     return pageGone;
   }, [pages]);
-  return null;
+  // On screen: a page's viewer offers its slot, as a cell does.
+  return <PlayerSlot sourceKey={PAGE} />;
 }
 
 /** The two cells of the drawer, or of the terminals route, hidden behind a lifted one as the terminal grid hides them. */

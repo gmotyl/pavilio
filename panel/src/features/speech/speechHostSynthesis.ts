@@ -17,6 +17,7 @@
  */
 import type { UnitRange } from "./runPart";
 import type { Facts, HostView, StepHandlers, StepResult } from "./speechHostMachine";
+import { withoutUnqueuedRuns } from "./speechHostRun";
 import type { SpeechMode } from "./types";
 
 /**
@@ -119,7 +120,11 @@ export type SynthesisEvent =
    * with the same list (a reconnect, a tab return) is not followed by a look.
    */
   | { type: "cellLookedAt"; sessionId: string | null }
-  /** The queues, heard sets or modes moved. A cell not listed holds nothing. */
+  /**
+   * The queues, heard sets or modes moved. A cell not listed holds nothing:
+   * every cell with work out is listed, and every cell with an answer that had
+   * a run (`RunFacts.ranIn`).
+   */
   | { type: "workReleased"; cells: ReadonlyMap<string, CellWork> }
   /** Aborts, and forgets the warm mark: the text coming back warms afresh. */
   | { type: "utteranceForgotten"; utteranceId: string }
@@ -372,7 +377,7 @@ export const synthesisHandlers: StepHandlers<SynthesisEvent> = {
 
   workReleased(facts, { cells }) {
     const playingId = facts.run.current?.utteranceId;
-    return each(facts, facts.synthesis.work, (now, [id, { sessionId }]) => {
+    const { facts: after, effects } = each(facts, facts.synthesis.work, (now, [id, { sessionId }]) => {
       const cell = cells.get(sessionId);
       // Heard, or out of reach: nothing of it is wanted any more.
       if (!cell?.queuedIds.includes(id) || cell.heardIds.has(id)) return abortUtterance(now, id);
@@ -381,6 +386,8 @@ export const synthesisHandlers: StepHandlers<SynthesisEvent> = {
       const superseded = !cell.newestIds.includes(id) && id !== playingId;
       return cell.mode === "off" || superseded ? abortPreloads(now, id) : same(now);
     });
+    // The same news lets the run region forget the answers no cursor reaches now.
+    return { facts: withoutUnqueuedRuns(after, cells), effects };
   },
 
   utteranceForgotten(facts, { utteranceId }) {

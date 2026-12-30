@@ -14,6 +14,9 @@ interface Options {
   setMaximized: (next: boolean) => void;
 }
 
+/** An open modal dialog; while one is up, Escape belongs to it. */
+const MODAL_SELECTOR = '[aria-modal="true"], [role="alertdialog"]';
+
 /**
  * Keyboard shortcuts active while inside the iTerm tab:
  * - Cmd/Ctrl+Shift+Enter: toggle maximize
@@ -89,7 +92,10 @@ export function useITermShortcuts({
         }
       }
 
-      if (e.key === "Escape" && maximized) {
+      // An open modal dialog owns Escape (the same rule as `MockupFrame`):
+      // this listener may run before the dialog's own. A held key is no new
+      // press either, or the repeat after the dialog closed would land here.
+      if (e.key === "Escape" && maximized && !e.repeat && !document.querySelector(MODAL_SELECTOR)) {
         e.preventDefault();
         setMaximized(false);
       }

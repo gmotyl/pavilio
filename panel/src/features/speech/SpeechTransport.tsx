@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { PRIMARY_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
+import { DISC_BUTTON, UNIT_STEP_BUTTON } from "./rowClasses";
 import { segmentStateFor, subscribeUnitCache, unitCacheState, type SegmentState } from "./segmentState";
 import type { GridSpeech } from "./types";
 import { useUnitSteps, type UnitSpeech } from "./useUnitSteps";
@@ -37,8 +37,8 @@ interface BufferingUnderlineProps extends TransportSurface {
  * control. Blocks are equal and sit flush so a fully buffered answer reads as
  * one continuous green line.
  *
- * Out of flow, along the bottom edge of the nearest positioned box, the player: it sits BENEATH the buttons, as in the mockup, and takes no
- * width from them. The box's own padding (4px+) holds the 4px line, so it never
+ * Out of flow, along the bottom edge of the nearest positioned box, the player or a Speech row's
+ * underline slot: it sits BENEATH the buttons, as in the mockup, and takes no width from them. The box's own padding (4px+) holds the 4px line, so it never
  * touches a button.
  *
  * ...but not with no units (`data-empty`): no segments, nothing to draw. Gone
@@ -114,6 +114,7 @@ export function SpeechTransport({
   const steps = useUnitSteps(speech, speechKey, voice);
   const paused = state === "paused";
   const label = paused ? "Play" : "Pause";
+  const Glyph = paused ? Play : Pause;
   return (
     <>
       <button
@@ -135,7 +136,7 @@ export function SpeechTransport({
         data-testid={`speech-player-playpause-${speechKey}`}
         data-speech={state}
         data-icon={paused ? "resume" : "pause"}
-        className={PRIMARY_BUTTON}
+        className={DISC_BUTTON}
         // The focus may come here from the start just pressed (`useRowFocus`), so
         // a held Enter would pause the run it started.
         onKeyDown={(e) => {
@@ -147,7 +148,7 @@ export function SpeechTransport({
           else speech.onPause(speechKey);
         }}
       >
-        {paused ? <Play size={16} /> : <Pause size={16} />}
+        <Glyph size={18} />
       </button>
 
       <button
@@ -170,7 +171,9 @@ export function SpeechTransport({
  * The buffering underline: N equal blocks, one per unit of the run's part (of
  * the whole answer when nothing runs), coloured by `segmentStateFor` — what is
  * buffered, what plays, what is being synthesized. A read-out, not a control:
- * it takes no pointer input and is hidden from assistive tech.
+ * it takes no pointer input, and assistive tech gets it as one image named by
+ * the sentence position, `Sentence 7 of 23`: the playing unit within the part,
+ * the part's first unit with no playhead yet, as the unit steps do.
  */
 export function BufferingUnderline({
   speechKey,
@@ -214,9 +217,11 @@ export function BufferingUnderline({
       className={SCRUB}
       data-testid={`speech-player-scrubber-${speechKey}`}
       data-empty={units.length === 0 ? "1" : undefined}
-      // Announcing it would mean one item per unit, and an answer runs to
-      // fifteen of them.
-      aria-hidden="true"
+      // One name for the lot: an item per unit would run to fifteen an answer,
+      // and it is no live region, as each change would talk over the voice.
+      {...(to > from
+        ? { role: "img", "aria-label": `Sentence ${(progress?.unitIndex ?? from) - from + 1} of ${to - from}` }
+        : { "aria-hidden": true })}
     >
       {units.slice(from, to).map((_unit, offset) => {
         const index = from + offset;

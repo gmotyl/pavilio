@@ -75,10 +75,13 @@ it("every control fits and takes the press", async () => {
     const controls = ["Previous sentence", "Pause", "Next sentence", /speed/].map(control);
     for (const button of controls) {
       const b = box(button);
-      expect([b.width, b.height], `${button.title} at ${width}px`).toEqual([40, 40]);
-      expect(button.contains(document.elementFromPoint(b.left + 20, b.top + 20))).toBe(true);
+      // The disc is 36px, in a 40px square of its own.
+      const side = button.title === "Pause" ? 36 : 40;
+      expect([b.width, b.height], `${button.title} at ${width}px`).toEqual([side, side]);
+      expect(button.contains(document.elementFromPoint(b.left + side / 2, b.top + side / 2))).toBe(true);
     }
-    controls.slice(1).forEach((b, i) => expect(box(b).left - box(controls[i]).right).toBeCloseTo(2, 1));
+    const gaps = controls.slice(1).map((b, i) => box(b).left - box(controls[i]).right);
+    [4, 4, 2].forEach((gap, i) => expect(gaps[i], `gap ${i} at ${width}px`).toBeCloseTo(gap, 1));
 
     // The title gives way, not the controls; the count is last.
     const label = box(control(/^Go to/));

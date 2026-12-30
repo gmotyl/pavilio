@@ -22,9 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSpeech } from "../../speech/__tests__/speech.harness";
 import type { CellSpeechState, GridSpeech, SpeechUnit } from "../../speech/types";
 import { emptyUtteranceQueue, type UtteranceQueue } from "../../speech/utteranceQueue";
-import { READY_PULSE_MS } from "../../speech/useReadyPulseWindow";
 import type { Utterance } from "../../speech/types";
-import { speechPulse } from "../CellSpeakButton";
 import { getAnswerPaneState, setAnswerPaneOpen } from "../answerPaneState";
 import { SpeechControlBar } from "../SpeechControlBar";
 import { observedTerminal, StubResizeObserver } from "../../../test-utils";
@@ -376,137 +374,6 @@ describe("SpeechControlBar", () => {
         expect(onToggleAnswer).toHaveBeenCalledTimes(1);
         expect(cellClick).not.toHaveBeenCalled();
       });
-    });
-  });
-
-  /**
-   * The pulse, repeated — and capped.
-   *
-   * The bar's play button pulses on `data-pulse="1"` — set for `ready`, the
-   * one state that is asking for something, by `speechPulse`. The header speak
-   * control used to carry the same answer; it now exists only while the cell
-   * speaks (and always pulses then), so the bar is the one place a ready answer
-   * is announced, and the derivation is asserted against the function itself.
-   *
-   * The bar's pulse stands still after ten seconds. It is a large control lying
-   * over the terminal, so a pulse there that never stops reads as a nag over
-   * the work. So the derivation below is asserted INSIDE the window, and the
-   * cap is asserted past it.
-   */
-  describe("the pulse", () => {
-    const ALL_STATES: CellSpeechState[] = [
-      "empty",
-      "preparing",
-      "ready",
-      "speaking",
-      "stalled",
-      "paused",
-      "heard",
-    ];
-
-    /** `id` is what the window is anchored to: a new one is a new answer. */
-    const barFor = (state: CellSpeechState, id = "u-1"): GridSpeech =>
-      speechWith({
-        state,
-        queue: queueWith({ current: utterance(id) }),
-        units: units(200, 240),
-      });
-
-    const pulseOf = (testId: string): string | null =>
-      screen.getByTestId(testId).getAttribute("data-pulse");
-
-    // The cap is a timer, so every case here owns the clock.
-    beforeEach(() => {
-      vi.useFakeTimers();
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it("the play button pulses when an unheard utterance becomes ready", () => {
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("ready")} />);
-
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("1");
-    });
-
-    it("the play button stops pulsing after ten seconds", () => {
-      render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("ready")} />);
-
-      act(() => {
-        vi.advanceTimersByTime(READY_PULSE_MS);
-      });
-
-      // Nothing was answered by the ten seconds passing — the derivation still
-      // says `ready` is asking — but the bar's copy has gone quiet.
-      expect(speechPulse("ready")).toBe("1");
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-    });
-
-    it("a newer utterance restarts the play button's pulse", () => {
-      const view = render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("ready", "u-1")} />);
-
-      act(() => {
-        vi.advanceTimersByTime(READY_PULSE_MS);
-      });
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-
-      // A second answer takes the cursor: a new arrival, and every arrival gets
-      // its own ten seconds.
-      view.rerender(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("ready", "u-2")} />);
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("1");
-
-      act(() => {
-        vi.advanceTimersByTime(READY_PULSE_MS);
-      });
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-    });
-
-    it("speaking and heard never pulse, however long it has been", () => {
-      const view = render(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("speaking")} />);
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-
-      // The window is open — the bar mounted a moment ago — and it still does
-      // not pulse, because the state is not asking for anything.
-      act(() => {
-        vi.advanceTimersByTime(READY_PULSE_MS * 3);
-      });
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-
-      // …and once it has been listened to all the way through.
-      view.rerender(<SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor("heard")} />);
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-
-      act(() => {
-        vi.advanceTimersByTime(READY_PULSE_MS);
-      });
-      expect(pulseOf("speech-bar-play-cell-a")).toBe("0");
-    });
-
-    it("the play button follows the shared derivation for the first ten seconds", () => {
-      // The criterion is not "it pulses on ready" — it is that, inside the
-      // window, the bar computes no rule of its own. Checking every state is
-      // how a second rule, computed in the bar, would be caught the first time
-      // the two drifted. Past the window they part on purpose, and the case
-      // above pins that.
-      for (const state of ALL_STATES) {
-        const view = render(
-          <SpeechControlBar sessionId="cell-a" answerOpen={false} onToggleAnswer={noop} send={noSend} speech={barFor(state)} />,
-        );
-
-        // The button is rendered in every state — disabled, not absent — so
-        // the loop has no case to skip: `empty` is asked the same question as
-        // the rest.
-        expect(pulseOf("speech-bar-play-cell-a")).toBe(speechPulse(state));
-
-        // Still the derivation a millisecond before the cap.
-        act(() => {
-          vi.advanceTimersByTime(READY_PULSE_MS - 1);
-        });
-        expect(pulseOf("speech-bar-play-cell-a")).toBe(speechPulse(state));
-
-        view.unmount();
-      }
     });
   });
 

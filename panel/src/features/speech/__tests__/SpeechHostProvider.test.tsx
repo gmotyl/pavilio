@@ -1,15 +1,19 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, render } from "@testing-library/react";
-import { useEffect } from "react";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { useContext, useEffect } from "react";
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import {
   SpeechHostProvider,
   usePageSpeech,
   usePanelSpeech,
   type FocusedCellPort,
 } from "../SpeechHostProvider";
-import type { AnswerWaitingPort, PageSpeech } from "../useSpeechHost";
-import type { GridSpeech } from "../types";
+import type { AnswerWaitingPort, PageSpeech, SpeechRunEvent } from "../useSpeechHost";
+import { PlayerContext } from "../playerParts";
+import { registerPlayerSlot } from "../playerSlots";
+import type { PlayerSourcePort } from "../playerSource";
+import type { GridSpeech, Utterance } from "../types";
+import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 
 /**
  * The provider knows nothing about terminals: sessions, focus, drawer
@@ -50,6 +54,7 @@ vi.mock("../useSpeechKeys", () => ({
 }));
 
 afterEach(() => {
+  __resetAlertsForTests();
   seen.hostArgs.length = 0;
   seen.host.speakDocument.mockClear();
   seen.host.stopDocument.mockClear();
@@ -155,6 +160,44 @@ describe("SpeechHostProvider", () => {
     page!.stopDocument(key);
     expect(seen.host.stopDocument).toHaveBeenCalledWith(key);
     expect(isOpen(key)).toBe(false);
+  });
+
+  it("a page the host forgets is no longer open", () => {
+    let page: PageSpeech | null = null;
+    function Reader() {
+      page = usePageSpeech();
+      return null;
+    }
+    render(
+      <SpeechHostProvider
+        sessionOf={() => undefined}
+        isSessionOpen={() => false}
+        focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+        drawerVisible={false}
+        onArrival={vi.fn()}
+        answerWaiting={{
+          transport: () => {},
+          transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+          transportForward: () => "moved",
+          snapshot: () => ({ waiting: false, pending: false }),
+        }}
+        voiceFor={() => "a-voice"}
+        languageFor={() => "en"}
+      >
+        <Reader />
+      </SpeechHostProvider>,
+    );
+    const args = seen.hostArgs.at(-1);
+    const isOpen = args?.isSessionOpen as (id: string) => boolean;
+    const key = "doc:p/page.md";
+    page!.speakDocument({ key, text: "Hello." });
+    page!.speakDocument({ key: "doc:p/other.md", text: "Hello." });
+
+    // The host's word that the page's run ended, whatever ended it.
+    (args?.onPageForgotten as (key: string) => void)(key);
+
+    expect(isOpen(key)).toBe(false);
+    expect(isOpen("doc:p/other.md")).toBe(true);
   });
 
   it("a child effect speaks through the host of the same commit", () => {
@@ -274,6 +317,202 @@ describe("SpeechHostProvider", () => {
     } finally {
       visibilitySpy.mockRestore();
     }
+  });
+
+  describe("alerts for a cell that is not looked at", () => {
+    /**
+     * The standalone page with `cell-a` focused and `cell-b` listed but not
+     * looked at. Returns the focus port's levers and the host's latest args.
+     */
+    function mountLookingAtCellA() {
+      const focus = { current: "cell-a" as string | null, changed: () => {} };
+      render(
+        <MemoryRouter initialEntries={["/terminals"]}>
+          <SpeechHostProvider
+            sessionOf={(sessionId) =>
+              sessionId === "cell-b" ? { project: "beta", name: "agent two" } : undefined
+            }
+            isSessionOpen={() => true}
+            focusedCell={{
+              read: () => null,
+              readStandalone: () => focus.current,
+              subscribe: (onChange) => {
+                focus.changed = onChange;
+                return () => {};
+              },
+            }}
+            drawerVisible={false}
+            onArrival={vi.fn()}
+            answerWaiting={{
+              transport: () => {},
+              transportBack: () => "none",
+              transportForward: () => "moved",
+              snapshot: () => ({ waiting: false, pending: false }),
+            }}
+            voiceFor={() => "a-voice"}
+            languageFor={() => "en"}
+          >
+            {null}
+          </SpeechHostProvider>
+        </MemoryRouter>,
+      );
+      return { focus, hostArgs: () => seen.hostArgs.at(-1) };
+    }
+
+    it("a run on a cell that is not looked at raises no speaking alert", () => {
+      const { hostArgs } = mountLookingAtCellA();
+      const onRunChange = hostArgs()?.onRunChange as (event: SpeechRunEvent) => void;
+
+      // Manual and autoplay runs reach the provider as the same event.
+      act(() => onRunChange({ type: "start", sessionId: "cell-b" }));
+
+      expect(getAlertsSnapshot().map((entry) => entry.id)).not.toContain("speech-speaking");
+      expect(getAlertsSnapshot()).toEqual([]);
+    });
+
+    it("an arriving answer still raises the answer alert", () => {
+      const { hostArgs } = mountLookingAtCellA();
+      const onAnswer = hostArgs()?.onAnswer as (utterance: Utterance, recovered: boolean) => void;
+
+      act(() => onAnswer({ id: "u-1", sessionId: "cell-b", text: "Done.", at: 1 }, false));
+
+      expect(getAlertsSnapshot()).toEqual([
+        expect.objectContaining({ id: "answer-cell-b", project: "beta", detail: "Done." }),
+      ]);
+    });
+
+    it("a focus change still updates the looked-at cell", () => {
+      const { focus, hostArgs } = mountLookingAtCellA();
+      expect(hostArgs()?.lookedAtSessionId).toBe("cell-a");
+
+      focus.current = "cell-b";
+      act(() => focus.changed());
+
+      expect(hostArgs()?.lookedAtSessionId).toBe("cell-b");
+    });
+  });
+
+  describe("the way back to a page", () => {
+    const PAGE = "doc:acme/notes/page.md";
+    const STARTED = "/project/acme/notes?file=notes%2Fpage.md";
+    const ELSEWHERE = "/project/demo/iterm";
+
+    /** The panel at `STARTED`, and what a press on the player's label reads and moves. */
+    function mountPanel() {
+      const panel = {
+        pages: null as PageSpeech | null,
+        port: null as PlayerSourcePort | null,
+        navigate: null as NavigateFunction | null,
+        at: "",
+        locationKey: "",
+      };
+      function Probe() {
+        panel.pages = usePageSpeech();
+        panel.port = useContext(PlayerContext)?.port ?? null;
+        panel.navigate = useNavigate();
+        const { pathname, search, key } = useLocation();
+        panel.at = pathname + search;
+        panel.locationKey = key;
+        return null;
+      }
+      render(
+        <MemoryRouter initialEntries={[STARTED]}>
+          <SpeechHostProvider
+            sessionOf={() => undefined}
+            isSessionOpen={() => true}
+            focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+            drawerVisible={false}
+            onArrival={vi.fn()}
+            answerWaiting={{
+              transport: () => {},
+              transportBack: () => "none",
+              transportForward: () => "moved",
+              snapshot: () => ({ waiting: false, pending: false }),
+            }}
+            voiceFor={() => "a-voice"}
+            languageFor={() => "en"}
+          >
+            <Probe />
+          </SpeechHostProvider>
+        </MemoryRouter>,
+      );
+      const forgotten = seen.hostArgs.at(-1)?.onPageForgotten as (key: string) => void;
+      return {
+        panel,
+        speak: () => panel.pages!.speakDocument({ key: PAGE, text: "Hello." }),
+        go: (to: string) => act(() => void panel.navigate!(to)),
+        pressLabel: () => act(() => panel.port!.openSource(PAGE)),
+        /** The host's word that the page's run ended. */
+        endRun: () => forgotten(PAGE),
+      };
+    }
+
+    it("a page left behind still exists for the player", () => {
+      const { panel, speak, go, endRun } = mountPanel();
+      expect(panel.port!.sourceFor(PAGE).exists).toBe(false);
+      speak();
+      // Its viewer goes with the route; its run does not.
+      go(ELSEWHERE);
+      expect(panel.port!.sourceFor(PAGE).exists).toBe(true);
+
+      endRun();
+      expect(panel.port!.sourceFor(PAGE).exists).toBe(false);
+    });
+
+    it("pressing the label of a page left behind navigates to where it was started", () => {
+      const { panel, speak, go, pressLabel } = mountPanel();
+      speak();
+      go(ELSEWHERE);
+
+      pressLabel();
+
+      expect(panel.at).toBe(STARTED);
+      // Playback is not touched: nothing is started again, nothing stopped.
+      expect(seen.host.speakDocument).toHaveBeenCalledTimes(1);
+      expect(seen.host.stopDocument).not.toHaveBeenCalled();
+    });
+
+    it("a page left behind in the same tab under another file is led back to", () => {
+      const { panel, speak, go, pressLabel } = mountPanel();
+      speak();
+      // The same pathname: only the search says which file the tab shows.
+      go("/project/acme/notes?file=notes%2Fother.md");
+
+      pressLabel();
+
+      expect(panel.at).toBe(STARTED);
+    });
+
+    it("pressing the label of a page on screen navigates nowhere", () => {
+      const { panel, speak, go, pressLabel } = mountPanel();
+      speak();
+      // Shown again somewhere its key does not say: a project tab, a pull request.
+      go(ELSEWHERE);
+      const unregister = registerPlayerSlot(PAGE, document.createElement("div"));
+      const before = panel.locationKey;
+
+      pressLabel();
+
+      unregister();
+      expect(panel.at).toBe(ELSEWHERE);
+      expect(panel.locationKey).toBe(before);
+    });
+
+    it("the start address goes with the run", () => {
+      const { panel, speak, go, pressLabel, endRun } = mountPanel();
+      speak();
+      go(ELSEWHERE);
+      // Started again from here: this address replaces the first.
+      speak();
+      go("/terminals");
+      pressLabel();
+      expect(panel.at).toBe(ELSEWHERE);
+
+      go("/terminals");
+      endRun();
+      pressLabel();
+      expect(panel.at).toBe("/terminals");
+    });
   });
 
   it("usePageSpeech throws without a provider", () => {

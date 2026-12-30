@@ -1,6 +1,6 @@
 /**
  * A page speaks through the one player: its toolbar and its blocks start it, on
- * the real host. Where the player stands is in the layout suite.
+ * the real host. Where the player stands by width is in the layout suite.
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -54,7 +54,8 @@ const renderPage = () =>
 const players = () => screen.queryAllByRole("group", { name: "Speech player" });
 const row = () => screen.queryByTestId(`document-speech-bar-${KEY}`);
 const toggle = () => settle(() => void fireEvent.click(screen.getByTestId("file-viewer-play")));
-const segments = () => [...players()[0].querySelectorAll<HTMLElement>("[data-segment]")];
+/** The blocks of the underline, which the page's row draws for its player. */
+const segments = () => [...row()!.querySelectorAll<HTMLElement>("[data-segment]")];
 
 beforeEach(() => resetSpeechHarness());
 
@@ -64,10 +65,9 @@ it("a page start raises the player", async () => {
   await toggle();
   expect(row()).not.toBeNull();
   expect(players()).toHaveLength(1);
-  // In the page's own place, not the window's.
-  expect(players()[0].closest("[data-player-slot]")).toHaveAttribute("data-player-slot", KEY);
+  // In the page's own row, which no width measured here calls narrow; not the window's place.
+  expect(row()).toContainElement(players()[0]);
   expect(screen.queryByTestId("player-window-slot")).toBeNull();
-  expect(within(players()[0]).getByRole("button", { name: /^Go to page\.md in acme/ })).toBeEnabled();
   expect(segments()).toHaveLength(UNITS.length);
   // Its transport is the page's: a pause holds the page's audio.
   await settle(() => void fireEvent.click(within(players()[0]).getByRole("button", { name: "Pause" })));
@@ -100,7 +100,7 @@ it("folding the page row stops the run and removes the player", async () => {
   expect(elements.at(-1)!.paused).toBe(true);
 });
 
-it("a page with no place of its own speaks from the window slot", async () => {
+it("a page with no place at its foot has the player in its row all the same", async () => {
   render(
     <MemoryRouter>
       <PlayerHost>
@@ -114,5 +114,6 @@ it("a page with no place of its own speaks from the window slot", async () => {
     </MemoryRouter>,
   );
   await toggle();
-  expect(within(screen.getByTestId("player-window-slot")).getAllByRole("group")).toHaveLength(1);
+  expect(players()).toHaveLength(1);
+  expect(row()).toContainElement(players()[0]);
 });

@@ -1,14 +1,21 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { broadcast } from "../watcher.js";
+import { findUtterance, rememberUtterance } from "../lib/speech/recentUtterances.js";
+import { answerImageCandidates } from "../lib/speech/answerImagePath.js";
+import { readAsOwner } from "../lib/speech/readAsOwner.js";
+import { detectImageType } from "../lib/speech/imageType.js";
+import { getSession, getSessionHome, getSessionOwner } from "../lib/terminal-manager.js";
 
 // Keep in sync with panel/src/features/speech/types.ts
 /**
  * An utterance is a live notification, not a log: the agent's finished response
  * arrives from the `Stop` hook inside the PTY, is kept as the *latest* one for
  * its session, and is broadcast to every open tab. Only the latest per session
- * is retained — heard or not, so it stays replayable — and nothing is ever
- * written to disk, so a restart leaves the panel with nothing to restore.
+ * is handed out again — heard or not, so it stays replayable — and nothing is
+ * ever written to disk, so a restart leaves the panel with nothing to restore.
+ * A live session's last few answers are also remembered by id
+ * (`recentUtterances`), for lookups only.
  */
 interface Utterance {
   /** Server-assigned; a fresh one on every utterance. */
@@ -65,6 +72,10 @@ speechRouter.post("/utterance", (req, res) => {
   // id and at are the server's to assign — anything the client sent is ignored.
   const utterance: Utterance = { id: randomUUID(), sessionId, text, at: Date.now() };
   latestBySession.set(sessionId, utterance);
+  // Older answers stay findable by id for as long as a browser can show them.
+  // Only for a live session: the remembered answers are dropped when their
+  // session's PTY exits, so those of any other id would never be dropped.
+  if (getSession(sessionId)) rememberUtterance(utterance);
   broadcast({ type: "speech-utterance", ...utterance });
 
   res.status(204).end();
@@ -72,6 +83,64 @@ speechRouter.post("/utterance", (req, res) => {
 
 speechRouter.get("/latest", (_req, res) => {
   res.json({ utterances: [...latestBySession.values()] });
+});
+
+/**
+ * An image file that an answer names, read with the rights of the session's
+ * user. Every refusal is the same 404, so the reply does not reveal whether a
+ * file exists; the reason goes to the server log.
+ */
+speechRouter.get("/image", async (req, res) => {
+  const { utterance: id, src } = req.query;
+  res.set({ "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+  const refuse = (reason: string, detail?: string) => {
+    // Never the answer's text, and so never the path either. The id comes
+    // from the request, hence the quoting.
+    console.warn(
+      `[speech] image refused: utterance=${JSON.stringify(id)} reason=${reason}${detail ? ` (${detail})` : ""}`,
+    );
+    res.status(404).json({ error: "Image not found" });
+  };
+
+  try {
+    // A repeated parameter arrives as an array and `a[b]=c` as an object.
+    if (typeof id !== "string" || typeof src !== "string") return refuse("bad-parameters");
+    const answer = findUtterance(id);
+    if (!answer) return refuse("unknown-utterance");
+    // The rights and the home are those of a live session. One that is gone
+    // lends neither, and the panel's own are never used in its place.
+    if (!getSession(answer.sessionId)) return refuse("unknown-session");
+
+    const owner = getSessionOwner(answer.sessionId);
+    // The session's own home, not one looked up by the owner's uid: accounts
+    // can share a uid and differ in home. Without one, `~/` paths are refused.
+    const home = getSessionHome(answer.sessionId);
+    let reason = "not-named";
+    let detail: string | undefined;
+    for (const path of answerImageCandidates(answer.text, src, home)) {
+      const read = await readAsOwner(owner, path);
+      if (!read.ok) {
+        ({ reason, detail } = read);
+        continue;
+      }
+      const type = detectImageType(read.bytes);
+      if (type) {
+        // `end`, not `send`: `send` would add an ETag, and a conditional
+        // request would then be answered 304 in spite of `no-store`.
+        res.status(200).type(type).set("Content-Length", String(read.bytes.length)).end(read.bytes);
+        return;
+      }
+      reason = "not-an-image";
+      detail = undefined;
+    }
+    refuse(reason, detail);
+  } catch (err) {
+    // A helper that throws must not become Express's 500 page with a stack.
+    if (res.headersSent) return void res.end();
+    // Not the message: an fs-style one carries the path, and the path is part
+    // of the answer's text.
+    refuse("internal", err instanceof Error ? ((err as NodeJS.ErrnoException).code ?? err.name) : "unknown");
+  }
 });
 
 // An over-limit body throws inside the app-level parser mounted at

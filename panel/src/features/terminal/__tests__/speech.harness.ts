@@ -38,6 +38,7 @@ export const INERT_SPEECH: GridSpeech = {
   cycleSpeechMode: () => {},
   unitsFor: () => NO_UNITS,
   hasSectionFor: () => false,
+  hadRunFor: () => false,
   subscribeProgress: () => () => {},
   progressFor: () => null,
   runRangeFor: () => null,
@@ -72,6 +73,7 @@ export const INERT_SPEECH_HOST: SpeechHost = {
   onSeekBackward: () => {},
   preparingSessionIds: new Set<string>(),
   runReadings: INERT_SPEECH,
+  onRestartUnit: () => {},
   speakDocument: () => {},
   stopDocument: () => {},
 };

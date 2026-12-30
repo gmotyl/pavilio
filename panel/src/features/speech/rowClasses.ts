@@ -57,13 +57,14 @@ export const ROW_BUTTON =
   "[&:hover:not([disabled])]:text-(--text-primary)";
 
 /**
- * The "80/20" start: a row button that says its part. It grows to fit a play
- * glyph beside the text where the row has room, and is a square without one.
+ * A start, `Play` or `80/20`: a row button with a filled triangle and, where the
+ * row has 410px, its label beside it. Under that it is a square with the
+ * triangle alone.
  */
-export const SECTION_BUTTON =
-  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums ` +
+export const START_BUTTON =
+  `${ROW_BUTTON} text-[12px] font-semibold tabular-nums [&_svg]:fill-current ` +
   "@min-[410px]:w-auto @min-[410px]:px-[9px] @min-[410px]:grid-flow-col @min-[410px]:gap-1 " +
-  `@max-[410px]:[&_svg]:hidden ${SILENT_PHONE_HIDDEN}`;
+  `@max-[410px]:[&_span]:hidden ${SILENT_PHONE_HIDDEN}`;
 
 /** `+N`: how many answers wait behind the one the cell is on. */
 export const QUEUE_PILL =
@@ -87,31 +88,31 @@ export const UNIT_STEP_BUTTON =
   "[&:hover:not([disabled]):not([data-loading=true])]:text-(--speech-seg) " +
   "data-[loading=true]:enabled:text-(--red)";
 
-/*
- * The primary control borrows the speak button's colour channel wholesale —
- * green for "something here is unheard", red for "blocked on synthesis" — so
- * the bar and the header never disagree about where the audio is.
- *
- * A reply still on its way (`data-pending`), after the user pressed the
- * transport and took the pane's body back to the text. A ring rather than a
- * fill or a pulse: the fill is already spoken for by the colour channel, and
- * the pulse by `data-pulse` — this has to be legible ON TOP of whichever of
- * those the button is wearing, so it takes the one channel neither uses.
- *
- * The pulse is the header speak control's (`.terminal-speak` in index.css):
- * one keyframes, one timing, `--animate-speech-pulse`. It stops under
- * `prefers-reduced-motion`, as the header's does.
+/**
+ * The row's `Play` start, by its look (`PlayStartLook`): green ink while its
+ * answer waits unheard with no run yet, red ink while it is synthesized, and the
+ * other start's ink otherwise. The ink alone, and the pending ring over it.
  */
-export const PRIMARY_BUTTON =
-  `${ROW_BUTTON} ` +
-  "data-[speech=ready]:text-[#9ece6a] data-[speech=ready]:bg-(--green-dim) " +
-  "data-[speech=speaking]:text-[#9ece6a] data-[speech=speaking]:bg-(--green-dim) " +
-  "data-[speech=paused]:text-[#9ece6a] data-[speech=paused]:bg-(--green-dim) " +
-  "data-[speech=heard]:text-[#9ece6a] data-[speech=heard]:bg-(--green-dim) " +
-  "data-[speech=preparing]:text-(--red) data-[speech=preparing]:bg-(--red-dim) " +
-  "data-[speech=stalled]:text-(--red) data-[speech=stalled]:bg-(--red-dim) " +
-  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)] " +
-  "data-[pulse=1]:animate-speech-pulse data-[pulse=0]:animate-none motion-reduce:data-[pulse=1]:animate-none";
+export const PLAY_START =
+  `${START_BUTTON} data-[look=waiting]:text-[#9ece6a] data-[look=synthesizing]:text-(--red) ` +
+  "data-[pending=1]:[box-shadow:0_0_0_1px_rgba(158,206,106,0.55)]";
+
+/*
+ * Play/pause, in every form of the player: its one filled control. A disc,
+ * solid green with a dark, filled glyph; solid red while the run is stalled on
+ * synthesis. It stands in a button's square (`--speech-btn`): 36px across, the
+ * rest of the square its margins, 2px a side where the buttons are 40px. In a
+ * dock or a bar too narrow for those it is the whole square and shrinks with
+ * the buttons, its glyph with it. The ring is drawn for the keyboard alone, in
+ * the accent, so it shows against either fill.
+ */
+export const DISC_BUTTON =
+  "[--disc:min(36px,var(--speech-btn,2.75rem))] size-(--disc) mx-[calc((var(--speech-btn,2.75rem)-var(--disc))/2)] " +
+  "flex-none grid place-items-center border-none rounded-[50%] cursor-pointer " +
+  "bg-(--speech-seg) text-[#14180e] [&_svg]:fill-current [&_svg]:max-w-[55%] [&_svg]:max-h-[55%] " +
+  "data-[speech=stalled]:bg-(--red) data-[speech=stalled]:text-[#1c0d0d] " +
+  "transition-[filter] duration-200 ease-[ease] [&:hover]:brightness-110 " +
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)";
 
 /*
  * Toggle looks, one per state. `off` dims only the glyph, at the disabled
@@ -141,9 +142,11 @@ export const EYE_OPEN_LOOK = "data-[open=1]:text-[#9ece6a] data-[open=1]:bg-[rgb
 /*
  * The trail — the cell's eye wrapper, the page's clear-cache icon — sits at
  * the row's right edge: it takes the free space as an auto margin. Where the
- * row is full (compact tiles) there is none and this is a no-op.
+ * row is full (compact tiles) there is none and this is a no-op. In a row
+ * with the player (`data-rail`) it takes none: the player's own auto margins
+ * share the free space, so it stands centred in it.
  */
-export const TRAIL = "ml-auto";
+export const TRAIL = "ml-auto group-data-rail/bar:ml-0";
 
 /** The page row's lead (the cache toggle) and trail (the clear-cache icon). */
 export const PAGE_LEAD_BUTTON = `${ROW_BUTTON} ${PAGE_CACHE_LOOKS}`;

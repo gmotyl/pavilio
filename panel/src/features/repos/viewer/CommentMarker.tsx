@@ -106,7 +106,7 @@ function playIntent(state: CellSpeechState): PlayIntent {
 const LIT: ReadonlySet<CellSpeechState> = new Set(["preparing", "stalled", "speaking", "paused"]);
 const WAITING: ReadonlySet<CellSpeechState> = new Set(["preparing", "stalled"]);
 /**
- * The transport's play colours (`PRIMARY_BUTTON` in the speech row), per `data-speech`: green while it
+ * The speech channel's play colours (as the Speech row's `Play` start), per `data-speech`: green while it
  * plays or is held, red while it waits on synthesis. Important because `.fv-cmplay`'s ink is an
  * unlayered rule in FileViewer.css, which outranks any utility that is not.
  */
@@ -167,7 +167,8 @@ export default function CommentMarker({ thread, speechKey, viewer, forge }: Prop
   useEffect(() => cancelClose, [cancelClose]);
 
   // Speech this marker started stops with it: leaving the file or PR must not leave a comment
-  // playing, nor a stale key for the global Play shortcut to resume (as `SpeakingToolbar` does).
+  // playing, nor a stale key for the global Play shortcut to resume. (A page's toolbar does not:
+  // `SpeakingToolbar` leaves its run to the host.)
   // Inside a file viewer the viewer owns that instead, so a layout switch remounting the marker
   // keeps the comment playing.
   const scope = useContext(CommentSpeechScope);

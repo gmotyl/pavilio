@@ -38,13 +38,8 @@ import { useUtteranceChannel } from "./useUtteranceChannel";
 import type { VoiceLanguage } from "./voiceLanguage";
 import { utteranceUnderCursor } from "./utteranceQueue";
 
-export type {
-  AnswerWaitingPort,
-  PageSpeech,
-  SpeechHost,
-  SpeechHostOptions,
-  SpeechRunEvent,
-} from "./speechHostTypes";
+export type { AnswerWaitingPort, PageSpeech, SpeechHost } from "./speechHostTypes";
+export type { SpeechHostOptions, SpeechRunEvent } from "./speechHostTypes";
 
 /** Every session counts as open when the panel says nothing about it. */
 const ALWAYS_OPEN = (): boolean => true;
@@ -53,6 +48,7 @@ export function useSpeechHost({
   onAnswer,
   isSessionOpen = ALWAYS_OPEN,
   onRunChange,
+  onPageForgotten,
   voiceFor,
   projectFor,
   languageFor,
@@ -195,6 +191,8 @@ export function useSpeechHost({
   const runEffect = (effect: HostEffect): void => {
     switch (effect.type) {
       case "notifyRun":
+        // A page's run that ended here is forgotten before the caller hears of the event.
+        pageRunChanged(effect.event);
         onRunChangeRef.current?.(effect.event);
         return;
       case "startPlayback": {
@@ -303,9 +301,10 @@ export function useSpeechHost({
     [speakUtterance, utteranceFor],
   );
 
-  const { speakDocument, stopDocument } = usePageSpeech({
+  const { speakDocument, stopDocument, runChanged: pageRunChanged } = usePageSpeech({
     channel,
     languageOf,
+    onPageForgotten,
     preparations,
     speakUtterance,
     store,
@@ -433,6 +432,7 @@ export function useSpeechHost({
       cycleSpeechMode: controls.cycleSpeechMode,
       unitsFor,
       hasSectionFor,
+      hadRunFor: controls.hadRunFor,
       subscribeProgress,
       progressFor,
       runRangeFor,
@@ -441,6 +441,7 @@ export function useSpeechHost({
       onJumpToUnit: controls.onJumpToUnit,
       onNextUnit: controls.onNextUnit,
       onPrevUnit: controls.onPrevUnit,
+      onRestartUnit: controls.onRestartUnit,
       preparingSessionIds,
       // Run-level state, so it moves this object's identity when a run starts,
       // is held or ends, never on the 4 Hz clock: `progress` and `unitDurations`
@@ -459,6 +460,7 @@ export function useSpeechHost({
     [
       autoplaySessionIds,
       controls.cycleSpeechMode,
+      controls.hadRunFor,
       hasSectionFor,
       heardFor,
       isSessionOpen,
@@ -473,6 +475,7 @@ export function useSpeechHost({
       controls.onPause,
       controls.onPrevUnit,
       controls.onPrevious,
+      controls.onRestartUnit,
       controls.onResume,
       onSeekBackward,
       controls.onSpeak,
@@ -495,5 +498,3 @@ export function useSpeechHost({
     ],
   );
 }
-
-export default useSpeechHost;

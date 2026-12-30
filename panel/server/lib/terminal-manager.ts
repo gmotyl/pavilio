@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { platform, homedir, userInfo } from "os";
 import { removeReport } from "./keepAwake/reports";
 import { recordOutput, removeSession } from "./terminalActivity";
+import { forgetSessionUtterances } from "./speech/recentUtterances";
 import {
   createModeState,
   modePreamble,
@@ -162,6 +163,16 @@ registerSnapshotSource(() => Array.from(sessions.values()).map(toSnapshotSession
  */
 export function getSessionOwner(id: string): TerminalOwner | undefined {
   return sessions.get(id)?.owner;
+}
+
+/**
+ * The home directory a session's shell has — the target account's for a
+ * `runAsUser` session, the panel's own otherwise. Taken from the session
+ * and not looked up by uid: two accounts can share a uid and still have
+ * different homes. `undefined` for an unknown session id.
+ */
+export function getSessionHome(id: string): string | undefined {
+  return sessions.get(id)?.identityHomeDir;
 }
 
 /** The panel process's own identity; `uid` is -1 on win32, where there is none. */
@@ -398,6 +409,7 @@ export function createSession(opts: {
     destroyReplay(id);
     removeSession(id);
     removeReport(id);
+    forgetSessionUtterances(id);
     removeName(id, session.identityHomeDir);
     sessions.delete(id);
     // Frozen during the shutdown sweep, so a panel stop keeps the snapshot.

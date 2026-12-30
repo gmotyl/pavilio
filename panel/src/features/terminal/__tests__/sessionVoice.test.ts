@@ -34,7 +34,7 @@ import { useVoiceChanges } from "../../speech/useVoiceChanges";
 import { languageForSession, voiceForSession } from "../sessionVoice";
 import type { SessionMeta } from "../useTerminalSessions";
 
-const VIVIENNE = "fr-FR-VivienneMultilingualNeural";
+const RYAN = "en-GB-RyanNeural";
 const EMMA = "en-US-EmmaMultilingualNeural";
 const MAREK = "pl-PL-MarekNeural";
 
@@ -87,7 +87,7 @@ describe("session voice", () => {
     await seedSessions([session("sess-p", "p")]);
 
     expect(voiceForSession("sess-p")).toBe(EMMA);
-    expect(voiceForSession("sess-unknown")).toBe(VIVIENNE);
+    expect(voiceForSession("sess-unknown")).toBe(RYAN);
   });
 
   it("doc key uses its project's voice", () => {
@@ -97,8 +97,8 @@ describe("session voice", () => {
   });
 
   it("doc key without override or project falls back to the default", () => {
-    expect(voiceForSession("doc:quiet/wiki/index.md")).toBe(VIVIENNE);
-    expect(voiceForSession("doc:AGENTS.md")).toBe(VIVIENNE);
+    expect(voiceForSession("doc:quiet/wiki/index.md")).toBe(RYAN);
+    expect(voiceForSession("doc:AGENTS.md")).toBe(RYAN);
   });
 
   it("a doc key outside projects falls back to the default", () => {
@@ -106,7 +106,7 @@ describe("session voice", () => {
     // reach a file that lives beside the projects directory.
     setProjectVoice("..", EMMA);
 
-    expect(voiceForSession("doc:../repo/x.md")).toBe(VIVIENNE);
+    expect(voiceForSession("doc:../repo/x.md")).toBe(RYAN);
   });
 
   it("terminal session voice is unchanged", async () => {
@@ -114,7 +114,7 @@ describe("session voice", () => {
     await seedSessions([session("sess-t", "t")]);
 
     expect(voiceForSession("sess-t")).toBe(EMMA);
-    expect(voiceForSession("doc-sess")).toBe(VIVIENNE);
+    expect(voiceForSession("doc-sess")).toBe(RYAN);
   });
 
   it("a render-time reader re-reads the saved openai voice once the live list lands", async () => {

@@ -229,6 +229,9 @@ export const pageCacheCalls = (): number =>
 
 /** The texts that reached the active synthesizer, in order. */
 export const requestedTexts = (): string[] => current().requests.map((request) => request.text);
+/** The voices `text` was requested in, in order. */
+export const voicesRequestedFor = (text: string): Array<string | undefined> =>
+  current().requests.filter((request) => request.text === text).map((request) => request.voice);
 export const timesRequested = (text: string): number =>
   requestedTexts().filter((requested) => requested === text).length;
 
@@ -444,6 +447,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     heardFor: () => NOTHING_HEARD,
     unitsFor: () => NO_UNITS,
     hasSectionFor: () => false,
+    hadRunFor: () => false,
     subscribeProgress: () => () => {},
     progressFor: () => null,
     runRangeFor: () => null,
@@ -462,6 +466,7 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
     onJumpToUnit: vi.fn(),
     onNextUnit: vi.fn(),
     onPrevUnit: vi.fn(),
+    onRestartUnit: vi.fn(),
     speakingSessionId: null,
     pausedSessionId: null,
     autoplaySessionIds: [],
@@ -475,4 +480,60 @@ export function makeSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
   const made = { ...host, ...overrides };
   // The run speaks the answer the cell shows, unless a test says otherwise.
   return { ...made, runReadings: overrides.runReadings ?? made };
+}
+
+// ---------------------------------------------------------------------------
+// A stubbed host under a mounted provider
+// ---------------------------------------------------------------------------
+
+const hostStubListeners = new Set<() => void>();
+
+/**
+ * The host a surface suite swaps `useSpeechHost` for (`speechHostStubMock`).
+ * Assigning `host` before a render is enough; `set` replaces it under a
+ * mounted provider and re-renders it, as the real hook's own state would.
+ */
+export const hostStub = {
+  host: null as SpeechHost | null,
+  set(next: SpeechHost): void {
+    hostStub.host = next;
+    hostStubListeners.forEach((listener) => listener());
+  },
+};
+
+/** The `useSpeechHost` module that answers {@link hostStub}'s host. */
+export function speechHostStubMock() {
+  const subscribe = (listener: () => void) => {
+    hostStubListeners.add(listener);
+    return () => void hostStubListeners.delete(listener);
+  };
+  const useSpeechHost = () => React.useSyncExternalStore(subscribe, () => hostStub.host);
+  return { useSpeechHost, default: useSpeechHost };
+}
+
+/**
+ * Gives the voice to `key`'s run, held when `paused`, or to nobody (`null`),
+ * under the mounted provider. The stub's spies stay the ones a suite asserts on.
+ */
+export function setStubRun(key: string | null, { paused = false } = {}): void {
+  hostStub.set({
+    ...hostStub.host!,
+    speakingSessionId: key,
+    pausedSessionId: paused ? key : null,
+  });
+}
+
+/**
+ * {@link makeSpeech} for a page's toolbar, which reads the run off the host:
+ * `speakDocument` gives the key the run and `stopDocument` ends it, as the
+ * real host's do.
+ */
+export function makePageSpeech(overrides: Partial<SpeechHost> = {}): SpeechHost {
+  return makeSpeech({
+    speakDocument: vi.fn(({ key }: { key: string }) => setStubRun(key)),
+    stopDocument: vi.fn((key: string) => {
+      if (hostStub.host?.speakingSessionId === key) setStubRun(null);
+    }),
+    ...overrides,
+  });
 }

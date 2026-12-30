@@ -7,6 +7,7 @@ import {
   createSession,
   getSession,
   getSessionOwner,
+  getSessionHome,
   listSessions,
   nudgeSession,
   shouldSuppressRecord,
@@ -724,6 +725,28 @@ describe("createSession with runAsUser", () => {
         process.env.PANEL_AUTH_STATE_DIR = previousStateDirInTest
       }
     }
+  })
+})
+
+describe("getSessionHome", () => {
+  it("getSessionHome returns the home the session's shell has, or undefined", () => {
+    // A direct-spawn session inherits the panel's environment, HOME included.
+    const direct = createSession({ cwd: process.cwd(), cols: 80, rows: 24, project: "contoso" })
+    expect(getSessionHome(direct.id)).toBe(homedir())
+
+    // A runAsUser session is a login shell of the target account, so its home
+    // is the one /etc/passwd records for that account — not the panel's.
+    const runAs = createSession({
+      cwd: process.cwd(),
+      cols: 80,
+      rows: 24,
+      project: "contoso",
+      runAsUser: "pavilio-runas-target",
+    })
+    expect(getSessionHome(runAs.id)).toBe("/home/pavilio-runas-target")
+
+    // An unknown session id has no home to report.
+    expect(getSessionHome("00000000-0000-4000-8000-000000000000")).toBeUndefined()
   })
 })
 

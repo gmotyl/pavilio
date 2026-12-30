@@ -91,7 +91,7 @@ it("shows a page's file name", () => {
   setRun({ speakingSessionId: PAGE });
   expect(label()).toHaveAccessibleName("Go to speech-row.md in acme");
   expect(player()).not.toHaveAttribute("data-elsewhere");
-  // A speaking page is on screen by construction, and leaving it would end its run.
+  // At the address it was started from there is nowhere to lead back to.
   const before = locationKey;
   fireEvent.click(label()!);
   expect(path).toBe("/view/acme/notes/speech-row.md");

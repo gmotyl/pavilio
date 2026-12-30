@@ -140,9 +140,17 @@ it.each([
     const eye = within(player()).getByRole("button", { name: /^Answer/ });
     expectReachable([...controls(), eye, label()]);
     // The row of controls is under the label and the count, and as even as it is whole.
-    const widths = [...controls(), eye].map((button) => box(button).width);
+    // By the square each stands in: the disc's is its 36px and its margins.
+    const widths = [...controls(), eye].map((button) => {
+      const { marginLeft, marginRight } = getComputedStyle(button);
+      return box(button).width + parseFloat(marginLeft) + parseFloat(marginRight);
+    });
     expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.1);
-    expect(new Set(controls().map((button) => box(button).top)).size).toBe(1);
+    // The disc's glyph shrinks with it: never more than 55% of the disc.
+    const disc = within(player()).getByRole("button", { name: "Pause" });
+    expect(box(disc.querySelector("svg")!).width).toBeLessThanOrEqual(Math.min(18, box(disc).width * 0.55) + 0.1);
+    // On one line, by their centres: the disc is the shorter where the buttons are whole.
+    expect(new Set(controls().map((button) => box(button).top + box(button).height / 2)).size).toBe(1);
     expect(box(controls()[0]).top).toBeGreaterThanOrEqual(box(label()).bottom);
     expect(box(within(player()).getByText("+12")).bottom).toBeLessThanOrEqual(box(controls()[0]).top);
     expect(box(within(player()).getByText("+12")).right).toBeLessThanOrEqual(box(player()).right);

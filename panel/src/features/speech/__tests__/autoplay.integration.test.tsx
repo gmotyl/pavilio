@@ -23,7 +23,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { drain, emitUtterance, useWebSocketMock, ws } from "./speech.harness";
 
 /**
@@ -431,13 +431,7 @@ import type { SessionMeta } from "../../terminal/useTerminalSessions";
 import ProjectTerminalsSurface from "../../terminal/ProjectTerminalsSurface";
 import { TerminalsPage } from "../../terminal/TerminalsPage";
 import { TerminalSpeechHost } from "../../terminal/TerminalSpeechHost";
-import {
-  __resetAlertsForTests,
-  getAlertsSnapshot,
-  subscribeAlerts,
-  userActivateAlert,
-} from "../../alerts/store";
-import { SPEAKING_ALERT_ID } from "../speakingAlert";
+import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 import { prepare } from "../prepare";
 import {
   getStoredEngine,
@@ -782,11 +776,8 @@ describe("autoplay — the armed cell", () => {
     expect(synth.requests).toEqual(["Nobody armed this cell."]);
     expect(played).toEqual([]);
     expect(speakState("cell-b")).toBe("ready");
-    // The pulse is the whole notification: same attribute the activity LED uses,
-    // on the bar's play button — the header control stays away until it speaks.
-    expect(
-      screen.getByTestId("speech-bar-play-cell-b").getAttribute("data-pulse"),
-    ).toBe("1");
+    // The play start's state is the whole notification — the header control
+    // stays away until it speaks.
     expect(screen.queryByTestId("terminal-cell-speak-cell-b")).toBeNull();
   });
 
@@ -800,16 +791,13 @@ describe("autoplay — the armed cell", () => {
     await emitUtterance("cell-a", "a1", codeOnly);
     await emitUtterance("cell-b", "b1", codeOnly);
 
-    // No audio, no pip, no pulse: `empty` is the only inert state, and this is
+    // No audio, no pip: `empty` is the only inert state, and this is
     // what the click-time check could never give — by then the pip has stood
     // there for however long the user took to notice it.
     expect(played).toEqual([]);
     expect(synth.requests).toEqual([]);
     for (const id of ["cell-a", "cell-b"]) {
       expect(speakState(id)).toBe("empty");
-      expect(
-        screen.getByTestId(`speech-bar-play-${id}`).getAttribute("data-pulse"),
-      ).not.toBe("1");
       expect(screen.queryByTestId(`terminal-cell-speak-${id}`)).toBeNull();
     }
   });
@@ -1106,21 +1094,17 @@ describe("the row is reserved from mount", () => {
     // spoke: the arrival is per cell, not per grid.
     const play = screen.getByTestId("speech-bar-play-cell-a");
     expect(play).toHaveAttribute("data-speech", "ready");
-    expect(play).toHaveAttribute("data-pulse", "1");
-    // Both of the cells that did not speak, and both channels on them: the
-    // state AND the pulse. A pulse that leaked across the grid is the failure
-    // a single-cell reading cannot see.
+    // Both of the cells that did not speak: a state that leaked across the
+    // grid is the failure a single-cell reading cannot see.
     //
     // Read off the bar's play button, which is on every cell from mount —
     // disabled until that cell's own first answer — so a silent cell's state
-    // and pulse are legible as values rather than as an absence. (The header
-    // speak control is absent on all three: none of them is speaking.)
+    // is legible as a value rather than as an absence. (The header speak
+    // control is absent on all three: none of them is speaking.)
     const quiet = screen.getByTestId("speech-bar-play-cell-b");
     expect(quiet).toHaveAttribute("data-speech", "empty");
-    expect(quiet).toHaveAttribute("data-pulse", "0");
     const alsoQuiet = screen.getByTestId("speech-bar-play-cell-c");
     expect(alsoQuiet).toHaveAttribute("data-speech", "empty");
-    expect(alsoQuiet).toHaveAttribute("data-pulse", "0");
     for (const id of ["cell-a", "cell-b", "cell-c"]) {
       expect(screen.queryByTestId(`terminal-cell-speak-${id}`)).toBeNull();
     }
@@ -1801,86 +1785,6 @@ describe("autoplay — the queue across cells", () => {
     await waitFor(() => expect(speakState("cell-a")).toBe("heard"));
     expect(played).toEqual(["blob:From A."]);
     expect(speakState("cell-b")).toBe("ready");
-  });
-});
-
-describe("the speaking alert, end to end", () => {
-  /** The route, rendered where a test can read it. */
-  function LocationProbe() {
-    const { pathname } = useLocation();
-    return <div data-testid="location">{pathname}</div>;
-  }
-  const pathname = (): string | null => screen.getByTestId("location").textContent;
-
-  /** The project surface at its own route, with the store listing `sessions`. */
-  async function renderWithSessions(sessions: Array<Record<string, unknown>>): Promise<void> {
-    sessionList.current = sessions;
-    render(
-      <MemoryRouter initialEntries={["/project/tailspin/iterm"]}>
-        <TerminalSpeechHost>
-          <ProjectTerminalsSurface projectName="tailspin" active />
-          <LocationProbe />
-        </TerminalSpeechHost>
-      </MemoryRouter>,
-    );
-    await act(async () => {
-      await drain();
-    });
-  }
-
-  const speakingAlert = () => getAlertsSnapshot().find((entry) => entry.id === SPEAKING_ALERT_ID);
-
-  it("the speaking alert follows the queue to the next cell", async () => {
-    await renderWithSessions(SESSIONS as unknown as Array<Record<string, unknown>>);
-    await arm("cell-a");
-    await arm("cell-b");
-    // Every moment the voice is going, the card is up: the hand-over from one
-    // cell to the next updates it in place rather than taking it down.
-    const gaps: number[] = [];
-    let wasUp = false;
-    const unsubscribe = subscribeAlerts(() => {
-      const up = speakingAlert() !== undefined;
-      if (wasUp && !up) gaps.push(played.length);
-      wasUp = up;
-    });
-
-    await emitUtterance("cell-a", "a1", "From A.");
-    expect(speakingAlert()?.title).toBe("Speaking — tailspin · claude-a");
-    await emitUtterance("cell-b", "b1", "From B.");
-    expect(speakingAlert()?.title).toBe("Speaking — tailspin · claude-a");
-
-    await endCurrentUnit();
-    await waitFor(() => expect(lastPlayed()).toBe("blob:From B."));
-    expect(speakingAlert()?.title).toBe("Speaking — tailspin · claude-b");
-    expect(gaps).toEqual([]);
-
-    // B ends and nothing is queued: the voice is silent, and the card goes.
-    await endCurrentUnit();
-    await waitFor(() => expect(speakingAlert()).toBeUndefined());
-    unsubscribe();
-  });
-
-  it("clicking the speaking alert arrives without stopping playback", async () => {
-    await renderWithSessions([
-      ...(SESSIONS as unknown as Array<Record<string, unknown>>).filter(
-        (session) => session.id !== "cell-b",
-      ),
-      { ...SESSIONS[1], project: "beta" },
-    ]);
-    await emitUtterance("cell-b", "b1", "B first. B second.");
-    await press("cell-b");
-    expect(speakingAlert()?.title).toBe("Speaking — beta · claude-b");
-
-    await act(async () => {
-      userActivateAlert(SPEAKING_ALERT_ID);
-      await drain();
-    });
-
-    expect(pathname()).toBe("/project/beta/iterm");
-    // The voice did not notice: the run goes on to its next unit.
-    expect(played).toEqual(["blob:B first."]);
-    await endCurrentUnit();
-    expect(played).toEqual(["blob:B first.", "blob:B second."]);
   });
 });
 
