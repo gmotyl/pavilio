@@ -162,6 +162,9 @@ function RouterBridge({
 
 const NEVER_CHANGES = () => () => {};
 
+/** The address a page's run was started from: the router's pathname plus search. */
+type PageStartAddress = { pathname: string; search: string };
+
 /** Mount once, above every terminals surface. See `App.tsx`. */
 export function SpeechHostProvider({
   children,
@@ -256,8 +259,10 @@ export function SpeechHostProvider({
   // The pages being spoken right now, by key. A page's key is open from its
   // Play until its run ends, whatever ends it — which is what the idle
   // transport asks, and the terminal's port, which knows only sessions, cannot
-  // answer for a page. The host says when: it forgets the page then.
-  const openPagesRef = useRef<Set<string>>(new Set());
+  // answer for a page. The host says when: it forgets the page then. Each
+  // with the address its run was started from, which is the way back to a page
+  // left behind: a project tab's or a pull request's route is not in its key.
+  const openPagesRef = useRef<Map<string, PageStartAddress>>(new Map());
   const onPageForgotten = useCallback((key: string): void => {
     openPagesRef.current.delete(key);
   }, []);
@@ -279,12 +284,20 @@ export function SpeechHostProvider({
         }),
       subscribe: subscribeSessions,
       openSource: (key) => {
-        // A page's run ends with its viewer, so a speaking page is on this very
-        // route, as is a cell of the drawer on screen.
-        const project = sessionOf(key)?.project;
-        const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
+        const { navigate, pathname, search, hash } = routerView.current;
         const slot = playerSlotOf(key);
         const covered = coveredByLayer(isFullscreenLayerActive(), slot);
+        // A page's run outlives its viewer. One with no slot on screen was left
+        // behind, unless this is the very address it was started from; the way
+        // back is that address, and playback is not touched.
+        const started = slot === null ? openPagesRef.current.get(key) : undefined;
+        if (started && (started.pathname !== pathname || started.search !== search)) {
+          void navigate?.(started);
+          return;
+        }
+        // Any other page is on this very route, as is a cell of the drawer on screen.
+        const project = sessionOf(key)?.project;
+        const onThisRoute = project === undefined || cellPlumbing.drawerShows?.(project) === true;
         // A cell in view is only focused: a navigation, even to this very URL, would close its layer.
         const inView = slot !== null && !covered;
         const plumbing = inView ? { ...cellPlumbing, navigate: () => {} } : cellPlumbing;
@@ -292,7 +305,6 @@ export function SpeechHostProvider({
         if (!onThisRoute || !covered) return;
         // Every fullscreen layer closes on a navigation, and one to the same URL keeps the page
         // mounted, so its run goes on. The entry's state is dropped: a fullscreen mockup is in it.
-        const { navigate, pathname, search, hash } = routerView.current;
         void navigate?.({ pathname, search, hash }, { replace: true });
       },
     }),
@@ -350,7 +362,9 @@ export function SpeechHostProvider({
   }, [speakDocument, stopDocument, onStop, speakingSessionId]);
   const [pageSpeech] = useState<PanelPageSpeech>(() => ({
     speakDocument: (input) => {
-      openPagesRef.current.add(input.key);
+      // Where it is started from, replacing where it was started from before.
+      const { pathname, search } = routerView.current;
+      openPagesRef.current.set(input.key, { pathname, search });
       pageHostRef.current.speakDocument(input);
     },
     stopDocument: (key) => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, render } from "@testing-library/react";
-import { useEffect } from "react";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { useContext, useEffect } from "react";
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import {
   SpeechHostProvider,
   usePageSpeech,
@@ -9,6 +9,9 @@ import {
   type FocusedCellPort,
 } from "../SpeechHostProvider";
 import type { AnswerWaitingPort, PageSpeech, SpeechRunEvent } from "../useSpeechHost";
+import { PlayerContext } from "../playerParts";
+import { registerPlayerSlot } from "../playerSlots";
+import type { PlayerSourcePort } from "../playerSource";
 import type { GridSpeech, Utterance } from "../types";
 import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
 
@@ -386,6 +389,118 @@ describe("SpeechHostProvider", () => {
       act(() => focus.changed());
 
       expect(hostArgs()?.lookedAtSessionId).toBe("cell-b");
+    });
+  });
+
+  describe("the way back to a page", () => {
+    const PAGE = "doc:acme/notes/page.md";
+    const STARTED = "/project/acme/notes?file=notes%2Fpage.md";
+    const ELSEWHERE = "/project/demo/iterm";
+
+    /** The panel at `STARTED`, and what a press on the player's label reads and moves. */
+    function mountPanel() {
+      const panel = {
+        pages: null as PageSpeech | null,
+        port: null as PlayerSourcePort | null,
+        navigate: null as NavigateFunction | null,
+        at: "",
+        locationKey: "",
+      };
+      function Probe() {
+        panel.pages = usePageSpeech();
+        panel.port = useContext(PlayerContext)?.port ?? null;
+        panel.navigate = useNavigate();
+        const { pathname, search, key } = useLocation();
+        panel.at = pathname + search;
+        panel.locationKey = key;
+        return null;
+      }
+      render(
+        <MemoryRouter initialEntries={[STARTED]}>
+          <SpeechHostProvider
+            sessionOf={() => undefined}
+            isSessionOpen={() => true}
+            focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+            drawerVisible={false}
+            onArrival={vi.fn()}
+            answerWaiting={{
+              transport: () => {},
+              transportBack: () => "none",
+              transportForward: () => "moved",
+              snapshot: () => ({ waiting: false, pending: false }),
+            }}
+            voiceFor={() => "a-voice"}
+            languageFor={() => "en"}
+          >
+            <Probe />
+          </SpeechHostProvider>
+        </MemoryRouter>,
+      );
+      const forgotten = seen.hostArgs.at(-1)?.onPageForgotten as (key: string) => void;
+      return {
+        panel,
+        speak: () => panel.pages!.speakDocument({ key: PAGE, text: "Hello." }),
+        go: (to: string) => act(() => void panel.navigate!(to)),
+        pressLabel: () => act(() => panel.port!.openSource(PAGE)),
+        /** The host's word that the page's run ended. */
+        endRun: () => forgotten(PAGE),
+      };
+    }
+
+    it("a page left behind still exists for the player", () => {
+      const { panel, speak, go, endRun } = mountPanel();
+      expect(panel.port!.sourceFor(PAGE).exists).toBe(false);
+      speak();
+      // Its viewer goes with the route; its run does not.
+      go(ELSEWHERE);
+      expect(panel.port!.sourceFor(PAGE).exists).toBe(true);
+
+      endRun();
+      expect(panel.port!.sourceFor(PAGE).exists).toBe(false);
+    });
+
+    it("pressing the label of a page left behind navigates to where it was started", () => {
+      const { panel, speak, go, pressLabel } = mountPanel();
+      speak();
+      go(ELSEWHERE);
+
+      pressLabel();
+
+      expect(panel.at).toBe(STARTED);
+      // Playback is not touched: nothing is started again, nothing stopped.
+      expect(seen.host.speakDocument).toHaveBeenCalledTimes(1);
+      expect(seen.host.stopDocument).not.toHaveBeenCalled();
+    });
+
+    it("pressing the label of a page on screen navigates nowhere", () => {
+      const { panel, speak, go, pressLabel } = mountPanel();
+      speak();
+      // Shown again somewhere its key does not say: a project tab, a pull request.
+      go(ELSEWHERE);
+      const unregister = registerPlayerSlot(PAGE, document.createElement("div"));
+      const before = panel.locationKey;
+
+      pressLabel();
+
+      unregister();
+      expect(panel.at).toBe(ELSEWHERE);
+      expect(panel.locationKey).toBe(before);
+    });
+
+    it("the start address goes with the run", () => {
+      const { panel, speak, go, pressLabel, endRun } = mountPanel();
+      speak();
+      go(ELSEWHERE);
+      // Started again from here: this address replaces the first.
+      speak();
+      go("/terminals");
+      pressLabel();
+      expect(panel.at).toBe(ELSEWHERE);
+
+      go("/terminals");
+      endRun();
+      pressLabel();
+      expect(panel.at).toBe("/terminals");
     });
   });
 
