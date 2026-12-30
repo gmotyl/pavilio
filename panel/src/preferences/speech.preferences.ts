@@ -129,7 +129,7 @@ const enginePronunciation: PreferenceCodec<Record<string, boolean>> = {
  * voices.ts imports it from here, and a future `usePreference` call in
  * voices.ts then adds no cycle.
  */
-export const DEFAULT_SPEECH_VOICE = "fr-FR-VivienneMultilingualNeural";
+export const DEFAULT_SPEECH_VOICE = "en-GB-RyanNeural";
 
 /** Engine id → voice id: one voice per engine (`speech.voice`, and each project's entry). */
 export type EngineVoices = Record<string, string>;

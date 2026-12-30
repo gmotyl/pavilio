@@ -363,9 +363,8 @@ async function loadUnit(
   voice: string,
 ): Promise<LoadedUnit> {
   try {
-    // The voice is always explicit: `synth.ts` keeps a private
-    // `DEFAULT_VOICE = "en-GB-RyanNeural"` from motyl, so an omitted voice
-    // silently overrides the panel's default voice.
+    // The voice is always explicit: an omitted one would be whatever the
+    // seam defaults to, not the voice this run resolved at its start.
     //
     // The run's signal, as the cascade carries it: a stopped or barged-in run
     // stops waiting on a unit's cache fetch instead of hanging the ladder.
