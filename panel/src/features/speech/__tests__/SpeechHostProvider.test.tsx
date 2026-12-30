@@ -159,6 +159,44 @@ describe("SpeechHostProvider", () => {
     expect(isOpen(key)).toBe(false);
   });
 
+  it("a page the host forgets is no longer open", () => {
+    let page: PageSpeech | null = null;
+    function Reader() {
+      page = usePageSpeech();
+      return null;
+    }
+    render(
+      <SpeechHostProvider
+        sessionOf={() => undefined}
+        isSessionOpen={() => false}
+        focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+        drawerVisible={false}
+        onArrival={vi.fn()}
+        answerWaiting={{
+          transport: () => {},
+          transportBack: (_sessionId, { hasOlderAnswer }) => (hasOlderAnswer ? "moved" : "none"),
+          transportForward: () => "moved",
+          snapshot: () => ({ waiting: false, pending: false }),
+        }}
+        voiceFor={() => "a-voice"}
+        languageFor={() => "en"}
+      >
+        <Reader />
+      </SpeechHostProvider>,
+    );
+    const args = seen.hostArgs.at(-1);
+    const isOpen = args?.isSessionOpen as (id: string) => boolean;
+    const key = "doc:p/page.md";
+    page!.speakDocument({ key, text: "Hello." });
+    page!.speakDocument({ key: "doc:p/other.md", text: "Hello." });
+
+    // The host's word that the page's run ended, whatever ended it.
+    (args?.onPageForgotten as (key: string) => void)(key);
+
+    expect(isOpen(key)).toBe(false);
+    expect(isOpen("doc:p/other.md")).toBe(true);
+  });
+
   it("a child effect speaks through the host of the same commit", () => {
     const original = seen.host.speakDocument;
     function Speaker({ text }: { text: string }) {

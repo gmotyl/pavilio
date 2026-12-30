@@ -25,7 +25,11 @@ export interface PageSpeech {
    * utterance restarts at that unit, as a segment click restarts it.
    */
   speakDocument(input: { key: string; text: string; startUnit?: number }): void;
-  /** Stops the page's run, if it holds the element, and forgets the page. */
+  /**
+   * Stops the page's run, if it holds the element, and forgets the page. A run
+   * that ends any other way — the player's Stop or Close, the end of the text,
+   * another cell or page taking the voice — forgets its page just the same.
+   */
   stopDocument(key: string): void;
 }
 
@@ -87,6 +91,12 @@ export interface SpeechHostOptions {
    * cell it is in and whoever started it. See {@link SpeechRunEvent}.
    */
   onRunChange?: (event: SpeechRunEvent) => void;
+  /**
+   * Told of every page the host forgets: its run ended, however it ended, or
+   * `stopDocument` named it. Its syntheses are called off and its preparation
+   * is gone by then; before the `onRunChange` of the event that ended the run.
+   */
+  onPageForgotten?: (key: string) => void;
   /**
    * The voice a session speaks with. One port for the player's runs and the
    * host's warms and preloads alike: the synthesis cache keys on voice + text,

@@ -254,9 +254,13 @@ export function SpeechHostProvider({
   }, [subscribeFocus, recheckLookedAt]);
 
   // The pages being spoken right now, by key. A page's key is open from its
-  // Play until its stop — which is what the idle transport asks, and the
-  // terminal's port, which knows only sessions, cannot answer for a page.
+  // Play until its run ends, whatever ends it — which is what the idle
+  // transport asks, and the terminal's port, which knows only sessions, cannot
+  // answer for a page. The host says when: it forgets the page then.
   const openPagesRef = useRef<Set<string>>(new Set());
+  const onPageForgotten = useCallback((key: string): void => {
+    openPagesRef.current.delete(key);
+  }, []);
   const isKeyOpen = useCallback(
     (sessionId: string): boolean =>
       isDocSpeechKey(sessionId)
@@ -302,6 +306,7 @@ export function SpeechHostProvider({
       if (event.type === "end") forgetStopFocus();
       onRunChange?.(event);
     },
+    onPageForgotten,
     voiceFor,
     projectFor,
     languageFor,
