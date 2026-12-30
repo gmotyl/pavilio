@@ -120,3 +120,21 @@ describe("the record of answers that had a run", () => {
     expect(ran(facts)).toEqual([]);
   });
 });
+
+describe("event: runsReleased", () => {
+  it("a run's end forgets the answer its cell's queue let go of meanwhile, and no other", () => {
+    const ended: Event = { type: "runsReleased", cells: new Map([["cell-a", { queuedIds: ["a-2"] }]]) };
+    const speaking = play(
+      initialFacts,
+      playRequested("cell-a", "a-2"),
+      settled(1),
+      playRequested("cell-a", "a-1"),
+      released({ "cell-a": ["a-2"] }),
+    );
+    expect(ran(speaking)).toEqual(["a-2", "a-1"]);
+    const after = play(speaking, settled(2), ended);
+    expect(ran(after)).toEqual(["a-2"]);
+    // Nothing more to drop: the facts are the same object, so nothing re-renders.
+    expect(step(after, ended).facts).toBe(after);
+  });
+});

@@ -61,7 +61,7 @@ export interface RunFacts {
    * back: its answer is still unheard. Never stored, so a reload forgets them,
    * as it does the queue, and an answer its cell's queue has let go of is
    * forgotten with it ({@link withoutUnqueuedRuns}): the record cannot outgrow
-   * what the cursors can reach.
+   * what the channel's queues hold.
    */
   readonly ranIn: ReadonlyMap<string, string>;
 }
@@ -78,6 +78,11 @@ export type RunEvent =
     }
   /** The playback started for `runId` is over, whatever ended it. */
   | { type: "runSettled"; runId: number }
+  /**
+   * A run ended, which moved no queue: what each cell with an answer that had a
+   * run ({@link RunFacts.ranIn}) holds now. A cell not listed holds nothing.
+   */
+  | { type: "runsReleased"; cells: ReadonlyMap<string, { readonly queuedIds: readonly string[] }> }
   | { type: "playbackFailed"; sessionId: string; kind: SpeechPlaybackError["kind"] }
   /** `onlyOwnRun`: leave a run in another cell alone. */
   | { type: "stopRequested"; sessionId: string; onlyOwnRun: boolean }
@@ -243,6 +248,12 @@ export const runHandlers: StepHandlers<RunEvent> = {
       facts: { ...withRun(facts, { current: null, endPending: true }), view },
       effects: settledEffects(current),
     };
+  },
+
+  runsReleased(facts, { cells }) {
+    // The answer a queue let go of while it was being spoken kept its mark
+    // through that release, as the current run. Its run is over now.
+    return same(withoutUnqueuedRuns(facts, cells));
   },
 
   playbackFailed(facts, { sessionId, kind }) {

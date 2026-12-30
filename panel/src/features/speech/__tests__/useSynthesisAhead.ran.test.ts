@@ -1,7 +1,9 @@
 /**
  * The release effect of `useSynthesisAhead`, for the record of answers that had
  * a run: it tells the machine what every cell with such an answer still holds,
- * so the record follows the queues and cannot outgrow them.
+ * so the record follows the queues and cannot outgrow them. And the end of a
+ * run, which moves no queue: the answer only that run still held is forgotten
+ * there.
  */
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -43,22 +45,22 @@ function mounted(queues: Record<string, UtteranceQueue>) {
     () => {},
   );
   const preparations = createPreparations();
+  let channel = channelOf(queues);
   const { rerender } = renderHook(
-    ({ channel }: { channel: Channel }) =>
+    (props: { channel: Channel; runEnds: number }) =>
       useSynthesisAhead({
-        channel,
+        ...props,
         store,
         preparations,
         languageOf: () => undefined,
-        runEnds: 0,
         portChanges: 0,
         visibleReturns: 0,
         lookedAtSessionId: null,
       }),
-    { initialProps: { channel: channelOf(queues) } },
+    { initialProps: { channel, runEnds: 0 } },
   );
-  const run = (sessionId: string, utteranceId: string): void => {
-    const start: Event = {
+  const start = (sessionId: string, utteranceId: string): void => {
+    const event: Event = {
       type: "playRequested",
       sessionId,
       utteranceId,
@@ -66,13 +68,25 @@ function mounted(queues: Record<string, UtteranceQueue>) {
       range: { from: 0, to: 1 },
       fromUnit: 0,
     };
-    store.dispatch(start);
+    store.dispatch(event);
+  };
+  /** The run ends, and the host renders its count of ended runs: the SAME channel, no update. */
+  const settle = (): void => {
     store.dispatch({ type: "runSettled", runId: store.facts().run.lastRunId });
+    rerender({ channel, runEnds: store.facts().view.runEnds });
   };
   return {
-    run,
+    start,
+    settle,
+    run: (sessionId: string, utteranceId: string): void => {
+      start(sessionId, utteranceId);
+      settle();
+    },
     ran: () => [...store.facts().run.ranIn.keys()],
-    update: (next: Record<string, UtteranceQueue>) => rerender({ channel: channelOf(next) }),
+    update: (next: Record<string, UtteranceQueue>) => {
+      channel = channelOf(next);
+      rerender({ channel, runEnds: store.facts().view.runEnds });
+    },
   };
 }
 
@@ -102,5 +116,23 @@ describe("useSynthesisAhead: the answers that had a run", () => {
     host.run("cell-a", "a-1");
     host.update({});
     expect(host.ran()).toEqual([]);
+  });
+
+  it("an answer evicted while it was being spoken is forgotten when its run ends, with no queue move", () => {
+    const host = mounted({ "cell-a": queueOf("cell-a", "a-1") });
+    host.start("cell-a", "a-1");
+    host.update({ "cell-a": queueOf("cell-a", "a-3", "a-2") });
+    expect(host.ran()).toEqual(["a-1"]);
+    host.settle();
+    expect(host.ran()).toEqual([]);
+  });
+
+  it("an answer still queued keeps its mark when its run ends", () => {
+    const host = mounted({ "cell-a": queueOf("cell-a", "a-1"), "cell-b": queueOf("cell-b", "b-1") });
+    host.run("cell-b", "b-1");
+    host.start("cell-a", "a-1");
+    host.update({ "cell-a": queueOf("cell-a", "a-2", "a-1"), "cell-b": queueOf("cell-b", "b-1") });
+    host.settle();
+    expect(host.ran()).toEqual(["b-1", "a-1"]);
   });
 });
