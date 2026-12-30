@@ -63,6 +63,11 @@ const paragraphs = (from: number, count: number) =>
 /** A lone, full-width image directly above the paragraph being read, deep in a long answer. */
 const ANSWER = [...paragraphs(1, 14), "![Shot](/home/dev/shots/800x8.png)", READ, ...paragraphs(15, 30)].join("\n\n");
 
+/** The same image inside the paragraph being read, before its text or after it. */
+const answerWith = (block: string) => [...paragraphs(1, 14), block, ...paragraphs(15, 30)].join("\n\n");
+const IMAGE_BEFORE_TEXT = answerWith(`![Shot](/home/dev/shots/800x8.png)\n${READ}`);
+const IMAGE_AFTER_TEXT = answerWith(`${READ}\n![Shot](/home/dev/shots/800x8.png)`);
+
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
 
 async function renderCell(speech: GridSpeech) {
@@ -101,6 +106,31 @@ async function loadLate(img: HTMLImageElement) {
 const body = () => screen.getByTestId(`answer-pane-body-${KEY}`);
 const topInBody = (el: Element) => box(el).top - box(body()).top;
 
+/** The top of the first line of `block`'s own words, in the pane's body. */
+function textTopInBody(block: Element): number {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && !node.textContent?.trim()) node = walker.nextNode();
+  const range = document.createRange();
+  range.selectNodeContents(node!);
+  return range.getBoundingClientRect().top - box(body()).top;
+}
+
+/** The cell with the voice on the paragraph that holds the image; the paragraph and its image. */
+async function renderReading(answer: string) {
+  const { speech, units } = answerSpeech(answer);
+  const unitIndex = units.findIndex((unit) => unit.source.includes("the voice is reading"));
+  expect(unitIndex).toBeGreaterThan(0);
+  // One object: the progress is a store snapshot.
+  const progress = { unitIndex, unitTime: 0, unitDuration: null };
+  const img = await renderCell({ ...speech, stateFor: () => "speaking", progressFor: () => progress });
+  const read = screen.getByText(READ);
+  // The image stands inside the paragraph being read, not in a block of its own.
+  expect(read.tagName).toBe("P");
+  expect(read.contains(img)).toBe(true);
+  return { img, read };
+}
+
 afterEach(() => {
   forgetAnswerPane(KEY);
   __resetAnswerWaitingForTests();
@@ -128,6 +158,35 @@ describe("a late screenshot in the answer pane (real browser)", () => {
 
     expect(topInBody(read)).toBeCloseTo(before, 0);
     expect(box(read).bottom).toBeLessThanOrEqual(box(b).bottom);
+  });
+
+  it("keeps the text being read in place when an image in its own block loads late", async () => {
+    const { img, read } = await renderReading(IMAGE_BEFORE_TEXT);
+    const b = body();
+    // The image comes first in the paragraph, its words under it, both in view.
+    const before = textTopInBody(read);
+    expect(box(img).bottom).toBeLessThanOrEqual(before + box(b).top);
+    expect(before).toBeGreaterThan(0);
+    expect(before).toBeLessThan(b.clientHeight);
+
+    await loadLate(img);
+
+    expect(textTopInBody(read)).toBeCloseTo(before, 0);
+  });
+
+  it("does not scroll when an image after the text in the same block loads late", async () => {
+    const { img, read } = await renderReading(IMAGE_AFTER_TEXT);
+    const b = body();
+    const before = textTopInBody(read);
+    expect(box(img).top).toBeGreaterThanOrEqual(before + box(b).top);
+    expect(before).toBeGreaterThan(0);
+    expect(before).toBeLessThan(b.clientHeight);
+    const scrolled = b.scrollTop;
+
+    await loadLate(img);
+
+    expect(b.scrollTop).toBe(scrolled);
+    expect(textTopInBody(read)).toBeCloseTo(before, 0);
   });
 
   it("a late image above the text in view does not move it when nothing is being read", async () => {

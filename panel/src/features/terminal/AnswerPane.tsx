@@ -76,6 +76,23 @@ function blockOfUnit(
   return null;
 }
 
+/**
+ * The viewport top of the first line of `block`'s words, or of the block when
+ * it has none. An image inside the block (the image grid keeps it in place and
+ * adds no text) that stands before the words pushes them down without moving
+ * the block's own top; one after them moves neither.
+ */
+function wordsTop(block: HTMLElement): number {
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && !node.textContent?.trim()) node = walker.nextNode();
+  const range = block.ownerDocument.createRange();
+  if (node) range.selectNodeContents(node);
+  // A range has no boxes outside a browser (jsdom), nor when its text is not rendered.
+  const line = node && typeof range.getClientRects === "function" ? range.getClientRects()[0] : undefined;
+  return (line ?? block.getBoundingClientRect()).top;
+}
+
 /** `el`'s top inside `container`, summed up the offset-parent chain. */
 function offsetTopWithin(el: HTMLElement, container: HTMLElement): number {
   let top = 0;
@@ -311,9 +328,11 @@ const COPY_ALL = "absolute top-[8px] right-[14px] z-3";
  * image is itself in view above the block the voice is on: the browser anchors
  * on the first thing in view, which is the image, and the block is pushed down
  * and out. So while a unit of this cell plays and its block is in view, the
- * pane remembers where the block sits in the body, and when the text changes
- * height it scrolls by exactly what the block moved. That is the opposite of
- * following the voice: the text stays where the reader has it.
+ * pane remembers where the block's words start in the body, and when the text
+ * changes height it scrolls by exactly what they moved. The words, not the
+ * block's top edge: an image inside the block, above its words, grows without
+ * moving that edge. That is the opposite of following the voice: the text
+ * stays where the reader has it.
  */
 export function AnswerPane({
   sessionId,
@@ -607,28 +626,47 @@ export function AnswerPane({
     const text = textRef.current;
     if (unitIndex === null || !body || !text) return;
     let held: { block: HTMLElement; top: number } | null = null;
-    const topInBody = (el: HTMLElement): number =>
-      el.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    /** Where the pane's own correction left the scroll, until its scroll event has come. */
+    let ownScroll: number | null = null;
+    const bodyTop = (): number => body.getBoundingClientRect().top;
     // Only a block in view is held: one the reader scrolled away from is not
     // what they are looking at, and the browser's anchoring keeps the rest.
+    // What is remembered is where the block's words start, not its top edge:
+    // an image of the block's own, above its words, moves only the former.
     const hold = (): void => {
       const block = blockOfUnit(body, units, unitIndex);
-      const top = block ? topInBody(block) : 0;
-      held = block && top + block.offsetHeight > 0 && top < body.clientHeight ? { block, top } : null;
+      const top = block ? block.getBoundingClientRect().top - bodyTop() : 0;
+      held =
+        block && top + block.offsetHeight > 0 && top < body.clientHeight
+          ? { block, top: wordsTop(block) - bodyTop() }
+          : null;
     };
     const settle = (): void => {
       if (held?.block.isConnected) {
-        const moved = topInBody(held.block) - held.top;
-        if (moved !== 0) body.scrollTop += moved;
+        const moved = wordsTop(held.block) - bodyTop() - held.top;
+        if (moved !== 0) {
+          const from = body.scrollTop;
+          body.scrollTop += moved;
+          if (body.scrollTop !== from) ownScroll = body.scrollTop;
+        }
       }
       hold();
     };
+    // The scroll event of the pane's own correction arrives a frame later, and
+    // by then another image may have grown: remembering the place again there
+    // would keep the text where that pushed it. `settle` has already
+    // remembered it, so that one event is skipped; a reader's scroll is not.
+    const onScroll = (): void => {
+      const own = ownScroll !== null && body.scrollTop === ownScroll;
+      ownScroll = null;
+      if (!own) hold();
+    };
     hold();
-    body.addEventListener("scroll", hold, { passive: true });
+    body.addEventListener("scroll", onScroll, { passive: true });
     const observer = new ResizeObserver(settle);
     observer.observe(text);
     return () => {
-      body.removeEventListener("scroll", hold);
+      body.removeEventListener("scroll", onScroll);
       observer.disconnect();
     };
     // `waiting` and the answer: either replaces the text this observes.
