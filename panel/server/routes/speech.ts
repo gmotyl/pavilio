@@ -2,6 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { broadcast } from "../watcher.js";
 import { rememberUtterance } from "../lib/speech/recentUtterances.js";
+import { getSession } from "../lib/terminal-manager.js";
 
 // Keep in sync with panel/src/features/speech/types.ts
 /**
@@ -10,8 +11,8 @@ import { rememberUtterance } from "../lib/speech/recentUtterances.js";
  * its session, and is broadcast to every open tab. Only the latest per session
  * is handed out again — heard or not, so it stays replayable — and nothing is
  * ever written to disk, so a restart leaves the panel with nothing to restore.
- * A session's last few answers are also remembered by id (`recentUtterances`),
- * for lookups only.
+ * A live session's last few answers are also remembered by id
+ * (`recentUtterances`), for lookups only.
  */
 interface Utterance {
   /** Server-assigned; a fresh one on every utterance. */
@@ -69,7 +70,9 @@ speechRouter.post("/utterance", (req, res) => {
   const utterance: Utterance = { id: randomUUID(), sessionId, text, at: Date.now() };
   latestBySession.set(sessionId, utterance);
   // Older answers stay findable by id for as long as a browser can show them.
-  rememberUtterance(utterance);
+  // Only for a live session: the remembered answers are dropped when their
+  // session's PTY exits, so those of any other id would never be dropped.
+  if (getSession(sessionId)) rememberUtterance(utterance);
   broadcast({ type: "speech-utterance", ...utterance });
 
   res.status(204).end();
