@@ -206,8 +206,8 @@ interface StoryActionsProps {
   onLang: (lang: StoryLanguage) => void;
   /** Explain's agent, as the language menu shows it. */
   agent: { text: string; own: boolean };
-  /** Opens the window that edits it; the row's language half is where focus came from. */
-  onEditAgent: (half: HTMLElement | null) => void;
+  /** Opens the window that edits it. */
+  onEditAgent: () => void;
   /** The row's entry in the explaining store, if any. */
   explaining: Explaining | undefined;
   /** The clock `explaining`'s "started N min ago" is measured against. */
@@ -339,12 +339,14 @@ function StoryActions({
 }
 
 /**
- * Where focus goes when the agent window closes: the row's language half, else (disabled, its
- * story started meanwhile) the row itself.
+ * Where focus goes when the agent window closes: the PR's language half, else (disabled, its story
+ * started meanwhile) its row. Looked up at close, as the list may have been rendered anew by then.
  */
-const halfFocus = (half: HTMLElement | null): RefObject<HTMLElement | null> => ({
+const rowFocus = (list: RefObject<HTMLElement | null>, key: string): RefObject<HTMLElement | null> => ({
   get current() {
-    return half?.matches(":disabled") ? half.closest<HTMLElement>('[role="option"]') : half;
+    const rows = list.current?.querySelectorAll<HTMLElement>("[data-pr]") ?? [];
+    const row = [...rows].find((r) => r.dataset.pr === key);
+    return row?.querySelector<HTMLElement>('button[aria-haspopup="menu"]:enabled') ?? row ?? null;
   },
 });
 
@@ -422,7 +424,7 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
         lang={lang}
         onLang={setLang}
         agent={agentLine(explainAgent)}
-        onEditAgent={(half) => setEditing({ project, returnFocus: halfFocus(half) })}
+        onEditAgent={() => setEditing({ project, returnFocus: rowFocus(listRef, key) })}
         explaining={explaining.get(key)}
         now={now}
         onLaunch={(l) => onLaunch(key, l, { lang, kind: story ? "rebuild" : "explain" })}

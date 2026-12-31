@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Pencil } from "lucide-react";
+import { clampToPage } from "./menuPosition";
 
 export interface SplitItem {
   key: string;
@@ -48,19 +49,6 @@ const CARET = "rounded-l-none border-l-0 px-1.5";
 const ITEM =
   "rounded-[5px] cursor-pointer not-aria-disabled:hover:bg-(--bg-hover) focus-visible:bg-(--bg-hover) focus-visible:outline-none";
 
-/** The space kept between a shifted menu and the edge of its page. */
-const EDGE = 8;
-
-/** The horizontal bounds an absolutely placed child of `el` is cut off or scrolled at. */
-function pageBounds(el: HTMLElement): { left: number; right: number } {
-  let box = el.parentElement;
-  while (box && !/auto|scroll|hidden|clip/.test(getComputedStyle(box).overflowX)) box = box.parentElement;
-  const page = box ?? document.documentElement;
-  // The client box, so a vertical scrollbar is not counted as room.
-  const left = page.getBoundingClientRect().left + page.clientLeft;
-  return { left, right: left + page.clientWidth };
-}
-
 /**
  * A split button: a main part and a `▾` caret whose menu offers the alternatives. Same
  * open/close shape as the PR list's story-language half (`StoryLanguageMenu`): an invisible
@@ -107,10 +95,8 @@ export function SplitButton({
     const anchor = el?.parentElement;
     if (!open || !wide || !el || !anchor) return setShift(0);
     const { left } = anchor.getBoundingClientRect();
-    const page = pageBounds(anchor);
-    const over = left + el.offsetWidth - (page.right - EDGE);
-    // Never past the page's left edge, where it could not be scrolled to.
-    setShift(Math.max(0, Math.min(over, left - (page.left + EDGE))));
+    // Only ever leftwards: a button at the page's very edge keeps its menu under it.
+    setShift(Math.max(0, left - clampToPage(anchor, left, el.offsetWidth)));
   }, [open, wide]);
 
   const close = () => {

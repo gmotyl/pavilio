@@ -280,7 +280,7 @@
   top: calc(100% + 4px);
   right: 0;
   z-index: 40;
-  /* Fixed, so a long agent wraps: opened rightwards from ↻ it still fits a 390px pane. */
+  /* Fixed, so a long agent wraps. StoryLanguageMenu moves the menu to keep it inside the page. */
   width: 210px;
   padding: 4px;
   border: 1px solid var(--border-default);
@@ -352,11 +352,6 @@
   background: var(--bg-hover);
   color: var(--text-primary);
   outline: none;
-}
-/* No room on the left within the pane (see StoryLanguageMenu): open rightwards. */
-.pr-lang-menu[data-align="start"] {
-  left: 0;
-  right: auto;
 }
 .pr-lang-ft {
   margin-top: 4px;

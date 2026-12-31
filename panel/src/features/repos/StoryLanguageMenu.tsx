@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Pencil } from "lucide-react";
 import type { StoryLanguage } from "../../preferences/declarations";
+import { clampToPage } from "../projects/menuPosition";
 
 const OPTIONS: { lang: StoryLanguage; label: string }[] = [
   { lang: "pl", label: "Polski — PL" },
@@ -15,10 +16,10 @@ interface Props {
   /** The agent Explain and ↻ start, in one line; `own` when it is Explain's own, not the default. */
   agent: { text: string; own: boolean };
   /**
-   * The pencil's click, with the language half, which has focus by then. The menu has closed, so
-   * the window it opens must be rendered outside it.
+   * The pencil's click. The menu has closed and the language half has focus by then, so the window
+   * it opens must be rendered outside the menu.
    */
-  onEditAgent: (half: HTMLElement | null) => void;
+  onEditAgent: () => void;
   /** While the row's story is being written: the half shows the language but does not open. */
   disabled?: boolean;
   tabIndex?: number;
@@ -36,9 +37,8 @@ interface Props {
  * pencil as in `SidebarRowMenu`. Keys stop here, so the PR list's roving focus never sees an
  * arrow pressed inside the menu.
  *
- * The menu hangs leftwards from the half; when that would cut it off at the
- * left edge of its pane (the `.prs-view` container, else the window), as for a
- * lone Explain in a narrow pane, it opens rightwards instead.
+ * The menu hangs leftwards from the half, moved as far as it needs to stay
+ * inside the page, as on a phone.
  */
 export function StoryLanguageMenu({
   lang,
@@ -55,16 +55,16 @@ export function StoryLanguageMenu({
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const agentId = useId();
   const menu = useRef<HTMLDivElement>(null);
-  const [alignStart, setAlignStart] = useState(false);
+  const [shift, setShift] = useState(0);
   // A half that turns disabled while its menu is open (its story just started) shuts the menu.
   if (disabled && open) setOpen(false);
 
   useLayoutEffect(() => {
-    if (!open) return setAlignStart(false);
     const el = menu.current;
-    if (!el) return;
-    const pane = el.closest(".prs-view")?.getBoundingClientRect().left ?? 0;
-    setAlignStart(el.getBoundingClientRect().left < pane);
+    const anchor = el?.parentElement;
+    if (!open || !el || !anchor) return setShift(0);
+    const left = anchor.getBoundingClientRect().right - el.offsetWidth;
+    setShift(clampToPage(anchor, left, el.offsetWidth) - left);
   }, [open]);
 
   useEffect(() => {
@@ -115,7 +115,7 @@ export function StoryLanguageMenu({
           <div
             ref={menu}
             className="pr-lang-menu"
-            data-align={alignStart ? "start" : undefined}
+            style={shift ? { right: -shift } : undefined}
             role="menu" aria-label="Story language" onKeyDown={onMenuKey}>
             <div className="pr-lang-hd">Story language</div>
             {OPTIONS.map((o, i) => (
@@ -160,7 +160,7 @@ export function StoryLanguageMenu({
                 onClick={() => {
                   // Close first: its focus return must not take focus from the opened window.
                   close();
-                  onEditAgent(trigger.current);
+                  onEditAgent();
                 }}
               >
                 <Pencil size={12} aria-hidden="true" />

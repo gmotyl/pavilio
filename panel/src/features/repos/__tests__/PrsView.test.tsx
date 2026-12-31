@@ -1290,6 +1290,49 @@ describe("PrsView", () => {
           expect(within(dialog).getByRole("button", { name: "opencode" })).toHaveAttribute("aria-pressed", "true");
         });
 
+        it("focus returns to the language half after the list failed and recovered", async () => {
+          const body = one();
+          renderPrs(body);
+          const r = await row();
+          const dialog = editAgent(r);
+          stubFetch({ "/api/prs": () => new Response("{}", { status: 500 }), "/api/files/index": () => jsonResponse([]) });
+          await act(async () => void renderedClient?.invalidateQueries());
+          await screen.findByTestId("prs-retry");
+          stubFetch({ "/api/prs": body, "/api/files/index": () => jsonResponse([]) });
+          await act(async () => void renderedClient?.invalidateQueries());
+          await waitFor(() => expect(screen.queryByTestId("prs-retry")).toBeNull());
+          await screen.findByTestId("pr-row-pavilio#7");
+          // The list was rendered anew.
+          expect(r.isConnected).toBe(false);
+          fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+          expect(langHalf(rows()[0])).toHaveFocus();
+        });
+
+        it("a project switch closes the window without saving", async () => {
+          const { rerender } = renderPrs(one());
+          const dialog = editAgent(await row());
+          fireEvent.click(within(dialog).getByRole("button", { name: "opencode" }));
+          rerender(
+            <MemoryRouter initialEntries={["/project/pavilio/repos?view=prs"]}>
+              <Routes>
+                <Route
+                  path="/project/:name/:section"
+                  element={
+                    <>
+                      <ReposTab project="demo-app" repos={REPOS} />
+                      <Search />
+                    </>
+                  }
+                />
+              </Routes>
+            </MemoryRouter>,
+          );
+          expect(screen.queryByRole("dialog")).toBeNull();
+          for (const p of ["pavilio", "demo-app"]) {
+            expect(readPreference(preferences.projectRunAgents, p)).toEqual({});
+          }
+        });
+
         it("focus returns to the row when its story started meanwhile", async () => {
           let finish = (_id: string) => {};
           vi.mocked(startTaskRun).mockImplementationOnce(() => new Promise<string>((done) => (finish = done)));

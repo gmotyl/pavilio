@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { StoryLanguageMenu } from "../StoryLanguageMenu";
 
 /** Explain's agent, where a test is not about it. */
@@ -132,40 +130,5 @@ describe("StoryLanguageMenu", () => {
     expect(pencil).toHaveFocus();
     press("Home");
     expect(polish).toHaveFocus();
-  });
-
-  describe("menu stays inside its pane", () => {
-    const rect = (left: number, right: number) =>
-      ({ left, right, top: 0, bottom: 0, width: right - left, height: 0, x: left, y: 0 }) as DOMRect;
-    afterEach(() => vi.restoreAllMocks());
-    /** Renders the half in a `.prs-view` pane spanning 0–300px, with the right-anchored menu at `menuLeft`. */
-    const openIn = (menuLeft: number) => {
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-        if (this.classList.contains("prs-view")) return rect(0, 300);
-        if (this.classList.contains("pr-lang-menu")) return rect(menuLeft, menuLeft + 190);
-        return rect(0, 0);
-      });
-      render(
-        <div className="prs-view">
-          <StoryLanguageMenu {...AGENT} lang="en" onPick={() => {}} />
-        </div>,
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Story language: English" }));
-      return screen.getByRole("menu", { name: "Story language" });
-    };
-
-    it("opens leftwards when it fits", () => {
-      expect(openIn(60)).not.toHaveAttribute("data-align");
-    });
-
-    it("opens rightwards when the pane cuts it off on the left", () => {
-      expect(openIn(-40)).toHaveAttribute("data-align", "start");
-      const css = readFileSync(resolve("src/features/repos/Prs.css"), "utf8");
-      const at = css.indexOf('.pr-lang-menu[data-align="start"] {');
-      expect(at).toBeGreaterThanOrEqual(0);
-      const body = css.slice(at, css.indexOf("}", at));
-      expect(body).toMatch(/left:\s*0/);
-      expect(body).toMatch(/right:\s*auto/);
-    });
   });
 });
