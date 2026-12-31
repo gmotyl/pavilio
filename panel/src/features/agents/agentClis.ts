@@ -107,6 +107,14 @@ export function withAgentArgs(launcher: TerminalLauncher, agent: RunAgent): Term
   return { ...launcher, command: [launcher.command.trim(), ...args].join(" ") };
 }
 
+/** The agent as it is stored: values trimmed, a blank model or effort left out. */
+export function trimAgent({ cli, model, effort }: RunAgent): RunAgent {
+  const agent: RunAgent = { cli };
+  if (model?.trim()) agent.model = model.trim();
+  if (effort?.trim()) agent.effort = effort.trim();
+  return agent;
+}
+
 /** The agent in one line, e.g. "claude, opus, high"; blank fields are left out. */
 export function agentSummary(agent: RunAgent): string {
   return [agent.cli, agent.model, agent.effort].filter((part) => part?.trim()).join(", ");

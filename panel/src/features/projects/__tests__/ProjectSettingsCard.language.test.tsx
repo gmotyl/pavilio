@@ -36,10 +36,10 @@ const pressed = () =>
 const tag = () => screen.queryByTestId("project-language-override");
 
 describe("ProjectSettingsCard Answer language", () => {
-  it("renders the Answer language row after Agent CLI", () => {
+  it("renders the Answer language row after Default agent", () => {
     render(<ProjectSettingsCard project="alpha" />);
-    const cli = screen.getByTestId("project-settings-agent-cli-row");
-    expect(cli.compareDocumentPosition(row()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const agent = screen.getByTestId("project-settings-default-agent-row");
+    expect(agent.compareDocumentPosition(row()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Directly after: the opacity row follows the language row.
     expect(
       row().compareDocumentPosition(screen.getByTestId("project-settings-answer-opacity-row")) &
