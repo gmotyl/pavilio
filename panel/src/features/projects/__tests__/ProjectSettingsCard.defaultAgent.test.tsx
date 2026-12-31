@@ -219,6 +219,33 @@ describe("ProjectSettingsCard Default agent", () => {
     expect(stored()).toEqual({ cli: "codex" });
   });
 
+  it("a model being typed keeps an effort changed in another tab", () => {
+    writePreference(preferences.projectDefaultAgent, { cli: "claude", effort: "low" }, "alpha");
+    render(<ProjectSettingsCard project="alpha" />);
+    type("opus");
+    act(() =>
+      writePreference(preferences.projectDefaultAgent, { cli: "claude", effort: "high" }, "alpha"),
+    );
+    expect(model().value).toBe("opus");
+    expect(effort().value).toBe("high");
+    fireEvent.blur(model());
+    expect(stored()).toEqual({ cli: "claude", model: "opus", effort: "high" });
+  });
+
+  it("a CLI changed in another tab drops the model being typed", () => {
+    render(<ProjectSettingsCard project="alpha" />);
+    type("opus");
+    act(() => writePreference(preferences.projectDefaultAgent, { cli: "codex" }, "alpha"));
+    expect(pressed()).toEqual(["codex"]);
+    expect(model().value).toBe("");
+    fireEvent.blur(model());
+    expect(stored()).toEqual({ cli: "codex" });
+
+    // Dropped, not hidden: it does not come back with its CLI.
+    act(() => writePreference(preferences.projectDefaultAgent, { cli: "claude" }, "alpha"));
+    expect(model().value).toBe("");
+  });
+
   it("a typed model does not follow the card to another project", () => {
     const { rerender } = render(<ProjectSettingsCard project="alpha" />);
     type("opus");

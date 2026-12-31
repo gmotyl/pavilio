@@ -16,8 +16,13 @@ import { NO_LAUNCHER_TEXT, useProjectLauncher } from "./useProjectLauncher";
  */
 export function DefaultAgentRow({ project }: { project: string }) {
   const { agent, offered, overridden, setAgent } = useProjectLauncher(project);
-  // The agent with a model still being typed; null when nothing waits to be saved.
-  const [draft, setDraft] = useState<RunAgent | null>(null);
+  // A model still being typed and the CLI it is for; null when nothing waits to be saved.
+  // Only the text: the CLI and effort may change meanwhile, e.g. in another tab.
+  const [draft, setDraft] = useState<{ cli: string; model: string } | null>(null);
+  // A model name of one CLI means nothing to the next.
+  if (draft && draft.cli !== agent?.cli) setDraft(null);
+
+  const shown = agent && draft ? { ...agent, model: draft.model } : agent;
 
   const save = (next: RunAgent) => {
     setDraft(null);
@@ -25,10 +30,10 @@ export function DefaultAgentRow({ project }: { project: string }) {
   };
 
   const saveModel = () => {
-    if (!draft) return;
+    if (!draft || !shown) return;
     // Unchanged after all: storing it would pin a project that follows the workspace pick.
-    if (trimAgent(draft).model === agent?.model) setDraft(null);
-    else save(draft);
+    if (trimAgent(shown).model === agent?.model) setDraft(null);
+    else save(shown);
   };
 
   return (
@@ -41,11 +46,13 @@ export function DefaultAgentRow({ project }: { project: string }) {
           </span>
         )}
       </div>
-      {agent ? (
+      {shown ? (
         <RunAgentFields
-          agent={draft ?? agent}
+          agent={shown}
           offered={offered}
-          onChange={(next, field) => (field === "model" ? setDraft(next) : save(next))}
+          onChange={(next, field) =>
+            field === "model" ? setDraft({ cli: next.cli, model: next.model ?? "" }) : save(next)
+          }
           onModelDone={saveModel}
         />
       ) : (

@@ -46,8 +46,9 @@ export function RunAgentFields({ agent, offered, onChange, onModelDone }: Props)
           const on = entry === selected;
           return (
             <button
-              // Index keys: names may repeat.
+              // Index: names may repeat. `id`: a dialog may show these fields over the settings row.
               key={index}
+              data-testid={`run-agent-cli-${id}-${index}`}
               type="button"
               aria-pressed={on}
               onClick={() => onChange(entry.name === agent.cli ? agent : { cli: entry.name }, "cli")}
