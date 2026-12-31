@@ -21,12 +21,16 @@ type SpawnReader = NonNullable<ReadAsOwnerOptions["spawn"]>;
 const PANEL = { uid: 1000, gid: 1000 };
 const OTHER = { uid: 1001, gid: 1002 };
 const SETPRIV = "/usr/bin/setpriv";
+const ID = "/usr/bin/id";
 
-/** What the reading child is started with for `owner`, up to the path. */
-const switchTo = (owner: { uid: number; gid: number }) => [
+/**
+ * What the reading child is started with for `owner`, up to the path. No
+ * account name is known for these owners, so no supplementary group is given.
+ */
+const switchTo = (owner: { uid: number; gid: number }, groups = "--clear-groups") => [
   `--reuid=${owner.uid}`,
   `--regid=${owner.gid}`,
-  "--init-groups",
+  groups,
   "--",
   "/bin/cat",
   "--",
@@ -37,14 +41,16 @@ const switchTo = (owner: { uid: number; gid: number }) => [
  * one, read from the account files. Nothing is created: without such an
  * account the test that needs it is skipped.
  */
-function supplementaryMember(): { uid: number; gid: number; group: number } | undefined {
+function supplementaryMember():
+  | { uid: number; gid: number; username: string; group: number }
+  | undefined {
   try {
-    const accounts = new Map<string, { uid: number; gid: number }>();
+    const accounts = new Map<string, { uid: number; gid: number; username: string }>();
     const perUid = new Map<number, number>();
     for (const line of readFileSync("/etc/passwd", "utf8").split("\n")) {
       const [name, , uid, gid] = line.split(":");
       if (!name || !/^\d+$/.test(uid ?? "") || !/^\d+$/.test(gid ?? "")) continue;
-      accounts.set(name, { uid: Number(uid), gid: Number(gid) });
+      accounts.set(name, { uid: Number(uid), gid: Number(gid), username: name });
       perUid.set(Number(uid), (perUid.get(Number(uid)) ?? 0) + 1);
     }
     const groups = readFileSync("/etc/group", "utf8")
@@ -96,6 +102,28 @@ function fakeChild() {
   };
   const spawnFn = vi.fn<SpawnReader>(() => child as unknown as ChildProcess);
   return { child, finish, spawnFn };
+}
+
+/**
+ * A host whose account database is scripted: `id -u` and `id -G` print what
+ * `accounts` holds for the name asked about and fail for any other name. The
+ * reading child ends at once with no bytes.
+ */
+function fakeHost(accounts: Record<string, { uid: string; groups: string }>) {
+  const spawnFn = vi.fn<SpawnReader>((command, args) => {
+    const { child, finish } = fakeChild();
+    if (command !== ID) {
+      finish(0);
+      return child as unknown as ChildProcess;
+    }
+    const account = accounts[args[2]];
+    if (account) child.stdout.write(args[0] === "-u" ? account.uid : account.groups);
+    finish(account ? 0 : 1);
+    return child as unknown as ChildProcess;
+  });
+  const lookups = () => spawnFn.mock.calls.filter(([command]) => command === ID);
+  const reader = () => spawnFn.mock.calls.filter(([command]) => command === SETPRIV);
+  return { spawnFn, lookups, reader };
 }
 
 describe("readAsOwner", () => {
@@ -165,30 +193,114 @@ describe("readAsOwner", () => {
     ).resolves.toMatchObject({ ok: false, reason: "spawn-failed" });
   });
 
-  it("gives the reading child the owner's supplementary groups", async () => {
-    const { finish, spawnFn } = fakeChild();
+  it("takes the groups from the session's own account, not from the uid", async () => {
+    // Two accounts share uid 1001. Looked up by uid, the groups would be those
+    // of whichever comes first in the account files.
+    const host = fakeHost({
+      first: { uid: "1001\n", groups: "1002 27 4\n" },
+      second: { uid: "1001\n", groups: "1002 2000\n" },
+    });
     const path = join(dir, "shot.png");
-    const pending = readAsOwner(OTHER, path, { spawn: spawnFn, panel: PANEL });
-    finish(0);
-    await pending;
+    await readAsOwner({ ...OTHER, username: "second" }, path, {
+      spawn: host.spawnFn,
+      panel: PANEL,
+    });
 
-    const [command, args, options] = spawnFn.mock.calls[0];
-    // The helper switches to the owner and asks for the groups of that
-    // account (`initgroups`), which replace the panel's own.
-    expect(command).toBe(SETPRIV);
-    expect(args).toEqual([
-      `--reuid=${OTHER.uid}`,
-      `--regid=${OTHER.gid}`,
-      "--init-groups",
-      "--",
-      "/bin/cat",
-      "--",
-      path,
+    // Asked by name, with an absolute program, no shell and none of the
+    // panel's environment.
+    expect(host.lookups().map(([command, args]) => [command, ...args]).sort()).toEqual([
+      [ID, "-G", "--", "second"],
+      [ID, "-u", "--", "second"],
     ]);
+    for (const [, , options] of host.lookups()) {
+      expect(options.shell).toBe(false);
+      expect(options.env).toEqual({});
+    }
+    // Exactly that account's groups, which replace the panel's own. The
+    // primary one is already the child's gid.
+    expect(host.reader()).toHaveLength(1);
+    const [command, args, options] = host.reader()[0];
+    expect(command).toBe(SETPRIV);
+    expect(args).toEqual([...switchTo(OTHER, "--groups=2000"), path]);
     // Switching in the spawn itself would leave the helper without the right
     // to set any group: it has to start as the panel and switch on its own.
     expect(options).not.toHaveProperty("uid");
     expect(options).not.toHaveProperty("gid");
+
+    // The other name of the same uid gets its own groups.
+    await readAsOwner({ ...OTHER, username: "first" }, path, {
+      spawn: host.spawnFn,
+      panel: PANEL,
+    });
+    expect(host.reader()[1][1]).toEqual([...switchTo(OTHER, "--groups=27,4"), path]);
+
+    // An account with its primary group alone has no supplementary one.
+    const plain = fakeHost({ solo: { uid: "1001\n", groups: "1002\n" } });
+    await readAsOwner({ ...OTHER, username: "solo" }, path, { spawn: plain.spawnFn, panel: PANEL });
+    expect(plain.reader()[0][1]).toEqual([...switchTo(OTHER), path]);
+  });
+
+  it("gives no supplementary groups when the account is unknown", async () => {
+    const path = join(dir, "shot.png");
+    const read = async (
+      owner: { uid: number; gid: number; username?: string },
+      accounts: Parameters<typeof fakeHost>[0] = {},
+    ) => {
+      const host = fakeHost(accounts);
+      await readAsOwner(owner, path, { spawn: host.spawnFn, panel: PANEL });
+      expect(host.reader()).toHaveLength(1);
+      // Never the groups the uid would give.
+      expect(host.reader()[0][1]).toEqual([...switchTo(OTHER), path]);
+      return host;
+    };
+
+    // No name recorded for the session: nothing is looked up at all.
+    expect((await read(OTHER)).lookups()).toEqual([]);
+    // Not a plain account name: it never becomes an argument of anything.
+    for (const username of ["", "-G", "--help", "1001", "a b", "a;id", "a/b", "a\nb", "x".repeat(40)]) {
+      expect((await read({ ...OTHER, username })).lookups()).toEqual([]);
+    }
+    // A name the host does not know (the lookup fails).
+    expect((await read({ ...OTHER, username: "gone" })).lookups()).toHaveLength(2);
+    // A lookup that answers with anything but plain numbers.
+    for (const groups of ["", "1002 sudo\n", "1002,27\n", "1002 -1\n", "1002 27\nextra\n"]) {
+      await read({ ...OTHER, username: "odd" }, { odd: { uid: "1001\n", groups } });
+    }
+    await read({ ...OTHER, username: "odd" }, { odd: { uid: "uid=1001\n", groups: "1002 27\n" } });
+
+    // A lookup that never answers is given up on, and the read still happens.
+    vi.useFakeTimers();
+    const silent = vi.fn<SpawnReader>((command) => {
+      const { child, finish } = fakeChild();
+      if (command !== ID) finish(0);
+      return child as unknown as ChildProcess;
+    });
+    const pending = readAsOwner({ ...OTHER, username: "slow" }, path, {
+      spawn: silent,
+      panel: PANEL,
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(pending).resolves.toMatchObject({ ok: true });
+    const lookups = silent.mock.results.slice(0, 2).map((r) => r.value as { kill: unknown });
+    for (const lookup of lookups) expect(lookup.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(silent.mock.calls[2][1]).toEqual([...switchTo(OTHER), path]);
+  });
+
+  it("gives no supplementary groups when the account's uid differs", async () => {
+    const path = join(dir, "shot.png");
+    // The name now belongs to another uid than the session runs as: its
+    // groups are not this session's.
+    const moved = fakeHost({ guest: { uid: "1005\n", groups: "1002 27\n" } });
+    await readAsOwner({ ...OTHER, username: "guest" }, path, { spawn: moved.spawnFn, panel: PANEL });
+    expect(moved.reader()[0][1]).toEqual([...switchTo(OTHER), path]);
+
+    // So is an account whose groups no longer hold the session's own gid.
+    const regrouped = fakeHost({ guest: { uid: "1001\n", groups: "3000 27\n" } });
+    await readAsOwner({ ...OTHER, username: "guest" }, path, {
+      spawn: regrouped.spawnFn,
+      panel: PANEL,
+    });
+    expect(regrouped.reader()[0][1]).toEqual([...switchTo(OTHER), path]);
   });
 
   it("refuses when the group helper is missing", async () => {
@@ -230,14 +342,19 @@ describe("readAsOwner", () => {
           chmodSync(folder, 0o750);
           return file;
         };
-        const owner = { uid: member.uid, gid: member.gid };
+        const owner = { uid: member.uid, gid: member.gid, username: member.username };
 
         // Closed to everybody but root and the group the account is a
         // supplementary member of.
-        await expect(readAsOwner(owner, place("shared", member.group))).resolves.toEqual({
+        const shared = place("shared", member.group);
+        await expect(readAsOwner(owner, shared)).resolves.toEqual({
           ok: true,
           bytes: Buffer.from("group bytes"),
         });
+        // Without the account's name the uid alone lends no group.
+        await expect(
+          readAsOwner({ uid: member.uid, gid: member.gid }, shared),
+        ).resolves.toMatchObject({ ok: false, reason: "unreadable" });
         // The child got the owner's groups and none of the panel's: a folder
         // of root's own group stays closed.
         await expect(readAsOwner(owner, place("panel-only", 0))).resolves.toMatchObject({

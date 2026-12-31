@@ -765,7 +765,13 @@ describe("getSessionOwner", () => {
       project: "contoso",
       runAsUser: "pavilio-runas-target",
     })
-    expect(getSessionOwner(runAs.id)).toEqual({ uid: 64001, gid: 64002 })
+    // The account's name comes along: its groups are looked up by it, since
+    // another account may share the uid.
+    expect(getSessionOwner(runAs.id)).toEqual({
+      uid: 64001,
+      gid: 64002,
+      username: "pavilio-runas-target",
+    })
 
     // An unknown runAsUser falls back to the direct-spawn path, so its owner
     // is the panel process's identity, same as a session with no runAsUser.
