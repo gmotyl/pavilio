@@ -104,7 +104,10 @@ beforeEach(() => {
   writePreference(preferences.reposPrFilter, { preset: "all", author: null, repo: null }, "pavilio");
   writePreference(preferences.terminalLaunchers, [CLAUDE]);
   writePreference(preferences.storyLanguage, "en");
-  for (const p of ["pavilio", "demo-app"]) writePreference(preferences.projectLanguage, null, p);
+  for (const p of ["pavilio", "demo-app"]) {
+    writePreference(preferences.projectLanguage, null, p);
+    writePreference(preferences.projectRunAgents, {}, p);
+  }
   vi.mocked(startTaskRun).mockClear();
   __resetExplainingForTests();
 });
@@ -1204,6 +1207,101 @@ describe("PrsView", () => {
         fireEvent.click(screen.getByRole("menuitemradio", { name: "Polski — PL" }));
         expect(readPreference(preferences.projectLanguage, "pavilio")).toBe("pl");
         expect(vi.mocked(startTaskRun)).not.toHaveBeenCalled();
+      });
+
+      describe("Explain's agent", () => {
+        const OPENCODE: TerminalLauncher = {
+          name: "opencode",
+          command: "opencode",
+          runLoop: "/goal {prompt}",
+          promptFlag: "--prompt",
+        };
+        const explainWith = (agent: { cli: string; model?: string }) =>
+          writePreference(preferences.projectRunAgents, { "pr.explain": agent }, "pavilio");
+        const editAgent = (r: HTMLElement) => {
+          fireEvent.click(langHalf(r));
+          fireEvent.click(screen.getByRole("menuitem", { name: "Edit Explain's agent" }));
+          return screen.getByRole("dialog", { name: "Explain agent" });
+        };
+        beforeEach(() => writePreference(preferences.terminalLaunchers, [CLAUDE, OPENCODE]));
+
+        it("the row gets no new control", async () => {
+          explainWith({ cli: "opencode" });
+          renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+          await waitFor(() => expect(rows()).toHaveLength(2));
+          await within(rows()[0]).findByRole("button", { name: "Story" });
+          const names = (r: HTMLElement) =>
+            within(r).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+          expect(names(rows()[0])).toEqual(["Story", "Rebuild story for #7", "Story language: English"]);
+          expect(names(rows()[1])).toEqual(["Explain", "Story language: English"]);
+        });
+
+        it("Explain starts its override", async () => {
+          explainWith({ cli: "opencode", model: "openai/gpt-6.1-sol" });
+          renderPrs(one());
+          fireEvent.click(await within(await row()).findByRole("button", { name: "Explain" }));
+          await waitFor(() => expect(vi.mocked(startTaskRun)).toHaveBeenCalledTimes(1));
+          const { runLine } = vi.mocked(startTaskRun).mock.calls[0][0];
+          expect(runLine.startsWith("opencode --model openai/gpt-6.1-sol --prompt 'Read and follow")).toBe(true);
+          expect(runLine).not.toContain("/goal");
+        });
+
+        it("rebuild uses Explain's agent", async () => {
+          explainWith({ cli: "opencode", model: "openai/gpt-6.1-sol" });
+          renderPrs(one(), "pavilio", "?view=prs", [STORY]);
+          fireEvent.click(await within(await row()).findByRole("button", { name: "Rebuild story for #7" }));
+          await waitFor(() => expect(vi.mocked(startTaskRun)).toHaveBeenCalledTimes(1));
+          expect(vi.mocked(startTaskRun).mock.calls[0][0].runLine).toMatch(
+            /^opencode --model openai\/gpt-6\.1-sol --prompt '/,
+          );
+        });
+
+        it("a blocked agent keeps the menu open to edit", async () => {
+          explainWith({ cli: "codex" });
+          renderPrs({ prs: [pr({ number: 7 }), pr({ number: 8 })], unavailable: [] }, "pavilio", "?view=prs", [STORY]);
+          await waitFor(() => expect(rows()).toHaveLength(2));
+          const rebuild = await within(rows()[0]).findByRole("button", { name: "Rebuild story for #7" });
+          const explain = within(rows()[1]).getByRole("button", { name: "Explain" });
+          for (const b of [rebuild, explain]) {
+            expect(b).toBeDisabled();
+            expect(b).toHaveAttribute("title", "codex is not in the launcher list");
+          }
+
+          const dialog = editAgent(rows()[1]);
+          expect(where()).toBe("?view=prs");
+          fireEvent.click(within(dialog).getByRole("button", { name: "Default" }));
+          fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+          expect(readPreference(preferences.projectRunAgents, "pavilio")).toEqual({});
+          expect(explain).toBeEnabled();
+          expect(langHalf(rows()[1])).toHaveFocus();
+        });
+
+        it("a failed list refresh keeps the open window and its draft", async () => {
+          renderPrs(one());
+          const dialog = editAgent(await row());
+          fireEvent.click(within(dialog).getByRole("button", { name: "opencode" }));
+          stubFetch({
+            "/api/prs": () => new Response("{}", { status: 500 }),
+            "/api/files/index": () => jsonResponse([]),
+          });
+          await act(async () => void renderedClient?.invalidateQueries());
+          await screen.findByTestId("prs-retry");
+          expect(screen.getByRole("dialog", { name: "Explain agent" })).toBe(dialog);
+          expect(within(dialog).getByRole("button", { name: "opencode" })).toHaveAttribute("aria-pressed", "true");
+        });
+
+        it("focus returns to the row when its story started meanwhile", async () => {
+          let finish = (_id: string) => {};
+          vi.mocked(startTaskRun).mockImplementationOnce(() => new Promise<string>((done) => (finish = done)));
+          renderPrs(one());
+          const r = await row();
+          fireEvent.click(await within(r).findByRole("button", { name: "Explain" }));
+          const dialog = editAgent(r);
+          await act(async () => finish("new-1"));
+          expect(langHalf(r)).toBeDisabled();
+          fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+          expect(r).toHaveFocus();
+        });
       });
 
       it("spinner survives leaving and re-entering the PRs view", async () => {

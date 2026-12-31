@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Unavailable } from "../../../server/lib/prs/provider";
 import type { StoryLanguage } from "../../preferences/declarations";
 import { useFileIndexState } from "../explorer/useFileIndex";
 import { explainable, explainRunLine } from "../projects/runPrompt";
 import { useLaunchRun } from "../projects/useLaunchRun";
-import { launcherBlockedReason, useProjectLauncher } from "../projects/useProjectLauncher";
+import { RunAgentModal } from "../projects/RunAgentModal";
+import { agentLine, useRunAgent } from "../projects/useRunAgent";
 import { forgeCopy } from "./forgeCopy";
 import PrFilter from "./PrFilter";
 import { settleExplaining, startExplaining, useExplaining, type Explaining } from "./explainingStore";
@@ -203,6 +204,10 @@ interface StoryActionsProps {
   tabbable: boolean;
   lang: StoryLanguage;
   onLang: (lang: StoryLanguage) => void;
+  /** Explain's agent, as the language menu shows it. */
+  agent: { text: string; own: boolean };
+  /** Opens the window that edits it; the row's language half is where focus came from. */
+  onEditAgent: (half: HTMLElement | null) => void;
   /** The row's entry in the explaining store, if any. */
   explaining: Explaining | undefined;
   /** The clock `explaining`'s "started N min ago" is measured against. */
@@ -218,7 +223,7 @@ const LANGUAGE_CODE: Record<StoryLanguage, string> = { en: "EN", pl: "PL" };
 /**
  * Explain with no story yet; Story (opens it in the QA tab) and ↻ (rebuilds it)
  * once one exists. Explain and ↻ are split buttons whose right half picks the
- * story language. While the row's story is being written the main half spins
+ * story language and holds the pencil of the agent both start. While the row's story is being written the main half spins
  * (inert but focusable) and the language half is disabled; a run that never
  * produced one leaves a note.
  */
@@ -231,6 +236,8 @@ function StoryActions({
   tabbable,
   lang,
   onLang,
+  agent,
+  onEditAgent,
   explaining,
   now,
   onLaunch,
@@ -314,6 +321,8 @@ function StoryActions({
         <StoryLanguageMenu
           lang={lang}
           onPick={onLang}
+          agent={agent}
+          onEditAgent={onEditAgent}
           disabled={running !== null}
           tabIndex={tabIndex}
           testId={`pr-lang-${prKey(pr)}`}
@@ -328,6 +337,16 @@ function StoryActions({
     </>
   );
 }
+
+/**
+ * Where focus goes when the agent window closes: the row's language half, else (disabled, its
+ * story started meanwhile) the row itself.
+ */
+const halfFocus = (half: HTMLElement | null): RefObject<HTMLElement | null> => ({
+  get current() {
+    return half?.matches(":disabled") ? half.closest<HTMLElement>('[role="option"]') : half;
+  },
+});
 
 /** Full-width list of the project's open PRs under the remembered filter and a search text; no context switcher. */
 export default function PrsView({ project, repos, prs, filter, setFilter, params, setParams }: ReposViewProps) {
@@ -345,8 +364,13 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
   const now = useSettleExplaining(project, prs.all, stories, explaining);
   // The Project language: a pick here is this project's own.
   const { lang, setLang } = useProjectLanguage(project);
-  const projectLauncher = useProjectLauncher(project);
-  const blockedReason = launcherBlockedReason(projectLauncher);
+  // Every row is this project's, so one agent serves them all.
+  const explainAgent = useRunAgent(project, "pr.explain");
+  // The open agent window. The view renders it, as a row's menu closes under it.
+  const [editing, setEditing] = useState<{ project: string; returnFocus: RefObject<HTMLElement | null> } | null>(null);
+  const closeEditing = useCallback(() => setEditing(null), []);
+  // It edits one project's agent, so it does not follow a switch to another.
+  if (editing && editing.project !== project) setEditing(null);
   const launchRun = useLaunchRun(project);
   const navigate = useNavigate();
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -373,11 +397,11 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
   const actionsFor = (p: PullRequest, tabbable: boolean): ReactNode => {
     // A PR whose repo is not a slug never reaches a prompt: no controls at all.
     if (!explainable(project, p.repo, p.number)) return null;
-    const { launcher } = projectLauncher;
+    const { launcher, blocked } = explainAgent;
     // Until the index loads, a PR's story is unknown: nothing may launch (an Explain
     // over an existing story would be settled by that old file at once).
     const line =
-      stories && blockedReason === null && launcher
+      stories && blocked === null && launcher
         ? explainRunLine(launcher, project, p.repo, p.number, lang)
         : null;
     const path = storyPath(project, p);
@@ -392,11 +416,13 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
         tabbable={tabbable}
         launchTitle={
           (stories ? null : indexError ? STORIES_RETRYING : LOADING_STORIES) ??
-          blockedReason ??
+          blocked ??
           `Start ${launcher?.name ?? ""} running pavilio-pr-explain for ${project} ${p.repo}#${p.number}`
         }
         lang={lang}
         onLang={setLang}
+        agent={agentLine(explainAgent)}
+        onEditAgent={(half) => setEditing({ project, returnFocus: halfFocus(half) })}
         explaining={explaining.get(key)}
         now={now}
         onLaunch={(l) => onLaunch(key, l, { lang, kind: story ? "rebuild" : "explain" })}
@@ -405,6 +431,17 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
     );
   };
 
+  // Keyed, so a failed refresh of the list, which replaces the view, keeps the window and its draft.
+  const agentWindow = editing && (
+    <RunAgentModal
+      key="agent-window"
+      project={editing.project}
+      button="pr.explain"
+      onClose={closeEditing}
+      returnFocus={editing.returnFocus}
+    />
+  );
+
   if (prs.error) {
     return (
       <div className="prs-status" role="alert" data-testid="prs-view">
@@ -412,6 +449,7 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
         <button type="button" data-testid="prs-retry" onClick={prs.reload}>
           Retry
         </button>
+        {agentWindow}
       </div>
     );
   }
@@ -473,6 +511,7 @@ export default function PrsView({ project, repos, prs, filter, setFilter, params
           Couldn't start the explain run: {launchError}
         </p>
       )}
+      {agentWindow}
     </div>
   );
 }

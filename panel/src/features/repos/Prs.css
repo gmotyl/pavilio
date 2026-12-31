@@ -280,7 +280,8 @@
   top: calc(100% + 4px);
   right: 0;
   z-index: 40;
-  min-width: 190px;
+  /* Fixed, so a long agent wraps: opened rightwards from ↻ it still fits a 390px pane. */
+  width: 210px;
   padding: 4px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
@@ -313,6 +314,44 @@
 .pr-lang-menu [aria-checked="true"]::after {
   content: "✓";
   color: var(--accent);
+}
+.pr-lang-sep {
+  margin: 4px 6px;
+  border-top: 1px solid var(--border-default);
+}
+/* Explain's agent under the languages: its text, and the pencil that edits it. */
+.pr-lang-agent {
+  display: flex;
+  align-items: stretch;
+  color: var(--text-primary);
+}
+.pr-lang-agent > span {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+}
+.pr-lang-agent small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+.pr-lang-agent small[data-own] {
+  color: var(--accent);
+}
+.pr-lang-agent > button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+}
+.pr-lang-agent > button:hover,
+.pr-lang-agent > button:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  outline: none;
 }
 /* No room on the left within the pane (see StoryLanguageMenu): open rightwards. */
 .pr-lang-menu[data-align="start"] {
