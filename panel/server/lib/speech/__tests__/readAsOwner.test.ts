@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -11,6 +20,58 @@ type SpawnReader = NonNullable<ReadAsOwnerOptions["spawn"]>;
 
 const PANEL = { uid: 1000, gid: 1000 };
 const OTHER = { uid: 1001, gid: 1002 };
+const SETPRIV = "/usr/bin/setpriv";
+
+/** What the reading child is started with for `owner`, up to the path. */
+const switchTo = (owner: { uid: number; gid: number }) => [
+  `--reuid=${owner.uid}`,
+  `--regid=${owner.gid}`,
+  "--init-groups",
+  "--",
+  "/bin/cat",
+  "--",
+];
+
+/**
+ * An account of this host that reaches some group only as a supplementary
+ * one, read from the account files. Nothing is created: without such an
+ * account the test that needs it is skipped.
+ */
+function supplementaryMember(): { uid: number; gid: number; group: number } | undefined {
+  try {
+    const accounts = new Map<string, { uid: number; gid: number }>();
+    const perUid = new Map<number, number>();
+    for (const line of readFileSync("/etc/passwd", "utf8").split("\n")) {
+      const [name, , uid, gid] = line.split(":");
+      if (!name || !/^\d+$/.test(uid ?? "") || !/^\d+$/.test(gid ?? "")) continue;
+      accounts.set(name, { uid: Number(uid), gid: Number(gid) });
+      perUid.set(Number(uid), (perUid.get(Number(uid)) ?? 0) + 1);
+    }
+    const groups = readFileSync("/etc/group", "utf8")
+      .split("\n")
+      .map((line) => line.split(":"))
+      .filter((fields) => /^\d+$/.test(fields[2] ?? ""))
+      .map((fields) => ({ gid: Number(fields[2]), members: (fields[3] ?? "").split(",") }));
+    for (const { gid: group, members } of groups) {
+      if (group === 0) continue;
+      for (const member of members) {
+        const account = accounts.get(member);
+        // Not root, one name per uid, and no member of group 0, which the
+        // test uses as the group this account is not in.
+        if (!account || account.uid === 0 || account.gid === 0 || account.gid === group) continue;
+        if (perUid.get(account.uid) !== 1) continue;
+        if (groups.some((g) => g.gid === 0 && g.members.includes(member))) continue;
+        return { ...account, group };
+      }
+    }
+  } catch {
+    // No account files: nothing to test with.
+  }
+  return undefined;
+}
+const MEMBER = supplementaryMember();
+const CAN_SWITCH_USER =
+  process.platform === "linux" && process.getuid?.() === 0 && existsSync(SETPRIV);
 
 let dir: string;
 beforeEach(() => {
@@ -50,8 +111,8 @@ describe("readAsOwner", () => {
 
     await expect(pending).resolves.toEqual({ ok: true, bytes: Buffer.from("first second") });
     expect(spawnFn).toHaveBeenCalledTimes(1);
-    const [, , options] = spawnFn.mock.calls[0];
-    expect(options).toMatchObject({ uid: OTHER.uid, gid: OTHER.gid });
+    const [, args, options] = spawnFn.mock.calls[0];
+    expect(args).toEqual([...switchTo(OTHER), path]);
     // The child belongs to another account, which can read its environment:
     // nothing of the panel's own may be handed over.
     expect(options.env).toEqual({});
@@ -65,7 +126,10 @@ describe("readAsOwner", () => {
     });
     sameUid.finish(0);
     await expect(second).resolves.toEqual({ ok: true, bytes: Buffer.alloc(0) });
-    expect(sameUid.spawnFn.mock.calls[0][2]).toMatchObject({ uid: PANEL.uid, gid: 7 });
+    expect(sameUid.spawnFn.mock.calls[0][1]).toEqual([
+      ...switchTo({ uid: PANEL.uid, gid: 7 }),
+      path,
+    ]);
 
     // Another user in the panel's own group is still another user.
     const sameGid = fakeChild();
@@ -76,7 +140,10 @@ describe("readAsOwner", () => {
     sameGid.finish(0);
     await expect(sameGroup).resolves.toEqual({ ok: true, bytes: Buffer.alloc(0) });
     expect(sameGid.spawnFn).toHaveBeenCalledTimes(1);
-    expect(sameGid.spawnFn.mock.calls[0][2]).toMatchObject({ uid: 1001, gid: PANEL.gid });
+    expect(sameGid.spawnFn.mock.calls[0][1]).toEqual([
+      ...switchTo({ uid: 1001, gid: PANEL.gid }),
+      path,
+    ]);
 
     // A child that cannot read the file is a refusal, not empty content.
     const denied = fakeChild();
@@ -98,6 +165,91 @@ describe("readAsOwner", () => {
     ).resolves.toMatchObject({ ok: false, reason: "spawn-failed" });
   });
 
+  it("gives the reading child the owner's supplementary groups", async () => {
+    const { finish, spawnFn } = fakeChild();
+    const path = join(dir, "shot.png");
+    const pending = readAsOwner(OTHER, path, { spawn: spawnFn, panel: PANEL });
+    finish(0);
+    await pending;
+
+    const [command, args, options] = spawnFn.mock.calls[0];
+    // The helper switches to the owner and asks for the groups of that
+    // account (`initgroups`), which replace the panel's own.
+    expect(command).toBe(SETPRIV);
+    expect(args).toEqual([
+      `--reuid=${OTHER.uid}`,
+      `--regid=${OTHER.gid}`,
+      "--init-groups",
+      "--",
+      "/bin/cat",
+      "--",
+      path,
+    ]);
+    // Switching in the spawn itself would leave the helper without the right
+    // to set any group: it has to start as the panel and switch on its own.
+    expect(options).not.toHaveProperty("uid");
+    expect(options).not.toHaveProperty("gid");
+  });
+
+  it("refuses when the group helper is missing", async () => {
+    // The panel could read this file itself; it must not, as that would be a
+    // read with the panel's rights and not the owner's.
+    const path = join(dir, "shot.png");
+    writeFileSync(path, "readable by the panel");
+    const { child, spawnFn } = fakeChild();
+    const pending = readAsOwner(OTHER, path, { spawn: spawnFn, panel: PANEL });
+    child.emit(
+      "error",
+      Object.assign(new Error(`spawn ${SETPRIV} ENOENT`), { code: "ENOENT" }),
+    );
+
+    await expect(pending).resolves.toEqual({ ok: false, reason: "spawn-failed", detail: "ENOENT" });
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(spawnFn.mock.calls[0][0]).toBe(SETPRIV);
+  });
+
+  // Needs the right to switch users and an account with a supplementary
+  // group, so it runs on a root-run panel host and is skipped elsewhere.
+  it.skipIf(!CAN_SWITCH_USER || !MEMBER)(
+    "reads a file the owner reaches only through a supplementary group",
+    async () => {
+      const member = MEMBER!;
+      // Under /tmp, which every account may pass through; the default temp
+      // folder can sit below one that is closed to other users.
+      const root = mkdtempSync("/tmp/panel-read-as-owner-groups-");
+      try {
+        chmodSync(root, 0o755);
+        const place = (name: string, group: number) => {
+          const folder = join(root, name);
+          mkdirSync(folder);
+          const file = join(folder, "shot.png");
+          writeFileSync(file, "group bytes");
+          chownSync(file, 0, group);
+          chmodSync(file, 0o640);
+          chownSync(folder, 0, group);
+          chmodSync(folder, 0o750);
+          return file;
+        };
+        const owner = { uid: member.uid, gid: member.gid };
+
+        // Closed to everybody but root and the group the account is a
+        // supplementary member of.
+        await expect(readAsOwner(owner, place("shared", member.group))).resolves.toEqual({
+          ok: true,
+          bytes: Buffer.from("group bytes"),
+        });
+        // The child got the owner's groups and none of the panel's: a folder
+        // of root's own group stays closed.
+        await expect(readAsOwner(owner, place("panel-only", 0))).resolves.toMatchObject({
+          ok: false,
+          reason: "unreadable",
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("passes the path without a shell", async () => {
     for (const path of ["-n", "--help", join(dir, "a b; rm -rf $(id) `id` | & > *.png")]) {
       const { finish, spawnFn } = fakeChild();
@@ -107,9 +259,10 @@ describe("readAsOwner", () => {
 
       const [command, args, options] = spawnFn.mock.calls[0];
       // An absolute program, so no PATH lookup decides what runs as the owner.
-      expect(command).toBe("/bin/cat");
-      // `--` ends the options: whatever follows is a file name, even `-n`.
-      expect(args).toEqual(["--", path]);
+      expect(command).toBe(SETPRIV);
+      // Each `--` ends the options of the program before it: whatever follows
+      // the last one is a file name, even `-n`.
+      expect(args).toEqual([...switchTo(OTHER), path]);
       expect(options.shell).toBe(false);
       // Nothing to read from: a lone `-` (cat's name for stdin) yields no bytes.
       expect(options.stdio).toEqual(["ignore", "pipe", "ignore"]);
@@ -209,11 +362,12 @@ describe("readAsOwner", () => {
       const pipe = join(dir, "pipe.png");
       execFileSync("mkfifo", [pipe]);
 
-      // A real `cat`, started as the test's own user: switching users needs root.
+      // A real `cat`, started as the test's own user: switching users needs
+      // root, so the helper in front of it is left out.
       let child: ChildProcess | undefined;
-      const spawnFn = vi.fn<SpawnReader>((command, args, options) => {
-        const { uid: _uid, gid: _gid, ...rest } = options;
-        child = spawn(command, args, rest);
+      const spawnFn = vi.fn<SpawnReader>((_command, args, options) => {
+        const cat = args.indexOf("/bin/cat");
+        child = spawn(args[cat], args.slice(cat + 1), options);
         return child;
       });
       const started = Date.now();

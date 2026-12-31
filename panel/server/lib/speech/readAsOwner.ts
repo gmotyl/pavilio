@@ -9,6 +9,11 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 5000;
 /** Absolute, so no `PATH` lookup decides which program runs as the owner. */
 const CAT = "/bin/cat";
+/**
+ * Switches to the owner before `cat` runs (util-linux). Absolute for the same
+ * reason; where it is missing the read is refused, never done as the panel.
+ */
+const SETPRIV = "/usr/bin/setpriv";
 const DIRECT_CHUNK_BYTES = 64 * 1024;
 
 export type ReadRefusalReason =
@@ -20,7 +25,7 @@ export type ReadRefusalReason =
   | "unreadable"
   /** A directory, pipe, socket or device (only told apart when the panel reads it itself). */
   | "not-a-file"
-  /** The child could not be started, e.g. the panel may not switch to that user. */
+  /** The child could not be started, e.g. the helper that switches user is missing. */
   | "spawn-failed"
   /** No owner was given on a host with POSIX uids: an unknown or ended session. */
   | "no-owner";
@@ -53,12 +58,19 @@ const errorDetail = (err: unknown): string =>
 /**
  * Reads a file with the rights of the user a session runs as.
  *
- * When that user is not the panel's own, a child started with the owner's uid
- * and gid does the reading and the panel process never opens the file. The
- * kernel then decides access — for the file, its parent folders and any
- * symlink on the way — and nothing can be swapped between a check and the
- * read. The child has no supplementary groups, so a file readable only
- * through one of those is refused.
+ * When that user is not the panel's own, a child does the reading and the
+ * panel process never opens the file. The child runs with the owner's uid,
+ * its gid and the supplementary groups of the owner's account — what
+ * `initgroups` gives, the same as that user's own terminal — and with none
+ * of the panel's groups. The kernel then decides access — for the file, its
+ * parent folders and any symlink on the way — and nothing can be swapped
+ * between a check and the read. A workspace the owner reaches only through a
+ * supplementary group is therefore readable.
+ *
+ * The groups are looked up by uid, so the uid has to belong to an account of
+ * this host. If it does not, the panel may not switch users, or the helper
+ * that switches is missing, the read is refused: the panel never falls back
+ * to reading the file itself.
  *
  * When the owner is the panel's own user, or the host has no POSIX uids
  * (the panel's own `uid` is below zero), the panel reads the file itself.
@@ -101,11 +113,13 @@ function readThroughChild(
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      // No shell, and `--` ends cat's options, so the path is one plain file
-      // name whatever it holds — including a leading `-`.
-      child = spawnReader(CAT, ["--", path], {
-        uid: owner.uid,
-        gid: owner.gid,
+      // The helper starts as the panel and switches on its own, then becomes
+      // `cat`. Spawning it with `uid`/`gid` instead would drop every
+      // supplementary group and leave it no right to set the owner's.
+      // No shell, and the last `--` ends cat's options, so the path is one
+      // plain file name whatever it holds — including a leading `-`.
+      const switchToOwner = [`--reuid=${owner.uid}`, `--regid=${owner.gid}`, "--init-groups"];
+      child = spawnReader(SETPRIV, [...switchToOwner, "--", CAT, "--", path], {
         shell: false,
         // The owner can inspect its own processes: the child gets none of the
         // panel's environment, which holds the panel's secrets.
@@ -116,7 +130,7 @@ function readThroughChild(
         windowsHide: true,
       });
     } catch (err) {
-      // An invalid uid or gid is thrown rather than emitted.
+      // Some spawn failures are thrown rather than emitted.
       resolve(refuse("spawn-failed", errorDetail(err)));
       return;
     }
@@ -151,7 +165,9 @@ function readThroughChild(
     // `close` comes after the exit and the end of stdout, so the bytes are complete.
     child.on("close", (code, signal) => {
       if (code === 0) settle({ ok: true, bytes: Buffer.concat(chunks, total) });
-      else settle(refuse("unreadable", `cat exited with ${code ?? signal}`));
+      // The helper's own refusal (unknown uid, no right to switch) ends here
+      // too: it exits like a `cat` that could not read.
+      else settle(refuse("unreadable", `reader exited with ${code ?? signal}`));
     });
   });
 }
