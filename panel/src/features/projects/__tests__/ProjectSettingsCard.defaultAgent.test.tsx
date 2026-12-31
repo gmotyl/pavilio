@@ -74,6 +74,10 @@ describe("ProjectSettingsCard Default agent", () => {
     // In this order: Runs with, Model, Effort.
     expect(group.compareDocumentPosition(model()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(model().compareDocumentPosition(effort()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The muted token is too faint for a field label.
+    for (const label of ["Runs with", "Model", "Effort"]) {
+      expect(within(row()).getByText(label).className).toContain("text-(--text-secondary)");
+    }
   });
 
   it("offers the CLI's own models and effort levels", () => {

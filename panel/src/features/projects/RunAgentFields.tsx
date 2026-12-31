@@ -17,7 +17,7 @@ interface Props {
   onModelDone?: () => void;
 }
 
-const LABEL = "text-xs self-center text-(--text-muted)";
+const LABEL = "text-xs self-center text-(--text-secondary)";
 const CONTROL =
   "w-full min-w-0 rounded-md px-2 py-1 text-sm bg-(--bg-base) text-(--text-primary) border border-(--border-subtle)";
 
