@@ -14,9 +14,10 @@
  *   their cells, never announced: they are the past, not news.
  *
  * One card per cell (`answer-<sessionId>`): a second answer while the first's
- * card is up refreshes it in place rather than stacking. Clicking the card is
- * the notification's own tap — `arriveFromNotification` — so it lands on the
- * cell exactly the way a tapped system notification does.
+ * card is up refreshes it in place rather than stacking. Clicking the card
+ * arrives at the cell as a press on the player's label does (`arriveAtCell`):
+ * a system notification's tap, except that it may lead to another tab than
+ * iTerm, or to none.
  *
  * The decision is pure; the raise is a thin call into the alerts store. The
  * provider supplies everything this cannot know itself (the session list,
@@ -83,9 +84,14 @@ export interface AnswerAlertDeps {
   /**
    * Whether the terminal drawer is on screen over one of the project's pages
    * (see `drawerShowsProject`). The click then switches the drawer's cell and
-   * stays on the page instead of jumping to the terminals tab.
+   * stays on the page: it leads neither to `returnPath` nor to the iTerm tab.
    */
   drawerShows?: (project: string) => boolean;
+  /**
+   * Where the click leads instead of the project's iTerm tab (see
+   * `returnPathFor`); null, or no reader at all, is the iTerm tab.
+   */
+  returnPath?: (project: string) => string | null;
 }
 
 /**
@@ -121,35 +127,38 @@ export function alertOnAnswer(
 }
 
 /**
- * A click on the answer alert: the notification's own tap, `arriveFromNotification`
- * — route to the cell's project, focus the cell, clear its attention LED. Shared
- * by the answer alert and the player's label, so both land on a cell exactly the
- * way a tapped system notification does.
+ * The arrival shared by the answer alert and the player's label: focus the cell,
+ * clear its attention LED and go to its project. `arriveFromNotification` does
+ * all of it, as for a tapped system notification; only where the navigation
+ * leads differs. It is the project's `returnPath` when there is one, else the
+ * iTerm tab, and there is none while the drawer already shows the project.
  */
 export function arriveAtCell(
   sessionId: string,
   project: string,
-  deps: Pick<AnswerAlertDeps, "sessionOf" | "navigate" | "drawerShows">,
+  deps: Pick<AnswerAlertDeps, "sessionOf" | "navigate" | "drawerShows" | "returnPath">,
 ): void {
   // The drawer already shows this project's terminals over the page the user
-  // is on: focusing the cell there is enough, a jump to the terminals tab would
-  // only throw them off that page.
+  // is on: focusing the cell there is enough, any navigation would only throw
+  // them off that page.
   const stay = deps.drawerShows?.(project) ?? false;
+  const returnPath = deps.returnPath?.(project) ?? null;
   // The dismiss wait it returns times itself out, and a click is a one-off;
   // nothing here outlives it to cancel it.
   arriveFromNotification(
     { type: NOTIFICATION_CLICK_MESSAGE_TYPE, sessionId, project },
     {
       projectOf: (id) => deps.sessionOf(id)?.project,
-      navigate: stay ? () => {} : deps.navigate,
+      navigate: stay ? () => {} : (iterm) => deps.navigate(returnPath ?? iterm),
     },
   );
 }
 
 /**
- * Whether the terminal drawer shows `project`'s terminals right now: the drawer
- * is open over one of that project's pages other than its terminals tab (which
- * is the full-page view, not the drawer).
+ * Whether the terminal drawer shows `project`'s terminals over the page at
+ * `pathname`: one of that project's pages other than its terminals tab (which
+ * is the full-page view, not the drawer), with the drawer on screen there. Asked
+ * about the current page, and by `returnPathFor` about the page to land on.
  */
 export function drawerShowsProject(
   pathname: string,
@@ -159,6 +168,21 @@ export function drawerShowsProject(
   if (!drawerVisible) return false;
   const match = matchProjectFromPath(pathname);
   return !!match && match.name === project && match.section !== "iterm";
+}
+
+/**
+ * The project's last path when the drawer would show the project's terminals
+ * there, else null. `drawerReady` is the drawer left open on a viewport with
+ * room for it: a drawer closed there would leave the cell out of sight.
+ */
+export function returnPathFor(
+  project: string,
+  lastPath: string | null,
+  drawerReady: boolean,
+): string | null {
+  if (lastPath === null) return null;
+  const [pathname] = lastPath.split(/[?#]/, 1);
+  return drawerShowsProject(pathname, drawerReady, project) ? lastPath : null;
 }
 
 /**

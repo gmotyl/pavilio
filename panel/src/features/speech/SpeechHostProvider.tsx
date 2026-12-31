@@ -33,11 +33,13 @@ import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { matchProjectFromPath, matchProjectFromViewPath } from "../projects/matchProjectFromPath";
 import { isFullscreenLayerActive } from "../shell/Layout/fullscreenLayer";
+import { readLastPath } from "../shell/lastPath";
 import {
   alertOnAnswer,
   arriveAtCell,
   drawerShowsProject,
   focusedVisibleSessionIdFor,
+  returnPathFor,
   type AnswerAlertDeps,
 } from "./answerAlert";
 import { isDocSpeechKey } from "./docKey";
@@ -180,6 +182,7 @@ export function SpeechHostProvider({
   isSessionOpen,
   focusedCell,
   drawerVisible,
+  drawerReady = false,
   onArrival,
   answerWaiting,
   onRunChange,
@@ -202,15 +205,22 @@ export function SpeechHostProvider({
   useEffect(() => {
     drawerVisibleRef.current = drawerVisible;
   }, [drawerVisible]);
+  const drawerReadyRef = useRef(drawerReady);
+  useEffect(() => {
+    drawerReadyRef.current = drawerReady;
+  }, [drawerReady]);
   // What the answer alert and the player read to name a cell and to arrive at
-  // it: the session list at the moment of asking, and the router's navigate.
+  // it: the session list, the drawer and the project's last path at the moment
+  // of asking, and the router's navigate.
   const [cellPlumbing] = useState<
-    Pick<AnswerAlertDeps, "sessionOf" | "navigate" | "drawerShows">
+    Pick<AnswerAlertDeps, "sessionOf" | "navigate" | "drawerShows" | "returnPath">
   >(() => ({
     sessionOf: (sessionId) => portsRef.current.sessionOf(sessionId),
     navigate: (path) => routerView.current.navigate?.(path),
     drawerShows: (project) =>
       drawerShowsProject(routerView.current.pathname, drawerVisibleRef.current, project),
+    returnPath: (project) =>
+      returnPathFor(project, readLastPath(project), drawerReadyRef.current),
   }));
   /** The focused cell on screen right now: the project's, the drawer's, or the standalone page's. */
   const readFocusedVisible = useCallback(
