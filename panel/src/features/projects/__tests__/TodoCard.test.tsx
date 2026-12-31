@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { TodoCard, type TodoCardProps } from "../TodoCard";
+import { TodoCard, type RunMode, type TodoCardProps } from "../TodoCard";
 import { BLOCKED_TEXT } from "../useProjectLauncher";
 import type { TodoTask } from "../useTodoList";
 
@@ -30,12 +30,23 @@ const MARKDOWN = [
   "See [the note](https://example.com/note).",
 ].join("\n");
 
+type CardAgents = TodoCardProps["agents"];
+
+/** Every mode on a ready default agent, except the ones in `over`. */
+function agentsWith(over: Partial<CardAgents> = {}): CardAgents {
+  const byDefault = { override: null, summary: "claude, sonnet, medium", blocked: null };
+  return { plain: byDefault, goal: byDefault, grill: byDefault, ask: byDefault, ...over };
+}
+
+const OPUS = { override: { cli: "claude", model: "opus", effort: "high" }, summary: "claude, opus, high", blocked: null };
+
 function renderCard(over: Partial<TodoCardProps> & { task: TodoTask }) {
   const props: TodoCardProps = {
     projectName: "pavilio",
-    runBlocked: null,
+    agents: agentsWith(),
     launching: false,
     onRun: vi.fn(),
+    onEditAgent: vi.fn(),
     onClose: vi.fn(),
     onClearProgress: vi.fn(),
     ...over,
@@ -46,6 +57,15 @@ function renderCard(over: Partial<TodoCardProps> & { task: TodoTask }) {
 
 /** The classes a control carries with no variant prefix: what it looks like at rest. */
 const restClasses = (el: HTMLElement) => el.className.split(/\s+/).filter((c) => c && !c.includes(":"));
+
+/** The menu's items without their pencils, which show no text. */
+const itemTexts = (menu: HTMLElement) =>
+  within(menu).getAllByRole("menuitem").map((i) => i.textContent).filter(Boolean);
+
+const openMenu = () => {
+  fireEvent.click(screen.getByRole("button", { name: "More run options" }));
+  return screen.getByRole("menu", { name: "Run" });
+};
 
 afterEach(() => {
   cleanup();
@@ -172,20 +192,20 @@ describe("TodoCard", () => {
     expect(runCaret.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(runCaret);
     const runMenu = screen.getByRole("menu", { name: "Run" });
-    expect(within(runMenu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      "▶ Runplain prompt",
-      "◎ Run with /goallauncher run loop",
-      "🔥 Grilldesign first",
-      "💡 Askexplain, change nothing",
+    expect(itemTexts(runMenu)).toEqual([
+      "▶ RunDefault agent",
+      "◎ Run with /goalDefault agent",
+      "🔥 GrillDefault agent",
+      "💡 AskDefault agent",
     ]);
-    fireEvent.click(within(runMenu).getByRole("menuitem", { name: /Run with \/goal/ }));
+    fireEvent.click(within(runMenu).getByRole("menuitem", { name: /^◎ Run with \/goal/ }));
     expect(props.onRun).toHaveBeenLastCalledWith(props.task, "goal");
     expect(screen.queryByRole("menu", { name: "Run" })).toBeNull();
     // Each item runs with its own mode.
     for (const [name, mode] of [
       [/^▶ Run/, "plain"],
-      [/Grill/, "grill"],
-      [/Ask/, "ask"],
+      [/^🔥 Grill/, "grill"],
+      [/^💡 Ask/, "ask"],
     ] as const) {
       fireEvent.click(runCaret);
       fireEvent.click(screen.getByRole("menuitem", { name }));
@@ -241,9 +261,10 @@ describe("TodoCard", () => {
     const props: TodoCardProps = {
       projectName: "pavilio",
       task: task({ id: "g1", scope: "group" }),
-      runBlocked: null,
+      agents: agentsWith(),
       launching: false,
       onRun: vi.fn(),
+      onEditAgent: vi.fn(),
       onClose: vi.fn(),
       onClearProgress: vi.fn(),
       onClaim,
@@ -299,17 +320,17 @@ describe("TodoCard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     const menu = screen.getByRole("menu", { name: "Run" });
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      "Run again",
-      "🔥 Grilldesign first",
-      "💡 Askexplain, change nothing",
+    expect(itemTexts(menu)).toEqual([
+      "Run againDefault agent",
+      "🔥 GrillDefault agent",
+      "💡 AskDefault agent",
       "Clear in progress",
     ]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Clear in progress" }));
     expect(props.onClearProgress).toHaveBeenCalledWith(props.task);
 
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Run again" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Run again/ }));
     expect(props.onRun).toHaveBeenLastCalledWith(props.task, "plain");
   });
 
@@ -330,11 +351,11 @@ describe("TodoCard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     const menu = screen.getByRole("menu", { name: "Run" });
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      "▶ Runplain prompt",
-      "◎ Run with /goallauncher run loop",
-      "🔥 Grilldesign first",
-      "💡 Askexplain, change nothing",
+    expect(itemTexts(menu)).toEqual([
+      "▶ RunDefault agent",
+      "◎ Run with /goalDefault agent",
+      "🔥 GrillDefault agent",
+      "💡 AskDefault agent",
       "Clear in progress",
     ]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Clear in progress" }));
@@ -350,28 +371,100 @@ describe("TodoCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "More run options" }));
     const menu = screen.getByRole("menu", { name: "Run" });
     // Nothing to clear without the label.
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      "Run again",
-      "🔥 Grilldesign first",
-      "💡 Askexplain, change nothing",
+    expect(itemTexts(menu)).toEqual([
+      "Run againDefault agent",
+      "🔥 GrillDefault agent",
+      "💡 AskDefault agent",
     ]);
   });
 
-  it("both run parts are disabled when the launcher is not ready", () => {
-    const props = renderCard({ task: task({ id: "t1" }), runBlocked: BLOCKED_TEXT });
-    const parts = [
-      screen.getByTestId("todo-run"),
-      screen.getByRole("button", { name: "More run options" }),
-    ] as HTMLButtonElement[];
-    for (const el of parts) {
-      expect(el.disabled).toBe(true);
-      expect(el.getAttribute("title")).toBe(BLOCKED_TEXT);
+  it("each item shows its agent and a pencil", () => {
+    const props = renderCard({ task: task({ id: "t1" }), agents: agentsWith({ grill: OPUS }) });
+    openMenu();
+    for (const [mode, name, line] of [
+      ["plain", "Run", "Default agent"],
+      ["goal", "Run with /goal", "Default agent"],
+      ["grill", "Grill", "claude, opus, high"],
+      ["ask", "Ask", "Default agent"],
+    ] as const) {
+      const agent = within(screen.getByTestId(`todo-run-item-${mode}`)).getByText(line);
+      // Only the button's own agent is accented.
+      expect(agent.classList.contains("text-(--accent)"), mode).toBe(mode === "grill");
+      const pencil = screen.getByRole("menuitem", { name: `Edit ${name}'s agent` });
+      expect(screen.getByTestId(`todo-run-item-${mode}`).nextElementSibling).toBe(pencil);
     }
-    fireEvent.click(parts[0]!);
-    fireEvent.click(parts[1]!);
+    // What Grill and Ask do stays on the name as a tooltip.
+    expect(screen.getByText("🔥 Grill").getAttribute("title")).toBe("design first");
+    expect(screen.getByText("💡 Ask").getAttribute("title")).toBe("explain, change nothing");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit Grill's agent" }));
+    expect(props.onEditAgent).toHaveBeenCalledWith(props.task, "grill");
     expect(props.onRun).not.toHaveBeenCalled();
     expect(screen.queryByRole("menu", { name: "Run" })).toBeNull();
-    // Close and Open still work.
-    expect((screen.getByRole("button", { name: "Close task" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Run again edits Run's agent", () => {
+    const props = renderCard({
+      task: task({ id: "t1", labels: [{ name: "in-progress" }] }),
+      agents: agentsWith({ plain: OPUS }),
+      runningOf: () => true,
+    });
+    const menu = openMenu();
+    expect(itemTexts(menu)[0]).toBe("Run againclaude, opus, high");
+    // Clear in progress starts no agent: no agent line, no pencil.
+    expect(screen.queryByTestId("todo-run-edit-clear")).toBeNull();
+    fireEvent.click(screen.getByTestId("todo-run-edit-again"));
+    expect(props.onEditAgent).toHaveBeenCalledWith(props.task, "plain");
+  });
+
+  it("a blocked item leaves the others enabled", () => {
+    const REASON = "codex is not in the launcher list";
+    const blocked = { override: { cli: "codex" }, summary: "codex", blocked: REASON };
+    const props = renderCard({ task: task({ id: "t1" }), agents: agentsWith({ grill: blocked }) });
+    const main = screen.getByTestId("todo-run") as HTMLButtonElement;
+    expect(main.disabled).toBe(false);
+    openMenu();
+    const item = (mode: RunMode) => screen.getByTestId(`todo-run-item-${mode}`);
+    expect(item("grill").getAttribute("aria-disabled")).toBe("true");
+    expect(item("grill").getAttribute("title")).toBe(REASON);
+    // No tooltip of the name's own over the reason.
+    expect(screen.getByText("🔥 Grill").getAttribute("title")).toBeNull();
+    for (const mode of ["plain", "goal", "ask"] as const) expect(item(mode).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(item("grill"));
+    expect(props.onRun).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("todo-run-edit-grill"));
+    expect(props.onEditAgent).toHaveBeenCalledWith(props.task, "grill");
+    cleanup();
+
+    // Run's own agent blocks the main part, not the caret or Ask.
+    const run = renderCard({ task: task({ id: "t1" }), agents: agentsWith({ plain: { ...blocked, blocked: BLOCKED_TEXT } }) });
+    const runMain = screen.getByTestId("todo-run") as HTMLButtonElement;
+    expect(runMain.disabled).toBe(true);
+    expect(runMain.getAttribute("title")).toBe(BLOCKED_TEXT);
+    openMenu();
+    expect(item("plain").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item("ask"));
+    expect(run.onRun).toHaveBeenCalledWith(run.task, "ask");
+  });
+
+  it("a spinning Run shows its terminal even when Run's agent is blocked", () => {
+    const onShowRunning = vi.fn(() => true);
+    renderCard({
+      task: task({ id: "t1" }),
+      agents: agentsWith({ plain: { ...OPUS, blocked: BLOCKED_TEXT } }),
+      runningOf: () => true,
+      onShowRunning,
+    });
+    // It starts nothing, so it needs no agent; only Run again does.
+    fireEvent.click(screen.getByTestId("todo-run"));
+    expect(onShowRunning).toHaveBeenCalled();
+    openMenu();
+    expect(screen.getByTestId("todo-run-item-again").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("a pending launch disables both run parts", () => {
+    renderCard({ task: task({ id: "t1" }), launching: true });
+    expect((screen.getByTestId("todo-run") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "More run options" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
