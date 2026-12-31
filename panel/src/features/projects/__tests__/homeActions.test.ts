@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HomeAction, TerminalLauncher } from "../../../preferences/declarations";
-import { actionBlocker, actionRunLine, modelCli } from "../homeActions";
+import { actionBlocker, actionRunLine } from "../homeActions";
 
 const LAUNCHERS: TerminalLauncher[] = [
   { name: "claude", command: "claude", runLoop: 'claude "/goal {prompt}"' },
@@ -84,24 +84,6 @@ describe("actionRunLine", () => {
     expect(actionRunLine(action("claude", "go", "workspace", "it's"), LAUNCHERS)).toBe(
       "claude --model 'it'\\''s' 'go'",
     );
-  });
-});
-
-describe("modelCli", () => {
-  it("modelCli resolves a path-prefixed command with arguments", () => {
-    expect(modelCli("/usr/local/bin/claude --foo")?.name).toBe("claude");
-    expect(modelCli("  opencode")?.name).toBe("opencode");
-    expect(modelCli("kilo")).toBeNull();
-    expect(modelCli("")).toBeNull();
-  });
-
-  it("modelCli resolves a quoted executable path with spaces", () => {
-    expect(modelCli('"/opt/AI Tools/claude" --foo')?.name).toBe("claude");
-    expect(modelCli("'/opt/AI Tools/claude'")?.name).toBe("claude");
-    expect(modelCli("/opt/AI\\ Tools/codex --foo")?.name).toBe("codex");
-    expect(modelCli('"/opt/a \\"b\\"/opencode"')?.name).toBe("opencode");
-    expect(modelCli("\t/usr/bin/claude")?.name).toBe("claude");
-    expect(modelCli('"/opt/AI Tools/kilo"')).toBeNull();
   });
 
   it("keeps a quoted launcher command verbatim when adding the model", () => {

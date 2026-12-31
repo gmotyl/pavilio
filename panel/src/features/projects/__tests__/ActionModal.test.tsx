@@ -337,6 +337,12 @@ describe("ActionModal", () => {
       expect(group.nextElementSibling?.textContent).toBe("Model");
     });
 
+    it("shows no effort field", () => {
+      render(<ActionModal index={0} onClose={() => {}} />);
+      expect(screen.getByLabelText("Model")).toBeTruthy();
+      expect(screen.queryByLabelText("Effort")).toBeNull();
+    });
+
     it("hides the Model field for shell and custom launchers", () => {
       writePreference(preferences.terminalLaunchers, [
         { name: "claude", command: "claude" },
