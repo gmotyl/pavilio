@@ -9,6 +9,26 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 5000;
 /** Absolute, so no `PATH` lookup decides which program runs as the owner. */
 const CAT = "/bin/cat";
+/**
+ * Switches to the owner before `cat` runs (util-linux). Absolute for the same
+ * reason; where it is missing the read is refused, never done as the panel.
+ */
+const SETPRIV = "/usr/bin/setpriv";
+/** Tells an account's uid and groups by its name (coreutils). Absolute as well. */
+const ID = "/usr/bin/id";
+/** For one account lookup; it also never outlasts the limit of the whole read. */
+const LOOKUP_TIMEOUT_MS = 2000;
+/** Far more than the group list of any account. */
+const LOOKUP_MAX_BYTES = 64 * 1024;
+/**
+ * A plain account name. It cannot start with `-` or a digit, so the lookup
+ * can take it neither for an option nor for a uid.
+ */
+const ACCOUNT_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}\$?$/;
+/** What `id -u` and `id -G` print: decimal numbers with single spaces between. */
+const ID_NUMBERS = /^\d{1,10}(?: \d{1,10})*\n?$/;
+/** The child gets no supplementary group at all. */
+const NO_GROUPS = "--clear-groups";
 const DIRECT_CHUNK_BYTES = 64 * 1024;
 
 export type ReadRefusalReason =
@@ -20,7 +40,7 @@ export type ReadRefusalReason =
   | "unreadable"
   /** A directory, pipe, socket or device (only told apart when the panel reads it itself). */
   | "not-a-file"
-  /** The child could not be started, e.g. the panel may not switch to that user. */
+  /** The child could not be started, e.g. the helper that switches user is missing. */
   | "spawn-failed"
   /** No owner was given on a host with POSIX uids: an unknown or ended session. */
   | "no-owner";
@@ -53,12 +73,23 @@ const errorDetail = (err: unknown): string =>
 /**
  * Reads a file with the rights of the user a session runs as.
  *
- * When that user is not the panel's own, a child started with the owner's uid
- * and gid does the reading and the panel process never opens the file. The
- * kernel then decides access — for the file, its parent folders and any
- * symlink on the way — and nothing can be swapped between a check and the
- * read. The child has no supplementary groups, so a file readable only
- * through one of those is refused.
+ * When that user is not the panel's own, a child does the reading and the
+ * panel process never opens the file. The child runs with the owner's uid,
+ * its gid and the supplementary groups of the account the session was
+ * started as — the same as that account's own terminal — and with none of
+ * the panel's groups. The kernel then decides access — for the file, its
+ * parent folders and any symlink on the way — and nothing can be swapped
+ * between a check and the read. A workspace the owner reaches only through a
+ * supplementary group is therefore readable.
+ *
+ * The groups are looked up by the account's name (`owner.username`), never
+ * by the uid: accounts can share a uid and differ in groups. When no name is
+ * known, it is not a plain account name, the lookup fails, or the name no
+ * longer stands for the owner's uid and gid, the child gets no supplementary
+ * group at all — the least rights, not a guess.
+ *
+ * If the panel may not switch users, or the helper that switches is missing,
+ * the read is refused: the panel never falls back to reading the file itself.
  *
  * When the owner is the panel's own user, or the host has no POSIX uids
  * (the panel's own `uid` is below zero), the panel reads the file itself.
@@ -86,26 +117,125 @@ export function readAsOwner(
   if (!owner && posix) return Promise.resolve(refuse("no-owner"));
   const other =
     owner && posix && (owner.uid !== panel.uid || owner.gid !== panel.gid) ? owner : undefined;
-  return other
-    ? readThroughChild(other, path, maxBytes, timeoutMs, options.spawn ?? spawn)
-    : readDirectly(path, maxBytes, timeoutMs);
+  if (!other) return readDirectly(path, maxBytes, timeoutMs);
+  const spawnReader = options.spawn ?? spawn;
+  const name = other.username;
+  if (name === undefined || !ACCOUNT_NAME.test(name)) {
+    return readThroughChild(other, NO_GROUPS, path, maxBytes, timeoutMs, spawnReader);
+  }
+  // The lookup takes its time out of the limit of the whole read.
+  const started = Date.now();
+  return accountGroups(other, name, Math.min(LOOKUP_TIMEOUT_MS, timeoutMs), spawnReader).then(
+    (groups) =>
+      readThroughChild(
+        other,
+        groups,
+        path,
+        maxBytes,
+        Math.max(0, timeoutMs - (Date.now() - started)),
+        spawnReader,
+      ),
+  );
+}
+
+type SpawnReader = NonNullable<ReadAsOwnerOptions["spawn"]>;
+
+/**
+ * The `setpriv` option that gives the child the supplementary groups of the
+ * account called `name`, or the one that gives it none when that account
+ * cannot be shown to be the one `owner` runs as. Never rejects.
+ */
+async function accountGroups(
+  owner: TerminalOwner,
+  name: string,
+  timeoutMs: number,
+  spawnReader: SpawnReader,
+): Promise<string> {
+  const [uid, groups] = await Promise.all([
+    askId("-u", name, timeoutMs, spawnReader),
+    askId("-G", name, timeoutMs, spawnReader),
+  ]);
+  // The name has to stand for the very identity the session runs as: the
+  // same uid, and the session's gid among its groups (an account's own
+  // primary group always is).
+  if (!uid || !groups || uid.length !== 1 || uid[0] !== owner.uid) return NO_GROUPS;
+  if (!groups.includes(owner.gid)) return NO_GROUPS;
+  // The primary group is already the child's gid.
+  const supplementary = [...new Set(groups)].filter((gid) => gid !== owner.gid);
+  return supplementary.length > 0 ? `--groups=${supplementary.join(",")}` : NO_GROUPS;
+}
+
+/**
+ * Runs `id <flag> -- <name>` as the panel and returns the numbers it prints;
+ * `undefined` when it fails, takes too long or prints anything else.
+ */
+function askId(
+  flag: "-u" | "-G",
+  name: string,
+  timeoutMs: number,
+  spawnReader: SpawnReader,
+): Promise<number[] | undefined> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      // No shell; the name is one argument after `--`. Nothing of the panel's
+      // environment is needed to look an account up.
+      child = spawnReader(ID, [flag, "--", name], {
+        shell: false,
+        env: {},
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    let text = "";
+    let settled = false;
+    const settle = (numbers?: number[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(numbers);
+    };
+    const stop = () => {
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      settle();
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      text += chunk.toString("latin1");
+      if (text.length > LOOKUP_MAX_BYTES) stop();
+    });
+    // Stays attached after settling, as for the reading child.
+    child.on("error", () => settle());
+    child.on("close", (code) => {
+      if (code !== 0 || !ID_NUMBERS.test(text)) return settle();
+      settle(text.trim().split(" ").map(Number));
+    });
+  });
 }
 
 function readThroughChild(
   owner: TerminalOwner,
+  groups: string,
   path: string,
   maxBytes: number,
   timeoutMs: number,
-  spawnReader: NonNullable<ReadAsOwnerOptions["spawn"]>,
+  spawnReader: SpawnReader,
 ): Promise<ReadAsOwnerResult> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      // No shell, and `--` ends cat's options, so the path is one plain file
-      // name whatever it holds — including a leading `-`.
-      child = spawnReader(CAT, ["--", path], {
-        uid: owner.uid,
-        gid: owner.gid,
+      // The helper starts as the panel and switches on its own, then becomes
+      // `cat`. Spawning it with `uid`/`gid` instead would drop every
+      // supplementary group and leave it no right to set the owner's.
+      // No shell, and the last `--` ends cat's options, so the path is one
+      // plain file name whatever it holds — including a leading `-`.
+      const switchToOwner = [`--reuid=${owner.uid}`, `--regid=${owner.gid}`, groups];
+      child = spawnReader(SETPRIV, [...switchToOwner, "--", CAT, "--", path], {
         shell: false,
         // The owner can inspect its own processes: the child gets none of the
         // panel's environment, which holds the panel's secrets.
@@ -116,7 +246,7 @@ function readThroughChild(
         windowsHide: true,
       });
     } catch (err) {
-      // An invalid uid or gid is thrown rather than emitted.
+      // Some spawn failures are thrown rather than emitted.
       resolve(refuse("spawn-failed", errorDetail(err)));
       return;
     }
@@ -151,7 +281,9 @@ function readThroughChild(
     // `close` comes after the exit and the end of stdout, so the bytes are complete.
     child.on("close", (code, signal) => {
       if (code === 0) settle({ ok: true, bytes: Buffer.concat(chunks, total) });
-      else settle(refuse("unreadable", `cat exited with ${code ?? signal}`));
+      // The helper's own refusal (no right to switch, a bad group) ends here
+      // too: it exits like a `cat` that could not read.
+      else settle(refuse("unreadable", `reader exited with ${code ?? signal}`));
     });
   });
 }
