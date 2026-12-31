@@ -338,6 +338,26 @@ describe("PlansTab run banner", () => {
     );
   });
 
+  it("Archive starts its own agent", async () => {
+    drawer.visible = true;
+    writePreference(
+      preferences.projectRunAgents,
+      { "plan.archive": { cli: "claude", model: "haiku", effort: "low" } },
+      "contoso",
+    );
+    open(ACTIVE_TASKS);
+    await screen.findByText("Step two pending");
+    await clickArchive();
+    await waitFor(() => expect(vi.mocked(startTaskRun)).toHaveBeenCalledTimes(1));
+    const run = screen.getByRole("button", { name: "Run" });
+    await waitFor(() => expect(run).not.toBeDisabled());
+    fireEvent.click(run);
+    await waitFor(() => expect(vi.mocked(startTaskRun)).toHaveBeenCalledTimes(2));
+    const [archived, ran] = vi.mocked(startTaskRun).mock.calls.map(([opts]) => opts.runLine);
+    expect(archived).toMatch(/^claude --model haiku --effort low 'pavilio-archive-plan /);
+    expect(ran).toMatch(/^claude '\/goal /);
+  });
+
   it("run stays on Plans when the drawer is visible", async () => {
     drawer.visible = true;
     open(ACTIVE_TASKS);

@@ -219,7 +219,7 @@ export function TodoTab({ projectName }: Props) {
   const { claim, claiming } = useClaimTodo(projectName);
   const onRefresh = () => void refresh();
 
-  // Run goes the same path as the Plans Run: the project's Agent CLI, its run line, useLaunchRun.
+  // Run goes the same path as the Plans Run: the project's default agent, its run line, useLaunchRun.
   const projectLauncher = useProjectLauncher(projectName);
   const runBlocked = launcherBlockedReason(projectLauncher);
   const launchRun = useLaunchRun(projectName);
