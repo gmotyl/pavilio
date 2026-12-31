@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Pencil } from "lucide-react";
 
 export interface SplitItem {
@@ -46,13 +46,28 @@ const MAIN = "rounded-r-none px-2.5";
 const CARET = "rounded-l-none border-l-0 px-1.5";
 /** What an item and its pencil share. */
 const ITEM =
-  "rounded-[5px] cursor-pointer hover:bg-(--bg-hover) focus-visible:bg-(--bg-hover) focus-visible:outline-none";
+  "rounded-[5px] cursor-pointer not-aria-disabled:hover:bg-(--bg-hover) focus-visible:bg-(--bg-hover) focus-visible:outline-none";
+
+/** The space kept between a shifted menu and the edge of its page. */
+const EDGE = 8;
+
+/** The horizontal bounds an absolutely placed child of `el` is cut off or scrolled at. */
+function pageBounds(el: HTMLElement): { left: number; right: number } {
+  let box = el.parentElement;
+  while (box && !/auto|scroll|hidden|clip/.test(getComputedStyle(box).overflowX)) box = box.parentElement;
+  const page = box ?? document.documentElement;
+  // The client box, so a vertical scrollbar is not counted as room.
+  const left = page.getBoundingClientRect().left + page.clientLeft;
+  return { left, right: left + page.clientWidth };
+}
 
 /**
  * A split button: a main part and a `▾` caret whose menu offers the alternatives. Same
  * open/close shape as the PR list's story-language half (`StoryLanguageMenu`): an invisible
  * backdrop closes it on click, Escape on the keyboard, up and down move between the items, right
  * and left between an item and its pencil, and opening focuses the checked item (else the first).
+ * The menu hangs from the main part's left edge; one with pencils is wide, so it shifts left as far
+ * as it needs to stay inside its page.
  *
  * The wrapper is a Tailwind `group`, so a part can tint while either half is hovered or has
  * keyboard focus (`group-hover:` / `group-has-[:focus-visible]:`).
@@ -73,6 +88,9 @@ export function SplitButton({
   const caret = useRef<HTMLButtonElement>(null);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const pencils = useRef<(HTMLButtonElement | null)[]>([]);
+  const menu = useRef<HTMLDivElement>(null);
+  const [shift, setShift] = useState(0);
+  const wide = items.some((i) => i.onEdit);
   // A split that turns disabled while its menu is open shuts the menu.
   if (disabled && open) setOpen(false);
 
@@ -83,6 +101,17 @@ export function SplitButton({
     // Focus on open only, not on every items identity change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useLayoutEffect(() => {
+    const el = menu.current;
+    const anchor = el?.parentElement;
+    if (!open || !wide || !el || !anchor) return setShift(0);
+    const { left } = anchor.getBoundingClientRect();
+    const page = pageBounds(anchor);
+    const over = left + el.offsetWidth - (page.right - EDGE);
+    // Never past the page's left edge, where it could not be scrolled to.
+    setShift(Math.max(0, Math.min(over, left - (page.left + EDGE))));
+  }, [open, wide]);
 
   const close = () => {
     setOpen(false);
@@ -108,7 +137,7 @@ export function SplitButton({
 
   const mainDisabled = disabled || mainBlocked !== undefined;
   // Room for the agent line beside the pencil, without a horizontal scroll on a phone.
-  const width = items.some((i) => i.onEdit) ? "w-[min(300px,calc(100vw-80px))]" : "min-w-[170px]";
+  const width = wide ? "w-[min(300px,calc(100vw-80px))]" : "min-w-[170px]";
 
   return (
     <span className="group relative inline-flex">
@@ -143,7 +172,9 @@ export function SplitButton({
         <>
           <span className="fixed inset-0 z-10" aria-hidden="true" onClick={close} />
           <div
+            ref={menu}
             role="menu"
+            style={shift ? { left: -shift } : undefined}
             aria-label={menuLabel}
             onKeyDown={onMenuKey}
             className={`absolute left-0 top-[calc(100%+4px)] z-20 ${width} p-1 rounded-lg border border-(--border-default) bg-(--bg-elevated) shadow-[0_8px_24px_rgba(0,0,0,0.4)]`}
