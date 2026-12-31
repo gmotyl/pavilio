@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 
 import { RunBanner } from "../RunBanner";
 import type { TaskListStatus } from "../taskList";
-import { preferences, type TerminalLauncher } from "../../../preferences/declarations";
+import { preferences, type RunButton, type TerminalLauncher } from "../../../preferences/declarations";
 import {
   __resetPreferenceStoreForTests,
   PREFERENCE_PATCH_DEBOUNCE_MS,
@@ -14,6 +14,7 @@ import {
 import { writeOverride } from "../../../preferences/overridable";
 import { storageKey } from "../../../preferences/types";
 import { MemoryRouter } from "react-router-dom";
+import type { RunAgent } from "../../agents/agentClis";
 import { taskRunLine } from "../runPrompt";
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
@@ -106,7 +107,7 @@ describe("RunBanner", () => {
     expectNoCliSwitch();
     const via = screen.getByRole("link", { name: "via codex" });
     expect(via).toHaveAttribute("href", "/project/pavilio");
-    expect(via.nextElementSibling).toBe(screen.getByTestId("run-banner-run"));
+    expect(via.nextElementSibling).toContainElement(screen.getByTestId("run-banner-run"));
   });
 
   it("collapsed and done banners carry the via label", () => {
@@ -119,7 +120,7 @@ describe("RunBanner", () => {
     expectNoCliSwitch();
     const collapsed = screen.getByRole("link", { name: "via opencode" });
     expect(collapsed).toHaveAttribute("href", "/project/pavilio");
-    expect(collapsed.nextElementSibling).toBe(screen.getByTestId("run-banner-run"));
+    expect(collapsed.nextElementSibling).toContainElement(screen.getByTestId("run-banner-run"));
     cleanup();
 
     render(
@@ -136,7 +137,7 @@ describe("RunBanner", () => {
     expectNoCliSwitch();
     const done = screen.getByRole("link", { name: "via opencode" });
     expect(done).toHaveAttribute("href", "/project/pavilio");
-    expect(done.nextElementSibling).toBe(screen.getByTestId("run-banner-archive"));
+    expect(done.nextElementSibling).toContainElement(screen.getByTestId("run-banner-archive"));
   });
 
   it("wrapper is composed from the project's Agent CLI", () => {
@@ -538,7 +539,7 @@ describe("RunBanner, archive", () => {
 
     const run = screen.getByTestId("run-banner-run");
     expect(archive()).toHaveTextContent("Archive");
-    expect(run.nextElementSibling).toBe(archive());
+    expect(run.parentElement!.nextElementSibling).toContainElement(archive());
   });
 
   it("shows Archive next to Run when collapsed", () => {
@@ -547,7 +548,7 @@ describe("RunBanner, archive", () => {
 
     expect(screen.getByRole("button", { name: "Expand run banner" })).toBeInTheDocument();
     const run = screen.getByTestId("run-banner-run");
-    expect(run.nextElementSibling).toBe(archive());
+    expect(run.parentElement!.nextElementSibling).toContainElement(archive());
   });
 
   it("archives on one click when every task is checked", () => {
@@ -644,6 +645,126 @@ describe("RunBanner, archive", () => {
     expect(notes).toHaveLength(1);
     expect(archive()).toHaveAttribute("aria-describedby", notes[0].id);
     expect(screen.getByTestId("run-banner-run")).toHaveAttribute("aria-describedby", notes[0].id);
+  });
+
+  const pencil = (name: string) => screen.getByRole("button", { name: `Edit ${name}'s agent` });
+  const run = () => screen.getByTestId("run-banner-run");
+  const MISSING = { cli: "gone", model: "big" };
+
+  /** `pavilio`'s default agent is claude, sonnet, medium; `overrides` go over it. */
+  function writeAgents(overrides: Partial<Record<RunButton, RunAgent>> = {}) {
+    writePreference(preferences.terminalLaunchers, [
+      LAUNCHERS[0],
+      { name: "codex", command: "codex --no-daemon", runLoop: "/goal {prompt}" },
+      { name: "mine", command: "claude", runLoop: 'claude "/goal {prompt}"' },
+    ]);
+    writePreference(
+      preferences.projectDefaultAgent,
+      { cli: "claude", model: "sonnet", effort: "medium" },
+      "pavilio",
+    );
+    writePreference(preferences.projectRunAgents, overrides, "pavilio");
+  }
+
+  function expectPencils() {
+    // Joined: each shares a wrapper with its button alone.
+    expect(run().nextElementSibling).toBe(pencil("Run"));
+    expect(archive().nextElementSibling).toBe(pencil("Archive"));
+  }
+
+  it("Run and Archive each have a pencil", () => {
+    writeAgents();
+    render(banner(TWO_LEFT, PATH, vi.fn()));
+    expectPencils();
+    fireEvent.click(pencil("Archive"));
+    expect(screen.getByRole("dialog", { name: "Archive agent" })).toBeInTheDocument();
+  });
+
+  it("pencils stay on a collapsed banner", () => {
+    writeAgents();
+    writePreference(preferences.plansBannerExpanded, false);
+    render(banner(TWO_LEFT, PATH, vi.fn()));
+    expectPencils();
+    fireEvent.click(pencil("Run"));
+    expect(screen.getByRole("dialog", { name: "Run agent" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand run banner" })).toBeInTheDocument();
+  });
+
+  it("via names Run's agent with model and effort", () => {
+    writeAgents({ "plan.archive": { cli: "codex" } });
+    render(banner(TWO_LEFT, PATH, vi.fn()));
+    expect(screen.getByRole("link", { name: "via claude, sonnet, medium" })).toHaveAttribute(
+      "href",
+      "/project/pavilio",
+    );
+  });
+
+  it("the done banner names Archive's agent", () => {
+    writeAgents({ "plan.archive": { cli: "claude", model: "haiku", effort: "low" } });
+    render(banner(DONE, PATH, vi.fn()));
+    expect(screen.getByRole("link", { name: "via claude, haiku, low" })).toHaveAttribute(
+      "href",
+      "/project/pavilio",
+    );
+    expect(archive().nextElementSibling).toBe(pencil("Archive"));
+    expect(screen.queryByRole("button", { name: "Edit Run's agent" })).toBeNull();
+  });
+
+  it("the wrapper shows the arguments", () => {
+    writeAgents({ "plan.run": { cli: "codex", effort: "high" } });
+    render(banner(TWO_LEFT, PATH, vi.fn()));
+    expect(screen.getByTestId("run-banner-wrapper-before").textContent).toBe(
+      "codex --no-daemon -c model_reasoning_effort=high '/goal ",
+    );
+    expect(screen.getByTestId("run-banner-wrapper-after").textContent).toBe("'");
+  });
+
+  it.each([true, false])("a blocked Archive leaves Run enabled (expanded: %s)", (expanded) => {
+    writeAgents({ "plan.archive": MISSING });
+    writePreference(preferences.plansBannerExpanded, expanded);
+    render(banner(TWO_LEFT, PATH, vi.fn()));
+
+    expect(run()).toBeEnabled();
+    expect(run()).not.toHaveAttribute("aria-describedby");
+    expect(archive()).toBeDisabled();
+    expect(archive()).toHaveAccessibleDescription(
+      "Archive: gone is not in the launcher list — pick another agent with its pencil",
+    );
+    expect(pencil("Archive")).toBeEnabled();
+  });
+
+  it.each([true, false])("a blocked Run keeps its pencil (expanded: %s)", (expanded) => {
+    writeAgents({ "plan.run": MISSING });
+    writePreference(preferences.plansBannerExpanded, expanded);
+    const onArchive = vi.fn();
+    render(banner(TWO_LEFT, PATH, onArchive));
+
+    expect(run()).toBeDisabled();
+    expect(run()).toHaveAccessibleDescription(
+      "Run: gone is not in the launcher list — pick another agent with its pencil",
+    );
+    // Named as set, never as the default it would be if it fell back.
+    expect(screen.getByRole("link", { name: "via gone, big" })).toBeInTheDocument();
+    expect(screen.queryByTestId("run-banner-wrapper-before")).toBeNull();
+
+    fireEvent.click(archive());
+    fireEvent.click(archive());
+    expect(onArchive.mock.calls[0][0].launcher.command).toBe(
+      "claude --model sonnet --effort medium",
+    );
+
+    // Fixed from the pencil: back to the default agent.
+    fireEvent.click(pencil("Run"));
+    fireEvent.click(screen.getByRole("button", { name: "Default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(run()).toBeEnabled();
+  });
+
+  it("each blocked button gives its own reason", () => {
+    writeAgents({ "plan.run": { cli: "mine" }, "plan.archive": MISSING });
+    render(banner(TWO_LEFT, PATH, vi.fn()));
+    expect(run()).toHaveAccessibleDescription(/^Run: .*whole command line/);
+    expect(archive()).toHaveAccessibleDescription(/^Archive: gone is not in the launcher list/);
   });
 
   /** A launch that stays pending until the test settles it. */
