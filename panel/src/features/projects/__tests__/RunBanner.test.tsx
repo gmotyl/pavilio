@@ -16,6 +16,7 @@ import { storageKey } from "../../../preferences/types";
 import { MemoryRouter } from "react-router-dom";
 import type { RunAgent } from "../../agents/agentClis";
 import { taskRunLine } from "../runPrompt";
+import { NO_LAUNCHER_TEXT } from "../useProjectLauncher";
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
 const globals = globalThis as unknown as PrefGlobals;
@@ -374,7 +375,8 @@ describe("RunBanner", () => {
 
     expect(screen.queryByRole("group", { name: "CLI" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
-    expect(screen.getByText(/no launcher has a run loop/i)).toBeInTheDocument();
+    // No onArchive, so the note names Run alone; no other agent to pick, so no pencil advice.
+    expect(screen.getByTestId("run-banner-blocked").textContent).toBe(`Run: ${NO_LAUNCHER_TEXT}`);
   });
 
   it("a run loop with no prompt stays runnable when the template resolves to blank", async () => {
@@ -643,6 +645,7 @@ describe("RunBanner, archive", () => {
 
     const notes = screen.getAllByTestId("run-banner-blocked");
     expect(notes).toHaveLength(1);
+    expect(notes[0]).toHaveTextContent(/^Run and Archive: .* with their pencils, or another default/);
     expect(archive()).toHaveAttribute("aria-describedby", notes[0].id);
     expect(screen.getByTestId("run-banner-run")).toHaveAttribute("aria-describedby", notes[0].id);
   });
@@ -693,18 +696,19 @@ describe("RunBanner, archive", () => {
   it("via names Run's agent with model and effort", () => {
     writeAgents({ "plan.archive": { cli: "codex" } });
     render(banner(TWO_LEFT, PATH, vi.fn()));
-    expect(screen.getByRole("link", { name: "via claude, sonnet, medium" })).toHaveAttribute(
-      "href",
-      "/project/pavilio",
-    );
+    const via = screen.getByRole("link", { name: "via claude, sonnet, medium" });
+    expect(via).toHaveAttribute("href", "/project/pavilio");
+    // Run follows the default agent, whatever Archive has.
+    expect(via.title).toBe("Default agent: Overview → Project settings");
   });
 
   it("the done banner names Archive's agent", () => {
     writeAgents({ "plan.archive": { cli: "claude", model: "haiku", effort: "low" } });
     render(banner(DONE, PATH, vi.fn()));
-    expect(screen.getByRole("link", { name: "via claude, haiku, low" })).toHaveAttribute(
-      "href",
-      "/project/pavilio",
+    const via = screen.getByRole("link", { name: "via claude, haiku, low" });
+    expect(via).toHaveAttribute("href", "/project/pavilio");
+    expect(via.title).toBe(
+      "Archive's own agent, changed with its pencil. The link leads to the default agent: Overview → Project settings",
     );
     expect(archive().nextElementSibling).toBe(pencil("Archive"));
     expect(screen.queryByRole("button", { name: "Edit Run's agent" })).toBeNull();
@@ -744,7 +748,8 @@ describe("RunBanner, archive", () => {
       "Run: gone is not in the launcher list — pick another agent with its pencil",
     );
     // Named as set, never as the default it would be if it fell back.
-    expect(screen.getByRole("link", { name: "via gone, big" })).toBeInTheDocument();
+    const via = screen.getByRole("link", { name: "via gone, big" });
+    expect(via.title).toMatch(/^Run's own agent, changed with its pencil\./);
     expect(screen.queryByTestId("run-banner-wrapper-before")).toBeNull();
 
     fireEvent.click(archive());

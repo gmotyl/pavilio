@@ -118,14 +118,15 @@ function BlockedNote({
 }: {
   id: string;
   project: string;
-  buttons: string;
+  buttons: readonly string[];
   agent: ButtonAgent;
 }) {
   return (
     <div className="run-banner-blocked" data-testid="run-banner-blocked" id={id}>
-      {buttons}: {agent.blocked}
+      {buttons.join(" and ")}: {agent.blocked}
       {/* With no launcher at all there is no other agent to pick. */}
-      {agent.blocked !== NO_LAUNCHER_TEXT && " — pick another agent with its pencil"}
+      {agent.blocked !== NO_LAUNCHER_TEXT &&
+        ` — pick another agent with ${buttons.length > 1 ? "their pencils" : "its pencil"}`}
       {agent.blocked !== NO_LAUNCHER_TEXT && !agent.override && (
         <>
           , or another default agent in the{" "}
@@ -177,20 +178,34 @@ function TaskProgress({ total, done }: { total: number; done: number }) {
 }
 
 /**
- * `via <agent>`: the CLI, model and effort a button starts, linked to the
- * Overview, where the default agent is changed. With no launcher offered there
- * is nothing to name, and the blocked note says where to add one.
+ * `via <agent>`: the CLI, model and effort `button` starts, linked to the
+ * Overview, where the default agent is changed; the title says so when the
+ * button has its own. With no launcher offered there is nothing to name, and
+ * the blocked note says where to add one.
  */
-function AgentLabel({ project, summary }: { project: string; summary: string }) {
-  if (!summary) return null;
+function AgentLabel({
+  project,
+  button,
+  agent,
+}: {
+  project: string;
+  button: string;
+  agent: ButtonAgent;
+}) {
+  if (!agent.summary) return null;
+  const where = "Overview → Project settings";
   return (
     <Link
       {...overviewLink(project)}
       className="run-banner-via"
       data-testid="run-banner-via"
-      title="Default agent: Overview → Project settings"
+      title={
+        agent.override
+          ? `${button}'s own agent, changed with its pencil. The link leads to the default agent: ${where}`
+          : `Default agent: ${where}`
+      }
     >
-      via <b>{summary}</b>
+      via <b>{agent.summary}</b>
     </Link>
   );
 }
@@ -308,7 +323,7 @@ function DoneBanner({ status, project, path, onArchive }: RunBannerProps) {
         {onArchive && (
           <>
             <span className="run-banner-grow" />
-            <AgentLabel project={project} summary={agent.summary} />
+            <AgentLabel project={project} button="Archive" agent={agent} />
             <ArchiveButton
               project={project}
               agent={agent}
@@ -322,7 +337,7 @@ function DoneBanner({ status, project, path, onArchive }: RunBannerProps) {
         )}
       </div>
       {showBlocked && (
-        <BlockedNote id={blockedNote} project={project} buttons="Archive" agent={agent} />
+        <BlockedNote id={blockedNote} project={project} buttons={["Archive"]} agent={agent} />
       )}
       <TaskProgress total={total} done={total} />
     </section>
@@ -353,13 +368,13 @@ function ActiveRunBanner({ status, project, path, onRun, onArchive }: RunBannerP
     <BlockedNote
       id={runNoteId}
       project={project}
-      buttons={sharedNote ? "Run and Archive" : "Run"}
+      buttons={sharedNote ? ["Run", "Archive"] : ["Run"]}
       agent={runAgent}
     />
   );
   const archiveBlocked = Boolean(onArchive) && archiveAgent.blocked !== null;
   const archiveNote = archiveBlocked && !sharedNote && (
-    <BlockedNote id={archiveNoteId} project={project} buttons="Archive" agent={archiveAgent} />
+    <BlockedNote id={archiveNoteId} project={project} buttons={["Archive"]} agent={archiveAgent} />
   );
   // A run loop with nowhere to put the objective sends it nowhere, so the
   // field neither gates Run nor pretends to be part of the line.
@@ -398,7 +413,7 @@ function ActiveRunBanner({ status, project, path, onRun, onArchive }: RunBannerP
 
   const controls = (
     <>
-      <AgentLabel project={project} summary={runAgent.summary} />
+      <AgentLabel project={project} button="Run" agent={runAgent} />
       <span className="inline-flex">
         <button
           type="button"
