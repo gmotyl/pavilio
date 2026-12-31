@@ -87,6 +87,12 @@ export interface TerminalSession {
 export interface TerminalOwner {
   uid: number;
   gid: number;
+  /**
+   * The account name a `runAsUser` session was started as. Accounts can
+   * share a uid and differ in supplementary groups, so those are looked up
+   * by this name. Absent for the panel's own sessions.
+   */
+  username?: string;
 }
 
 export type TerminalSessionMeta = Omit<
@@ -335,7 +341,9 @@ export function createSession(opts: {
     // A wrapped session runs as the target account; every other path (no
     // runAsUser, an unknown one, or the owner's own username) spawns
     // directly and therefore runs as the panel process itself.
-    owner: targetUser ? { uid: targetUser.uid, gid: targetUser.gid } : panelOwner(),
+    owner: targetUser
+      ? { uid: targetUser.uid, gid: targetUser.gid, username: targetUser.username }
+      : panelOwner(),
     // Copied, so a caller mutating its object later cannot change the link.
     ...(opts.todo ? { todo: { project: opts.todo.project, taskId: opts.todo.taskId } } : {}),
     ...(targetUser ? { runAsUser: targetUser.username } : {}),

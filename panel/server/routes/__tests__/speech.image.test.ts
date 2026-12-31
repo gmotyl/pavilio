@@ -17,7 +17,7 @@ const { TOKEN, previousToken, broadcast, session } = vi.hoisted(() => {
     // What the terminal manager knows about the one session of these tests.
     session: {
       live: true,
-      owner: undefined as { uid: number; gid: number } | undefined,
+      owner: undefined as { uid: number; gid: number; username?: string } | undefined,
       home: undefined as string | undefined,
     },
   };
@@ -50,8 +50,12 @@ const MARKER = "the answer's own words";
 const { uid: PANEL_UID, gid: PANEL_GID } = userInfo();
 /** What a live session run by the panel's own user has; none without POSIX uids. */
 const PANEL_OWNER = PANEL_UID < 0 ? undefined : { uid: PANEL_UID, gid: PANEL_GID };
-/** Another account's session. Its reads are scripted: spawning as it needs root. */
-const GUEST = { uid: PANEL_UID + 4242, gid: PANEL_GID + 4242 };
+/**
+ * Another account's session, with the name it was started as: the reader
+ * takes the groups from that name. Its reads are scripted: spawning as it
+ * needs root.
+ */
+const GUEST = { uid: PANEL_UID + 4242, gid: PANEL_GID + 4242, username: "guest" };
 
 // Mirrors the production mount: the global parser, both auth gates, the router.
 const app = express();
