@@ -42,11 +42,13 @@ interface DrawerCtx {
   open: boolean;
   /** Current route cannot host the drawer. Derived every render, never stored. */
   suppressed: boolean;
+  /** open && !narrowViewport, whatever the route; see {@link useTerminalDrawerReady}. */
+  ready: boolean;
   /**
-   * open && !suppressed && !narrowViewport — what the drawer
+   * ready && !suppressed — what the drawer
    * actually renders on. The narrow-viewport term has no field of its own on
-   * this context: nothing outside the provider ever needed to tell the reasons
-   * apart, and a published fact with no reader is a promise the next change
+   * this context: nothing outside the provider ever needed that term alone,
+   * and a published fact with no reader is a promise the next change
    * has to keep for nobody. The distinction it was there to make — that the
    * ROUTE is still perfectly able to host the drawer on a phone — is carried
    * by `suppressed` staying false while this is false, which is what the
@@ -139,7 +141,8 @@ export function TerminalDrawerProvider({ children }: { children: ReactNode }) {
 
   const match = matchProjectFromPath(location.pathname);
   const suppressed = !match || match.section === "iterm";
-  const visible = open && !suppressed && !narrowViewport;
+  const ready = open && !narrowViewport;
+  const visible = ready && !suppressed;
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -159,6 +162,7 @@ export function TerminalDrawerProvider({ children }: { children: ReactNode }) {
       value={{
         open,
         suppressed,
+        ready,
         visible,
         width,
         maxWidth,
@@ -181,6 +185,15 @@ export function TerminalDrawerProvider({ children }: { children: ReactNode }) {
  */
 export function useTerminalDrawerVisible(): boolean {
   return useContext(Ctx)?.visible ?? false;
+}
+
+/**
+ * The drawer was left open and the viewport has room for it, whatever the
+ * current route: true also on a route that cannot show the drawer, where
+ * {@link useTerminalDrawerVisible} is false. False with no provider above.
+ */
+export function useTerminalDrawerReady(): boolean {
+  return useContext(Ctx)?.ready ?? false;
 }
 
 export function useTerminalDrawer(): DrawerCtx {

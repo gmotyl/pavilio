@@ -116,6 +116,11 @@ interface Props {
   focusedCell: FocusedCellPort;
   /** Whether the terminal drawer is on screen. */
   drawerVisible: boolean;
+  /**
+   * Whether the terminal drawer was left open on a viewport with room for it,
+   * also on a route that cannot show it. Default false.
+   */
+  drawerReady?: boolean;
   /** What a person working the transport does to the cell: clear its attention LED. */
   onArrival: TransportArrival;
   answerWaiting: AnswerWaitingPort;
