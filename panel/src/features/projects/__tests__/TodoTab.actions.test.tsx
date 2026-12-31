@@ -42,7 +42,14 @@ const READY: TerminalLauncher = { name: "mine", command: "tool", runLoop: "/goal
 const WHOLE_LINE: TerminalLauncher = { name: "mine", command: "claude", runLoop: 'claude "/goal {prompt}"' };
 
 function pick(launcher: TerminalLauncher): ProjectLauncher {
-  return { launcher, state: resolveRunLoop(launcher), offered: [launcher], overridden: false, setLauncher: () => {} };
+  return {
+    launcher,
+    agent: { cli: launcher.name },
+    state: resolveRunLoop(launcher),
+    offered: [launcher],
+    overridden: false,
+    setAgent: () => {},
+  };
 }
 
 function task(over: Partial<TodoTask> & { id: string }): TodoTask {

@@ -22,6 +22,7 @@
   "project.color@golden-project": "",
   "project.language@golden-project": "",
   "project.mark@golden-project": "",
+  "project.runAgents@golden-project": {},
   "project.runLauncher@golden-project": "",
   "projects.favorites": [],
   "repos.prFilter@golden-project": {"preset":"review","author":null,"repo":null},

@@ -35,13 +35,14 @@ const REPO_SCOPE = "/golden/repo";
 
 /**
  * Declarations whose default is `null` and therefore never appear in the
- * rendered document (see `renderDefaultsDocument`). Transcribed by hand from
- * main before the split, so a declaration lost in the move cannot hide here.
+ * rendered document (see `renderDefaultsDocument`). Transcribed by hand, so a
+ * declaration lost in a move cannot hide here.
  */
 const NULL_DEFAULT_KEYS = [
   "nav.lastFile",
   "nav.lastPath",
   "nav.lastReposQuery",
+  "project.defaultAgent",
   "speech.armedCell",
   "speech.modes",
   "terminal.focus",

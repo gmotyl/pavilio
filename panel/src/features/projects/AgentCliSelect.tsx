@@ -8,7 +8,7 @@ import { useProjectLauncher } from "./useProjectLauncher";
  * project's own pick is set. A click stores the pick for this project only.
  */
 export function AgentCliSelect({ project }: { project: string }) {
-  const { launcher, offered, overridden, setLauncher } = useProjectLauncher(project);
+  const { agent, offered, overridden, setAgent } = useProjectLauncher(project);
   const labelId = `project-agent-cli-${project}`;
 
   return (
@@ -34,7 +34,7 @@ export function AgentCliSelect({ project }: { project: string }) {
         style={{ border: "1px solid var(--border-default)" }}
       >
         {offered.map((entry, index) => {
-          const on = entry === launcher;
+          const on = entry.name === agent?.cli;
           return (
             <button
               // Index keys: names may repeat.
@@ -42,7 +42,7 @@ export function AgentCliSelect({ project }: { project: string }) {
               type="button"
               data-testid={`project-agent-cli-${index}`}
               aria-pressed={on}
-              onClick={() => setLauncher(entry.name)}
+              onClick={() => setAgent({ cli: entry.name })}
               className="text-xs px-3 py-1"
               style={{
                 borderLeft: index === 0 ? undefined : "1px solid var(--border-default)",

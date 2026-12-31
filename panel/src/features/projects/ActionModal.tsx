@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePreference } from "../../preferences/usePreference";
 import { preferences, type HomeAction } from "../../preferences/declarations";
+import { agentCli } from "../agents/agentClis";
 import { useProjects } from "./useProjects";
-import { modelCli } from "./homeActions";
 
 const FIELD_STYLE = {
   background: "var(--bg-base)",
@@ -75,7 +75,7 @@ export function ActionModal({
     project !== "" && !projectNames.includes(project) ? [project, ...projectNames] : projectNames;
   const isShell = runner === "shell";
   const runnerCommand = isShell ? undefined : launchers.find((l) => l.name === runner)?.command;
-  const cli = runnerCommand === undefined ? null : modelCli(runnerCommand);
+  const cli = runnerCommand === undefined ? null : agentCli(runnerCommand);
   const canSave = label.trim() !== "" && text.trim() !== "" && project !== "";
 
   const close = useCallback(() => onClose(), [onClose]);

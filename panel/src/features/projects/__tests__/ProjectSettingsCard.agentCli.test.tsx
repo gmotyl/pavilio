@@ -90,8 +90,8 @@ describe("ProjectSettingsCard Agent CLI", () => {
   it("clicking a launcher saves it for this project", () => {
     render(<ProjectSettingsCard project="alpha" />);
     fireEvent.click(within(row()).getByRole("button", { name: "opencode" }));
-    expect(readPreference(preferences.projectRunLauncher, "alpha")).toBe("opencode");
-    expect(readPreference(preferences.projectRunLauncher, "beta")).toBeNull();
+    expect(readPreference(preferences.projectDefaultAgent, "alpha")).toEqual({ cli: "opencode" });
+    expect(readPreference(preferences.projectDefaultAgent, "beta")).toBeNull();
     expect(pressed()).toEqual(["opencode"]);
     expect(within(row()).getByText("overrides default")).toBeTruthy();
   });
