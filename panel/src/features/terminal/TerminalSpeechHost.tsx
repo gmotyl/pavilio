@@ -34,7 +34,7 @@ import {
   readStandaloneTerminalFocus,
   subscribeStandaloneTerminalFocus,
 } from "./standaloneTerminalFocus";
-import { useTerminalDrawerVisible } from "./useTerminalDrawer";
+import { useTerminalDrawerReady, useTerminalDrawerVisible } from "./useTerminalDrawer";
 import { readTerminalFocus, TERMINAL_FOCUS_EVENT, type SessionMeta } from "./useTerminalSessions";
 
 /**
@@ -168,6 +168,7 @@ function speaksWithOpenai(): boolean {
 
 export function TerminalSpeechHost({ children }: { children: ReactNode }) {
   const drawerVisible = useTerminalDrawerVisible();
+  const drawerReady = useTerminalDrawerReady();
   const [runFollower] = useState(createRunFollower);
   useEffect(() => () => runFollower.dispose(), [runFollower]);
   // Subscriptions only: `speaksWithOpenai` reads both through `voices.ts`.
@@ -201,6 +202,7 @@ export function TerminalSpeechHost({ children }: { children: ReactNode }) {
       isSessionOpen={isSessionOpen}
       focusedCell={focusedCell}
       drawerVisible={drawerVisible}
+      drawerReady={drawerReady}
       onArrival={dismissAttentionOnArrival}
       answerWaiting={answerWaiting}
       onRunChange={runFollower.onRunChange}

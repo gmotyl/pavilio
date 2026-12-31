@@ -4,6 +4,8 @@ import { MemoryRouter, useNavigate } from "react-router-dom";
 import {
   TerminalDrawerProvider,
   useTerminalDrawer,
+  useTerminalDrawerReady,
+  useTerminalDrawerVisible,
 } from "../useTerminalDrawer";
 import { preferences } from "../../../preferences/declarations";
 import { readPreference, writePreference } from "../../../preferences/store";
@@ -370,6 +372,56 @@ describe("useTerminalDrawer", () => {
       });
       expect(screen.getByTestId("open")).toHaveTextContent("false");
       expect(screen.getByTestId("visible")).toHaveTextContent("false");
+    });
+  });
+
+  /** What the speech host reads: the user's choice and the viewport, whatever the route. */
+  describe("the drawer left open", () => {
+    function Readers() {
+      const ready = useTerminalDrawerReady();
+      const visible = useTerminalDrawerVisible();
+      return <span data-testid="readers">{`ready ${ready}, visible ${visible}`}</span>;
+    }
+
+    const readersAt = (path: string) =>
+      render(
+        <MemoryRouter initialEntries={[path]}>
+          <TerminalDrawerProvider>
+            <Readers />
+          </TerminalDrawerProvider>
+        </MemoryRouter>,
+      );
+
+    it("is ready on a route that cannot show the drawer while it was left open", () => {
+      setOpenPref(true);
+      for (const path of ["/project/acme/iterm", "/settings", "/view/acme/page.md", "/terminals"]) {
+        const { unmount } = readersAt(path);
+        expect(screen.getByTestId("readers"), path).toHaveTextContent("ready true, visible false");
+        unmount();
+      }
+    });
+
+    it("is not ready when the drawer was closed", () => {
+      setOpenPref(true);
+      readersAt("/project/acme/plans");
+      expect(screen.getByTestId("readers")).toHaveTextContent("ready true, visible true");
+      act(() => setOpenPref(false));
+      expect(screen.getByTestId("readers")).toHaveTextContent("ready false, visible false");
+    });
+
+    it("is not ready on a narrow viewport", () => {
+      setOpenPref(true);
+      const media = installMatchMedia({ mobile: true });
+      readersAt("/project/acme/iterm");
+      expect(screen.getByTestId("readers")).toHaveTextContent("ready false, visible false");
+      media.setMobile(false);
+      expect(screen.getByTestId("readers")).toHaveTextContent("ready true, visible false");
+    });
+
+    it("is not ready without a provider", () => {
+      setOpenPref(true);
+      render(<Readers />);
+      expect(screen.getByTestId("readers")).toHaveTextContent("ready false, visible false");
     });
   });
 });

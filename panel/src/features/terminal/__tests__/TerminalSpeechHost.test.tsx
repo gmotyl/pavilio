@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   props: null as ProviderProps | null,
   sessions: [] as Array<{ id: string; project: string; name: string }>,
   drawerVisible: false,
+  drawerReady: false,
 }));
 
 vi.mock("../../speech/SpeechHostProvider", () => ({
@@ -29,6 +30,7 @@ vi.mock("../sessionStore", async (importOriginal) => ({
 vi.mock("../useTerminalDrawer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useTerminalDrawer")>()),
   useTerminalDrawerVisible: () => state.drawerVisible,
+  useTerminalDrawerReady: () => state.drawerReady,
 }));
 
 import { preferences } from "../../../preferences/declarations";
@@ -57,6 +59,7 @@ afterEach(() => {
   state.props = null;
   state.sessions = [];
   state.drawerVisible = false;
+  state.drawerReady = false;
   publishStandaloneTerminalFocus(null);
   __resetOpenaiVoicesForTests();
   clearPreference(preferences.speechEngine);
@@ -138,6 +141,18 @@ describe("TerminalSpeechHost", () => {
     } finally {
       __resetAnswerWaitingForTests();
     }
+  });
+
+  it("TerminalSpeechHost hands the provider whether the drawer was left open", () => {
+    // Left open on a route that cannot show it: ready, not visible.
+    state.drawerReady = true;
+    const { rerender } = render(<TerminalSpeechHost>before</TerminalSpeechHost>);
+    expect(state.props!.drawerReady).toBe(true);
+    expect(state.props!.drawerVisible).toBe(false);
+
+    state.drawerReady = false;
+    rerender(<TerminalSpeechHost>after</TerminalSpeechHost>);
+    expect(state.props!.drawerReady).toBe(false);
   });
 
   describe("the run holds its cell's body", () => {

@@ -13,7 +13,11 @@ import { PlayerContext } from "../playerParts";
 import { registerPlayerSlot } from "../playerSlots";
 import type { PlayerSourcePort } from "../playerSource";
 import type { GridSpeech, Utterance } from "../types";
-import { __resetAlertsForTests, getAlertsSnapshot } from "../../alerts/store";
+import { __resetAlertsForTests, getAlertsSnapshot, userActivateAlert } from "../../alerts/store";
+import { preferences } from "../../../preferences/declarations";
+import { clearPreference } from "../../../preferences/store";
+import { writeLastPath } from "../../shell/lastPath";
+import { readTerminalFocus, writeTerminalFocus } from "../../terminal/useTerminalSessions";
 
 /**
  * The provider knows nothing about terminals: sessions, focus, drawer
@@ -29,9 +33,13 @@ const seen = vi.hoisted(() => ({
     marker: "the host",
     speakDocument: vi.fn(),
     stopDocument: vi.fn(),
+    onSpeak: vi.fn(),
+    onStop: vi.fn(),
   } as unknown as {
     speakDocument: ReturnType<typeof vi.fn>;
     stopDocument: ReturnType<typeof vi.fn>;
+    onSpeak: ReturnType<typeof vi.fn>;
+    onStop: ReturnType<typeof vi.fn>;
   },
 }));
 
@@ -47,6 +55,11 @@ vi.mock("../useMediaSessionTransport", () => ({
     seen.transportArrivals.push(onArrival);
   },
 }));
+// The wait for the arrived cell's socket: there is no socket here to wait for.
+vi.mock("../../terminal/attentionArrival", async (original) => ({
+  ...(await original<object>()),
+  dismissAttentionWhenReady: () => () => {},
+}));
 vi.mock("../useSpeechKeys", () => ({
   useSpeechKeys: (_target: unknown, onArrival: unknown) => {
     seen.keyArrivals.push(onArrival);
@@ -58,6 +71,8 @@ afterEach(() => {
   seen.hostArgs.length = 0;
   seen.host.speakDocument.mockClear();
   seen.host.stopDocument.mockClear();
+  seen.host.onSpeak.mockClear();
+  seen.host.onStop.mockClear();
   seen.transportArrivals.length = 0;
   seen.keyArrivals.length = 0;
 });
@@ -512,6 +527,106 @@ describe("SpeechHostProvider", () => {
       endRun();
       pressLabel();
       expect(panel.at).toBe("/terminals");
+    });
+  });
+
+  describe("the way back to a terminal", () => {
+    const LAST = "/project/acme/plans?file=x.md";
+    const ELSEWHERE = "/project/demo/iterm";
+    const TERMINALS = "/project/acme/iterm";
+
+    afterEach(() => clearPreference(preferences.lastPath, "acme"));
+
+    /** Another project's iTerm tab; acme's last tab is a plan, and its focus another cell. */
+    function mountElsewhere(drawerReady: boolean) {
+      writeLastPath("acme", LAST);
+      writeTerminalFocus("acme", "cell-other");
+      const panel = { port: null as PlayerSourcePort | null, at: "", locationKey: "" };
+      function Probe() {
+        panel.port = useContext(PlayerContext)?.port ?? null;
+        const { pathname, search, key } = useLocation();
+        panel.at = pathname + search;
+        panel.locationKey = key;
+        return null;
+      }
+      const ui = (ready: boolean) => (
+        <MemoryRouter initialEntries={[ELSEWHERE]}>
+          <SpeechHostProvider
+            sessionOf={(id) => (id === "cell-a" ? { project: "acme", name: "agent" } : undefined)}
+            isSessionOpen={() => true}
+            focusedCell={{ read: () => null, readStandalone: () => null, subscribe: () => () => {} }}
+            drawerVisible={false}
+            drawerReady={ready}
+            onArrival={vi.fn()}
+            answerWaiting={{
+              transport: () => {},
+              transportBack: () => "none",
+              transportForward: () => "moved",
+              snapshot: () => ({ waiting: false, pending: false }),
+            }}
+            voiceFor={() => "a-voice"}
+            languageFor={() => "en"}
+          >
+            <Probe />
+          </SpeechHostProvider>
+        </MemoryRouter>
+      );
+      const { rerender } = render(ui(drawerReady));
+      return {
+        panel,
+        setDrawerReady: (ready: boolean) => rerender(ui(ready)),
+        pressLabel: () => act(() => panel.port!.openSource("cell-a")),
+      };
+    }
+
+    it("pressing a terminal's label from another project's iTerm tab opens the project's last tab", () => {
+      const { panel, pressLabel } = mountElsewhere(true);
+
+      pressLabel();
+
+      expect(panel.at).toBe(LAST);
+      expect(readTerminalFocus("acme")).toBe("cell-a");
+      // Playback is not touched: nothing is started again, nothing stopped.
+      expect(seen.host.onSpeak).not.toHaveBeenCalled();
+      expect(seen.host.onStop).not.toHaveBeenCalled();
+    });
+
+    it("pressing a terminal's label with the drawer closed opens the iTerm tab", () => {
+      const { panel, pressLabel } = mountElsewhere(false);
+      pressLabel();
+      expect(panel.at).toBe(TERMINALS);
+      expect(readTerminalFocus("acme")).toBe("cell-a");
+    });
+
+    it("a drawer closed after mount is seen by the next press", () => {
+      const { panel, setDrawerReady, pressLabel } = mountElsewhere(true);
+      setDrawerReady(false);
+      pressLabel();
+      expect(panel.at).toBe(TERMINALS);
+    });
+
+    it("a cell in view is focused without a navigation", () => {
+      const { panel, pressLabel } = mountElsewhere(true);
+      const unregister = registerPlayerSlot("cell-a", document.createElement("div"));
+      const before = panel.locationKey;
+
+      pressLabel();
+
+      unregister();
+      expect(panel.at).toBe(ELSEWHERE);
+      expect(panel.locationKey).toBe(before);
+      expect(readTerminalFocus("acme")).toBe("cell-a");
+    });
+
+    it("clicking an answer alert opens the project's last tab", () => {
+      const { panel } = mountElsewhere(true);
+      const onAnswer = seen.hostArgs.at(-1)?.onAnswer as (u: Utterance, recovered: boolean) => void;
+      act(() => onAnswer({ id: "u-1", sessionId: "cell-a", text: "Done.", at: 1 }, false));
+
+      act(() => userActivateAlert("answer-cell-a"));
+
+      expect(panel.at).toBe(LAST);
+      expect(readTerminalFocus("acme")).toBe("cell-a");
     });
   });
 

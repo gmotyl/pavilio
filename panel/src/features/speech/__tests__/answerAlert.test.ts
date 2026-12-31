@@ -20,6 +20,7 @@ const {
   focusedVisibleSessionIdFor,
   isLookedAt,
   raiseAnswerAlert,
+  returnPathFor,
   shouldRaiseAnswerAlert,
 } = await import("../answerAlert");
 
@@ -141,7 +142,7 @@ describe("answer alert", () => {
     userActivateAlert("answer-cell-b");
     expect(arrive).toHaveBeenCalledTimes(1);
 
-    // Through the decision path, the click is the notification's own arrival.
+    // Through the decision path, with no return path, the click leads to the iTerm tab.
     const panel = deps("cell-a");
     alertOnAnswer(answer("cell-b", "Done."), false, panel);
     userActivateAlert("answer-cell-b");
@@ -189,6 +190,54 @@ describe("arriveAtCell", () => {
     });
     arrivalDepsOfLastCall().navigate("/project/beta/iterm");
     expect(navigate).toHaveBeenCalledWith("/project/beta/iterm");
+  });
+
+  /** Where an arrival at cell-a leads, once the arrival asks for the iTerm tab. */
+  function navigationsOf(extra: Partial<Parameters<typeof arriveAtCell>[2]>): string[] {
+    const navigate = vi.fn();
+    arriveAtCell("cell-a", "alpha", { sessionOf: (id) => sessions.get(id), navigate, ...extra });
+    arrivalDepsOfLastCall().navigate("/project/alpha/iterm");
+    return navigate.mock.calls.map(([path]) => path as string);
+  }
+
+  it("arrives at the return path instead of the iTerm tab", () => {
+    const returnPath = (project: string) => `/project/${project}/plans?file=x.md`;
+    expect(navigationsOf({ returnPath })).toEqual(["/project/alpha/plans?file=x.md"]);
+  });
+
+  it("arrives at the iTerm tab when there is no return path", () => {
+    expect(navigationsOf({ returnPath: () => null })).toEqual(["/project/alpha/iterm"]);
+    expect(navigationsOf({})).toEqual(["/project/alpha/iterm"]);
+  });
+
+  it("stays on the page when the drawer is on screen, whatever the return path", () => {
+    const drawerShows = () => true;
+    expect(navigationsOf({ drawerShows, returnPath: () => "/project/alpha/plans" })).toEqual([]);
+    expect(navigationsOf({ drawerShows, returnPath: () => null })).toEqual([]);
+  });
+});
+
+describe("returnPathFor", () => {
+  it("the return path is the project's last tab with its query", () => {
+    const last = "/project/acme/plans?file=x.md";
+    expect(returnPathFor("acme", last, true)).toBe(last);
+    // A query that names iTerm does not make the tab iTerm.
+    expect(returnPathFor("acme", "/project/acme/notes?file=/iterm", true)).toBe(
+      "/project/acme/notes?file=/iterm",
+    );
+    // An encoded project name is the same project.
+    expect(returnPathFor("acme two", "/project/acme%20two/repos", true)).toBe(
+      "/project/acme%20two/repos",
+    );
+  });
+
+  it("there is no return path with the drawer closed, on iTerm, in another project or with nothing remembered", () => {
+    expect(returnPathFor("acme", "/project/acme/plans?file=x.md", false)).toBeNull();
+    expect(returnPathFor("acme", "/project/acme/iterm", true)).toBeNull();
+    expect(returnPathFor("acme", "/project/acme/iterm?notification=cell-a", true)).toBeNull();
+    expect(returnPathFor("acme", "/project/demo/plans", true)).toBeNull();
+    expect(returnPathFor("acme", "/settings", true)).toBeNull();
+    expect(returnPathFor("acme", null, true)).toBeNull();
   });
 });
 
