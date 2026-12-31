@@ -15,7 +15,7 @@ export const RUN_BUTTON_NAMES: Record<RunButton, string> = {
   "pr.explain": "Explain",
 };
 
-interface ResolvedRunAgent {
+export interface ResolvedRunAgent {
   /** With the agent's model and effort in its command; null when the override's launcher is missing. */
   launcher: TerminalLauncher | null;
   state: RunLoopState | null;
@@ -32,6 +32,14 @@ interface ResolvedRunAgent {
   blocked: string | null;
   /** Stores the button's own agent; null removes it. Other buttons are untouched. */
   setOverride: (agent: RunAgent | null) => void;
+}
+
+/** A menu entry's agent line: the button's own agent (accented there), or that it follows the default. */
+export function agentLine({ override, summary }: Pick<ResolvedRunAgent, "override" | "summary">): {
+  text: string;
+  own: boolean;
+} {
+  return override ? { text: summary, own: true } : { text: "Default agent", own: false };
 }
 
 /**

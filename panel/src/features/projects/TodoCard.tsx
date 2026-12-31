@@ -1,9 +1,11 @@
 import { useState } from "react";
+import type { RunButton } from "../../preferences/declarations";
 import { todoistTaskUrl } from "./todoistLinks";
 import { IN_PROGRESS_LABEL } from "../../../shared/api/todo-labels";
 import MarkdownRenderer from "../markdown/MarkdownRenderer";
-import { SplitButton } from "./SplitButton";
+import { SplitButton, type SplitItem } from "./SplitButton";
 import { dueDay } from "./dueColumns";
+import { agentLine, RUN_BUTTON_NAMES, type ResolvedRunAgent } from "./useRunAgent";
 import { fetchTodoComments, type TodoComment, type TodoTask } from "./useTodoList";
 
 /**
@@ -11,6 +13,14 @@ import { fetchTodoComments, type TodoComment, type TodoTask } from "./useTodoLis
  * pavilio-grill design session, or an Ask that explains and changes nothing.
  */
 export type RunMode = "plain" | "goal" | "grill" | "ask";
+
+/** The run button whose agent each mode starts. */
+export const MODE_BUTTON: Record<RunMode, RunButton> = {
+  plain: "todo.run",
+  goal: "todo.goal",
+  grill: "todo.grill",
+  ask: "todo.ask",
+};
 
 /** A card button, padding aside: neutral at rest (mockup). */
 const BTN =
@@ -168,11 +178,13 @@ function useCardComments(projectName: string, id: string) {
 export interface TodoCardProps {
   projectName: string;
   task: TodoTask;
-  /** Why Run is disabled (the Plans Run hint), or null when the launcher is ready. */
-  runBlocked: string | null;
+  /** The agent each mode starts, and why it cannot when it is blocked. */
+  agents: Record<RunMode, Pick<ResolvedRunAgent, "override" | "summary" | "blocked">>;
   /** A launch is still starting: every Run waits for it. */
   launching: boolean;
   onRun: (task: TodoTask, mode: RunMode) => void;
+  /** A menu item's pencil: opens the window that edits the mode's agent, outside the menu. */
+  onEditAgent: (task: TodoTask, mode: RunMode) => void;
   onClose: (task: TodoTask) => void;
   onClearProgress: (task: TodoTask) => void;
   /**
@@ -197,9 +209,10 @@ export interface TodoCardProps {
 export function TodoCard({
   projectName,
   task,
-  runBlocked,
+  agents,
   launching,
   onRun,
+  onEditAgent,
   onClose,
   onClearProgress,
   runningOf,
@@ -213,23 +226,39 @@ export function TodoCard({
   // The spinner means a live linked terminal, not the label: a label left behind by a closed
   // terminal gives a plain Run, and a terminal whose label write failed still spins.
   const running = runningOf?.(task) ?? false;
-  const blocked = runBlocked !== null || launching;
   const alert = alertOf?.(task) ?? null;
   const group = task.scope === "group";
-  const runItems = [
+  /** An item that starts `mode`; `does` says what its name does not, as a tooltip on the name. */
+  const runItem = (mode: RunMode, label: string, { key = mode, does }: { key?: string; does?: string } = {}): SplitItem => {
+    const blocked = agents[mode].blocked ?? undefined;
+    return {
+      key,
+      // A blocked item's tooltip is its reason, so the name has none over it.
+      label: <span title={blocked === undefined ? does : undefined}>{label}</span>,
+      agent: agentLine(agents[mode]),
+      blocked,
+      onSelect: () => onRun(task, mode),
+      onEdit: {
+        label: `Edit ${RUN_BUTTON_NAMES[MODE_BUTTON[mode]]}'s agent`,
+        run: () => onEditAgent(task, mode),
+      },
+    };
+  };
+  const runItems: SplitItem[] = [
     ...(running
-      ? [{ key: "again", label: "Run again", onSelect: () => onRun(task, "plain") }]
+      ? [runItem("plain", "Run again", { key: "again" })]
       : [
-          { key: "plain", label: "▶ Run", hint: "plain prompt", onSelect: () => onRun(task, "plain") },
-          { key: "goal", label: "◎ Run with /goal", hint: "launcher run loop", onSelect: () => onRun(task, "goal") },
+          runItem("plain", "▶ Run", { does: "plain prompt" }),
+          runItem("goal", "◎ Run with /goal", { does: "launcher run loop" }),
         ]),
-    { key: "grill", label: "🔥 Grill", hint: "design first", onSelect: () => onRun(task, "grill") },
-    { key: "ask", label: "💡 Ask", hint: "explain, change nothing", onSelect: () => onRun(task, "ask") },
+    runItem("grill", "🔥 Grill", { does: "design first" }),
+    runItem("ask", "💡 Ask", { does: "explain, change nothing" }),
     ...(labelled ? [{ key: "clear", label: "Clear in progress", onSelect: () => onClearProgress(task) }] : []),
   ];
   return (
     <article
       data-testid="todo-row"
+      data-task-id={task.id}
       className="grid grid-cols-[12px_minmax(0,1fr)] gap-x-2.5 gap-y-1 px-3 py-2.5 rounded-lg border border-(--border-subtle) bg-(--bg-surface)"
     >
       <span
@@ -311,8 +340,10 @@ export function TodoCard({
           caretLabel="More run options"
           menuLabel="Run"
           items={runItems}
-          disabled={blocked}
-          title={runBlocked ?? (running ? "Running in a terminal" : undefined)}
+          disabled={launching}
+          // Running, the main part starts nothing, so a blocked agent does not stop it.
+          mainBlocked={running ? undefined : (agents.plain.blocked ?? undefined)}
+          title={running ? "Running in a terminal" : undefined}
           partClass={`${BTN} ${RUN_TINT}`}
         />
         {group && (
