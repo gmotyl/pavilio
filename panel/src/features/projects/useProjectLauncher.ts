@@ -12,7 +12,10 @@ export const NO_LAUNCHER_TEXT = "No launcher has a run loop — add one in Setti
 /** Why `pick` cannot start a run, or null when its launcher is ready. */
 export function launcherBlockedReason(pick: Pick<ProjectLauncher, "launcher" | "state">): string | null {
   if (pick.state?.kind === "ready") return null;
-  return pick.launcher ? BLOCKED_TEXT : NO_LAUNCHER_TEXT;
+  if (!pick.launcher) return NO_LAUNCHER_TEXT;
+  // Only a button's own agent gets here: a launcher without a run loop is never offered.
+  if (pick.state?.kind === "none") return `${pick.launcher.name} has no run loop`;
+  return BLOCKED_TEXT;
 }
 
 export interface ProjectLauncher {
