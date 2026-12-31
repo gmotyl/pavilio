@@ -136,7 +136,7 @@ export function RunAgentFields({ agent, offered, onChange, onModelDone, defaultC
       ) : (
         <>
           <span className={LABEL}>Now</span>
-          <span className="text-sm text-(--text-muted)">{defaultChoice?.summary}</span>
+          <span className="min-w-0 text-sm text-(--text-muted) [overflow-wrap:anywhere]">{defaultChoice?.summary}</span>
         </>
       )}
     </div>

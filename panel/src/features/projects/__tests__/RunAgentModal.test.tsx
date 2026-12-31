@@ -59,6 +59,13 @@ const pressed = () =>
     .map((b) => b.textContent);
 const pencil = (name = "Grill") => screen.getByRole("button", { name: `Edit ${name}'s agent` });
 
+/** A whole click: the window closes only when the press started on the backdrop too. */
+const clickBackdrop = () => {
+  const backdrop = screen.getByTestId("run-agent-modal-backdrop");
+  fireEvent.mouseDown(backdrop);
+  fireEvent.click(backdrop);
+};
+
 /** Renders a button's pencil and opens its window from it. */
 function open(button: RunButton = "todo.grill", name = "Grill") {
   const view = render(<AgentPencil project="pavilio" button={button} />);
@@ -153,7 +160,7 @@ describe("RunAgentModal", () => {
     const closings = [
       () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }),
       () => press("Cancel"),
-      () => fireEvent.click(screen.getByTestId("run-agent-modal-backdrop")),
+      () => clickBackdrop(),
     ];
     for (const close of closings) {
       open();
@@ -167,6 +174,21 @@ describe("RunAgentModal", () => {
       expect(stored()).toEqual({ "todo.grill": GRILL });
       cleanup();
     }
+  });
+
+  it("a drag from a field to the backdrop keeps the window", () => {
+    open();
+    press("claude");
+    fireEvent.change(model(), { target: { value: "opus" } });
+    const backdrop = screen.getByTestId("run-agent-modal-backdrop");
+    // The browser sends the click of such a drag to the common ancestor.
+    fireEvent.mouseDown(model());
+    fireEvent.mouseUp(backdrop);
+    fireEvent.click(backdrop);
+    expect(model().value).toBe("opus");
+
+    clickBackdrop();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("Save stores and returns focus", () => {
@@ -246,7 +268,7 @@ describe("RunAgentModal", () => {
     fireEvent.keyDown(effort(), { key: "Escape" });
     fireEvent.click(pencil());
     onClick.mockClear();
-    fireEvent.click(screen.getByTestId("run-agent-modal-backdrop"));
+    clickBackdrop();
     document.removeEventListener("keydown", onDocumentKey);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onKeyDown).not.toHaveBeenCalled();

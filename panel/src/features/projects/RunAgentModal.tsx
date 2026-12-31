@@ -35,6 +35,9 @@ export function RunAgentModal({
   const [draft, setDraft] = useState<RunAgent | null>(override);
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Whether the mouse went down on the backdrop: a text selection dragged out of
+  // a field ends in a click on the backdrop too, and must not lose the draft.
+  const pressedBackdrop = useRef(false);
   const name = RUN_BUTTON_NAMES[button];
 
   // Focus the selected choice on open; hand focus back on close.
@@ -87,9 +90,12 @@ export function RunAgentModal({
   return createPortal(
     <div
       data-testid="run-agent-modal-backdrop"
+      onMouseDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && pressedBackdrop.current) onClose();
       }}
       onKeyDown={(e) => e.stopPropagation()}
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50"
@@ -101,8 +107,8 @@ export function RunAgentModal({
         aria-modal="true"
         aria-labelledby={titleId}
         onKeyDown={trapTab}
-        // Capped at the viewport minus a 16px gutter each side: fits at 390px.
-        className="w-full max-w-[min(440px,calc(100vw-32px))] rounded-xl p-4 outline-none bg-(--bg-elevated) text-(--text-primary) border border-(--border-subtle)"
+        // Capped at the viewport minus a 16px gutter each side: fits at 390px, scrolls when low.
+        className="w-full max-w-[min(440px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-xl p-4 outline-none bg-(--bg-elevated) text-(--text-primary) border border-(--border-subtle)"
       >
         <h2 id={titleId} className="text-[17px] font-semibold">
           {name} agent
