@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
+import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { useProjectLauncher } from "../useProjectLauncher";
 import { preferences, type TerminalLauncher } from "../../../preferences/declarations";
 import {
@@ -112,6 +113,7 @@ describe("useProjectLauncher", () => {
     const { result } = renderHook(() => useProjectLauncher("pavilio"));
 
     expect(result.current.launcher).toBeNull();
+    expect(result.current.agent).toBeNull();
     expect(result.current.state).toBeNull();
     expect(result.current.offered).toEqual([]);
   });
@@ -127,19 +129,107 @@ describe("useProjectLauncher", () => {
     expect(result.current.overridden).toBe(true);
   });
 
-  it("setLauncher scopes the pick to one project", () => {
+  it("the default agent's arguments are in the command", () => {
+    writePreference(preferences.terminalLaunchers, [
+      LAUNCHERS[1],
+      { name: "codex", command: "codex --no-daemon", runLoop: "/goal {prompt}" },
+    ]);
+    writePreference(
+      preferences.projectDefaultAgent,
+      { cli: "codex", model: "gpt-6.1-sol", effort: "high" },
+      "pavilio",
+    );
+
+    const { result } = renderHook(() => useProjectLauncher("pavilio"));
+
+    expect(result.current.launcher?.command).toBe(
+      "codex --no-daemon --model gpt-6.1-sol -c model_reasoning_effort=high",
+    );
+    expect(result.current.agent).toEqual({ cli: "codex", model: "gpt-6.1-sol", effort: "high" });
+    expect(result.current.overridden).toBe(true);
+    // What is offered stays as the user wrote it.
+    expect(result.current.offered.map((entry) => entry.command)).toEqual(["claude", "codex --no-daemon"]);
+  });
+
+  it("arguments leave the run-loop state as it was", () => {
+    const ready = { name: "claude", command: " claude ", runLoop: "/goal {prompt}" };
+    const wholeLine = { name: "codex", command: "codex --no-daemon", runLoop: "codex --continue" };
+    writePreference(preferences.terminalLaunchers, [ready, wholeLine]);
+
+    for (const entry of [ready, wholeLine]) {
+      writePreference(
+        preferences.projectDefaultAgent,
+        { cli: entry.name, model: "m", effort: "low" },
+        "pavilio",
+      );
+      const { result, unmount } = renderHook(() => useProjectLauncher("pavilio"));
+      const { launcher, state } = result.current;
+      expect(launcher?.command).toContain("--model m");
+      expect(state).toEqual(resolveRunLoop(entry));
+      // The line builders resolve it again, from the launcher with the arguments.
+      expect(launcher && resolveRunLoop(launcher)).toEqual(state);
+      unmount();
+    }
+  });
+
+  it("an earlier Agent CLI pick still resolves", () => {
     writePreference(preferences.plansRunLauncher, "claude");
+    writePreference(preferences.projectRunLauncher, "opencode", "pavilio");
+
+    const { result } = renderHook(() => useProjectLauncher("pavilio"));
+
+    expect(result.current.launcher?.command).toBe("opencode");
+    expect(result.current.agent).toEqual({ cli: "opencode" });
+    expect(result.current.overridden).toBe(true);
+  });
+
+  it("a stored default agent wins over an earlier Agent CLI pick", () => {
+    writePreference(preferences.projectRunLauncher, "opencode", "pavilio");
+    writePreference(preferences.projectDefaultAgent, { cli: "claude" }, "pavilio");
+    const { result } = renderHook(() => useProjectLauncher("pavilio"));
+    expect(result.current.agent).toEqual({ cli: "claude" });
+
+    // The old pick is not a second fallback either once a default agent is stored.
+    act(() => writePreference(preferences.projectDefaultAgent, { cli: "gone" }, "pavilio"));
+    expect(result.current.agent).toEqual({ cli: "claude" });
+    expect(result.current.overridden).toBe(false);
+  });
+
+  it("a dropped launcher takes its model and effort with it", () => {
+    writePreference(
+      preferences.projectDefaultAgent,
+      { cli: "gone", model: "opus", effort: "high" },
+      "pavilio",
+    );
+    const { result } = renderHook(() => useProjectLauncher("pavilio"));
+
+    expect(result.current.launcher?.command).toBe("claude");
+    expect(result.current.agent).toEqual({ cli: "claude" });
+    expect(result.current.overridden).toBe(false);
+
+    act(() => writePreference(preferences.plansRunLauncher, "codex"));
+    expect(result.current.launcher?.command).toBe("codex");
+    expect(result.current.agent).toEqual({ cli: "codex" });
+  });
+
+  it("saving never writes the old key", () => {
+    writePreference(preferences.plansRunLauncher, "claude");
+    writePreference(preferences.projectRunLauncher, "codex", "pavilio");
     const pavilio = renderHook(() => useProjectLauncher("pavilio"));
     const other = renderHook(() => useProjectLauncher("other"));
 
-    act(() => pavilio.result.current.setLauncher("opencode"));
+    act(() => pavilio.result.current.setAgent({ cli: "opencode", model: "openai/gpt-6.1-sol" }));
 
-    expect(pavilio.result.current.launcher?.name).toBe("opencode");
+    expect(pavilio.result.current.launcher?.command).toBe("opencode --model openai/gpt-6.1-sol");
     expect(pavilio.result.current.overridden).toBe(true);
-    expect(readPreference(preferences.projectRunLauncher, "pavilio")).toBe("opencode");
+    expect(readPreference(preferences.projectDefaultAgent, "pavilio")).toEqual({
+      cli: "opencode",
+      model: "openai/gpt-6.1-sol",
+    });
+    expect(readPreference(preferences.projectRunLauncher, "pavilio")).toBe("codex");
     expect(other.result.current.launcher?.name).toBe("claude");
     expect(other.result.current.overridden).toBe(false);
-    expect(readPreference(preferences.projectRunLauncher, "other")).toBeNull();
+    expect(readPreference(preferences.projectDefaultAgent, "other")).toBeNull();
     expect(readPreference(preferences.plansRunLauncher)).toBe("claude");
   });
 });
