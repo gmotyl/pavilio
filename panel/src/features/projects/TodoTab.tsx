@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { copyToClipboard } from "../../lib/clipboard";
 import { preferences } from "../../preferences/declarations";
 import type { TodoView } from "../../preferences/todo.preferences";
 import { usePreference } from "../../preferences/usePreference";
+import { RunAgentModal } from "./RunAgentModal";
 import { plainRunLine, taskRunLine, todoAskObjective, todoGrillObjective, todoRunObjective } from "./runPrompt";
-import { TodoCard, type RunMode, type TodoCardProps } from "./TodoCard";
+import { MODE_BUTTON, TodoCard, type RunMode, type TodoCardProps } from "./TodoCard";
 import { TodoColumns } from "./TodoColumns";
 import { todoistAddUrl } from "./todoistLinks";
 import { taskTerminalName } from "./taskTerminalName";
@@ -12,8 +13,8 @@ import { getSessions, subscribeSessions } from "../terminal/sessionStore";
 import type { SessionMeta } from "../terminal/useTerminalSessions";
 import { useLaunchGate } from "./useLaunchGate";
 import { useLaunchRun, useShowTerminal } from "./useLaunchRun";
-import { launcherBlockedReason, useProjectLauncher } from "./useProjectLauncher";
 import { useProjectLanguage } from "./useProjectLanguage";
+import { useRunAgent } from "./useRunAgent";
 import { TODOIST_SETUP_PROMPT } from "./todoPrompt";
 import {
   TODO_UNCONFIGURED,
@@ -212,6 +213,25 @@ function useLiveSessions(): SessionMeta[] {
   return sessions;
 }
 
+/**
+ * Where focus goes when the agent window closes: the todo's Run caret, else (disabled by a pending
+ * launch) the card's first link. Looked up at close, as the card may have been rendered anew in
+ * another column or view by then.
+ */
+function cardFocus(tab: RefObject<HTMLElement | null>, taskId: string): RefObject<HTMLElement | null> {
+  return {
+    get current() {
+      const cards = tab.current?.querySelectorAll<HTMLElement>("[data-task-id]") ?? [];
+      const card = [...cards].find((c) => c.dataset.taskId === taskId);
+      return (
+        card?.querySelector<HTMLElement>('button[aria-haspopup="menu"]:enabled') ??
+        card?.querySelector<HTMLElement>("a[href]") ??
+        null
+      );
+    },
+  };
+}
+
 /** The project's Todo tab: its todos from Todoist by the pavilio-todo convention. */
 export function TodoTab({ projectName }: Props) {
   const { data, loading, error, refresh } = useTodoList(projectName);
@@ -219,9 +239,24 @@ export function TodoTab({ projectName }: Props) {
   const { claim, claiming } = useClaimTodo(projectName);
   const onRefresh = () => void refresh();
 
-  // Run goes the same path as the Plans Run: the project's Agent CLI, its run line, useLaunchRun.
-  const projectLauncher = useProjectLauncher(projectName);
-  const runBlocked = launcherBlockedReason(projectLauncher);
+  // Each Run menu item starts its own agent, on the same path as the Plans Run. Resolved here
+  // once, not per card.
+  const agents = {
+    plain: useRunAgent(projectName, MODE_BUTTON.plain),
+    goal: useRunAgent(projectName, MODE_BUTTON.goal),
+    grill: useRunAgent(projectName, MODE_BUTTON.grill),
+    ask: useRunAgent(projectName, MODE_BUTTON.ask),
+  };
+  // The open agent window. The tab renders it, as a card's menu closes under it.
+  const tabRef = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState<{
+    project: string;
+    mode: RunMode;
+    returnFocus: RefObject<HTMLElement | null>;
+  } | null>(null);
+  const closeEditing = useCallback(() => setEditing(null), []);
+  // It edits one project's agent, so it does not follow a switch to another.
+  if (editing && editing.project !== projectName) setEditing(null);
   const launchRun = useLaunchRun(projectName);
   const showTerminal = useShowTerminal();
   const sessions = useLiveSessions();
@@ -239,7 +274,6 @@ export function TodoTab({ projectName }: Props) {
     });
   // One Run at a time, as in the Plans banner: while a launch is pending every Run is disabled.
   const gate = useLaunchGate();
-  const { launcher } = projectLauncher;
   const { mutateAsync: progress } = useTodoProgress(projectName);
   /**
    * Starts a task terminal for `task` typing `line`: named after the todo (`prefix` for Grill and Ask),
@@ -270,7 +304,8 @@ export function TodoTab({ projectName }: Props) {
   // Every todo prompt answers in the Project language.
   const { lang } = useProjectLanguage(projectName);
   const onRun = (task: TodoTask, mode: RunMode) => {
-    if (!launcher) return;
+    const { launcher, blocked } = agents[mode];
+    if (!launcher || blocked !== null) return;
     switch (mode) {
       case "goal":
         return launchTask(task, taskRunLine(launcher, todoRunObjective(projectName, task, lang)));
@@ -315,9 +350,11 @@ export function TodoTab({ projectName }: Props) {
 
   // What every card takes but its todo: the same in both views.
   const card: Omit<TodoCardProps, "task" | "projectName"> = {
-    runBlocked,
+    agents,
     launching: gate.busy,
     onRun,
+    onEditAgent: (task, mode) =>
+      setEditing({ project: projectName, mode, returnFocus: cardFocus(tabRef, task.id) }),
     onClose,
     onClearProgress,
     runningOf: (task) => liveSessionOf(task) !== undefined,
@@ -367,8 +404,16 @@ export function TodoTab({ projectName }: Props) {
   }
 
   return (
-    <div data-testid="todo-tab" data-project={projectName} className="text-sm">
+    <div ref={tabRef} data-testid="todo-tab" data-project={projectName} className="text-sm">
       {body}
+      {editing && (
+        <RunAgentModal
+          project={editing.project}
+          button={MODE_BUTTON[editing.mode]}
+          onClose={closeEditing}
+          returnFocus={editing.returnFocus}
+        />
+      )}
     </div>
   );
 }

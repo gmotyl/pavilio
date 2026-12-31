@@ -832,14 +832,15 @@ input[type="checkbox"] {
   background: var(--bg-hover);
 }
 
-/* `via <cli>`: the project's Agent CLI, named and linked to the Overview
-   where it is changed. Read as a label; the dotted rule says it is a link. */
+/* `via <agent>`: the CLI, model and effort a button starts, linked to the
+   Overview, where the default agent is changed. Read as a label; the dotted
+   rule says it is a link. A long model name wraps rather than widen the row. */
 .run-banner-via {
   font-size: 11.5px;
   color: var(--text-secondary);
   text-decoration: none;
   border-bottom: 1px dotted var(--text-tertiary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   transition: color var(--transition-fast);
 }
 
@@ -852,16 +853,12 @@ input[type="checkbox"] {
   color: var(--text-primary);
 }
 
-.run-banner-none {
-  color: var(--text-muted);
-}
-
 .run-banner-run {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   border: 1px solid var(--accent);
-  border-radius: 6px;
+  border-radius: 6px 0 0 6px; /* the agent pencil joins on the right */
   background: var(--accent);
   color: var(--bg-base);
   font-size: 11.5px;
@@ -887,7 +884,7 @@ input[type="checkbox"] {
   align-items: center;
   gap: 5px;
   border: 1px solid var(--red);
-  border-radius: 6px;
+  border-radius: 6px 0 0 6px;
   background: var(--red);
   color: var(--bg-base);
   font-size: 11.5px;
@@ -924,8 +921,8 @@ input[type="checkbox"] {
   white-space: pre-wrap;
 }
 
-/* In the wrapper's place when the launcher's run loop is a whole command
-   line: why Run is off, and where to fix it. */
+/* Why Run or Archive is off, and where to fix it. Run's stands in the
+   wrapper's place. */
 .run-banner-blocked {
   color: var(--yellow);
   margin-bottom: 4px;

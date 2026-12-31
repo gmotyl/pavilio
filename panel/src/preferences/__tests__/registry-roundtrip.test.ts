@@ -76,6 +76,18 @@ const SAMPLES: Record<string, readonly unknown[]> = {
   // `optionalStr`: a project's own launcher name, or `null` for "no pick".
   "project.runLauncher": [null, "opencode", "true", "240", "null", "{}"],
   "project.language": [null, "en", "pl"],
+  // A run agent, or `null` for "no pick"; awkward names stay names.
+  "project.defaultAgent": [
+    null,
+    { cli: "claude", model: "opus", effort: "high" },
+    { cli: "true", model: "240" },
+    { cli: "null" },
+  ],
+  "project.runAgents": [
+    {},
+    { "todo.grill": { cli: "claude", model: "opus", effort: "high" } },
+    { "todo.run": { cli: "240" }, "pr.explain": { cli: "null", model: "true" } },
+  ],
 
   // ── oneOf ───────────────────────────────────────────────────────────────
   "repos.view": ["review", "code", "prs"],
@@ -175,7 +187,7 @@ const SAMPLES: Record<string, readonly unknown[]> = {
 };
 
 /** How many declarations the samples above are known to cover. */
-const DECLARATION_COUNT = 77;
+const DECLARATION_COUNT = 79;
 
 type PrefGlobals = { __PAVILIO_PREFS__?: Record<string, unknown> };
 const globals = globalThis as unknown as PrefGlobals;

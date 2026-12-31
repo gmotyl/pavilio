@@ -147,6 +147,7 @@ export default function PrRow({
     className: `pr-row${enterTarget ? " shadow-[inset_3px_0_0_var(--accent)]" : ""}`,
     "data-testid": `pr-row-${prKey(pr)}`,
     "data-number": pr.number,
+    "data-pr": prKey(pr),
     onClick: () => onOpen(pr),
   };
   const body = (

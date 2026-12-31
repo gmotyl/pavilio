@@ -4,14 +4,13 @@ import { act, cleanup, fireEvent, render as renderUi, screen, waitFor, within } 
 import { queryWrapper } from "../../../test-support/queryWrapper";
 import { MemoryRouter } from "react-router-dom";
 import type { TerminalLauncher } from "../../../preferences/declarations";
-import { resolveRunLoop } from "../../agents/launcherRunLoop";
 import { TodoTab } from "../TodoTab";
 import { plainRunLine, taskRunLine, todoAskObjective, todoGrillObjective, todoRunObjective } from "../runPrompt";
 import { preferences } from "../../../preferences/declarations";
-import { __resetPreferenceStoreForTests, writePreference } from "../../../preferences/store";
+import { __resetPreferenceStoreForTests, readPreference, writePreference } from "../../../preferences/store";
 import { __resetSessionStoreForTests, refreshSessions } from "../../terminal/sessionStore";
 import type { SessionMeta } from "../../terminal/useTerminalSessions";
-import { BLOCKED_TEXT, type ProjectLauncher } from "../useProjectLauncher";
+import { BLOCKED_TEXT } from "../useProjectLauncher";
 import { useTodoCount, type TodoListResponse, type TodoTask } from "../useTodoList";
 import { useProjectTabs } from "../useProjectTabs";
 import { ProjectTabsBar } from "../ProjectTabs";
@@ -27,12 +26,6 @@ vi.mock("../useLaunchRun", () => ({
   useShowTerminal: () => show,
 }));
 
-let projectLauncher: ProjectLauncher;
-vi.mock("../useProjectLauncher", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useProjectLauncher")>()),
-  useProjectLauncher: () => projectLauncher,
-}));
-
 /** Every render gets a fresh query cache, as the panel's one cache would hold. */
 const render = (ui: ReactElement) => renderUi(ui, { wrapper: queryWrapper().wrapper });
 
@@ -41,9 +34,8 @@ const PROJECT = "pavilio";
 const READY: TerminalLauncher = { name: "mine", command: "tool", runLoop: "/goal {prompt}", promptFlag: "" };
 const WHOLE_LINE: TerminalLauncher = { name: "mine", command: "claude", runLoop: 'claude "/goal {prompt}"' };
 
-function pick(launcher: TerminalLauncher): ProjectLauncher {
-  return { launcher, state: resolveRunLoop(launcher), offered: [launcher], overridden: false, setLauncher: () => {} };
-}
+/** For the agent tests: arguments are added only to a CLI the panel knows. */
+const CLAUDE: TerminalLauncher = { name: "claude", command: "claude", runLoop: "/goal {prompt}" };
 
 function task(over: Partial<TodoTask> & { id: string }): TodoTask {
   return {
@@ -91,7 +83,7 @@ beforeEach(() => {
   localStorage.clear();
   __resetPreferenceStoreForTests();
   __resetSessionStoreForTests();
-  projectLauncher = pick(READY);
+  writePreference(preferences.terminalLaunchers, [READY]);
   liveSessions = [];
   routes = {
     [`GET /api/todo/${PROJECT}`]: () => json(ok([ROTATE, ARCHIVE, SPIKE])),
@@ -158,7 +150,7 @@ describe("TodoTab actions", () => {
   });
 
   it("Run is disabled when the launcher is not ready", async () => {
-    projectLauncher = pick(WHOLE_LINE);
+    writePreference(preferences.terminalLaunchers, [WHOLE_LINE]);
     render(<TodoTab projectName={PROJECT} />);
     await screen.findAllByTestId("todo-row");
     const run = within(row(ROTATE.title)).getByTestId("todo-run") as HTMLButtonElement;
@@ -787,5 +779,114 @@ describe("TodoTab task terminals", () => {
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
     // No label: the card says not in progress.
     expect(within(row(ROTATE.title)).queryAllByTestId("todo-label")).toEqual([]);
+  });
+});
+
+describe("TodoTab agents", () => {
+  const card = () => row(ROTATE.title);
+  const caret = () => within(card()).getByTestId("todo-run-caret");
+  const menuItem = (testId: string) => {
+    fireEvent.click(caret());
+    return within(card()).getByTestId(testId);
+  };
+  const lineStart = async () => {
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    return launch.mock.calls[0]![0];
+  };
+  const renderTab = async () => {
+    const view = render(<TodoTab projectName={PROJECT} />);
+    await screen.findAllByTestId("todo-row");
+    return view;
+  };
+
+  beforeEach(() => {
+    writePreference(preferences.terminalLaunchers, [CLAUDE, READY]);
+    writePreference(preferences.projectDefaultAgent, { cli: "claude", model: "sonnet", effort: "medium" }, PROJECT);
+    writePreference(preferences.projectRunAgents, { "todo.grill": { cli: "claude", model: "opus", effort: "high" } }, PROJECT);
+  });
+
+  it("Grill starts its override", async () => {
+    await renderTab();
+    fireEvent.click(menuItem("todo-run-item-grill"));
+    const line = await lineStart();
+    expect(line.startsWith("claude --model opus --effort high '")).toBe(true);
+    expect(launch.mock.calls[0]![1]).toMatchObject({ name: `🔥 ${ROTATE.title}` });
+  });
+
+  it("Ask starts the default agent", async () => {
+    await renderTab();
+    fireEvent.click(menuItem("todo-run-item-ask"));
+    expect((await lineStart()).startsWith("claude --model sonnet --effort medium '")).toBe(true);
+  });
+
+  it("the main part starts Run's agent", async () => {
+    writePreference(preferences.projectRunAgents, { "todo.run": { cli: "claude", model: "haiku" } }, PROJECT);
+    await renderTab();
+    fireEvent.click(within(card()).getByTestId("todo-run"));
+    expect((await lineStart()).startsWith("claude --model haiku '")).toBe(true);
+  });
+
+  it("a blocked agent disables only its own item", async () => {
+    writePreference(preferences.projectRunAgents, { "todo.run": { cli: "codex" } }, PROJECT);
+    await renderTab();
+    const main = within(card()).getByTestId("todo-run") as HTMLButtonElement;
+    expect(main.disabled).toBe(true);
+    expect(main.title).toBe("codex is not in the launcher list");
+    fireEvent.click(menuItem("todo-run-item-ask"));
+    expect((await lineStart()).startsWith("claude --model sonnet --effort medium '")).toBe(true);
+  });
+
+  it("the window saves the item's own agent", async () => {
+    await renderTab();
+    fireEvent.click(menuItem("todo-run-edit-ask"));
+    const dialog = screen.getByRole("dialog", { name: "Ask agent" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "mine" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(readPreference(preferences.projectRunAgents, PROJECT)).toEqual({
+      "todo.grill": { cli: "claude", model: "opus", effort: "high" },
+      "todo.ask": { cli: "mine" },
+    });
+    expect(menuItem("todo-run-item-ask").textContent).toBe("💡 Askmine");
+  });
+
+  it("closing the window returns focus to the card", async () => {
+    await renderTab();
+    const cancel = () => fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(menuItem("todo-run-edit-grill"));
+    expect(within(card()).queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    cancel();
+    expect(document.activeElement).toBe(caret());
+
+    // The card is rendered anew in the other view while the window is open.
+    fireEvent.click(menuItem("todo-run-edit-grill"));
+    const before = caret();
+    fireEvent.click(screen.getByTestId("todo-view-columns"));
+    expect(before.isConnected).toBe(false);
+    cancel();
+    expect(document.activeElement).toBe(caret());
+  });
+
+  it("with the caret disabled, focus returns to another control on the card", async () => {
+    let settle!: () => void;
+    launch.mockImplementationOnce(() => new Promise<void>((r) => (settle = r)));
+    await renderTab();
+    fireEvent.click(menuItem("todo-run-edit-grill"));
+    // A launch still pending elsewhere locks every Run.
+    fireEvent.click(within(row(SPIKE.title)).getByTestId("todo-run"));
+    await waitFor(() => expect((caret() as HTMLButtonElement).disabled).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(card().contains(document.activeElement)).toBe(true);
+    await act(async () => settle());
+  });
+
+  it("a project switch closes the window", async () => {
+    routes["GET /api/todo/acme"] = () => json(ok([ROTATE]));
+    const { rerender } = await renderTab();
+    fireEvent.click(menuItem("todo-run-edit-grill"));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    rerender(<TodoTab projectName="acme" />);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

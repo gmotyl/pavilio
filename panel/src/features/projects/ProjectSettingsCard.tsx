@@ -2,19 +2,19 @@ import { Settings } from "lucide-react";
 import { preferences } from "../../preferences/declarations";
 import { usePreference } from "../../preferences/usePreference";
 import { ProjectVoiceSelect } from "../speech/ProjectVoiceSelect";
-import { AgentCliSelect } from "./AgentCliSelect";
 import AppearanceEditor from "./AppearanceEditor";
+import { DefaultAgentRow } from "./DefaultAgentRow";
 import { ProjectLanguageSelect } from "./ProjectLanguageSelect";
 
 /**
  * The project's own settings, on its Overview tab: the voice its terminals'
- * answers are read in, the agent CLI its runs start, the language its agents
+ * answers are read in, the default agent its runs start, the language its agents
  * answer in, how far the answer panel's bottom edge fades, and the mark and
  * colour that identify it.
  *
  * Each row's control brings its own label and help where it has them — the
  * voice select renders "Speech voice", its help line and the "overrides
- * default" tag itself, as do the Agent CLI and Answer language rows, so the
+ * default" tag itself, as do the Default agent and Answer language rows, so the
  * card adds none of those.
  */
 export default function ProjectSettingsCard({ project }: { project: string }) {
@@ -38,7 +38,7 @@ export default function ProjectSettingsCard({ project }: { project: string }) {
         <ProjectVoiceSelect project={project} />
       </div>
       <div className="px-3.5 py-3" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-        <AgentCliSelect project={project} />
+        <DefaultAgentRow key={project} project={project} />
       </div>
       <div className="px-3.5 py-3 border-t border-(--border-subtle)">
         <ProjectLanguageSelect project={project} />

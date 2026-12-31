@@ -15,7 +15,7 @@ interface Props {
 }
 
 /**
- * An EN | PL pair of `aria-pressed` buttons in the `AgentCliSelect` look, for
+ * An EN | PL pair of `aria-pressed` buttons in the `RunAgentFields` look, for
  * picking an Answer language. Shared by the workspace default (Settings) and
  * the per-project pick (Project settings); the caller owns the value.
  */

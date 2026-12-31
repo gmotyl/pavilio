@@ -79,7 +79,6 @@ const LEGACY: readonly string[] = [
   ".run-banner-via",
   ".run-banner-via b",
   ".run-banner-via:hover",
-  ".run-banner-none",
   ".run-banner-run",
   ".run-banner-run:hover:not(:disabled)",
   ".run-banner-run:disabled",
