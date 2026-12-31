@@ -91,6 +91,7 @@ export function RunAgentModal({
     <div
       data-testid="run-agent-modal-backdrop"
       onMouseDown={(e) => {
+        e.stopPropagation();
         pressedBackdrop.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
@@ -98,6 +99,8 @@ export function RunAgentModal({
         if (e.target === e.currentTarget && pressedBackdrop.current) onClose();
       }}
       onKeyDown={(e) => e.stopPropagation()}
+      // A PR row marks itself as the list's current one on focus.
+      onFocus={(e) => e.stopPropagation()}
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50"
     >
       <div

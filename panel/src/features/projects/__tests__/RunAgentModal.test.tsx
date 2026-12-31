@@ -276,6 +276,28 @@ describe("RunAgentModal", () => {
     expect(onDocumentKey.mock.calls.map(([e]) => (e as KeyboardEvent).key)).not.toContain("Escape");
   });
 
+  it("presses and focus do not reach what the pencil sits in", () => {
+    const onMouseDown = vi.fn();
+    const onFocus = vi.fn();
+    render(
+      <div onMouseDown={onMouseDown} onFocus={onFocus}>
+        <AgentPencil project="pavilio" button="todo.grill" />
+      </div>,
+    );
+    fireEvent.click(pencil());
+    press("claude");
+    fireEvent.mouseDown(model());
+    act(() => model().focus());
+    fireEvent.mouseDown(screen.getByTestId("run-agent-modal-backdrop"));
+    expect(document.activeElement).toBe(model());
+    expect(onMouseDown).not.toHaveBeenCalled();
+    expect(onFocus).not.toHaveBeenCalled();
+
+    // Focus handed back to the pencil is the parent's again.
+    press("Cancel");
+    expect(onFocus).toHaveBeenCalledTimes(1);
+  });
+
   it("a pencil in a menu leaves the window to its owner", () => {
     const onOpen = vi.fn();
     render(<AgentPencil project="pavilio" button="todo.grill" onOpen={onOpen} />);

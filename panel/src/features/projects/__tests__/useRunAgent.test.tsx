@@ -89,12 +89,15 @@ describe("useRunAgent", () => {
     expect(agentOf("todo.ask").current.blocked).toBeNull();
   });
 
-  it.each(["aider", "shell"])("a launcher that is not ready blocks (%s)", (cli) => {
+  it.each([
+    ["aider", BLOCKED_TEXT],
+    ["shell", "shell has no run loop"],
+  ])("a launcher that is not ready blocks (%s)", (cli, reason) => {
     writePreference(preferences.projectRunAgents, { "plan.archive": { cli } }, "pavilio");
 
     const archive = agentOf("plan.archive").current;
 
-    expect(archive.blocked).toBe(BLOCKED_TEXT);
+    expect(archive.blocked).toBe(reason);
     expect(archive.launcher?.name).toBe(cli);
     expect(archive.summary).toBe(cli);
   });
